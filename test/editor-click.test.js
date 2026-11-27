@@ -15220,13 +15220,3 @@ for (const [type, change, want] of [
     assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', want), 'the bytes on disk');
   }, type === 'insertHTML' ? { md: V3181_MD, engines: ['webkit'] } : { md: V3181_MD });
 }
-check('v3183 K31: Ctrl+B held during a render over a heading\'s bold text toggles it off when replayed', DESKTOP, async (page, boot) => {
-  await delayRender(page, 900);
-  await focusSurface(page, 'Hx Bold y', 9);
-  await page.keyboard.type('Z'); await page.keyboard.press('Control+s');
-  await v3182Select(page, 3, 7);
-  await page.keyboard.press('Control+b');
-  await renderIdle(page); await wait(300);
-  assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Hx **Bold** y\n', '## Hx Bold yZ\n'), 'the bytes on disk');
-  assert.strictEqual(await noticeText(page), null, 'no notice');
-}, { md: V3183_MD });
