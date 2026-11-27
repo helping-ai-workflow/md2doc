@@ -18,7 +18,7 @@ All notable changes to this project will be documented here. This project adhere
 
 ### Migration
 
-- 含兩個以上 `$` 或 `^` 的段落、標題、清單項目（例如 `$5 and $6`）被編輯後，存檔會寫成 `\$5 and \$6`，畫面顯示不變；
+- 同一塊裡（連同行內程式碼與連結網址）含兩個以上 `$` 或 `^` 的段落、標題、清單項目（例如 `$5 and $6`）被編輯後，存檔會寫成 `\$5 and \$6`，畫面顯示不變；
   沒有編輯的區塊與表格裡沒動的儲存格保留原來的寫法。要寫數學式請用「/」選單的「數學」。
 
 ### Known limitations
