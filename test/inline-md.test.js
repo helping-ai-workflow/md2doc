@@ -1022,8 +1022,13 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   assert.strictEqual(md('$$y$$'), '\\$\\$y\\$\\$', 'K28: $$ too');
   assert.strictEqual(md('cost $5'), 'cost $5', 'K28: one $ is bare');
   assert.strictEqual(md('2^10'), '2^10', 'K28: one ^ is bare');
-  assert.strictEqual(md('a^b', el('code', {}, 'x^y'), ' c'), 'a^b`x^y` c', 'K28: code does not count, and is never escaped');
-  assert.strictEqual(md('a^b', el('code', {}, 'x^y'), ' c^'), 'a\\^b`x^y` c\\^', 'K28: two outside code');
+  // final review I1: the reader's rules run across a code span or a URL next to
+  // the text, so their `^` / `$` count; only the text's are escaped
+  assert.strictEqual(md('a^b', el('code', {}, 'x^y'), ' c'), 'a\\^b`x^y` c', 'K28: a ^ in code pairs with one in the text');
+  assert.strictEqual(md('cost $a', el('code', {}, 'b$ c')), 'cost \\$a`b$ c`', 'K28: a $ in code pairs with one in the text');
+  assert.strictEqual(md('a^b ', el('a', { href: 'http://x/^y' }, 't')), 'a\\^b [t](http://x/^y)', 'K28: a ^ in a URL counts');
+  assert.strictEqual(md(el('code', {}, 'x^y^')), '`x^y^`', 'K28: code alone is written bare');
+  assert.strictEqual(md('a\\^b^'), 'a\\\\\\^b\\^', 'K28: a typed backslash before a ^ is not an escape of it');
   assert.strictEqual(md('$a ', el('strong', {}, 'b$')), '\\$a **b\\$**', 'K28: counted across marks');
   assert.strictEqual(md('\\$'), '\\\\$', 'K28: a typed backslash before one $');
   assert.strictEqual(escapeText('a^b^'), 'a^b^', 'K28: escapeText() without `paired` is unchanged');

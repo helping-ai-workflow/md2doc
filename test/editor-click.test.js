@@ -15101,6 +15101,8 @@ const V3183_BOLD = [
   ['Hx Bold y', 5, 'foo', '## Hx **Bold** y\n', '## Hx **Bo**foo**ld** y\n', 'a heading, caret inside bold text (toggles it off)'],
   ['Hx Bold y', 7, 'foo', '## Hx **Bold** y\n', '## Hx **Bold**foo y\n', 'a heading, caret at the end of bold text'],
   ['Hx Bold y', [3, 7], '', '## Hx **Bold** y\n', '## Hx Bold y\n', 'a heading, its bold text selected (toggles it off)'],
+  ['Hx Bold y', 3, 'foo', '## Hx **Bold** y\n', '## Hx **foo**<!-- -->**Bold** y\n', 'a heading, caret right before bold text (final review I2)'],
+  ['Hx Bold y', 0, 'foo', '## Hx **Bold** y\n', '## **foo**Hx **Bold** y\n', 'a heading, caret at the start'],
   // a header edit drops that column's width memory (`|---|`), as any header edit does
   ['A', 1, 'foo', '| A | B |\n| --- | --- |', '| A**foo** | B |\n|---| --- |', 'a header cell, caret at the end'],
   ['A', [0, 1], '', '| A | B |\n| --- | --- |', '| **A** | B |\n|---| --- |', 'a header cell, its text selected'],
@@ -15219,4 +15221,25 @@ for (const [type, change, want] of [
     await wait(150);
     assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', want), 'the bytes on disk');
   }, type === 'insertHTML' ? { md: V3181_MD, engines: ['webkit'] } : { md: V3181_MD });
+}
+check('v3183 K31: Ctrl+B at the end of code in a heading types plain into the code (no mark in code)', DESKTOP, async (page, boot) => {
+  await focusSurfaceStarting(page, 'Use', 6);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('foo'); await wait(150);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.querySelectorAll('code strong, code b').length), 0, 'no mark inside the code');
+  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n## Use `cdfoo` now\n', 'the bytes on disk');
+}, { md: '# Doc\n\n## Use `cd` now\n' });
+// final review I1: a `^` / `$` typed right next to inline code pairs with one in the code
+for (const [md, pre, off, typed, want] of [
+  ['# Doc\n\nAlpha`x^y` end.\n', 'Alpha', 5, '^b', '# Doc\n\nAlpha\\^bfoo`x^y` end.\n'],
+  ['# Doc\n\nCost`b$ c` end.\n', 'Cost', 4, ' $a', '# Doc\n\nCost \\$afoo`b$ c` end.\n'],
+]) {
+  check('v3183 K28: ' + JSON.stringify(typed) + ' typed right before inline code holding the same character stays text and editable', DESKTOP, async (page, boot) => {
+    await focusSurfaceStarting(page, pre, off);
+    await page.keyboard.type(typed); await page.keyboard.press('Control+s'); await wait(900);
+    await page.keyboard.type('foo'); await renderIdle(page); await wait(200);
+    assert.strictEqual(await page.evaluate(() => !!document.activeElement.closest('.ed-wys-armed')), true, 'the surface still has the caret');
+    assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
+  }, { md });
 }
