@@ -15101,8 +15101,9 @@ const V3183_BOLD = [
   ['Hx Bold y', 5, 'foo', '## Hx **Bold** y\n', '## Hx **Bo**foo**ld** y\n', 'a heading, caret inside bold text (toggles it off)'],
   ['Hx Bold y', 7, 'foo', '## Hx **Bold** y\n', '## Hx **Bold**foo y\n', 'a heading, caret at the end of bold text'],
   ['Hx Bold y', [3, 7], '', '## Hx **Bold** y\n', '## Hx Bold y\n', 'a heading, its bold text selected (toggles it off)'],
-  ['A', 1, 'foo', '| A | B |', '| A**foo** | B |', 'a header cell, caret at the end'],
-  ['A', [0, 1], '', '| A | B |', '| **A** | B |', 'a header cell, its text selected'],
+  // a header edit drops that column's width memory (`|---|`), as any header edit does
+  ['A', 1, 'foo', '| A | B |\n| --- | --- |', '| A**foo** | B |\n|---| --- |', 'a header cell, caret at the end'],
+  ['A', [0, 1], '', '| A | B |\n| --- | --- |', '| **A** | B |\n|---| --- |', 'a header cell, its text selected'],
   ['Alpha.', 6, 'foo', 'Alpha.\n', 'Alpha.**foo**\n', 'a paragraph (guard: the engine path)'],
 ];
 for (const [text, at, keys, from, to, what] of V3183_BOLD) {
@@ -15188,16 +15189,18 @@ check('v3183 K28: a list item keeps `x^2^` literal and stays editable', DESKTOP,
   assert.strictEqual(await saveAndRead(page, boot), V3181_MD.replace('- one\n', '- one x\\^2\\^foo\n'), 'the bytes on disk');
 }, { md: V3181_MD });
 check('v3183 K28: `^` inside inline code is written bare', DESKTOP, async (page, boot) => {
-  await focusSurfaceStarting(page, 'Alpha.', 6);
-  await page.keyboard.type(' a^b^'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
-  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nAlpha. a\\^b\\^ `x^y^`\n', 'the bytes on disk');
-}, { md: '# Doc\n\nAlpha. `x^y^`\n' });
+  await focusSurfaceStarting(page, 'Alpha', 15);
+  await page.keyboard.type('Za^b^'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nAlpha `x^y^` end.Za\\^b\\^\n', 'the bytes on disk');
+}, { md: '# Doc\n\nAlpha `x^y^` end.\n' });
 
 // ── v3.18.3 K17: the input types the burst list left out ──
 // insertTranspose / insertFromYank (macOS Ctrl+T / Ctrl+Y) and insertHTML reached a
 // focused surface with no burst and were never written. No gesture raises them on
 // Linux, so these dispatch the engine's pair (beforeinput, the change, input) after
 // 圖片 with no file chosen, which leaves the surface focused with no burst.
+// insertHTML runs in WebKit only: Chromium's InputEvent has no such inputType
+// (constructed with it, `inputType` reads "": measured), so it never raises one.
 for (const [type, change, want] of [
   ['insertTranspose', (s) => { const t = s.firstChild; t.data = t.data.slice(0, 4) + t.data[5] + t.data[4]; }, 'Alph.a\n'],
   ['insertFromYank', (s) => { s.firstChild.data += 'Y'; }, 'Alpha.Y\n'],
@@ -15215,5 +15218,15 @@ for (const [type, change, want] of [
     }, [type, change.toString()]);
     await wait(150);
     assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', want), 'the bytes on disk');
-  }, { md: V3181_MD });
+  }, type === 'insertHTML' ? { md: V3181_MD, engines: ['webkit'] } : { md: V3181_MD });
 }
+check('v3183 K31: Ctrl+B held during a render over a heading\'s bold text toggles it off when replayed', DESKTOP, async (page, boot) => {
+  await delayRender(page, 900);
+  await focusSurface(page, 'Hx Bold y', 9);
+  await page.keyboard.type('Z'); await page.keyboard.press('Control+s');
+  await v3182Select(page, 3, 7);
+  await page.keyboard.press('Control+b');
+  await renderIdle(page); await wait(300);
+  assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Hx **Bold** y\n', '## Hx Bold yZ\n'), 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+}, { md: V3183_MD });
