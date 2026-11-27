@@ -1013,4 +1013,24 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   assert.strictEqual(im.surfaceIsEmptied(el('p', {}, el('a', { href: 'x' }))), false, 'v31712 R3: a link');
 }
 
+// v3.18.3 K28 (R2): `^` and `$` stay literal when the surface holds two or more
+// of the same one outside code; a single one is written bare.
+{
+  const md = (...c) => serializeInline(el('p', {}, ...c)).md;
+  assert.strictEqual(md('x^2^'), 'x\\^2\\^', 'K28: a typed superscript stays text');
+  assert.strictEqual(md('$x^2$'), '\\$x^2\\$', 'K28: a typed formula stays text; its one ^ is bare');
+  assert.strictEqual(md('$$y$$'), '\\$\\$y\\$\\$', 'K28: $$ too');
+  assert.strictEqual(md('cost $5'), 'cost $5', 'K28: one $ is bare');
+  assert.strictEqual(md('2^10'), '2^10', 'K28: one ^ is bare');
+  assert.strictEqual(md('a^b', el('code', {}, 'x^y'), ' c'), 'a^b`x^y` c', 'K28: code does not count, and is never escaped');
+  assert.strictEqual(md('a^b', el('code', {}, 'x^y'), ' c^'), 'a\\^b`x^y` c\\^', 'K28: two outside code');
+  assert.strictEqual(md('$a ', el('strong', {}, 'b$')), '\\$a **b\\$**', 'K28: counted across marks');
+  assert.strictEqual(md('\\$'), '\\\\$', 'K28: a typed backslash before one $');
+  assert.strictEqual(escapeText('a^b^'), 'a^b^', 'K28: escapeText() without `paired` is unchanged');
+  assert.strictEqual(escapeText('a^b$', '^$'), 'a\\^b\\$', 'K28: escapeText() with `paired`');
+  // the reader reads them back as the text typed (marked core; md2doc's own
+  // extensions see an escaped ^ / $ as text, checked in md2doc.test.js)
+  assert.strictEqual(marked.parseInline(md('x^2^')), 'x^2^');
+}
+
 console.log('inline-md.test.js OK');

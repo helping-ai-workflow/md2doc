@@ -458,6 +458,15 @@ const F1_FIXTURES = [
     head: ['a', 'b'], rows: [['p~q', '[k]'], ['$5', 'm'], ['R', 's']],
     expect: L('| a | b |', '|---|---|', '| p\\~q | [k] |', '| $5 | m |', '| R | s |'),
     base: L('| a | b |', '|---|---|', '| p\\~q | \\[k\\] |', '| $5 | m |', '| R | s |'),
+  },  {
+    // v3.18.3 K28 (R2): inline-md escapes `^` / `$` when a cell holds two of the
+    // same, so the canonical spelling of an untouched `$5–$6` is `\$5–\$6`; the
+    // original is reused (an armed table draws no formula or superscript).
+    name: 'v3183 K28 an untouched cell with two $ or ^ keeps its bytes; a typed formula is escaped',
+    orig: L('| a | b |', '|---|---|', '| $5–$6 | x ^ y ^ z |', '| q | s |'),
+    head: ['a', 'b'], rows: [['$5–$6', 'x ^ y ^ z'], ['q $x$', 's']],
+    expect: L('| a | b |', '|---|---|', '| $5–$6 | x ^ y ^ z |', '| q \\$x\\$ | s |'),
+    base: L('| a | b |', '|---|---|', '| \\$5–\\$6 | x \\^ y \\^ z |', '| q \\$x\\$ | s |'),
   },
 ];
 const f1Failures = [];
