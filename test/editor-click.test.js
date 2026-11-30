@@ -15085,3 +15085,161 @@ check('v3181 K12: 編號列表 there still makes a sibling item at that depth', 
   assert.strictEqual(await saveAndRead(page, boot), '- parent\n  1. c1\n\n     P\n  2. N\n- after\n', 'the bytes on disk');
   assert.deepStrictEqual(await blockList(page), ['li:parent', 'li:c1', 'paragraph:P', 'li:N', 'li:after'], 'N is an item, not text of P');
 }, { md: V3181_K12 });
+
+// ── v3.18.3 K31: Ctrl+B in a surface whose text is already bold (a heading, a header cell) ──
+// The engine "un-bolds" there with `<span style="font-weight: normal;">`, which the
+// serializer cannot write: 「含不支援的格式，改用原始碼編輯」 and the whole edit was
+// dropped, collapsed or with a selection, both engines (measured on a27663f). Notion
+// toggles the bold mark in a heading, so these write `**`.
+const V3183_MD = '# Doc\n\n## Sub\n\n## Hx **Bold** y\n\nAlpha.\n\n| A | B |\n| --- | --- |\n| a1 | b1 |\n\nOmega.\n';
+const V3183_BOLD = [
+  // [surface text, caret or [from, to], keys after Ctrl+B, line before, line after, what]
+  ['Sub', 3, 'foo', '## Sub\n', '## Sub**foo**\n', 'a heading, caret at the end'],
+  ['Sub', 1, 'foo', '## Sub\n', '## S**foo**ub\n', 'a heading, caret inside'],
+  ['Sub', [0, 3], '', '## Sub\n', '## **Sub**\n', 'a heading, the whole text selected'],
+  ['Sub', [1, 2], '', '## Sub\n', '## S**u**b\n', 'a heading, one letter selected'],
+  ['Hx Bold y', 5, 'foo', '## Hx **Bold** y\n', '## Hx **Bo**foo**ld** y\n', 'a heading, caret inside bold text (toggles it off)'],
+  ['Hx Bold y', 7, 'foo', '## Hx **Bold** y\n', '## Hx **Bold**foo y\n', 'a heading, caret at the end of bold text'],
+  ['Hx Bold y', [3, 7], '', '## Hx **Bold** y\n', '## Hx Bold y\n', 'a heading, its bold text selected (toggles it off)'],
+  ['Hx Bold y', 3, 'foo', '## Hx **Bold** y\n', '## Hx **foo**<!-- -->**Bold** y\n', 'a heading, caret right before bold text (final review I2)'],
+  ['Hx Bold y', 0, 'foo', '## Hx **Bold** y\n', '## **foo**Hx **Bold** y\n', 'a heading, caret at the start'],
+  // a header edit drops that column's width memory (`|---|`), as any header edit does
+  ['A', 1, 'foo', '| A | B |\n| --- | --- |', '| A**foo** | B |\n|---| --- |', 'a header cell, caret at the end'],
+  ['A', [0, 1], '', '| A | B |\n| --- | --- |', '| **A** | B |\n|---| --- |', 'a header cell, its text selected'],
+  ['Alpha.', 6, 'foo', 'Alpha.\n', 'Alpha.**foo**\n', 'a paragraph (guard: the engine path)'],
+];
+for (const [text, at, keys, from, to, what] of V3183_BOLD) {
+  for (const fin of ['Ctrl+S', 'leaving the block']) {
+    check('v3183 K31: Ctrl+B in ' + what + ', then ' + fin + ', writes the bold and no notice', DESKTOP, async (page, boot) => {
+      const sel = Array.isArray(at);
+      await focusSurface(page, text, sel ? at[0] : at);
+      if (sel) await v3182Select(page, at[0], at[1]);
+      await page.keyboard.press('Control+b');
+      if (keys) await page.keyboard.type(keys);
+      await wait(150);
+      if (fin === 'Ctrl+S') { await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300); }
+      const disk = fin === 'Ctrl+S' ? fs.readFileSync(boot.mdPath, 'utf8') : await commitAndRead(page, boot);
+      assert.strictEqual(await noticeText(page), null, 'no notice');
+      assert.strictEqual(disk, V3183_MD.replace(from, to), 'the bytes on disk');
+    }, { md: V3183_MD });
+  }
+}
+check('v3183 K31: in a heading, Ctrl+B foo Ctrl+B bar writes only foo bold', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Sub', 3);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('foo');
+  await page.keyboard.press('Control+b'); await page.keyboard.type('bar');
+  assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Sub\n', '## Sub**foo**bar\n'), 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+}, { md: V3183_MD });
+check('v3183 K31: in a heading, Ctrl+B with the whole text selected twice gives the plain heading back (guard)', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Sub', 0);
+  await v3182Select(page, 0, 3);
+  await page.keyboard.press('Control+b'); await wait(150);
+  await page.keyboard.press('Control+b'); await wait(150);
+  await page.keyboard.type('Top');
+  assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Sub\n', '## Top\n'), 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+}, { md: V3183_MD });
+check('v3183 K31: in a heading, Ctrl+B foo, Ctrl+Z and Ctrl+Y write the bold and no notice', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Sub', 3);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('foo'); await wait(700);
+  await page.keyboard.press('Control+z'); await wait(150);
+  await page.keyboard.press('Control+y'); await wait(150);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Subfoo', 'guard: the redo put foo back');
+  assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Sub\n', '## Sub**foo**\n'), 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+}, { md: V3183_MD });
+check('v3183 K31: in a heading, the caret stays where it was typed after Ctrl+B foo', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Sub', 1);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('fo'); await wait(150);
+  await page.keyboard.type('o'); await page.keyboard.press('Control+b'); await page.keyboard.type('X');
+  assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Sub\n', '## S**foo**Xub\n'), 'the bytes on disk');
+}, { md: V3183_MD });
+
+// ── v3.18.3 K28: typed `^` and `$` stay literal, like `~` ──
+// `x^2^` and `$x^2$` were written as typed, so the save drew a superscript or a
+// formula, the block (a whole table) stopped being editable in place, and the keys
+// typed next went nowhere. Measured on a27663f, both engines.
+const V3183_LIT = [
+  ['Alpha.', 'a paragraph', 'Alpha.\n', (s) => 'Alpha.' + s + '\n'],
+  ['Sub', 'a heading', '## Sub\n', (s) => '## Sub' + s + '\n'],
+  ['a1', 'a cell', '| a1 | b1 |', (s) => '| a1' + s + ' | b1 |'],
+];
+const V3183_TYPED = [
+  [' x^2^', ' x\\^2\\^'], [' $x^2$', ' \\$x^2\\$'], [' $$y$$', ' \\$\\$y\\$\\$'], [' a^b^c^', ' a\\^b\\^c\\^'],
+  [' $5', ' $5'], [' 2^10', ' 2^10'],
+];
+for (const [text, kind, from, to] of V3183_LIT) {
+  for (const [typed, written] of V3183_TYPED) {
+    for (const [how, pause] of [['', 900], [' at once', 0]]) {
+      if (!pause && (kind !== 'a paragraph' || typed.length > 6)) continue;
+      check('v3183 K28: in ' + kind + ', ' + JSON.stringify(typed.trim()) + ', Ctrl+S and foo' + how + ' write the text as typed', DESKTOP, async (page, boot) => {
+        await focusSurface(page, text, text.length);
+        await page.keyboard.type(typed); await page.keyboard.press('Control+s'); await wait(pause);
+        await page.keyboard.type('foo'); await renderIdle(page); await wait(200);
+        assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), text + typed + 'foo', 'the surface still has the caret and shows the text as typed');
+        assert.strictEqual(await saveAndRead(page, boot), V3183_MD.replace(from, to(written + 'foo')), 'the bytes on disk');
+        assert.strictEqual(await noticeText(page), null, 'no notice');
+      }, { md: V3183_MD });
+    }
+  }
+}
+check('v3183 K28: a list item keeps `x^2^` literal and stays editable', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'one', 3);
+  await page.keyboard.type(' x^2^'); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type('foo'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3181_MD.replace('- one\n', '- one x\\^2\\^foo\n'), 'the bytes on disk');
+}, { md: V3181_MD });
+check('v3183 K28: `^` inside inline code is written bare', DESKTOP, async (page, boot) => {
+  await focusSurfaceStarting(page, 'Alpha', 15);
+  await page.keyboard.type('Za^b^'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nAlpha `x^y^` end.Za\\^b\\^\n', 'the bytes on disk');
+}, { md: '# Doc\n\nAlpha `x^y^` end.\n' });
+
+// ── v3.18.3 K17: the input types the burst list left out ──
+// insertTranspose / insertFromYank (macOS Ctrl+T / Ctrl+Y) and insertHTML reached a
+// focused surface with no burst and were never written. No gesture raises them on
+// Linux, so these dispatch the engine's pair (beforeinput, the change, input) after
+// 圖片 with no file chosen, which leaves the surface focused with no burst.
+// insertHTML runs in WebKit only: Chromium's InputEvent has no such inputType
+// (constructed with it, `inputType` reads "": measured), so it never raises one.
+for (const [type, change, want] of [
+  ['insertTranspose', (s) => { const t = s.firstChild; t.data = t.data.slice(0, 4) + t.data[5] + t.data[4]; }, 'Alph.a\n'],
+  ['insertFromYank', (s) => { s.firstChild.data += 'Y'; }, 'Alpha.Y\n'],
+  ['insertHTML', (s) => { s.firstChild.data += 'H'; }, 'Alpha.H\n'],
+]) {
+  check('v3183 K17: ' + type + ' into a surface with no burst is written', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha.', 6);
+    await v3182ImageCancelled(page);
+    await page.evaluate(([t, src]) => {
+      const s = document.activeElement;
+      const ev = new InputEvent('beforeinput', { inputType: t, bubbles: true, cancelable: true, composed: true });
+      if (!s.dispatchEvent(ev)) return;
+      (new Function('s', 'return (' + src + ')(s)'))(s);
+      s.dispatchEvent(new InputEvent('input', { inputType: t, bubbles: true, composed: true }));
+    }, [type, change.toString()]);
+    await wait(150);
+    assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', want), 'the bytes on disk');
+  }, type === 'insertHTML' ? { md: V3181_MD, engines: ['webkit'] } : { md: V3181_MD });
+}
+check('v3183 K31: Ctrl+B at the end of code in a heading types plain into the code (no mark in code)', DESKTOP, async (page, boot) => {
+  await focusSurfaceStarting(page, 'Use', 6);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('foo'); await wait(150);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.querySelectorAll('code strong, code b').length), 0, 'no mark inside the code');
+  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n## Use `cdfoo` now\n', 'the bytes on disk');
+}, { md: '# Doc\n\n## Use `cd` now\n' });
+// final review I1: a `^` / `$` typed right next to inline code pairs with one in the code
+for (const [md, pre, off, typed, want] of [
+  ['# Doc\n\nAlpha`x^y` end.\n', 'Alpha', 5, '^b', '# Doc\n\nAlpha\\^bfoo`x^y` end.\n'],
+  ['# Doc\n\nCost`b$ c` end.\n', 'Cost', 4, ' $a', '# Doc\n\nCost \\$afoo`b$ c` end.\n'],
+]) {
+  check('v3183 K28: ' + JSON.stringify(typed) + ' typed right before inline code holding the same character stays text and editable', DESKTOP, async (page, boot) => {
+    await focusSurfaceStarting(page, pre, off);
+    await page.keyboard.type(typed); await page.keyboard.press('Control+s'); await wait(900);
+    await page.keyboard.type('foo'); await renderIdle(page); await wait(200);
+    assert.strictEqual(await page.evaluate(() => !!document.activeElement.closest('.ed-wys-armed')), true, 'the surface still has the caret');
+    assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
+  }, { md });
+}

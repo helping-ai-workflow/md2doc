@@ -465,6 +465,19 @@ console.log('md2doc dot WASM test passed');
   console.log('md2doc katex conditional-injection test passed');
 }
 
+// ── v3.18.3 K28: the editor writes typed `^` / `$` escaped; the reader shows them as text ──
+{
+  const em = path.join(tmpDir, 'escaped-ext.md');
+  const emHtml = path.join(tmpDir, 'escaped-ext.html');
+  fs.writeFileSync(em, ['# E', '', 'Typed x\\^2\\^ and \\$x^2\\$ and \\$\\$y\\$\\$ end.', ''].join('\n'), 'utf8');
+  const er = spawnSync('node', ['lib/md2doc.js', em, emHtml], { cwd: path.resolve(__dirname, '..'), encoding: 'utf8' });
+  assert.strictEqual(er.status, 0, 'escaped-ext fixture renders');
+  const eh = fs.readFileSync(emHtml, 'utf8');
+  assert.match(eh, /Typed x\^2\^ and \$x\^2\$ and \$\$y\$\$ end\./, 'K28: escaped ^ / $ read as the text typed');
+  assert.doesNotMatch(eh, /<sup>|class="katex/, 'K28: no superscript, no formula');
+  console.log('md2doc escaped ^ / $ test passed');
+}
+
 // ── --bake-svg produces inert SVG with no diagram-engine runtime ──
 // Capability-gated: needs a usable Chromium. Logs a visible skip if absent —
 // this gates on environment capability, it does not silence a correctness failure.
