@@ -15243,3 +15243,139 @@ for (const [md, pre, off, typed, want] of [
     assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
   }, { md });
 }
+
+// ── v3.18.4 K26 / K33: keys held while a save renders ──
+// A save's commit renders before it writes, and the keys pressed in that window
+// are held and replayed once the render lands (flushFlightBuffer()). K26: a second
+// Ctrl+S in that window saved before the held keys replayed: the status read
+// 「未儲存」 and they needed another save; a second Delete that merges blocks went
+// astray the same way. K33: a held Ctrl+B replayed on the caret the save put back,
+// not on the text selected while it rendered (the selection was an empty string).
+const v3184Status = (page) => page.evaluate(() => document.querySelector('.ed-toolbar-status').getAttribute('data-state'));
+// The last save of a row reads the file once the delay is gone: saveAndRead()
+// waits 900 ms, no longer than a delayed render alone.
+async function v3184SaveAndRead(page, boot) {
+  await page.unroute('**/api/render'); await renderIdle(page);
+  return saveAndRead(page, boot);
+}
+async function v3184InFlight(page, what) {
+  assert.ok(renderCounters.get(page).n > 0, 'guard: a render is in flight ' + what);
+}
+for (const [text, kind, to] of [
+  ['Alpha.', 'a paragraph', ['Alpha.\n', 'Alpha.xy\n']],
+  ['Sub', 'a heading', ['## Sub\n', '## Subxy\n']],
+  ['one', 'a list item', ['- one\n', '- onexy\n']],
+  ['a1', 'a cell', ['| a1 | b1 |', '| a1xy | b1 |']],
+]) {
+  for (const prime of [false, true]) {
+    if (kind !== 'a paragraph' && prime) continue;
+    check('v3184 K26: in ' + kind + ', x, Ctrl+S, then y and Ctrl+S while it renders, write xy and leave the status clean' + (prime ? ' (a later render)' : ''), DESKTOP, async (page, boot) => {
+      if (prime) await v3182Prime(page);
+      const base = V3181_MD;
+      const disk = () => fs.readFileSync(boot.mdPath, 'utf8').replace('Omega.Z', 'Omega.');
+      await delayRender(page, 900);
+      await focusSurface(page, text, text.length);
+      await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(150);
+      await v3184InFlight(page, 'at y');
+      await page.keyboard.type('y'); await page.keyboard.press('Control+s');
+      await v3184InFlight(page, 'at the second Ctrl+S');
+      await renderIdle(page); await wait(900); await renderIdle(page); await wait(300);
+      assert.strictEqual(disk(), base.replace(to[0], to[1]), 'the bytes on disk, with no further save');
+      assert.strictEqual(await v3184Status(page), 'clean', 'the status');
+      assert.strictEqual(await noticeText(page), null, 'no notice');
+      await page.keyboard.type('z'); await renderIdle(page);
+      await v3184SaveAndRead(page, boot);
+      assert.strictEqual(disk(), base.replace(to[0], to[1].replace('xy', 'xyz')), 'typing goes on after xy');
+    }, { md: V3181_MD });
+  }
+}
+// The 存檔 button pressed while the save renders is the same save.
+check('v3184 K26: x, Ctrl+S, then y and 存檔 while it renders, write xy and leave the status clean', DESKTOP, async (page, boot) => {
+  await delayRender(page, 900);
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(150);
+  await page.keyboard.type('y'); await page.click('[data-ed-tb="save"]');
+  await v3184InFlight(page, 'at 存檔');
+  await renderIdle(page); await wait(900); await renderIdle(page); await wait(300);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3181_MD.replace('Alpha.\n', 'Alpha.xy\n'), 'the bytes on disk, with no further save');
+  assert.strictEqual(await v3184Status(page), 'clean', 'the status');
+}, { md: V3181_MD });
+// Guard: a second Ctrl+S with nothing held still saves once, after the first.
+check('v3184 K26 guard: x, Ctrl+S, Ctrl+S while it renders saves x, the status clean', DESKTOP, async (page, boot) => {
+  await delayRender(page, 900);
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(150);
+  await page.keyboard.press('Control+s');
+  await renderIdle(page); await wait(900); await renderIdle(page); await wait(300);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3181_MD.replace('Alpha.\n', 'Alpha.x\n'), 'the bytes on disk');
+  assert.strictEqual(await v3184Status(page), 'clean', 'the status');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+}, { md: V3181_MD });
+// Two Deletes at the end of a paragraph: the first pulls the next one up, the
+// second takes its first character (two Backspaces at the start: the merge, then
+// the character before the join).
+const V3184_MERGE_MD = '# Doc\n\nAlpha.\n\nBeta.\n\nGamma.\n';
+for (const [key, text, at, want] of [
+  ['Delete', 'Alpha.', 6, '# Doc\n\nAlpha.eta.\n\nGamma.\n'],
+  ['Backspace', 'Beta.', 0, '# Doc\n\nAlphaBeta.\n\nGamma.\n'],
+]) {
+  for (const [how, ms] of [[' while the merge renders', 900], [' at once', 0]]) {
+    check('v3184 K26: two ' + key + 's' + how + ' merge once and then edit at the join', DESKTOP, async (page, boot) => {
+      if (ms) await delayRender(page, ms);
+      await focusSurface(page, text, at);
+      await page.keyboard.press(key);
+      if (ms) { await wait(150); await v3184InFlight(page, 'at the second ' + key); }
+      await page.keyboard.press(key);
+      await renderIdle(page); await wait(300);
+      assert.strictEqual(await noticeText(page), null, 'no notice');
+      await page.keyboard.type('Q'); await renderIdle(page);
+      const qAt = key === 'Delete' ? want.replace('Alpha.eta.', 'Alpha.Qeta.') : want.replace('AlphaBeta.', 'AlphaQBeta.');
+      assert.strictEqual(await v3184SaveAndRead(page, boot), qAt, 'the bytes on disk, Q typed at the caret');
+    }, { md: V3184_MERGE_MD });
+  }
+}
+// The same two keys pressed while a save renders (x, Ctrl+S, then the keys).
+for (const [key, text, at, want] of [
+  ['Delete', 'Alpha.', 6, '# Doc\n\nAlpha.xQeta.\n\nGamma.\n'],
+  ['Backspace', 'Beta.', 0, '# Doc\n\nAlpha.QBeta.\n\nGamma.\n'],
+]) {
+  check('v3184 K26: x, Ctrl+S, then two ' + key + 's while it renders merge once and then edit at the join', DESKTOP, async (page, boot) => {
+    await delayRender(page, 900);
+    await focusSurface(page, text, at);
+    await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(150);
+    await v3184InFlight(page, 'at the first ' + key);
+    await page.keyboard.press(key); await page.keyboard.press(key);
+    await renderIdle(page); await wait(300);
+    assert.strictEqual(await noticeText(page), null, 'no notice');
+    await page.keyboard.type('Q'); await renderIdle(page);
+    assert.strictEqual(await v3184SaveAndRead(page, boot), want, 'the bytes on disk, Q typed at the caret');
+  }, { md: V3184_MERGE_MD });
+}
+// K33: `Bold` (or the whole text) selected while the save renders, then Ctrl+B.
+for (const [text, sel, from, to, what] of [
+  ['Hx Bold y', [3, 7], '## Hx **Bold** y\n', '## Hx Bold yZ\n', 'a heading, its bold text (toggles it off)'],
+  ['Sub', [0, 3], '## Sub\n', '## **Sub**Z\n', 'a heading, its plain text'],
+  ['A', [0, 1], '| A | B |\n| --- | --- |', '| **A**Z | B |\n|---| --- |', 'a header cell'],
+  ['Alpha.', [0, 5], 'Alpha.\n', '**Alpha**.Z\n', 'a paragraph (control: the engine path)'],
+]) {
+  check('v3184 K33: in ' + what + ', Z, Ctrl+S, then a selection and Ctrl+B while it renders, formats the selection', DESKTOP, async (page, boot) => {
+    await delayRender(page, 900);
+    await focusSurface(page, text, text.length);
+    await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await wait(150);
+    await v3182Select(page, sel[0], sel[1]);
+    await v3184InFlight(page, 'at Ctrl+B');
+    await page.keyboard.press('Control+b');
+    await renderIdle(page); await wait(300);
+    assert.strictEqual(await noticeText(page), null, 'no notice');
+    assert.strictEqual(await v3184SaveAndRead(page, boot), V3183_MD.replace(from, to), 'the bytes on disk');
+  }, { md: V3183_MD });
+}
+// Guard: a held Ctrl+B with the caret collapsed still marks the text typed after it.
+check('v3184 K33 guard: Z, Ctrl+S, then Ctrl+B and foo while it renders write foo bold', DESKTOP, async (page, boot) => {
+  await delayRender(page, 900);
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await wait(150);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('foo');
+  await renderIdle(page); await wait(300);
+  assert.strictEqual(await v3184SaveAndRead(page, boot), V3183_MD.replace('Alpha.\n', 'Alpha.Z**foo**\n'), 'the bytes on disk');
+}, { md: V3183_MD });
