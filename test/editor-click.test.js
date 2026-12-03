@@ -15379,3 +15379,41 @@ check('v3184 K33 guard: Z, Ctrl+S, then Ctrl+B and foo while it renders write fo
   await renderIdle(page); await wait(300);
   assert.strictEqual(await v3184SaveAndRead(page, boot), V3183_MD.replace('Alpha.\n', 'Alpha.Z**foo**\n'), 'the bytes on disk');
 }, { md: V3183_MD });
+// The same with the word picked by a double-click (a pointer press: the held
+// Ctrl+B is positioned at the selection it made).
+async function v3184DblclickWord(page, text, offset) {
+  const pt = await page.evaluate(([t, o]) => {
+    const s = [...document.querySelectorAll('.ed-wys-armed, .ed-wys-cell')].find((e) => e.textContent === t);
+    if (!s) return null;
+    const w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
+    let left = o;
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      if (left < n.data.length) {
+        const r = document.createRange(); r.setStart(n, left); r.setEnd(n, left + 1);
+        const b = r.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      }
+      left -= n.data.length;
+    }
+    return null;
+  }, [text, offset]);
+  assert.ok(pt, 'v3184DblclickWord: no character ' + offset + ' in ' + JSON.stringify(text));
+  await page.mouse.dblclick(pt[0], pt[1]); await wait(150);
+}
+for (const [text, word, from, to, what] of [
+  ['Hx Bold y', 4, '## Hx **Bold** y\n', '## Hx Bold yZ\n', 'a heading, its bold word (toggles it off)'],
+  ['Hx Bold y', 0, '## Hx **Bold** y\n', '## **Hx** **Bold** yZ\n', 'a heading, a plain word'],
+  ['a1', 0, '| a1 | b1 |', '| **a1Z** | b1 |', 'a body cell (control: the engine path; a double-click on Alpha.Z picks Alpha.Z whole in WebKit)'],
+]) {
+  check('v3184 K33: in ' + what + ', Z, Ctrl+S, then a double-click and Ctrl+B while it renders, formats the word', DESKTOP, async (page, boot) => {
+    await delayRender(page, 900);
+    await focusSurface(page, text, text.length);
+    await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await wait(150);
+    await v3184DblclickWord(page, text + 'Z', word);
+    await v3184InFlight(page, 'at Ctrl+B');
+    await page.keyboard.press('Control+b');
+    await renderIdle(page); await wait(300);
+    assert.strictEqual(await noticeText(page), null, 'no notice');
+    assert.strictEqual(await v3184SaveAndRead(page, boot), V3183_MD.replace(from, to), 'the bytes on disk');
+  }, { md: V3183_MD });
+}
