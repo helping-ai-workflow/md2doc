@@ -1,0 +1,66 @@
+name: auto-tag
+
+# Tag every release automatically: on each push to main, read the release
+# version and, if `v<version>` does not exist yet, create an annotated tag on
+# the pushed commit. Agents working in cloud sessions cannot push tags (the
+# session's git proxy refuses every ref but their work branch), and a human
+# tagging by hand forgets. The version file is the single source; this job only
+# turns "a merge that changed it" into the tag that names it.
+#
+# A tag pushed with GITHUB_TOKEN starts no other workflow (GitHub's rule), so
+# anything that must run per release is started from this job, not from a
+# `push: tags` trigger.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write   # to start publish.yml for the new tag
+
+concurrency:
+  group: auto-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag the release version if it is new
+        env:
+          VERSION_CMD: node -p "require('./package.json').version"
+        run: |
+          set -euo pipefail
+          v=$(eval "$VERSION_CMD")
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release version '$v' is not X.Y.Z"; exit 1
+          fi
+          tag="v$v"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "$tag already exists; nothing to tag."; exit 0
+          fi
+          # The CHANGELOG's first '## ' heading must name this version, the
+          # same rule the repo's own consistency test enforces on the PR.
+          top=$(grep -m1 '^## ' CHANGELOG.md || true)
+          if ! grep -qE "(^|[^0-9.])${v//./\\.}([^0-9.]|$)" <<<"$top"; then
+            echo "::error::CHANGELOG top heading '$top' does not name $v; not tagging"; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Release $tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          echo "tagged $GITHUB_SHA as $tag"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      # The tag above was pushed with GITHUB_TOKEN, so publish.yml's `push: tags`
+      # trigger does not fire for it. Start publish.yml on the tag explicitly;
+      # it runs exactly as it would for a hand-pushed tag (GITHUB_REF_NAME is
+      # the tag, release-check.js and --on-main unchanged).
+      - name: Publish the new tag to npm
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish.yml --ref "$TAG" -R "$GITHUB_REPOSITORY"

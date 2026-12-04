@@ -129,7 +129,7 @@ Tests run **once per release, on the pull request**. `main` is protected: mergin
 needs a PR whose `test` (CI) and `click` (browser) checks are green on a branch that
 is up to date with `main`, and nobody pushes to `main` directly. So a merge lands
 exactly the tree that was tested, and nothing re-runs the suites afterwards: the
-push to `main` triggers no workflow, and the tag job does not run `npm test`
+push to `main` runs only `auto-tag` (seconds, no tests), and the tag job does not run `npm test`
 (before this, v3.12.1 ran `npm test` four times — PR, merge, release commit, tag —
 about 145 runner-minutes and 40 minutes between merge and npm).
 
@@ -141,14 +141,20 @@ npm version <major|minor|patch> --no-git-tag-version   # package.json only (pack
 # CHANGELOG.md top heading: ## vX.Y.Z — YYYY-MM-DD
 git commit -am "chore: release vX.Y.Z"
 # push → PR → wait for `test` and `click` → gh pr merge <N> --merge --delete-branch
-git fetch origin && git checkout main && git pull --ff-only
-git tag -a vX.Y.Z -m "Release vX.Y.Z" <merge sha>
-git push origin vX.Y.Z
+# then only check that the tag appeared (do not create it):
+git ls-remote origin refs/tags/vX.Y.Z
 ```
 
-The tag triggers `.github/workflows/publish.yml`: `scripts/release-check.js` (tag =
-`package.json` version = top CHANGELOG heading, tagged commit on `origin/main`) → a
-smoke render → `npm publish`. The registry updates within a couple of minutes.
+The merge to `main` runs `.github/workflows/auto-tag.yml`: when `v<package.json version>`
+does not exist yet and the CHANGELOG's top heading names it, it pushes an annotated tag on
+the merge commit and starts `.github/workflows/publish.yml` on that tag (a tag pushed with
+`GITHUB_TOKEN` does not fire publish's `push: tags` trigger, so the start is explicit).
+publish runs `scripts/release-check.js` (tag = `package.json` version = top CHANGELOG
+heading, tagged commit on `origin/main`) → a smoke render → `npm publish`. The registry
+updates within a couple of minutes. Do not tag by hand: a cloud agent session cannot push
+tags at all, and a hand-pushed tag still works (it fires `push: tags`) but makes
+`auto-tag` skip. A red `auto-tag` run means the version and the CHANGELOG disagree on
+`main`.
 
 **Do NOT run `npm publish` manually.** The auto-publish handles it. Manual publish risks racing the GitHub Action or publishing an out-of-sync build.
 

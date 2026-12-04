@@ -8,6 +8,9 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # auto-tag.yml starts this run on the tag it created: a tag pushed with
+  # GITHUB_TOKEN does not fire the trigger above. Run it on a tag ref only.
+  workflow_dispatch:
 
 jobs:
   publish:
