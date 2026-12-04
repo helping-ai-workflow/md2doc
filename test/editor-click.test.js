@@ -15756,3 +15756,25 @@ for (const [cell, to] of [
     assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
   }, { md: '# Doc\n\n' + V3187_ALIGNED + '\n\nOmega.\n' });
 }
+
+// ── v3.18.7 C2: typing beside a soft line break keeps the line break ──
+// Both engines turn the `\n` of a hard-wrapped paragraph into a space when a
+// character is typed right before or after it: `for every\nread` + Q at the
+// start of the second line wrote `for every Qread` (the lines joined).
+// Measured on 6254566, both engines.
+for (const [where, at, to] of [
+  ['at the start of the second line', 10, 'for every\nQread of it.'],
+  ['at the end of the first line', 9, 'for everyQ\nread of it.'],
+  ['in the middle (control)', 13, 'for every\nreaQd of it.'],
+]) {
+  check('v3187 C2: typing ' + where + ' of a hard-wrapped paragraph keeps its line break', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'for every\nread of it.', at);
+    await page.keyboard.type('Q');
+    assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
+  }, { md: '# Doc\n\nfor every\nread of it.\n\nOmega.\n' });
+}
+check('v3187 C2: a hard-wrapped list item keeps its line break', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'for every\nread', 10);
+  await page.keyboard.type('Q');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n- for every\n  Qread\n- two\n\nOmega.\n');
+}, { md: '# Doc\n\n- for every\n  read\n- two\n\nOmega.\n' });
