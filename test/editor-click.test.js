@@ -15485,3 +15485,23 @@ check('v3185 K32 guard: a source U+00A0 in front of inline code is kept', DESKTO
   await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nAlphax `cd` end.\n\nOmega.\n');
 }, { md: '# Doc\n\nAlpha `cd` end.\n\nOmega.\n' });
+// The same around other inline marks and on the far side of the code span.
+for (const [what, md, text, at, to] of [
+  ['bold', 'Alpha **b** end.', 'Alpha b end.', 5, 'Alphax **b** end.'],
+  ['a link', 'Alpha [b](u) end.', 'Alpha b end.', 5, 'Alphax [b](u) end.'],
+  ['the code span, after the space behind it', 'Alpha `cd` end.', 'Alpha cd end.', 9, 'Alpha `cd` xend.'],
+]) {
+  check('v3185 K32: x typed beside the space next to ' + what + ' and Ctrl+S write a space', DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n' + to + '\n\nOmega.\n', 'the bytes on disk');
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+// Guard: a typed space beside the space keeps one of them a U+00A0 on screen and
+// two characters in the file (the K32 fix only asks about a visible character).
+check('v3185 K32 guard: a space typed before the space in front of inline code keeps both', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha cd end.', 5);
+  await page.keyboard.type(' '); await page.keyboard.press('Control+s'); await wait(900);
+  const line = fs.readFileSync(boot.mdPath, 'utf8').split('\n')[2];
+  assert.strictEqual(line.replace(/ /g, ' '), 'Alpha  `cd` end.', 'two spaces before the code, got ' + JSON.stringify(line));
+}, { md: '# Doc\n\nAlpha `cd` end.\n\nOmega.\n' });
