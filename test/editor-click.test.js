@@ -15104,8 +15104,8 @@ const V3183_BOLD = [
   ['Hx Bold y', 3, 'foo', '## Hx **Bold** y\n', '## Hx **foo**<!-- -->**Bold** y\n', 'a heading, caret right before bold text (final review I2)'],
   ['Hx Bold y', 0, 'foo', '## Hx **Bold** y\n', '## **foo**Hx **Bold** y\n', 'a heading, caret at the start'],
   // a header edit drops that column's width memory (`|---|`), as any header edit does
-  ['A', 1, 'foo', '| A | B |\n| --- | --- |', '| A**foo** | B |\n|---| --- |', 'a header cell, caret at the end'],
-  ['A', [0, 1], '', '| A | B |\n| --- | --- |', '| **A** | B |\n|---| --- |', 'a header cell, its text selected'],
+  ['A', 1, 'foo', '| A | B |\n| --- | --- |', '| A**foo** | B |\n| --- | --- |', 'a header cell, caret at the end'],
+  ['A', [0, 1], '', '| A | B |\n| --- | --- |', '| **A** | B |\n| --- | --- |', 'a header cell, its text selected'],
   ['Alpha.', 6, 'foo', 'Alpha.\n', 'Alpha.**foo**\n', 'a paragraph (guard: the engine path)'],
 ];
 for (const [text, at, keys, from, to, what] of V3183_BOLD) {
@@ -15355,7 +15355,7 @@ for (const [key, text, at, want] of [
 for (const [text, sel, from, to, what] of [
   ['Hx Bold y', [3, 7], '## Hx **Bold** y\n', '## Hx Bold yZ\n', 'a heading, its bold text (toggles it off)'],
   ['Sub', [0, 3], '## Sub\n', '## **Sub**Z\n', 'a heading, its plain text'],
-  ['A', [0, 1], '| A | B |\n| --- | --- |', '| **A**Z | B |\n|---| --- |', 'a header cell'],
+  ['A', [0, 1], '| A | B |\n| --- | --- |', '| **A**Z | B |\n| --- | --- |', 'a header cell'],
   ['Alpha.', [0, 5], 'Alpha.\n', '**Alpha**.Z\n', 'a paragraph (control: the engine path)'],
 ]) {
   check('v3184 K33: in ' + what + ', Z, Ctrl+S, then a selection and Ctrl+B while it renders, formats the selection', DESKTOP, async (page, boot) => {
