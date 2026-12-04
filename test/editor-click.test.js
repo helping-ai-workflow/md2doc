@@ -3763,7 +3763,12 @@ check('enter-type: a failed render keeps keys typed after a click in the clicked
   await clickChar(page, 'Alpha para one.', 14); await page.keyboard.press('End');
   await page.keyboard.type('1');
   await clickChar(page, 'Bravo paragraph text.', 5); await page.keyboard.type('ZZ');
-  await renderIdle(page);
+  // Same WebKit race as R98 just below: the retry starts only after the held
+  // click's focus lands, so a renderIdle straight after the keys can read the
+  // screen before the retry has written them (CI click run on PR #85, 1 of
+  // 3316; 13/13 green locally, 8 of them under full CPU load). The file read
+  // at the end still catches a real loss.
+  await renderIdle(page); await wait(1500); await renderIdle(page);
   const texts = await page.evaluate(() => [...document.querySelectorAll('.ed-wys-armed')].map((e) => e.textContent));
   assert.deepStrictEqual(texts, ['D', 'Alpha para one.1', 'BravoZZ paragraph text.', 'Omega.']);
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\nBravoZZ paragraph text.\n\nOmega.\n');
