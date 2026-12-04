@@ -15724,3 +15724,20 @@ check('v3187 U1 guard: • on a to-do item makes it a bulleted item', DESKTOP, a
   await page.click('[data-ed-tb="list"]'); await renderIdle(page); await wait(300);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n- Alpha\n- [ ] two\n\nOmega.\n');
 }, { md: '# Doc\n\n- [ ] Alpha\n- [ ] two\n\nOmega.\n' });
+
+// ── v3.18.7 B4: an edit keeps a link's non-ASCII destination readable ──
+// marked writes the href through encodeURI, and the edit wrote that back:
+// `[常見問題](#安裝時出現-eacces)` became `[常見問題](#%E5%AE%89…)`. Measured on
+// 6254566, both engines (README.md's own link). An ASCII escape stays as it is.
+for (const [what, src, to] of [
+  ['an in-page CJK anchor', 'a [常見問題](#安裝時出現-eacces) b', 'a [常見問題](#安裝時出現-eacces) bx'],
+  ['a CJK path', 'a [doc](docs/說明.md) b', 'a [doc](docs/說明.md) bx'],
+  ['an ASCII escape (kept)', 'a [s](a%20b.md) b', 'a [s](a%20b.md) bx'],
+  ['an encoded space next to CJK', 'a [s](說明%20一.md) b', 'a [s](說明%20一.md) bx'],
+]) {
+  check('v3187 B4: typing in a paragraph keeps ' + what, DESKTOP, async (page, boot) => {
+    await focusSurfaceStarting(page, 'a ', 1);
+    await page.keyboard.press('End'); await page.keyboard.type('x');
+    assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
+  }, { md: '# Doc\n\n' + src + '\n\nOmega.\n' });
+}
