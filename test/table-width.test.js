@@ -310,6 +310,19 @@ function table(headerRow, bodyRows) {
   assert.strictEqual(md, original.replace('| Signal            |', '| Signalx           |'),
     'a renamed header that fits its column changes its own line only, got:\n' + md);
 }
+// 14d. v3.18.7 C1: a row promoted to the header after a column drag renames
+//      every column, so none matches by name and nothing says what moved: no
+//      column is paired by position (editor-client-runtime's S0 guard caught
+//      `|----:|:--:|`, the moved column given the other's width).
+{
+  const original = ['| A | B |', '|:---:|---:|', '| 1 | 2 |', '| 3 | 4 |'].join('\n');
+  const t = table(tr(th({ style: 'text-align: right' }, '4'), th({ style: 'text-align: center' }, '3')),
+    [tr(td({ style: 'text-align: right' }, 'B'), td({ style: 'text-align: center' }, 'A')),
+     tr(td({ style: 'text-align: right' }, '2'), td({ style: 'text-align: center' }, '1'))]);
+  const { md } = serializeTable(t, original);
+  assert.strictEqual(md, ['| 4 | 3 |', '|---:|:---:|', '| B | A |', '| 2 | 1 |'].join('\n'),
+    'a promotion that renames every column pairs none by position, got:\n' + md);
+}
 // 14c. v3.18.7 C1: a column that moved still takes the whole-table refusal.
 {
   const original = [
