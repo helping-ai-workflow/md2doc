@@ -37,7 +37,7 @@
     "@hpcc-js/wasm-graphviz": "1.22.0",
     "highlight.js": "11.11.1",
     "katex": "^0.16.47",
-    "marked": "^14.1.0",
+    "marked": "^15.0.12",
     "marked-katex-extension": "^5.1.10",
     "mermaid": "11.15.0",
     "puppeteer": "^24.15.0",
