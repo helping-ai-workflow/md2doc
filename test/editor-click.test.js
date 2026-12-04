@@ -15417,3 +15417,91 @@ for (const [text, word, from, to, what] of [
     assert.strictEqual(await v3184SaveAndRead(page, boot), V3183_MD.replace(from, to), 'the bytes on disk');
   }, { md: V3183_MD });
 }
+
+// ── v3.18.5 m1: Ctrl+S on the second-to-last of several trailing breaks keeps them all ──
+// A block ending in three breaks (Shift+Enter; Enter in a cell), the caret moved
+// up one line, Ctrl+S and foo: the last <br> was gone and the file one line short.
+const V3185_TAIL = [
+  ['a paragraph', (b) => b + '\n\nOmega.\n', 'Shift+Enter'],
+  ['a heading', (b) => '## ' + b + '\n\nOmega.\n', 'Shift+Enter'],
+  ['a list item', (b) => '- ' + b + '\n- two\n\nOmega.\n', 'Shift+Enter'],
+  ['a cell', (b) => '| A | B |\n| --- | --- |\n| ' + b + ' | x |\n\nOmega.\n', 'Enter'],
+];
+for (const [kind, wrap, key] of V3185_TAIL) {
+  for (const [where, move, to] of [
+    ['the second-to-last line (ArrowLeft)', async (p) => { await p.keyboard.press('ArrowLeft'); }, 'Alpha.<br><br>foo<br>'],
+    ['the second-to-last line (ArrowUp)', async (p) => { await p.keyboard.press('ArrowUp'); }, 'Alpha.<br><br>foo<br>'],
+    ['the third-to-last line', async (p) => { await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft'); }, 'Alpha.<br>foo<br><br>'],
+    ['the last line (control, v3182 K22)', async () => {}, 'Alpha.<br><br><br>foo'],
+  ]) {
+    if (/ArrowUp/.test(where) && kind === 'a cell') continue;
+    for (const [how, pause, prime] of V3182_PAUSES.filter((x) => x[1])) {
+      if (kind !== 'a paragraph' && prime && !/ArrowLeft/.test(where)) continue;
+      check('v3185 m1: three ' + key + ' in ' + kind + ', the caret on ' + where + ', Ctrl+S and foo' + how + ' keep every break', DESKTOP, async (page, boot) => {
+        if (prime) await v3182Prime(page);
+        await focusSurface(page, 'Alpha.', 6);
+        for (let i = 0; i < 3; i++) await page.keyboard.press(key);
+        await move(page); await wait(80);
+        await page.keyboard.press('Control+s'); await wait(pause);
+        await page.keyboard.type('foo'); await renderIdle(page); await wait(100);
+        const disk = (await commitAndRead(page, boot)).replace('Omega.Z', 'Omega.');
+        if (kind === 'a cell') assert.deepStrictEqual(mdTable(disk)[1], [to, 'x']);
+        else assert.strictEqual(disk, '# Doc\n\n' + wrap(to), 'the bytes on disk');
+      }, { md: '# Doc\n\n' + wrap('Alpha.') });
+    }
+  }
+}
+
+// ── v3.18.5 K32: a character typed before the space in front of inline code keeps the space a space ──
+// `Alpha `cd` end.`, x typed after Alpha and Ctrl+S: the file got `Alphax `cd``.
+const V3185_CODE = [
+  ['a paragraph', (b) => b + '\n\nOmega.\n'],
+  ['a heading', (b) => '## ' + b + '\n\nOmega.\n'],
+  ['a list item', (b) => '- ' + b + '\n- two\n\nOmega.\n'],
+  ['a cell', (b) => '| A | B |\n| --- | --- |\n| ' + b + ' | x |\n\nOmega.\n'],
+];
+const v3185Cell = (disk) => mdTable(disk)[1][0];
+for (const [kind, wrap] of V3185_CODE) {
+  const src = 'Alpha `cd` end.';
+  const read = (disk) => (kind === 'a cell' ? v3185Cell(disk) : disk);
+  const want = (b) => (kind === 'a cell' ? b : '# Doc\n\n' + wrap(b));
+  for (const [what, act, to] of [
+    ['x and Ctrl+S', async (p) => { await p.keyboard.type('x'); await p.keyboard.press('Control+s'); await wait(900); }, 'Alphax `cd` end.'],
+    ['x, Ctrl+S and y', async (p) => { await p.keyboard.type('x'); await p.keyboard.press('Control+s'); await wait(900); await p.keyboard.type('y'); }, 'Alphaxy `cd` end.'],
+    ['x and leaving the block', async (p) => { await p.keyboard.type('x'); }, 'Alphax `cd` end.'],
+  ]) {
+    if (kind !== 'a paragraph' && kind !== 'a cell' && what !== 'x and Ctrl+S') continue;
+    check('v3185 K32: in ' + kind + ', ' + what + ' before the space in front of inline code write a space', DESKTOP, async (page, boot) => {
+      await focusSurface(page, 'Alpha cd end.', 5);
+      await act(page);
+      const disk = what === 'x and Ctrl+S' ? fs.readFileSync(boot.mdPath, 'utf8') : await commitAndRead(page, boot);
+      assert.strictEqual(read(disk), want(to), 'the bytes on disk');
+    }, { md: '# Doc\n\n' + wrap(src) });
+  }
+}
+// Guard (as v3182 K19 guard): a U+00A0 that is in the source stays.
+check('v3185 K32 guard: a source U+00A0 in front of inline code is kept', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha cd end.', 5);
+  await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nAlphax `cd` end.\n\nOmega.\n');
+}, { md: '# Doc\n\nAlpha `cd` end.\n\nOmega.\n' });
+// The same around other inline marks and on the far side of the code span.
+for (const [what, md, text, at, to] of [
+  ['bold', 'Alpha **b** end.', 'Alpha b end.', 5, 'Alphax **b** end.'],
+  ['a link', 'Alpha [b](u) end.', 'Alpha b end.', 5, 'Alphax [b](u) end.'],
+  ['the code span, after the space behind it', 'Alpha `cd` end.', 'Alpha cd end.', 9, 'Alpha `cd` xend.'],
+]) {
+  check('v3185 K32: x typed beside the space next to ' + what + ' and Ctrl+S write a space', DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n' + to + '\n\nOmega.\n', 'the bytes on disk');
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+// Guard: a typed space beside the space keeps one of them a U+00A0 on screen and
+// two characters in the file (the K32 fix only asks about a visible character).
+check('v3185 K32 guard: a space typed before the space in front of inline code keeps both', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha cd end.', 5);
+  await page.keyboard.type(' '); await page.keyboard.press('Control+s'); await wait(900);
+  const line = fs.readFileSync(boot.mdPath, 'utf8').split('\n')[2];
+  assert.strictEqual(line.replace(/ /g, ' '), 'Alpha  `cd` end.', 'two spaces before the code, got ' + JSON.stringify(line));
+}, { md: '# Doc\n\nAlpha `cd` end.\n\nOmega.\n' });
