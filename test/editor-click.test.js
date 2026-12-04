@@ -7433,12 +7433,14 @@ for (const [label, surface, offset, from, to] of [
 // and every item moves up a line. The item clicked is the one toggled. Measured
 // at 5caa780: an identity mixing the old start line with the new source
 // re-found the item below — `three` (A5), or item 3 of three identical ones (A2).
+// v3.18.7 C2: typing beside the line break no longer joins the lines, so the
+// join is made on purpose: Backspace at the start of the second line, then `X `.
 for (const [label, items, idx, want] of [
   ['A5, distinct items', ['one', 'two', 'three'], 1, ['one', 'two', 'three']],
   ['A2, three identical items', ['a', 'a', 'a'], 1, ['a', 'a', 'a']]]) {
   check('render-guard: a task checkbox clicked after typing in a hard-wrapped paragraph above toggles the item clicked (R89, ' + label + ')', DESKTOP, async (page, boot) => {
     const list = (marks) => items.map((t, i) => '- [' + marks[i] + '] ' + t + '\n').join('');
-    await focusSurface(page, 'Bravo\nparagraph text.', 5); await page.keyboard.type('X');
+    await focusSurface(page, 'Bravo\nparagraph text.', 6); await page.keyboard.press('Backspace'); await page.keyboard.type('X ');
     const pt = await page.evaluate((i) => {
       const li = [...document.querySelectorAll('.ed-block[data-block-type="li"]')][i];
       const c = li && li.querySelector(':scope > .ed-li-check');
