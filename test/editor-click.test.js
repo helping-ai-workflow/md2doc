@@ -15741,3 +15741,18 @@ for (const [what, src, to] of [
     assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
   }, { md: '# Doc\n\n' + src + '\n\nOmega.\n' });
 }
+
+// ── v3.18.7 C1: typing in a header cell of an aligned table keeps the other rows ──
+// The header edit made that column a stranger: `|---|` and every body cell in it
+// unpadded (`| clk |`). Measured on 6254566, both engines.
+const V3187_ALIGNED = '| Signal            | Width | Description        |\n|-------------------|-------|--------------------|\n| clk               | 1     | clock              |';
+for (const [cell, to] of [
+  ['Signal', V3187_ALIGNED.replace('| Signal            |', '| Signalx           |')],
+  ['Width', V3187_ALIGNED.replace('| Width |', '| Widthx |').replace('|-------|', '|--------|').replace('| 1     |', '| 1      |')],
+]) {
+  check('v3187 C1: typing in header cell ' + cell + ' of an aligned table keeps the other lines aligned', DESKTOP, async (page, boot) => {
+    await focusSurface(page, cell, cell.length);
+    await page.keyboard.type('x');
+    assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
+  }, { md: '# Doc\n\n' + V3187_ALIGNED + '\n\nOmega.\n' });
+}
