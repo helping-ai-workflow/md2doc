@@ -277,6 +277,11 @@ function table(headerRow, bodyRows) {
 //     entirely (a rename, or an insert) is simply unmatched and falls to
 //     independent per-row minimal form, while its NEIGHBOURS keep theirs.
 //     Superseded the 2026-09-02 review round-1 ruling, deliberately.
+//     v3.18.7 C1 (R6): with the same number of columns and every matched one
+//     at its own position, the unmatched one is the column renamed in place,
+//     and it keeps its own width too — a longer name widens the column, as a
+//     longer cell does (before: `|---|` and `| Alice |`, the column dropped to
+//     minimal form and every padded body cell in it lost its padding).
 {
   const original = [
     '| Name  | Age |',
@@ -288,9 +293,50 @@ function table(headerRow, bodyRows) {
   const { md } = serializeTable(t, original);
   assert.strictEqual(md, [
     '| Full Name | Age |',
-    '|---|-----|',
-    '| Alice | 30  |',
-  ].join('\n'), 'a renamed header must keep the OTHER columns\' widths, got:\n' + md);
+    '|-----------|-----|',
+    '| Alice     | 30  |',
+  ].join('\n'), 'a renamed header keeps its own and the OTHER columns\' widths, got:\n' + md);
+}
+// 14b. v3.18.7 C1: a rename that fits leaves every other line as it was.
+{
+  const original = [
+    '| Signal            | Width |',
+    '|-------------------|-------|',
+    '| clk               | 1     |',
+  ].join('\n');
+  const t = table(tr(th({}, 'Signalx'), th({}, 'Width')),
+    [tr(td({}, 'clk'), td({}, '1'))]);
+  const { md } = serializeTable(t, original);
+  assert.strictEqual(md, original.replace('| Signal            |', '| Signalx           |'),
+    'a renamed header that fits its column changes its own line only, got:\n' + md);
+}
+// 14d. v3.18.7 C1: a row promoted to the header after a column drag renames
+//      every column, so none matches by name and nothing says what moved: no
+//      column is paired by position (editor-client-runtime's S0 guard caught
+//      `|----:|:--:|`, the moved column given the other's width).
+{
+  const original = ['| A | B |', '|:---:|---:|', '| 1 | 2 |', '| 3 | 4 |'].join('\n');
+  const t = table(tr(th({ style: 'text-align: right' }, '4'), th({ style: 'text-align: center' }, '3')),
+    [tr(td({ style: 'text-align: right' }, 'B'), td({ style: 'text-align: center' }, 'A')),
+     tr(td({ style: 'text-align: right' }, '2'), td({ style: 'text-align: center' }, '1'))]);
+  const { md } = serializeTable(t, original);
+  assert.strictEqual(md, ['| 4 | 3 |', '|---:|:---:|', '| B | A |', '| 2 | 1 |'].join('\n'),
+    'a promotion that renames every column pairs none by position, got:\n' + md);
+}
+// 14c. v3.18.7 C1: a column that moved still takes the whole-table refusal.
+{
+  const original = [
+    '| Name  | Age   |',
+    '|-------|-------|',
+    '| Alice | 30    |',
+  ].join('\n');
+  const t = table(tr(th({}, 'Age'), th({}, 'Nick')),
+    [tr(td({}, '30'), td({}, 'Al'))]);
+  const { md } = serializeTable(t, original);
+  // Age matched the original's second column, so Nick is not taken as a
+  // rename of the first: it keeps the pre-v3.18.7 form (its own natural width).
+  assert.strictEqual(md, ['| Age   | Nick |', '|-------|------|', '| 30    | Al |'].join('\n'),
+    'a moved column with a renamed neighbour is not matched by position, got:\n' + md);
 }
 
 // 15. v3.0.2: a DELETED column no longer discards the whole table's width
@@ -564,10 +610,14 @@ widthRow('27 F3 + no parser: width kept, canonical cells', () => {
     const { md } = serializeTable(t, f.orig);
     assert.strictEqual(md, ['| h1 | h2    |', '|----|-------|', '| a \\\\ | b     |', '| c | D     |'].join('\n'),
       'got:\n' + md);
-    // 25 with no parser: header bytes compared as before, so the old answer.
+    // 25 with no parser: header bytes compared as before, so `a_b` does not
+    // match `a\_b` by name; since v3.18.7 C1 (R6) the column at the same
+    // position is taken as renamed and keeps (here widens) its width, where
+    // it used to drop to minimal form (g.base).
     const g = WIDTH_FIXTURES[0];
     const t2 = table(tr(...g.head.map((h) => th({}, h))), g.rows.map((r) => tr(...r.map((c) => td({}, c)))));
-    assert.strictEqual(serializeTable(t2, g.orig).md, g.base, 'case 25 with no parser');
+    assert.strictEqual(serializeTable(t2, g.orig).md,
+      ['| a_b     | c    |', '|---------|------|', '| x \\[1\\] | y    |', '| z       | W    |'].join('\n'), 'case 25 with no parser');
   } finally {
     tableMdLib.setCellParser();
   }
