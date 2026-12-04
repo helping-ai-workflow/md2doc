@@ -320,4 +320,14 @@ eq(
   eq(pm.htmlToMarkdown('<p><code>&amp;amp; &lt;b&gt;</code></p>'), '`&amp; <b>`', 'v3178 D3 paste: code is literal already');
 }
 
+// v3.18.7 F1: blocks copied in the editor carry their source lines, which win
+// over turning the HTML back into Markdown; a broken escape falls back to it.
+{
+  const md = 'Alpha **one**.\n\n- l1\n- `l2`';
+  const html = '<div data-md2doc-source="' + encodeURIComponent(md) + '"><p>Alpha <strong>one</strong>.</p></div>';
+  eq(JSON.stringify(pm.pickPayload({ 'text/html': html, 'text/plain': md }, false)), JSON.stringify({ kind: 'markdown', value: md }), 'v3187 F1: the source lines are pasted');
+  eq(pm.pickPayload({ 'text/html': html, 'text/plain': md }, true).kind, 'text', 'v3187 F1: Ctrl+Shift+V still pastes the plain flavour');
+  eq(pm.pickPayload({ 'text/html': '<div data-md2doc-source="%E0%A4%A"><p><b>x</b></p></div>' }, false).value, '**x**', 'v3187 F1: a broken source falls back to the HTML');
+}
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');

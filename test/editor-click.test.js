@@ -15646,3 +15646,59 @@ check('v3186 B2: Enter after the last item of a list starting at 3 writes 5.', D
   await page.keyboard.press('Enter'); await page.keyboard.type('e');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n3. c\n4. d\n5. e\n\nOmega.\n');
 }, { md: '# Doc\n\n3. c\n4. d\n\nOmega.\n' });
+
+// ── v3.18.7 F1: Ctrl+C / Ctrl+X on selected blocks copy (and cut) their Markdown ──
+// With blocks selected (Shift+click), Ctrl+C and Ctrl+X did nothing (measured on
+// 6254566, both engines): only a table's cell range had copy and cut. As in
+// Notion they now put the blocks on the clipboard — their source lines as text,
+// and HTML for other programs that carries those lines, so a paste back into
+// the editor writes them byte for byte — and Ctrl+X then deletes them.
+const V3187_MD = '# Doc\n\nAlpha **one**.\n\n- l1\n- `l2`\n\nBravo two.\n\nOmega.\n';
+async function v3187KeyCopy(page, key) {
+  await page.evaluate(() => {
+    window.__v3187 = null;
+    const grab = (e) => { window.__v3187 = { type: e.type, plain: e.clipboardData.getData('text/plain'), html: e.clipboardData.getData('text/html'), prevented: e.defaultPrevented }; };
+    window.addEventListener('copy', grab, { once: true });
+    window.addEventListener('cut', grab, { once: true });
+  });
+  await page.keyboard.press(key); await renderIdle(page); await wait(300);
+  return page.evaluate(() => window.__v3187);
+}
+check('v3187 F1: Ctrl+C on two selected paragraphs puts their Markdown on the clipboard', DESKTOP, async (page) => {
+  assert.strictEqual(await selectBlocks(page, 'Alpha one.', 'Bravo two.'), 4, 'guard: four blocks selected');
+  const got = await v3187KeyCopy(page, 'Control+c');
+  assert.ok(got, 'a copy event fired');
+  assert.strictEqual(got.prevented, true, 'the editor wrote the clipboard');
+  assert.strictEqual(got.plain, 'Alpha **one**.\n\n- l1\n- `l2`\n\nBravo two.');
+  assert.ok(/<strong>one<\/strong>/.test(got.html) && /data-md2doc-source=/.test(got.html), 'html: ' + got.html);
+}, { md: V3187_MD });
+check('v3187 F1: Ctrl+C on selected blocks, then a paste in another paragraph, writes the same lines', DESKTOP, async (page, boot) => {
+  await selectBlocks(page, 'Alpha one.', 'l2');
+  const got = await v3187KeyCopy(page, 'Control+c');
+  await page.keyboard.press('Escape');
+  await focusSurface(page, 'Omega.', 6);
+  await clipboardEvent(page, 'paste', got.plain, got.html);
+  assert.strictEqual(await commitAndRead(page, boot), V3187_MD + '\nAlpha **one**.\n\n- l1\n- `l2`\n');
+}, { md: V3187_MD });
+check('v3187 F1: Ctrl+X on selected blocks takes them out, a paste puts them back, Ctrl+Z undoes each', DESKTOP, async (page, boot) => {
+  await selectBlocks(page, 'l1', 'Bravo two.');
+  const got = await v3187KeyCopy(page, 'Control+x');
+  assert.strictEqual(got && got.plain, '- l1\n- `l2`\n\nBravo two.', 'the clipboard');
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\nAlpha **one**.\n\nOmega.\n', 'cut');
+  await focusSurface(page, 'Omega.', 6);
+  await clipboardEvent(page, 'paste', got.plain, got.html);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha **one**.\n\nOmega.\n\n- l1\n- `l2`\n\nBravo two.\n', 'pasted');
+}, { md: V3187_MD });
+check('v3187 F1: Ctrl+X then Ctrl+Z gives the blocks back', DESKTOP, async (page, boot) => {
+  await selectBlocks(page, 'Alpha one.', 'Bravo two.');
+  await v3187KeyCopy(page, 'Control+x');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await saveAndRead(page, boot), V3187_MD);
+}, { md: V3187_MD });
+// Guard: a text selection inside a block is the engine's own copy.
+check('v3187 F1 guard: Ctrl+C on text selected inside a paragraph is not taken', DESKTOP, async (page) => {
+  await focusSurface(page, 'Bravo two.', 0);
+  await page.keyboard.press('Shift+End');
+  const got = await v3187KeyCopy(page, 'Control+c');
+  assert.ok(!got || got.prevented === false, 'not prevented: ' + JSON.stringify(got));
+}, { md: V3187_MD });
