@@ -3,6 +3,21 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.5 — 2026-12-04
+
+### Fixed — 編輯器
+
+- **一塊結尾有好幾個連續空行（Shift+Enter；表格儲存格是 Enter）時，游標停在倒數第二個空行按 Ctrl+S 再打字，最後一個空行不見**，
+  檔案少一行（例：`Alpha.` 後按三次 Shift+Enter、往回一行、Ctrl+S、打 `foo`，檔案寫成 `Alpha.<br><br>foo`）。
+  現在每個空行都保留（`Alpha.<br><br>foo<br>`）。段落、標題、清單項目、表格儲存格都一樣，Chromium 與 WebKit 都量過。
+- **在行內程式碼、粗體或連結前面那個空格的前面打字，存檔後那個空格變成 U+00A0（不換行空格）**
+  （例：`Alpha `cd` end.` 在 `Alpha` 後打 `x`、Ctrl+S，檔案寫成 `Alphax`＋U+00A0＋`` `cd` ``）。
+  程式碼後面那個空格的後面打字也一樣。現在寫成一般空格。原始檔裡本來就有的 U+00A0 照舊保留。
+
+### Known limitations
+
+- 打完空格馬上按 Ctrl+S（K23）：檔案寫的是一般空格；畫面上那一行結尾暫時是 U+00A0，這版沒有改動。
+
 ## v3.18.4 — 2026-12-03
 
 ### Fixed — 編輯器
