@@ -15505,3 +15505,56 @@ check('v3185 K32 guard: a space typed before the space in front of inline code k
   const line = fs.readFileSync(boot.mdPath, 'utf8').split('\n')[2];
   assert.strictEqual(line.replace(/ /g, ' '), 'Alpha  `cd` end.', 'two spaces before the code, got ' + JSON.stringify(line));
 }, { md: '# Doc\n\nAlpha `cd` end.\n\nOmega.\n' });
+
+// ── v3.18.6 K30: a paste or Shift+Enter at a link's start or end goes outside the link ──
+// Typing there goes outside the link in both engines (the engine's own), a paste
+// and Shift+Enter (the editor's Range inserts) went into it: `[linkfoo](u)`,
+// `[foolink](u)`, `[link<br>](u)`, `[<br>link](u)`. Measured on 8e7353b.
+async function v3186CaretInLink(page, text, at) {
+  await focusSurface(page, text, 0);
+  const ok = await page.evaluate((at) => {
+    const a = document.activeElement.querySelector('a') || getSelection().focusNode.parentElement.closest('.ed-wys-armed, .ed-wys-cell').querySelector('a');
+    if (!a) return false;
+    const t = a.firstChild;
+    getSelection().setBaseAndExtent(t, at === 'end' ? t.data.length : 0, t, at === 'end' ? t.data.length : 0);
+    return getSelection().focusNode.parentElement.nodeName === 'A';
+  }, at);
+  assert.strictEqual(ok, true, 'guard: the caret is inside the link');
+}
+const V3186_LINK = [
+  ['a paragraph', (b) => b + '\n\nOmega.\n'],
+  ['a heading', (b) => '## ' + b + '\n\nOmega.\n'],
+  ['a list item', (b) => '- ' + b + '\n- two\n\nOmega.\n'],
+  ['a cell', (b) => '| A | B |\n| --- | --- |\n| ' + b + ' | x |\n\nOmega.\n'],
+];
+for (const [kind, wrap] of V3186_LINK) {
+  for (const [what, at, act, to] of [
+    ['a paste at the end', 'end', (p) => clipboardEvent(p, 'paste', 'foo', null), 'Alpha [link](u)foo end.'],
+    ['a paste at the start', 'start', (p) => clipboardEvent(p, 'paste', 'foo', null), 'Alpha foo[link](u) end.'],
+    ['a two-line paste at the end', 'end', (p) => clipboardEvent(p, 'paste', 'f1\nf2', null), 'Alpha [link](u)f1<br>f2 end.'],
+    ['Shift+Enter at the end', 'end', async (p) => { await p.keyboard.press(kind === 'a cell' ? 'Enter' : 'Shift+Enter'); await p.keyboard.type('foo'); }, 'Alpha [link](u)<br>foo end.'],
+    ['Shift+Enter at the start', 'start', async (p) => { await p.keyboard.press(kind === 'a cell' ? 'Enter' : 'Shift+Enter'); }, 'Alpha <br>[link](u) end.'],
+    ['typing at the end (control: the engine)', 'end', (p) => p.keyboard.type('foo'), 'Alpha [link](u)foo end.'],
+  ]) {
+    if (kind !== 'a paragraph' && kind !== 'a cell' && !/^a paste at the end|^Shift\+Enter at the end/.test(what)) continue;
+    check('v3186 K30: ' + what + ' of a link in ' + kind + ' goes outside it', DESKTOP, async (page, boot) => {
+      await v3186CaretInLink(page, 'Alpha link end.', at);
+      await act(page); await wait(100);
+      const disk = await commitAndRead(page, boot);
+      if (kind === 'a cell') assert.deepStrictEqual(mdTable(disk)[1], [to, 'x']);
+      else assert.strictEqual(disk, '# Doc\n\n' + wrap(to), 'the bytes on disk');
+    }, { md: '# Doc\n\n' + wrap('Alpha [link](u) end.') });
+  }
+}
+// Guards: inside the link a paste stays in it; a link that ends its block takes
+// the paste after it too.
+check('v3186 K30 guard: a paste in the middle of a link goes into it', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha link end.', 8);
+  await clipboardEvent(page, 'paste', 'foo', null);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha [lifoonk](u) end.\n\nOmega.\n');
+}, { md: '# Doc\n\nAlpha [link](u) end.\n\nOmega.\n' });
+check('v3186 K30: a paste at the end of a link that ends its block goes after it', DESKTOP, async (page, boot) => {
+  await v3186CaretInLink(page, 'Alpha link', 'end');
+  await clipboardEvent(page, 'paste', 'foo', null);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha [link](u)foo\n\nOmega.\n');
+}, { md: '# Doc\n\nAlpha [link](u)\n\nOmega.\n' });
