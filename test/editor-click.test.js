@@ -15702,3 +15702,25 @@ check('v3187 F1 guard: Ctrl+C on text selected inside a paragraph is not taken',
   const got = await v3187KeyCopy(page, 'Control+c');
   assert.ok(!got || got.prevented === false, 'not prevented: ' + JSON.stringify(got));
 }, { md: V3187_MD });
+
+// ── v3.18.7 U1: a pressed block button turns the block back into text ──
+// The list, numbered-list and quote buttons show pressed on their own kind of
+// block, and a press there converted it to the kind it already was: nothing
+// happened (measured on 6254566, both engines). As in a word processor it now
+// turns the block back into a paragraph; a check press on a to-do item too.
+for (const [what, md, find, btn, to] of [
+  ['a bulleted item and •', '- Alpha **b**\n- two', 'Alpha b', 'list', 'Alpha **b**\n\n- two'],
+  ['a numbered item and 1.', '1. Alpha **b**\n2. two', 'Alpha b', 'ordered-list', 'Alpha **b**\n\n1. two'],
+  ['a to-do item and ☑', '- [ ] Alpha **b**\n- [ ] two', 'Alpha b', 'check', 'Alpha **b**\n\n- [ ] two'],
+]) {
+  check('v3187 U1: ' + what + ' turn it back into text', DESKTOP, async (page, boot) => {
+    await focusSurfaceStarting(page, find, 2);
+    await page.click('[data-ed-tb="' + btn + '"]'); await renderIdle(page); await wait(300);
+    assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+check('v3187 U1 guard: • on a to-do item makes it a bulleted item', DESKTOP, async (page, boot) => {
+  await focusSurfaceStarting(page, 'Alpha', 2);
+  await page.click('[data-ed-tb="list"]'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n- Alpha\n- [ ] two\n\nOmega.\n');
+}, { md: '# Doc\n\n- [ ] Alpha\n- [ ] two\n\nOmega.\n' });
