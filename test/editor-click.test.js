@@ -15584,3 +15584,14 @@ check('v3186 K34 guard: a space typed at the start of a line after Shift+Enter i
   // Which space (a U+00A0 keeps it drawn at the line start) is the engine's; one of it.
   assert.strictEqual((await commitAndRead(page, boot)).replace(/\u00a0/g, ' '), '# Doc\n\nAlpha<br> foo\n\nOmega.\n');
 }, { md: '# Doc\n\nAlpha\n\nOmega.\n' });
+// ── v3.18.6 K23 / K29 (R3): a space typed at a line's end stays U+00A0 until the next character ──
+// Measured on 8e7353b, both engines, every surface: x, a space, Ctrl+S write
+// `Alpha.x\u00a0`. Kept: a space there is not drawn, and a list item's serializer
+// drops a trailing one (`onex`); the next character typed makes it a space. A
+// block of only a typed space is the same (Markdown has no other way to hold it).
+const v3186Nbsp = (s) => JSON.stringify(s).replace(/\u00a0/g, '<U+00A0>');
+check('v3186 K29 guard: a paragraph made of one typed space keeps it as U+00A0', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 0);
+  await page.keyboard.press('Shift+End'); await page.keyboard.type(' '); await page.keyboard.press('Control+s'); await wait(900);
+  assert.strictEqual(v3186Nbsp(fs.readFileSync(boot.mdPath, 'utf8')), v3186Nbsp(V3181_MD.replace('Alpha.\n', '\u00a0\n')));
+}, { md: V3181_MD });
