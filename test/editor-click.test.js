@@ -15558,3 +15558,29 @@ check('v3186 K30: a paste at the end of a link that ends its block goes after it
   await clipboardEvent(page, 'paste', 'foo', null);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha [link](u)foo\n\nOmega.\n');
 }, { md: '# Doc\n\nAlpha [link](u)\n\nOmega.\n' });
+// ── v3.18.6 K34: Shift+Enter right before a space, then typing, keeps the space ──
+// The new line starts with the space, which the engines draw as nothing and drop
+// with the first character typed there: `Alpha<br>fooend.`. Measured on 8e7353b,
+// both engines, every surface.
+for (const [kind, wrap] of V3186_LINK) {
+  check('v3186 K34: Shift+Enter before a space in ' + kind + ' and typing keep the space', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha end.', 5);
+    await page.keyboard.press(kind === 'a cell' ? 'Enter' : 'Shift+Enter'); await page.keyboard.type('foo'); await wait(100);
+    const disk = await commitAndRead(page, boot);
+    if (kind === 'a cell') assert.deepStrictEqual(mdTable(disk)[1], ['Alpha<br>foo end.', 'x']);
+    else assert.strictEqual(disk, '# Doc\n\n' + wrap('Alpha<br>foo end.'), 'the bytes on disk');
+  }, { md: '# Doc\n\n' + wrap('Alpha end.') });
+}
+check('v3186 K34: Shift+Enter before a space, Ctrl+S and typing keep the space', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha end.', 5);
+  await page.keyboard.press('Shift+Enter'); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type('foo');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha<br>foo end.\n\nOmega.\n');
+}, { md: '# Doc\n\nAlpha end.\n\nOmega.\n' });
+// Guard: a space typed at a line start stays one space (the engine's own U+00A0 dance).
+check('v3186 K34 guard: a space typed at the start of a line after Shift+Enter is written once', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha', 5);
+  await page.keyboard.press('Shift+Enter'); await page.keyboard.type(' foo');
+  // Which space (a U+00A0 keeps it drawn at the line start) is the engine's; one of it.
+  assert.strictEqual((await commitAndRead(page, boot)).replace(/\u00a0/g, ' '), '# Doc\n\nAlpha<br> foo\n\nOmega.\n');
+}, { md: '# Doc\n\nAlpha\n\nOmega.\n' });
