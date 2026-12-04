@@ -1,19 +1,38 @@
 name: Publish to npm
 
-# Tag push → publish. No test run here: the tagged commit is a merge commit on
-# protected main, which only accepts PRs whose CI and browser checks were green
-# on an up-to-date branch. This job proves the release metadata agrees and that
-# the package builds, then publishes.
+# Merge to main with a new version → tag → publish, in this one job.
+#
+# No test run here: every commit on protected main is a merge whose PR had its
+# CI and browser checks green on an up-to-date branch. This job proves the
+# release metadata agrees and that the package builds, then publishes.
+#
+# Two ways in:
+# - push to main (the usual one, since v3.18.6): when package.json's version has
+#   no tag yet, the job checks the release, creates the annotated tag vX.Y.Z on
+#   the merge commit itself and publishes in the same run. A tag pushed with the
+#   job's GITHUB_TOKEN starts no other workflow, which is why the tag and the
+#   publish are one job rather than this file reacting to its own tag. A merge
+#   that does not change the version (docs-only, CI) finds the tag there and
+#   stops after the first step.
+# - a tag pushed by hand (vX.Y.Z), as before v3.18.6: the same checks, no tag to
+#   create.
+# A version already on npm is never published again (the run says so and passes).
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*.*.*'
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write   # the tag, on a push to main
       id-token: write
     steps:
       - name: Checkout
@@ -21,25 +40,63 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Release to make
+        id: rel
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "make=publish" >> "$GITHUB_OUTPUT"
+            echo "tag push $GITHUB_REF_NAME"
+          elif git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "make=nothing" >> "$GITHUB_OUTPUT"
+            echo "$tag is already tagged: nothing to release"
+          else
+            echo "make=tag-and-publish" >> "$GITHUB_OUTPUT"
+            echo "$tag has no tag yet: releasing it"
+          fi
+
       - name: Setup Node
+        if: steps.rel.outputs.make != 'nothing'
         uses: actions/setup-node@v7
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Release check (tag, package.json, CHANGELOG, on main)
-        run: node scripts/release-check.js "$GITHUB_REF_NAME" --on-main
+        if: steps.rel.outputs.make != 'nothing'
+        run: node scripts/release-check.js "${{ steps.rel.outputs.tag }}" --on-main
 
       - name: Install
+        if: steps.rel.outputs.make != 'nothing'
         run: npm ci || npm install
 
       - name: Smoke render
+        if: steps.rel.outputs.make != 'nothing'
         run: |
           printf '# Smoke\n\nhello\n' > "$RUNNER_TEMP/smoke.md"
           node lib/md2doc.js "$RUNNER_TEMP/smoke.md" "$RUNNER_TEMP/smoke.html"
           test -s "$RUNNER_TEMP/smoke.html"
 
+      - name: Tag the merge commit
+        if: steps.rel.outputs.make == 'tag-and-publish'
+        run: |
+          tag="${{ steps.rel.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Release $tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+
       - name: Publish
-        run: npm publish --access public
+        if: steps.rel.outputs.make != 'nothing'
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already on npm: not publishing again"
+            exit 0
+          fi
+          npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

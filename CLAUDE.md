@@ -129,32 +129,43 @@ Tests run **once per release, on the pull request**. `main` is protected: mergin
 needs a PR whose `test` (CI) and `click` (browser) checks are green on a branch that
 is up to date with `main`, and nobody pushes to `main` directly. So a merge lands
 exactly the tree that was tested, and nothing re-runs the suites afterwards: the
-push to `main` triggers no workflow, and the tag job does not run `npm test`
+push to `main` runs only `publish.yml`, which does not run `npm test`
 (before this, v3.12.1 ran `npm test` four times — PR, merge, release commit, tag —
 about 145 runner-minutes and 40 minutes between merge and npm).
 
-The version is bumped **inside the PR**, then the merge commit is tagged:
+The version is bumped **inside the PR**; the merge releases it (since v3.18.6):
 
 ```bash
 # on the feature branch, before merging:
 npm version <major|minor|patch> --no-git-tag-version   # package.json only (package-lock.json is gitignored)
 # CHANGELOG.md top heading: ## vX.Y.Z — YYYY-MM-DD
 git commit -am "chore: release vX.Y.Z"
-# push → PR → wait for `test` and `click` → gh pr merge <N> --merge --delete-branch
-git fetch origin && git checkout main && git pull --ff-only
-git tag -a vX.Y.Z -m "Release vX.Y.Z" <merge sha>
-git push origin vX.Y.Z
+# push → PR → wait for `test` and `click` → merge (keep every commit):
+gh api -X PUT repos/helping-ai-workflow/md2doc/pulls/<N>/merge -f merge_method=merge
 ```
 
-The tag triggers `.github/workflows/publish.yml`: `scripts/release-check.js` (tag =
-`package.json` version = top CHANGELOG heading, tagged commit on `origin/main`) → a
-smoke render → `npm publish`. The registry updates within a couple of minutes.
+The push to `main` triggers `.github/workflows/publish.yml`. When `package.json`'s
+version has no tag yet, that one job runs `scripts/release-check.js` (tag =
+`package.json` version = top CHANGELOG heading, commit on `origin/main`) → a smoke
+render → creates the annotated tag `vX.Y.Z` on the merge commit (with its
+`GITHUB_TOKEN`) → `npm publish`. A merge that leaves the version alone (docs-only)
+finds the tag already there and stops after its first step. The registry updates
+within a couple of minutes. Nobody pushes a tag by hand any more — a cloud session
+cannot (its proxy refuses tag pushes) — but a hand-pushed `vX.Y.Z` still works:
+the same file runs the same checks without the tagging step, and a version already
+on npm is never published twice.
+
+The tag and the publish are one job on purpose: a tag pushed with `GITHUB_TOKEN`
+starts no other workflow, so a separate tag-triggered job would never run.
+
+Check the release: `gh api 'repos/helping-ai-workflow/md2doc/actions/workflows/publish.yml/runs?per_page=1' --jq '.workflow_runs[0] | .head_branch + " " + .status + " " + (.conclusion // "")'`
+(`main completed success`) and `npm view @helping-ai-workflow/md2doc version`.
 
 **Do NOT run `npm publish` manually.** The auto-publish handles it. Manual publish risks racing the GitHub Action or publishing an out-of-sync build.
 
 **Verify locally** with `npm install -g @helping-ai-workflow/md2doc@latest && md2doc --version`.
 
-Feature branches that aren't ready to ship: just push the branch (no version bump, no tag).
+Feature branches that aren't ready to ship: just push the branch (no version bump).
 
 ### Docs-Only Pull Requests
 
@@ -174,7 +185,8 @@ read of it.
 
 If the repository ever becomes private, the free plan loses branch protection and
 the "tested once on the PR" guarantee with it — restore the `push: main` trigger in
-`ci.yml` and `browser.yml` and the `npm test` step in `publish.yml` first.
+`ci.yml` and `browser.yml` and the `npm test` step in `publish.yml` first (since
+v3.18.6 a push to `main` publishes a new version straight away).
 
 ## When Touching `renderer.table`
 
