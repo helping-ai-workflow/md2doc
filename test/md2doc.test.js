@@ -1023,3 +1023,13 @@ console.log('md2doc dot WASM test passed');
   }
   console.log('md2doc v3180 continuation edit-render test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
+
+// v3.18.8 (marked 15): a code span holding an escaped backtick no longer
+// throws off the delimiter pairing after it. On marked 14.1.4 this rendered
+// `*<em>356** C (`lib/</em>.js…` (CLAUDE.md's v3.17.0 paragraph, reduced).
+(async () => {
+  const { renderMarkdown } = require('../lib/md2doc.js');
+  const html = (await renderMarkdown('A `` \\` `` B **356** C (`lib/*.js`, `x`) D.\n', path.join(tmpDir, 'b3.md'), {})).bodyHtml;
+  assert.ok(/<strong>356<\/strong> C \(<code>lib\/\*\.js<\/code>, <code>x<\/code>\) D\./.test(html), 'v3188 B3: ' + html);
+  console.log('md2doc v3188 code-span pairing test passed');
+})().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
