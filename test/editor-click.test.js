@@ -15595,3 +15595,54 @@ check('v3186 K29 guard: a paragraph made of one typed space keeps it as U+00A0',
   await page.keyboard.press('Shift+End'); await page.keyboard.type(' '); await page.keyboard.press('Control+s'); await wait(900);
   assert.strictEqual(v3186Nbsp(fs.readFileSync(boot.mdPath, 'utf8')), v3186Nbsp(V3181_MD.replace('Alpha.\n', '\u00a0\n')));
 }, { md: V3181_MD });
+
+// ── v3.18.6 B1: an edit in a block keeps its links' titles ──
+// `[t](u "ti")` was written `[t](u)` by any edit of its block. Measured on
+// 8e7353b, both engines.
+for (const [what, src, to] of [
+  ['a double-quoted title', 'a [t](u "ti") b', 'a [t](u "ti") bx'],
+  ['a single-quoted title (written in double quotes)', "a [t](u 'ti') b", 'a [t](u "ti") bx'],
+  ['a title holding a double quote', 'a [t](u "say \\"hi\\"") b', 'a [t](u "say \\"hi\\"") bx'],
+  ['a title on an empty destination', 'a [t](<> "ti") b', 'a [t](<> "ti") bx'],
+]) {
+  check('v3186 B1: typing in a paragraph keeps ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'a t b', 5);
+    await page.keyboard.type('x');
+    assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
+  }, { md: '# Doc\n\n' + src + '\n\nOmega.\n' });
+}
+check('v3186 B1: typing in a cell keeps a link title', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'a t b', 5);
+  await page.keyboard.type('x');
+  assert.deepStrictEqual(mdTable(await commitAndRead(page, boot))[1], ['a [t](u "ti") bx', 'x']);
+}, { md: '# Doc\n\n| A | B |\n| --- | --- |\n| a [t](u "ti") b | x |\n\nOmega.\n' });
+
+// ── v3.18.6 B2: an ordered list keeps its start number ──
+// `3. c / 4. d`, d edited: written `1. c / 2. dx` (the reader then numbers it
+// from 1); the editor drew it from 1 as well. Measured on 8e7353b, both engines.
+// A pseudo-element's computed `content` keeps `counter(…)` unresolved, so the
+// counter's reset value on each item is what is read: N-1 on the item a list
+// starting at N opens with (the item's own increment then draws N).
+const v3186Ordinals = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-block[data-list-type="ol"]')]
+  .map((li) => getComputedStyle(li).counterReset));
+for (const [what, src, find, to] of [
+  ['a list starting at 3, its second item', '3. c\n4. d', 'd', '3. c\n4. dx'],
+  ['a list starting at 3, its first item', '3. c\n4. d', 'c', '3. cx\n4. d'],
+  ['a list starting at 0', '0. c\n1. d', 'd', '0. c\n1. dx'],
+  ['a list continued after a paragraph', '1. a\n2. b\n\nText.\n\n3. c\n4. d', 'd', '1. a\n2. b\n\nText.\n\n3. c\n4. dx'],
+  ['a nested list starting at 5', '- p\n  5. c\n  6. d', 'd', '- p\n  5. c\n  6. dx'],
+]) {
+  check('v3186 B2: typing in ' + what + ' keeps the numbers', DESKTOP, async (page, boot) => {
+    await focusSurface(page, find, 1);
+    await page.keyboard.type('x');
+    assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + to + '\n\nOmega.\n');
+  }, { md: '# Doc\n\n' + src + '\n\nOmega.\n' });
+}
+check('v3186 B2: the editor draws a list starting at 3 from 3', DESKTOP, async (page) => {
+  assert.deepStrictEqual(await v3186Ordinals(page), ['ed-ol-0 2', 'none', 'ed-ol-0 0', 'none']);
+}, { md: '# Doc\n\n3. c\n4. d\n\nText.\n\n1. e\n2. f\n\nOmega.\n' });
+check('v3186 B2: Enter after the last item of a list starting at 3 writes 5.', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'd', 1);
+  await page.keyboard.press('Enter'); await page.keyboard.type('e');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n3. c\n4. d\n5. e\n\nOmega.\n');
+}, { md: '# Doc\n\n3. c\n4. d\n\nOmega.\n' });
