@@ -3,6 +3,20 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.8 — 2026-12-04
+
+### Fixed — 閱讀頁與編輯器
+
+- **一段裡有內容含反引號的行內程式碼（例如 `` \` ``）時，同一段後面的粗體顯示成 `**字**` 的原樣星號**（v3.18.7 列的
+  已知限制）。在這種段落裡編輯時，那些字也會被寫成 `\*\*字\*\*`。現在顯示成粗體，編輯時照原樣寫回。
+
+### Changed
+
+- **Markdown 解析器 marked 從 14 升到 15.0.12。** 上面那一條就是 marked 14 的問題。README、CHANGELOG 與測試文件在
+  14 和 15 底下產生的 HTML 一個位元組不差；標題錨點、目錄、搜尋與圖片替代文字照舊。編輯器讀回的 Markdown 也照舊
+  （巢狀格式隨機測試 4000 組全數一致）。沒有升到 16 以後：那幾版需要 Node 20 且不再提供 CommonJS，md2doc 仍支援
+  Node 18。
+
 ## v3.18.7 — 2026-12-04
 
 ### Added — 編輯器

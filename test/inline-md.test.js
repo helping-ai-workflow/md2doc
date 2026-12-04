@@ -1,6 +1,15 @@
 'use strict';
 const assert = require('assert');
 const { marked } = require('marked');
+// v3.18.8: an image rendered with the reader's alt (lib/md2doc.js
+// renderer.image: the alt's own text, escaped as marked 14 did). marked 15's
+// stock renderer reads the alt as CommonMark plain text (`中文*斜*` ->
+// `中文斜`) and writes it into the attribute unescaped (a `"` ends it).
+const readerEsc = (t) => String(t).replace(/[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const readerMarked = new (require('marked').Marked)({ renderer: { image(t) {
+  return '<img src="' + t.href + '" alt="' + readerEsc(t.text) + '"' + (t.title ? ' title="' + readerEsc(t.title) + '"' : '') + '>';
+} } });
 const { serializeInline, canWysiwyg, escapeText, escapeBlockStarts, normalizeHref, isPastedUrl } = require('../lib/editor/inline-md.js');
 
 // minimal element stub
@@ -496,7 +505,7 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
       : { quot: '"', amp: '&', lt: '<', gt: '>' }[n]));
   for (const x of ['a`b', 'a&amp;b', 'x\\y', 'a]b', '中文*斜*', 'a&b', 'p [q] \\ r', 'x\\', 'a\\*b', '`', 'a&#96;b']) {
     const src = rw('![old](assets/a.png "T")', { alt: x });
-    const html = marked.parse(src);
+    const html = readerMarked.parse(src);
     const m = /^<p><img src="assets\/a\.png" alt="([^"]*)" title="T"><\/p>\s*$/.exec(html);
     assert.ok(m, 'alt ' + JSON.stringify(x) + ' must still render as one image, got ' + JSON.stringify(src) + ' -> ' + JSON.stringify(html));
     assert.strictEqual(attrDecode(m[1]), x, 'rendered alt of ' + JSON.stringify(src));
@@ -512,11 +521,11 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   for (const [srcAlt, field] of [['a &lt; b', 'a < b'], ['&gt;&quot;&apos;', '>"\''], ['x&nbsp;y', 'x\u00a0y'],
     ['&#65;&#x42;&#X43;', 'ABC'], ['a&amp;lt;b', 'a&lt;b'], ['&bogus; &lt', '&bogus; &lt'], ['a&#96;b &#92;', 'a`b \\']]) {
     const src = '![' + srcAlt + '](assets/a.png "T")';
-    const before = /alt="([^"]*)"/.exec(marked.parse(src));
+    const before = /alt="([^"]*)"/.exec(readerMarked.parse(src));
     assert.strictEqual(shown(before[1]), field, 'guard: the reader shows ' + JSON.stringify(field) + ' for ' + JSON.stringify(src));
     assert.strictEqual(p(src).alt, field, 'v3173 M2: the field shows the reader\'s alt for ' + JSON.stringify(src));
     const out = rw(src, { alt: p(src).alt + ' x' });
-    const after = /^<p><img src="assets\/a\.png" alt="([^"]*)" title="T"><\/p>\s*$/.exec(marked.parse(out));
+    const after = /^<p><img src="assets\/a\.png" alt="([^"]*)" title="T"><\/p>\s*$/.exec(readerMarked.parse(out));
     assert.ok(after, 'still one image: ' + JSON.stringify(out));
     assert.strictEqual(shown(after[1]), field + ' x', 'v3173 M2: written ' + JSON.stringify(out) + ' renders the field\'s text');
   }

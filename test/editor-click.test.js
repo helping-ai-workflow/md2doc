@@ -15784,4 +15784,18 @@ check('v3187 C2: a hard-wrapped list item keeps its line break', DESKTOP, async 
   await focusSurface(page, 'for every\nread', 10);
   await page.keyboard.type('Q');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n- for every\n  Qread\n- two\n\nOmega.\n');
-}, { md: '# Doc\n\n- for every\n  read\n- two\n\nOmega.\n' });
+}, { md: '# Doc\n\n- for every\n  read\n- two\n\nOmega.\n' });// v3.18.8: marked 14 mis-paired the delimiters after a code span holding an
+// escaped backtick (`` \` ``) when a later code span held a star: the reader
+// showed `*356**` and the editor, editing that block, wrote the stars it saw as
+// `\*\*`. Measured on marked 14.1.4 with this fixture: `A <code>\`</code> B
+// *<em>356** C …`. marked 15 pairs them; the edit writes back only the Z.
+const V3188_MD = '# D\n\nA `` \\` `` B **356** C (`lib/*.js`, `x`) D.\n\nOmega.\n';
+check('v3188 B3: a code span with an escaped backtick leaves the later bold bold, and an edit keeps its bytes', DESKTOP, async (page, boot) => {
+  const strong = await page.evaluate(() => [...document.querySelectorAll('.ed-wys-armed strong')].map((e) => e.textContent));
+  assert.deepStrictEqual(strong, ['356'], 'the editor shows 356 in bold');
+  const t = await page.evaluate(() => [...document.querySelectorAll('.ed-wys-armed')].map((e) => e.textContent).find((x) => x.startsWith('A ')));
+  await clickChar(page, t, t.length - 1); await page.keyboard.press('End');
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nA `` \\` `` B **356** C (`lib/*.js`, `x`) D.Z\n\nOmega.\n');
+}, { md: V3188_MD });
+
