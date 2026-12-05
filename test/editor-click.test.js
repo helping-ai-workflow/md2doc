@@ -16065,4 +16065,15 @@ for (const [what, md, text, at, keys, to] of [
     assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
   }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
 }
+// Ctrl+S had the same miss: with Caps Lock on it reports 'S', and the save
+// gesture matched 's' only, so the press saved nothing (the browser's own
+// Save Page took it). Measured on 032f8b7, both engines.
+for (const [what, text, at] of [['in a paragraph', 'ab cd', 5], ['in a list item', 'li one', 6]]) {
+  check('v31812 K39: Ctrl+S with Caps Lock (key S) saves typing ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    await page.keyboard.type('xy');
+    await page.keyboard.press('Control+S'); await wait(900);
+    assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes(text + 'xy'), 'saved: ' + JSON.stringify(fs.readFileSync(boot.mdPath, 'utf8')));
+  }, { md: '# Doc\n\nab cd\n\n- li one\n\nOmega.\n' });
+}
 
