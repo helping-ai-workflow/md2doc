@@ -3783,6 +3783,33 @@ for (const ms of [0, 800]) {
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one1.\n\nBravoZ paragraph text.\n\nOmYega.\n');
   }, { md: P3_MD });
 }
+// v3.18.9: a click that lands after the render but before the held keys
+// replay (endCommitFlight()'s 0 ms timer) is where the next key goes. That
+// window is a few milliseconds wide; the row above hit it about 3 times in 100
+// in Chromium (Y written in Bravo, Omega untouched). The page's setTimeout is
+// wrapped so only that timer (its callback is the one calling
+// flushFlightBuffer) waits 400 ms, and the click lands inside it.
+check('enter-type: a click between the render landing and the held keys replaying is where the next key goes', DESKTOP, async (page, boot) => {
+  await page.evaluate(() => {
+    const orig = window.setTimeout;
+    window.setTimeout = function (fn, ms, ...rest) {
+      if (typeof fn === 'function' && !ms && /flushFlightBuffer/.test(String(fn))) {
+        window.__lateFlush = (window.__lateFlush || 0) + 1;
+        return orig.call(this, fn, 400, ...rest);
+      }
+      return orig.call(this, fn, ms, ...rest);
+    };
+  });
+  await clickChar(page, 'Alpha para one.', 14); await page.keyboard.type('1');
+  await clickChar(page, 'Bravo paragraph text.', 5); await page.keyboard.type('Z');
+  await renderIdle(page);
+  const late = await page.evaluate(() => window.__lateFlush || 0);
+  assert.ok(late >= 1, 'guard: the replay timer was the one stretched (' + late + ')');
+  await clickChar(page, 'Omega.', 2);
+  await wait(700); await renderIdle(page);
+  await page.keyboard.type('Y');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one1.\n\nBravoZ paragraph text.\n\nOmYega.\n');
+}, { md: P3_MD });
 check('enter-type: a second click later in the same paragraph lands past the held text', DESKTOP, async (page, boot) => {
   await delayRender(page, 800);
   await clickChar(page, 'Alpha para one.', 14); await page.keyboard.press('End');
