@@ -3,6 +3,15 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.12 — 2026-12-06
+
+### Fixed — 編輯器
+
+- **開著 Caps Lock 時，Ctrl+Z 復原不了結構性的編輯，Ctrl+S 也存不了檔；Mac 上的 Chrome 按 ⌘+Shift+Z 不會重做。**
+  開著 Caps Lock 時，瀏覽器把 Ctrl+Z 回報成大寫的 `Z`、Ctrl+Shift+Z 回報成小寫的 `z`；Mac 上的 Chrome 也把 ⌘+Shift+Z
+  回報成小寫的 `z`。編輯器原本只認得其中一種寫法，這些按鍵就落到瀏覽器自己的復原紀錄：清單項目的 Tab、段落合併沒有被
+  復原，重做沒有反應；Ctrl+S 則什麼都沒存，跳出的是瀏覽器的「另存網頁」。現在大小寫都認得。
+
 ## v3.18.11 — 2026-12-05
 
 ### Fixed — 編輯器
