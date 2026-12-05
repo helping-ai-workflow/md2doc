@@ -15968,6 +15968,9 @@ for (const [what, md, text, at, keys, to] of [
   ['guard: a loose list below keeps the blank line', '- a\n\nb\n\n- c\n\n- d', 'b', 0, ['Backspace'], '- ab\n\n- c\n\n- d'],
   ['guard: a list of another kind below keeps the blank line', '- a\n\nb\n\n* c', 'b', 0, ['Backspace'], '- ab\n\n* c'],
   ['guard: Delete with a list of another kind below keeps the blank line', '- a\n\nb\n\n1. c', 'a', 1, ['Delete'], '- ab\n\n1. c'],
+  ['guard: Enter then two Backspaces in a LOOSE list item keeps it loose', '- loose one\n\n- loose two', 'loose one', 3, ['Enter', 'Backspace', 'Backspace'], '- loose one\n\n- loose two'],
+  ['guard: two Backspaces at a loose item\'s start keep the list loose', '- a1\n\n- b1\n\n- c1', 'b1', 0, ['Backspace', 'Backspace'], '- a1b1\n\n- c1'],
+  ['two Backspaces at a tight item\'s start keep the list tight', '- a1\n- b1\n- c1', 'b1', 0, ['Backspace', 'Backspace'], '- a1b1\n- c1'],
 ]) {
   check('v31811 K36: ' + what, DESKTOP, async (page, boot) => {
     await focusSurface(page, text, at);
