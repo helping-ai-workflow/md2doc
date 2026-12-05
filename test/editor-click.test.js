@@ -15950,3 +15950,29 @@ check('v31810 K35 guard: the last word deleted leaves its space a U+00A0', DESKT
   assert.strictEqual(v3186Nbsp(fs.readFileSync(boot.mdPath, 'utf8')), v3186Nbsp('# Doc\n\nSee `cd`\u00a0\n\nOmega.\n'));
 }, { md: '# Doc\n\nSee `cd` end\n\nOmega.\n' });
 
+// ── v3.18.11 K36: a paragraph between two tight lists, merged away, joins them tight ──
+// Backspace at the start of a paragraph that stands between two lists of the
+// same kind (and Delete at the end of the item above it, which pulls it up)
+// wrote `- ab\n\n- c`: the blank line after the paragraph stayed, and the
+// joined list read LOOSE. The same happened to Enter in a tight list's item
+// followed by two Backspaces (the item becomes a paragraph, then joins the
+// item above). Emptying the paragraph and leaving it already joined them
+// tight (v3.17.2 A3). Measured on 9cee37e, both engines. Lists of another
+// kind, a loose list, or a heading below keep the blank line.
+for (const [what, md, text, at, keys, to] of [
+  ['Enter then two Backspaces in a tight list item', '- aa\n- bb', 'aa', 1, ['Enter', 'Backspace', 'Backspace'], '- aa\n- bb'],
+  ['Backspace at the start of the paragraph', '- a\n\nb\n\n- c', 'b', 0, ['Backspace'], '- ab\n- c'],
+  ['Delete at the end of the item above', '- a\n\nb\n\n- c', 'a', 1, ['Delete'], '- ab\n- c'],
+  ['Backspace twice at the end of the paragraph', '- a\n\nb\n\n- c', 'b', 1, ['Backspace', 'Backspace'], '- a\n- c'],
+  ['an ordered pair, Backspace at the start of the paragraph', '1. a\n\nb\n\n1. c\n2. d', 'b', 0, ['Backspace'], '1. ab\n1. c\n2. d'],
+  ['guard: a loose list below keeps the blank line', '- a\n\nb\n\n- c\n\n- d', 'b', 0, ['Backspace'], '- ab\n\n- c\n\n- d'],
+  ['guard: a list of another kind below keeps the blank line', '- a\n\nb\n\n* c', 'b', 0, ['Backspace'], '- ab\n\n* c'],
+  ['guard: Delete with a list of another kind below keeps the blank line', '- a\n\nb\n\n1. c', 'a', 1, ['Delete'], '- ab\n\n1. c'],
+]) {
+  check('v31811 K36: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) { await page.keyboard.press(k); await renderIdle(page); }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+

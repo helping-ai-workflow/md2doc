@@ -3,6 +3,15 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.11 — 2026-12-05
+
+### Fixed — 編輯器
+
+- **夾在兩個緊湊清單中間的段落，用 Backspace 併進上一項（或在上一項結尾按 Delete 把它拉上來）後，整個清單變成鬆散的
+  （每項之間多一行空白）。**例如 `- a`、空行、`b`、空行、`- c`，在 `b` 開頭按 Backspace，存成 `- ab\n\n- c`。最常碰到的
+  情況：在緊湊清單的項目中間按 Enter，再按兩次 Backspace 想接回去，清單就從此鬆散了。現在跟把段落清空後離開一樣，
+  兩個清單接成緊湊的 `- ab\n- c`。下方是鬆散清單、不同符號的清單或其他區塊時，照舊保留空行。
+
 ## v3.18.10 — 2026-12-05
 
 ### Fixed — 編輯器
