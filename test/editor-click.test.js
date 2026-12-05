@@ -3601,17 +3601,58 @@ check('enter-type: a click on another item mid-render, typing after the render, 
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\n- alpha\n- bravo\n-\n- chZarlie\n\nOmega.\n');
 }, { md: LIST_PARA_MD });
+// Where ↓ from the caret should land in `below`: the character boundary
+// nearest the caret's x, the rule landCaretAtX() leaves to
+// caretPositionFromPoint. Measured, not written as a number: with Inter
+// installed (the stack's "Segoe UI" resolves to it through fontconfig) the
+// end of `Alpha para one.1` sits 1.7px from the boundary before the space
+// in `Bravo paragraph text.` and 6px from the one after it; in the CI
+// runner's fonts it was the other way round, and the old fixed
+// `Bravo paragraph Ztext.` failed locally while the editor was right.
+async function nearestBoundaryBelow(page, below) {
+  return page.evaluate((t) => {
+    // The caret is at the end of the focused surface: read the right edge of
+    // its last character (a collapsed range there can report an empty rect,
+    // and its container is not always a text node).
+    const f = document.activeElement;
+    const w = document.createTreeWalker(f, NodeFilter.SHOW_TEXT);
+    let last = null; for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.length) last = n;
+    const pr = document.createRange(); pr.setStart(last, last.data.length - 1); pr.setEnd(last, last.data.length);
+    const x = pr.getBoundingClientRect().right;
+    const s = [...document.querySelectorAll('.ed-wys-armed')].find((e) => e.textContent === t);
+    const n = s.firstChild;
+    let best = 0, bestD = Infinity;
+    const edge = (o) => {   // a boundary's x: the left of the character after it, or the right of the last
+      const r = document.createRange();
+      if (o < n.data.length) { r.setStart(n, o); r.setEnd(n, o + 1); return r.getBoundingClientRect().left; }
+      r.setStart(n, o - 1); r.setEnd(n, o); return r.getBoundingClientRect().right;
+    };
+    for (let o = 0; o <= n.data.length; o++) {
+      const d = Math.abs(edge(o) - x);
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    return best;
+  }, below);
+}
 check('enter-type: ArrowDown out of a just-edited paragraph, then type, lands in the next one', DESKTOP, async (page, boot) => {
   await clickChar(page, 'Alpha para one.', 3); await page.keyboard.press('End');
-  await page.keyboard.type('1'); await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\nBravo paragraph Ztext.\n\nOmega.\n');
+  await page.keyboard.type('1');
+  const at = await nearestBoundaryBelow(page, 'Bravo paragraph text.');
+  assert.ok(at >= 14 && at <= 17, 'guard: the caret is above the middle of Bravo (boundary ' + at + ')');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
+  const bravo = 'Bravo paragraph text.';
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\n' + bravo.slice(0, at) + 'Z' + bravo.slice(at) + '\n\nOmega.\n');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: P3_MD });
 check('enter-type: ArrowDown out of a just-edited paragraph mid-render', DESKTOP, async (page, boot) => {
   await delayRender(page, 800);
   await clickChar(page, 'Alpha para one.', 3); await page.keyboard.press('End');
-  await page.keyboard.type('1'); await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\nBravo paragraph Ztext.\n\nOmega.\n');
+  await page.keyboard.type('1');
+  const at = await nearestBoundaryBelow(page, 'Bravo paragraph text.');
+  assert.ok(at >= 14 && at <= 17, 'guard: the caret is above the middle of Bravo (boundary ' + at + ')');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
+  const bravo = 'Bravo paragraph text.';
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\n' + bravo.slice(0, at) + 'Z' + bravo.slice(at) + '\n\nOmega.\n');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: P3_MD });
 check('enter-type: ArrowDown after typing in a new item crosses to the next item', DESKTOP, async (page, boot) => {

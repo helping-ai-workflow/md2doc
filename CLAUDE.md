@@ -343,6 +343,31 @@ message against the revision the run started from. Zero hits means the run is
 void — rerun on a clean tree (`git status` empty) and do not attribute it. A
 separate worktree is the way to run and edit at once.
 
+## Font Metrics Differ Between This Machine and CI
+
+The reader and editor font stack starts `-apple-system, BlinkMacSystemFont,
+"Segoe UI", "Helvetica Neue", Arial, …`. On a machine with Inter installed
+(the cloud container has it), fontconfig resolves "Segoe UI" and
+"Helvetica Neue" to Inter; the CI runner has no Inter and lands on other
+fonts. Text widths differ, so a check that hard-codes where a width lands
+passes in CI and fails here, or the other way round, with the product right
+both times. Six checks did exactly that after v3.18.8, all test-side:
+
+- `scroll-anchor` required a 60px column change to cross a line-count step;
+- two `ArrowDown out of a just-edited paragraph` rows expected the caret
+  after a space that, in Inter, is the farther boundary;
+- the TOC jump clicked a long title's box centre, which a 300px sidebar
+  clips (the box is `max-content`).
+
+So: derive a position from the page (nearest boundary, measured edge), press
+where a reader presses (the row's text, not its box centre), and size a
+reflow so it crosses a step in any font. To check a fix in the CI-like fonts,
+hide Inter with a `FONTCONFIG_FILE` whose `<rejectfont>` globs
+`/usr/share/fonts/opentype/inter/*`; to go back, UNSET the variable
+(`env -u FONTCONFIG_FILE`). `FONTCONFIG_FILE=""` is not unset: it loads a
+different configuration and produced failures of its own during this
+investigation.
+
 ## Never Infer a Hit From `getBoundingClientRect()`
 
 The browser dispatches a press through `elementFromPoint` / `elementsFromPoint`, which
