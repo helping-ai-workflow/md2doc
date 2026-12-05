@@ -14,6 +14,10 @@ All notable changes to this project will be documented here. This project adhere
 - **編號清單的項目按 Tab 再按 Shift+Tab 移回原處，檔案裡的編號從 1 重新開始。**例如 `1. first`、`2. second`、`3. third`，
   在 `third` 按 Tab、再按 Shift+Tab，存成 `1. first\n2. second\n1. third`。畫面上仍是 1、2、3，但檔案裡的編號錯了。
   子清單的第一項按 Shift+Tab（或選取幾項一起按）也一樣。現在照原本的順序編號。
+- **在空格旁邊按 Enter 分段，再按 Backspace（或在上一段結尾按 Delete）接回去，兩個字黏在一起。**例如 `Some word`，
+  在 `Some ` 後面按 Enter 再按 Backspace，存成 `Someword`。Markdown 的段落頭尾放不下空格，分段時那個空格就被丟掉，
+  接回時沒有東西可以補。標題、引用、清單項目（按兩次 Backspace，或在上一項結尾按 Delete）都一樣。現在接回剛分開的
+  兩段時把空格補回去，游標停在原來的位置；分段後先在下半段打過字，或接的是本來就分開的兩段，照舊不加空格。
 
 ## v3.18.10 — 2026-12-05
 

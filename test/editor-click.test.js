@@ -16002,3 +16002,39 @@ check('v31811 K37: Shift+Tab on a selected sublist keeps the numbering', DESKTOP
   assert.strictEqual(JSON.stringify(await saveAndRead(page, boot)), JSON.stringify('# Doc\n\n1. a\n2. c1\n3. c2\n4. b\n\nOmega.\n'));
 }, { md: '# Doc\n\n1. a\n   1. c1\n   2. c2\n2. b\n\nOmega.\n' });
 
+// ── v3.18.11 K38: Enter at a space, then joined back, keeps the space ──
+// Markdown keeps no space at a paragraph's end or start, so Enter next to a
+// space dropped it, and joining the two halves back (Backspace at the start of
+// the lower one, Delete at the end of the upper one, or two Backspaces in a
+// list item: item → paragraph → join) glued the words: `Some word`, Enter
+// after `Some `, then Backspace, wrote `Someword`. Measured on 9cee37e, both
+// engines. The join puts back the space the split dropped, as long as nothing
+// was written in between; the caret goes where it was (after the space when it
+// was on the upper half). A join of two blocks no split made adds nothing.
+for (const [what, md, text, at, keys, to] of [
+  ['Enter after a space, then Backspace', 'Some word here.', 'Some word here.', 5, ['Enter', 'Backspace', 'Q'], 'Some Qword here.'],
+  ['Enter before a space, then Backspace', 'Some word here.', 'Some word here.', 4, ['Enter', 'Backspace', 'Q'], 'SomeQ word here.'],
+  ['Enter after a space, then Delete at the end of the upper half', 'Some word here.', 'Some word here.', 5, ['Enter', 'ArrowUp', 'End', 'Delete'], 'Some word here.'],
+  ['Enter at a space inside emphasis, then Backspace', 'Some *em text* here.', 'Some em text here.', 8, ['Enter', 'Backspace'], 'Some *em text* here.'],
+  ['Enter after a space before bold, then Backspace', 'Some **bold** here.', 'Some bold here.', 5, ['Enter', 'Backspace'], 'Some **bold** here.'],
+  ['Enter after a space in a heading, then Backspace', '## Title text', 'Title text', 6, ['Enter', 'Backspace'], '## Title text'],
+  ['Enter after a space in a list item, then two Backspaces', '- Some word here.\n- two', 'Some word here.', 5, ['Enter', 'Backspace', 'Backspace', 'Q'], '- Some Qword here.\n- two'],
+  ['Enter after a space in a list item, then Delete at the end of the upper item', '- Some word here.\n- two', 'Some word here.', 5, ['Enter', 'ArrowUp', 'End', 'Delete'], '- Some word here.\n- two'],
+  ['guard: typing in the lower half first joins without a space', 'Some word here.', 'Some word here.', 5, ['Enter', 'X', 'Home', 'Backspace'], 'SomeXword here.'],
+  ['guard: two paragraphs no split made join without a space', 'Some\n\nword here.', 'word here.', 0, ['Backspace'], 'Someword here.'],
+]) {
+  check('v31811 K38: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) {
+      if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
+      await renderIdle(page);
+    }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+check('v31811 K38: one Ctrl+Z after the join brings the split back', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Some word here.', 5);
+  for (const k of ['Enter', 'Backspace', 'Control+z']) { await page.keyboard.press(k); await renderIdle(page); }
+  assert.strictEqual(JSON.stringify(await saveAndRead(page, boot)), JSON.stringify('# Doc\n\nSome\n\nword here.\n\nOmega.\n'));
+}, { md: '# Doc\n\nSome word here.\n\nOmega.\n' });
+
