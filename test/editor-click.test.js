@@ -15994,4 +15994,11 @@ for (const [what, md, text, keys, to] of [
     assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
   }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
 }
+check('v31811 K37: Shift+Tab on a selected sublist keeps the numbering', DESKTOP, async (page, boot) => {
+  await page.evaluate(() => [...document.querySelectorAll('.ed-block[data-block-type="li"]')].forEach((b) => b.setAttribute('data-k37', b.textContent.trim())));
+  assert.strictEqual(await shiftClickBlock(page, '[data-k37="c1"]'), 1, 'guard: c1 selected');
+  assert.strictEqual(await shiftClickBlock(page, '[data-k37="c2"]'), 2, 'guard: c1 and c2 selected');
+  await page.keyboard.press('Shift+Tab'); await renderIdle(page);
+  assert.strictEqual(JSON.stringify(await saveAndRead(page, boot)), JSON.stringify('# Doc\n\n1. a\n2. c1\n3. c2\n4. b\n\nOmega.\n'));
+}, { md: '# Doc\n\n1. a\n   1. c1\n   2. c2\n2. b\n\nOmega.\n' });
 

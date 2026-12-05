@@ -13,7 +13,7 @@ All notable changes to this project will be documented here. This project adhere
   兩個清單接成緊湊的 `- ab\n- c`。下方是鬆散清單、不同符號的清單或其他區塊時，照舊保留空行。
 - **編號清單的項目按 Tab 再按 Shift+Tab 移回原處，檔案裡的編號從 1 重新開始。**例如 `1. first`、`2. second`、`3. third`，
   在 `third` 按 Tab、再按 Shift+Tab，存成 `1. first\n2. second\n1. third`。畫面上仍是 1、2、3，但檔案裡的編號錯了。
-  子清單的第一項按 Shift+Tab 也一樣。現在照原本的順序編號。
+  子清單的第一項按 Shift+Tab（或選取幾項一起按）也一樣。現在照原本的順序編號。
 
 ## v3.18.10 — 2026-12-05
 
