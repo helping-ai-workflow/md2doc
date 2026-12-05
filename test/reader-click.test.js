@@ -247,7 +247,11 @@ check('desktop: TOC links jump and light exactly one blue row, path bold', DESKT
   for (const id of ['2-section-2', '3-3-a-deliberately-long-subsection-title-that-overflows-the-sidebar-width-by-a-wide-margin', '5-1-child-of-5', '8-section-8']) {
     // The TOC keeps one path open, so every jump closes the sections expanded for the last one: expand again each time.
     await page.click('#toc-expand-all');
-    await page.click('.toc-list a[href="#' + id + '"]');
+    // Press the row's text, where a reader does, not the box's centre: a long
+    // title's box is max-content wide and the sidebar clips it, so its centre
+    // can lie past the sidebar (3.3 with Inter installed: box 61..660 in a
+    // 300px sidebar, centre over the content column, the click never landed).
+    await page.click('.toc-list a[href="#' + id + '"]', { position: { x: 24, y: 10 } });
     await wait(400);
     const top = await topOf(page, id);
     assert.ok(top >= -1 && top <= 130, id + ' lands near the top, top=' + top);

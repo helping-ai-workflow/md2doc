@@ -3601,17 +3601,58 @@ check('enter-type: a click on another item mid-render, typing after the render, 
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\n- alpha\n- bravo\n-\n- chZarlie\n\nOmega.\n');
 }, { md: LIST_PARA_MD });
+// Where ↓ from the caret should land in `below`: the character boundary
+// nearest the caret's x, the rule landCaretAtX() leaves to
+// caretPositionFromPoint. Measured, not written as a number: with Inter
+// installed (the stack's "Segoe UI" resolves to it through fontconfig) the
+// end of `Alpha para one.1` sits 1.7px from the boundary before the space
+// in `Bravo paragraph text.` and 6px from the one after it; in the CI
+// runner's fonts it was the other way round, and the old fixed
+// `Bravo paragraph Ztext.` failed locally while the editor was right.
+async function nearestBoundaryBelow(page, below) {
+  return page.evaluate((t) => {
+    // The caret is at the end of the focused surface: read the right edge of
+    // its last character (a collapsed range there can report an empty rect,
+    // and its container is not always a text node).
+    const f = document.activeElement;
+    const w = document.createTreeWalker(f, NodeFilter.SHOW_TEXT);
+    let last = null; for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.length) last = n;
+    const pr = document.createRange(); pr.setStart(last, last.data.length - 1); pr.setEnd(last, last.data.length);
+    const x = pr.getBoundingClientRect().right;
+    const s = [...document.querySelectorAll('.ed-wys-armed')].find((e) => e.textContent === t);
+    const n = s.firstChild;
+    let best = 0, bestD = Infinity;
+    const edge = (o) => {   // a boundary's x: the left of the character after it, or the right of the last
+      const r = document.createRange();
+      if (o < n.data.length) { r.setStart(n, o); r.setEnd(n, o + 1); return r.getBoundingClientRect().left; }
+      r.setStart(n, o - 1); r.setEnd(n, o); return r.getBoundingClientRect().right;
+    };
+    for (let o = 0; o <= n.data.length; o++) {
+      const d = Math.abs(edge(o) - x);
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    return best;
+  }, below);
+}
 check('enter-type: ArrowDown out of a just-edited paragraph, then type, lands in the next one', DESKTOP, async (page, boot) => {
   await clickChar(page, 'Alpha para one.', 3); await page.keyboard.press('End');
-  await page.keyboard.type('1'); await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\nBravo paragraph Ztext.\n\nOmega.\n');
+  await page.keyboard.type('1');
+  const at = await nearestBoundaryBelow(page, 'Bravo paragraph text.');
+  assert.ok(at >= 14 && at <= 17, 'guard: the caret is above the middle of Bravo (boundary ' + at + ')');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
+  const bravo = 'Bravo paragraph text.';
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\n' + bravo.slice(0, at) + 'Z' + bravo.slice(at) + '\n\nOmega.\n');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: P3_MD });
 check('enter-type: ArrowDown out of a just-edited paragraph mid-render', DESKTOP, async (page, boot) => {
   await delayRender(page, 800);
   await clickChar(page, 'Alpha para one.', 3); await page.keyboard.press('End');
-  await page.keyboard.type('1'); await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\nBravo paragraph Ztext.\n\nOmega.\n');
+  await page.keyboard.type('1');
+  const at = await nearestBoundaryBelow(page, 'Bravo paragraph text.');
+  assert.ok(at >= 14 && at <= 17, 'guard: the caret is above the middle of Bravo (boundary ' + at + ')');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.type('Z');
+  const bravo = 'Bravo paragraph text.';
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.1\n\n' + bravo.slice(0, at) + 'Z' + bravo.slice(at) + '\n\nOmega.\n');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: P3_MD });
 check('enter-type: ArrowDown after typing in a new item crosses to the next item', DESKTOP, async (page, boot) => {
@@ -3742,6 +3783,33 @@ for (const ms of [0, 800]) {
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one1.\n\nBravoZ paragraph text.\n\nOmYega.\n');
   }, { md: P3_MD });
 }
+// v3.18.9: a click that lands after the render but before the held keys
+// replay (endCommitFlight()'s 0 ms timer) is where the next key goes. That
+// window is a few milliseconds wide; the row above hit it about 3 times in 100
+// in Chromium (Y written in Bravo, Omega untouched). The page's setTimeout is
+// wrapped so only that timer (its callback is the one calling
+// flushFlightBuffer) waits 400 ms, and the click lands inside it.
+check('enter-type: a click between the render landing and the held keys replaying is where the next key goes', DESKTOP, async (page, boot) => {
+  await page.evaluate(() => {
+    const orig = window.setTimeout;
+    window.setTimeout = function (fn, ms, ...rest) {
+      if (typeof fn === 'function' && !ms && /flushFlightBuffer/.test(String(fn))) {
+        window.__lateFlush = (window.__lateFlush || 0) + 1;
+        return orig.call(this, fn, 400, ...rest);
+      }
+      return orig.call(this, fn, ms, ...rest);
+    };
+  });
+  await clickChar(page, 'Alpha para one.', 14); await page.keyboard.type('1');
+  await clickChar(page, 'Bravo paragraph text.', 5); await page.keyboard.type('Z');
+  await renderIdle(page);
+  const late = await page.evaluate(() => window.__lateFlush || 0);
+  assert.ok(late >= 1, 'guard: the replay timer was the one stretched (' + late + ')');
+  await clickChar(page, 'Omega.', 2);
+  await wait(700); await renderIdle(page);
+  await page.keyboard.type('Y');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one1.\n\nBravoZ paragraph text.\n\nOmYega.\n');
+}, { md: P3_MD });
 check('enter-type: a second click later in the same paragraph lands past the held text', DESKTOP, async (page, boot) => {
   await delayRender(page, 800);
   await clickChar(page, 'Alpha para one.', 14); await page.keyboard.press('End');
@@ -4849,6 +4917,21 @@ check('merge: Backspace at a top-level item start after typing is two undo steps
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- alpha\n- bravoX\n- charlie\n');
   await tb(page, 'undo');
   assert.strictEqual(await saveAndRead(page, boot), TIGHT_MD);
+}, { md: TIGHT_MD });
+// v3.18.9: Ctrl+S pressed at once after that Backspace saves the conversion.
+// Before, the save went out between the typing's commit and the conversion's
+// and wrote `- bravoX` (both engines, Ctrl+S within ~20 ms; an occasional red
+// of the row above in the full suite, whose renderIdle() can return in that gap).
+check('merge: Ctrl+S right after Backspace at a typed top-level item start saves the conversion', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'bravo', 5);
+  await page.keyboard.type('X'); await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Control+s');
+  await wait(1500); await renderIdle(page); await wait(300);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# D\n\n- alpha\n\nbravoX\n\n- charlie\n');
+  assert.ok(!/●/.test(await page.evaluate(() => document.title)), 'the document reads saved');
+  await page.keyboard.type('W');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- alpha\n\nWbravoX\n\n- charlie\n');
 }, { md: TIGHT_MD });
 // R31 (guard for the reachable half: implemented in Task 3 already)
 check('merge: Backspace at the start of a transient with text joins it to the block above', DESKTOP, async (page, boot) => {

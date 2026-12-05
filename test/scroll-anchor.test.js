@@ -211,6 +211,19 @@ async function drift(page, from, to) {
       await col.mouse.move(s.x - 200, s.y, { steps: 20 });
       await col.mouse.up();
     });
+    // Not measured: widen the sidebar again first, so the reset moves the
+    // column by 260px rather than the 60px the two drags above leave. 60px
+    // crossed a line-count step in the CI runner's fonts but not with Inter
+    // installed (the stack's "Segoe UI" resolves to it through fontconfig),
+    // so the precondition below failed with the reading position never read.
+    {
+      const s = await splitterCentre();
+      await col.mouse.move(s.x, s.y);
+      await col.mouse.down();
+      await col.mouse.move(s.x + 200, s.y, { steps: 20 });
+      await col.mouse.up();
+      await new Promise((r) => setTimeout(r, 250));
+    }
     await holdAcross('splitter double-click reset', async () => {
       const s = await splitterCentre();
       await col.mouse.click(s.x, s.y, { clickCount: 2 });

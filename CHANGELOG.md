@@ -3,6 +3,17 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.9 — 2026-12-05
+
+### Fixed — 編輯器
+
+- **在頂層清單項目裡打字後，把游標移到開頭按 Backspace（項目變成段落），緊接著按 Ctrl+S，存進檔案的是轉換前的樣子。**
+  畫面上已經是段落，檔案裡卻還是 `- 項目`，標題的未儲存圓點也沒消失。兩個鍵之間不到約 20 毫秒才會發生，手快時就會
+  碰到。現在 Ctrl+S（以及工具列的儲存按鈕）會等這類鍵（Enter、Backspace、Delete 改變段落或清單結構）做完再存。
+- **連續快速地「點一段、打字、點另一段、打字」時，偶爾最後打的字跑進前一段**，被點的那一段沒有收到。發生在前一段
+  剛寫進文件、畫面剛更新完、暫存的按鍵還沒補打回去的那幾毫秒內點下去的時候；Chromium 大約百分之三，WebKit 較少。
+  現在那一下點擊會在暫存的按鍵補打完之後生效，接著打的字落在點的地方。
+
 ## v3.18.8 — 2026-12-04
 
 ### Fixed — 閱讀頁與編輯器
