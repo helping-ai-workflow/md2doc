@@ -3,6 +3,16 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.10 — 2026-12-05
+
+### Fixed — 編輯器
+
+- **在行內程式碼旁的空格邊刪字（Backspace、Delete、Ctrl+Backspace），那個空格在檔案裡變成不換行空格（U+00A0）；
+  在手動斷行的段落裡，刪掉換行前後的字，兩行被併成一行。**例如 ``See `cd` xend`` 刪掉 x，存成
+  ``See `cd` end``（看起來一樣，但搜尋「cd end」找不到，那裡也不再自動換行）。打一個字再刪掉、什麼都沒改，檔案也會被
+  改到。打字時的同一個問題 v3.18.5（空格）和 v3.18.7（換行）已經修過，刪字時沒有；現在刪字也會把它們放回原樣。段落、清單
+  項目、表格儲存格都一樣；原始檔裡本來就有的不換行空格不會被改動。
+
 ## v3.18.9 — 2026-12-05
 
 ### Fixed — 編輯器

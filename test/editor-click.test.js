@@ -15882,3 +15882,71 @@ check('v3188 B3: a code span with an escaped backtick leaves the later bold bold
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nA `` \\` `` B **356** C (`lib/*.js`, `x`) D.Z\n\nOmega.\n');
 }, { md: V3188_MD });
 
+// ── v3.18.10 K35: deleting beside such a space or line break keeps it ──
+// K32 and C2 put back the space and the line break the engines change when a
+// character is TYPED beside them; deleting one there (Backspace, Delete,
+// Ctrl+Backspace) changed them the same way: `See \x60grep\x60 xprints`, the x
+// deleted, wrote `\x60grep\x60 prints`, and the `\n` of a hard-wrapped
+// paragraph became a space (the lines joined). Typing a character and deleting
+// it again changed the file by an edit that changed nothing. Measured on
+// 7c5e63d, both engines. Each row continues with a typed Q, which lands where
+// the caret is after the repair.
+const V31810_CODE = [
+  ['a paragraph', (b) => b + '\n\nOmega.\n'],
+  ['a list item', (b) => '- ' + b + '\n- two\n\nOmega.\n'],
+  ['a cell', (b) => '| A | B |\n| --- | --- |\n| ' + b + ' | x |\n\nOmega.\n'],
+];
+for (const [kind, wrap] of V31810_CODE) {
+  const read = (disk) => (kind === 'a cell' ? mdTable(disk)[1][0] : disk);
+  const want = (b) => (kind === 'a cell' ? b : '# Doc\n\n' + wrap(b));
+  for (const [what, src, text, at, keys, to] of [
+    ['x deleted with Backspace after the space behind inline code', 'See `cd` xend.', 'See cd xend.', 8, ['Backspace'], 'See `cd` Qend.'],
+    ['x deleted with Delete after the space behind inline code', 'See `cd` xend.', 'See cd xend.', 7, ['Delete'], 'See `cd` Qend.'],
+    ['x deleted with Backspace before the space in front of inline code', 'Seex `cd` end.', 'Seex cd end.', 4, ['Backspace'], 'SeeQ `cd` end.'],
+    ['x typed and deleted after the space behind inline code', 'See `cd` end.', 'See cd end.', 7, ['x', 'Backspace'], 'See `cd` Qend.'],
+    ['x typed and deleted before the space in front of inline code', 'See `cd` end.', 'See cd end.', 3, ['x', 'Backspace'], 'SeeQ `cd` end.'],
+  ]) {
+    if (kind !== 'a paragraph' && !/^x deleted with Backspace after/.test(what)) continue;
+    check('v31810 K35: in ' + kind + ', ' + what + ' keeps a space', DESKTOP, async (page, boot) => {
+      await focusSurface(page, text, at);
+      for (const k of keys) { if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k); }
+      await page.keyboard.type('Q');
+      const disk = await commitAndRead(page, boot);
+      assert.strictEqual(JSON.stringify(read(disk)), JSON.stringify(want(to)), 'the bytes on disk');
+    }, { md: '# Doc\n\n' + wrap(src) });
+  }
+}
+check('v31810 K35: a word deleted with Ctrl+Backspace after the space behind inline code keeps a space', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'See cd word.', 11);
+  await page.keyboard.press('Control+Backspace');
+  await page.keyboard.type('Q');
+  assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\nSee `cd` Q.\n\nOmega.\n'));
+}, { md: '# Doc\n\nSee `cd` word.\n\nOmega.\n' });
+for (const [where, md, text, at, keys, to] of [
+  ['x deleted with Backspace at the end of the first line', 'for everyx\nread of it.', 'for everyx\nread of it.', 10, ['Backspace'], 'for everyQ\nread of it.'],
+  ['x deleted with Backspace at the start of the second line', 'for every\nxread of it.', 'for every\nxread of it.', 11, ['Backspace'], 'for every\nQread of it.'],
+  ['x deleted with Delete at the start of the second line', 'for every\nxread of it.', 'for every\nxread of it.', 10, ['Delete'], 'for every\nQread of it.'],
+  ['x typed and deleted at the end of the first line', 'for every\nread of it.', 'for every\nread of it.', 9, ['x', 'Backspace'], 'for everyQ\nread of it.'],
+]) {
+  check('v31810 K35: ' + where + ' of a hard-wrapped paragraph keeps its line break', DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) { if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k); }
+    await page.keyboard.type('Q');
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+// Guards: a U+00A0 the source had stays one, and a space left at the end of
+// the text by deleting its last word stays U+00A0 (nothing visible after it:
+// K23 / K29 keep a typed one there the same way, R3).
+check('v31810 K35 guard: a source U+00A0 behind inline code is kept through a deletion', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'See cd xend.', 8);
+  await page.keyboard.press('Backspace');
+  assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\nSee `cd` end.\n\nOmega.\n'));
+}, { md: '# Doc\n\nSee `cd` xend.\n\nOmega.\n' });
+check('v31810 K35 guard: the last word deleted leaves its space a U+00A0', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'See cd end', 10);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+  await page.keyboard.press('Control+s'); await wait(900);
+  assert.strictEqual(v3186Nbsp(fs.readFileSync(boot.mdPath, 'utf8')), v3186Nbsp('# Doc\n\nSee `cd`\u00a0\n\nOmega.\n'));
+}, { md: '# Doc\n\nSee `cd` end\n\nOmega.\n' });
+
