@@ -4891,6 +4891,21 @@ check('merge: Backspace at a top-level item start after typing is two undo steps
   await tb(page, 'undo');
   assert.strictEqual(await saveAndRead(page, boot), TIGHT_MD);
 }, { md: TIGHT_MD });
+// v3.18.9: Ctrl+S pressed at once after that Backspace saves the conversion.
+// Before, the save went out between the typing's commit and the conversion's
+// and wrote `- bravoX` (both engines, Ctrl+S within ~20 ms; an occasional red
+// of the row above in the full suite, whose renderIdle() can return in that gap).
+check('merge: Ctrl+S right after Backspace at a typed top-level item start saves the conversion', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'bravo', 5);
+  await page.keyboard.type('X'); await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Control+s');
+  await wait(1500); await renderIdle(page); await wait(300);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# D\n\n- alpha\n\nbravoX\n\n- charlie\n');
+  assert.ok(!/●/.test(await page.evaluate(() => document.title)), 'the document reads saved');
+  await page.keyboard.type('W');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- alpha\n\nWbravoX\n\n- charlie\n');
+}, { md: TIGHT_MD });
 // R31 (guard for the reachable half: implemented in Task 3 already)
 check('merge: Backspace at the start of a transient with text joins it to the block above', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
