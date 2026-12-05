@@ -15976,3 +15976,22 @@ for (const [what, md, text, at, keys, to] of [
   }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
 }
 
+// ── v3.18.11 K37: Tab then Shift+Tab on an ordered item keeps its number ──
+// Tab made the item the first of a sublist, which carries the list-start mark
+// (data-list-start); Shift+Tab left the mark on, and the serializer restarted
+// the ordinal there: `1. first\n2. second\n3. third`, Tab then Shift+Tab on
+// `third`, wrote `1. first\n2. second\n1. third` (it reads 1, 2, 3, but the
+// file no longer says so). Measured on 9cee37e, both engines.
+for (const [what, md, text, keys, to] of [
+  ['Tab then Shift+Tab on the last item', '1. first\n2. second\n3. third', 'third', ['Tab', 'Shift+Tab'], '1. first\n2. second\n3. third'],
+  ['Tab then Shift+Tab on a middle item', '1. first\n2. second\n3. third', 'second', ['Tab', 'Shift+Tab'], '1. first\n2. second\n3. third'],
+  ['Tab then Shift+Tab on a list that starts at 3', '3. a\n4. b\n5. c', 'c', ['Tab', 'Shift+Tab'], '3. a\n4. b\n5. c'],
+  ['Shift+Tab on the first item of a sublist', '1. a\n   1. c1\n   2. c2\n2. b', 'c1', ['Shift+Tab'], '1. a\n2. c1\n   1. c2\n3. b'],
+]) {
+  check('v31811 K37: ' + what + ' keeps the numbering', DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, 0);
+    for (const k of keys) { await page.keyboard.press(k); await renderIdle(page); }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+
