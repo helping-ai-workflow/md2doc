@@ -16077,3 +16077,71 @@ for (const [what, text, at] of [['in a paragraph', 'ab cd', 5], ['in a list item
   }, { md: '# Doc\n\nab cd\n\n- li one\n\nOmega.\n' });
 }
 
+// ── v3.18.13 K40: a non-breaking space of the source survives an edit beside it ──
+// Typing or deleting a character right beside a U+00A0 of the source (written
+// `&nbsp;` or as the character) made the engines turn it into a space, and the
+// file lost it: `Alpha&nbsp;one`, X typed after Alpha, saved `AlphaX one`.
+// Measured on 8224b5d, both engines, every row below. The block's own
+// serialization writes the character for the entity, which renders the same.
+const NB = '\u00a0';
+for (const [what, md, text, at, keys, to] of [
+  ['typing right before it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX' + NB + 'one.'],
+  ['typing right after it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 6, ['X'], 'Alpha' + NB + 'Xone.'],
+  ['typing a character and deleting it again', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X', 'Backspace'], 'Alpha&nbsp;one.'],
+  ['Backspace right before it', 'AlphaZ&nbsp;one.', 'AlphaZ' + NB + 'one.', 6, ['Backspace'], 'Alpha' + NB + 'one.'],
+  ['Delete right after it', 'Alpha&nbsp;Zone.', 'Alpha' + NB + 'Zone.', 6, ['Delete'], 'Alpha' + NB + 'one.'],
+  ['typing beside the character itself', 'Alpha' + NB + 'one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX' + NB + 'one.'],
+  ['typing beside it in a list item', '- x&nbsp;y more', 'x' + NB + 'y more', 1, ['Q'], '- xQ' + NB + 'y more'],
+  ['typing beside it in a table cell', '| a | b |\n|---|---|\n| x&nbsp;y | z |', 'x' + NB + 'y', 1, ['Q'], '| a | b |\n|---|---|\n| xQ' + NB + 'y | z |'],
+  // A space the user types is still written as a space (K19 / K32 / K35).
+  ['and a typed space before a typed character stays a space', 'Alpha one.', 'Alpha one.', 10, ['Space', 'x', 'Backspace', 'y'], 'Alpha one. y'],
+]) {
+  check('v31813 K40: a source non-breaking space is kept, ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) {
+      if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
+      await renderIdle(page);
+    }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+// The same for other whitespace of the source beside an edit: two spaces
+// became U+00A0 + space (Chromium) or space + U+00A0 (WebKit), which the
+// reader draws as two; a deletion beside them took the collapsed one with it;
+// a tab became a space; `&nbsp; ` was turned round (WebKit). And a caret
+// placed right before the word after two spaces sits between them (the second
+// is drawn as nothing), so a typed character went there and the hidden space
+// appeared after it: `Alpha X one`. Measured on 8224b5d, both engines.
+for (const [what, md, text, at, keys, to] of [
+  ['two spaces, typing right before them', 'Alpha  one.', 'Alpha  one.', 5, ['X'], 'AlphaX  one.'],
+  ['two spaces, typing a character before them and deleting it again', 'Alpha  one.', 'Alpha  one.', 5, ['X', 'Backspace'], 'Alpha  one.'],
+  ['two spaces, Backspace right before them', 'AlphaZ  one.', 'AlphaZ  one.', 6, ['Backspace'], 'Alpha  one.'],
+  ['two spaces, Delete right after them', 'Alpha  Zone.', 'Alpha  Zone.', 7, ['Delete'], 'Alpha  one.'],
+  ['two spaces, typing with the caret between them', 'Alpha  one.', 'Alpha  one.', 6, ['X'], 'Alpha  Xone.'],
+  ['two spaces after a full stop, typing before the stop', 'End.  Next one.', 'End.  Next one.', 3, ['X'], 'EndX.  Next one.'],
+  ['a tab, typing a character before it and deleting it again', 'Alpha\tone.', 'Alpha\tone.', 5, ['X', 'Backspace'], 'Alpha\tone.'],
+  ['a tab, typing right before it', 'Alpha\tone.', 'Alpha\tone.', 5, ['X'], 'AlphaX\tone.'],
+  ['&nbsp; and a space, typing a character before them and deleting it again', 'Alpha&nbsp; one.', 'Alpha' + NB + ' one.', 5, ['X', 'Backspace'], 'Alpha&nbsp; one.'],
+]) {
+  check('v31813 K40: source whitespace is kept, ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) {
+      if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
+      await renderIdle(page);
+    }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+// The same through an IME composition, which reaches the text at
+// compositionend (Chromium only: the composition is driven through CDP).
+for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after', 6, 'Alpha' + NB + '你one.']]) {
+  check('v31813 K40: a source non-breaking space is kept by an IME character composed right ' + what + ' it', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha' + NB + 'one.', at);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.insertText', { text: '你' });
+    await renderIdle(page);
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\nAlpha&nbsp;one.\n\nOmega.\n', engines: ['chromium'] });
+}
+

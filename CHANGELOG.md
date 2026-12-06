@@ -3,6 +3,17 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.13 — 2026-12-06
+
+### Fixed — 編輯器
+
+- **在原文的空白旁邊打字或刪字，存檔後空白被改掉。**
+  在不斷行空格（`&nbsp;` 或 U+00A0 字元本身）旁邊打一個字、按 Backspace／Delete，或用輸入法組字，瀏覽器會把它改成一般空格，
+  存檔後不斷行空格就不見了（`Alpha&nbsp;one` 在 Alpha 後面打 X，存成 `AlphaX one`）。原文的兩個空格會變成 U+00A0 加空格，
+  閱讀頁面因此顯示成兩格；在旁邊刪字還會把其中一格一起刪掉。Tab 會變成空格。現在原文裡前後都有字的空白，打字或刪字前先記下，
+  之後若被瀏覽器改掉就寫回原樣；自己打的空格照舊存成空格。另外，在兩個空格後面那個字的開頭點一下再打字，字會落在兩個空格中間，
+  原本看不到的第二格跟著出現（`Alpha X one`）；現在字會放到兩個空格之後，也就是游標畫出來的位置。Chromium 和 WebKit 都有這些問題。
+
 ## v3.18.12 — 2026-12-06
 
 ### Fixed — 編輯器
