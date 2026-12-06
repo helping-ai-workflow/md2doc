@@ -3,6 +3,22 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.18.11 — 2026-12-05
+
+### Fixed — 編輯器
+
+- **夾在兩個緊湊清單中間的段落，用 Backspace 併進上一項（或在上一項結尾按 Delete 把它拉上來）後，整個清單變成鬆散的
+  （每項之間多一行空白）。**例如 `- a`、空行、`b`、空行、`- c`，在 `b` 開頭按 Backspace，存成 `- ab\n\n- c`。最常碰到的
+  情況：在緊湊清單的項目中間按 Enter，再按兩次 Backspace 想接回去，清單就從此鬆散了。現在跟把段落清空後離開一樣，
+  兩個清單接成緊湊的 `- ab\n- c`。原本是鬆散清單、下方是鬆散清單、不同符號的清單或其他區塊時，照舊保留空行。
+- **編號清單的項目按 Tab 再按 Shift+Tab 移回原處，檔案裡的編號從 1 重新開始。**例如 `1. first`、`2. second`、`3. third`，
+  在 `third` 按 Tab、再按 Shift+Tab，存成 `1. first\n2. second\n1. third`。畫面上仍是 1、2、3，但檔案裡的編號錯了。
+  子清單的第一項按 Shift+Tab（或選取幾項一起按）也一樣。現在照原本的順序編號。
+- **在空格旁邊按 Enter 分段，再按 Backspace（或在上一段結尾按 Delete）接回去，兩個字黏在一起。**例如 `Some word`，
+  在 `Some ` 後面按 Enter 再按 Backspace，存成 `Someword`。Markdown 的段落頭尾放不下空格，分段時那個空格就被丟掉，
+  接回時沒有東西可以補。標題、引用、清單項目（按兩次 Backspace，或在上一項結尾按 Delete）都一樣。現在接回剛分開的
+  兩段時把空格補回去，游標停在原來的位置；分段後先在下半段打過字，或接的是本來就分開的兩段，照舊不加空格。
+
 ## v3.18.10 — 2026-12-05
 
 ### Fixed — 編輯器

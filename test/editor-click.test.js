@@ -15950,3 +15950,94 @@ check('v31810 K35 guard: the last word deleted leaves its space a U+00A0', DESKT
   assert.strictEqual(v3186Nbsp(fs.readFileSync(boot.mdPath, 'utf8')), v3186Nbsp('# Doc\n\nSee `cd`\u00a0\n\nOmega.\n'));
 }, { md: '# Doc\n\nSee `cd` end\n\nOmega.\n' });
 
+// ── v3.18.11 K36: a paragraph between two tight lists, merged away, joins them tight ──
+// Backspace at the start of a paragraph that stands between two lists of the
+// same kind (and Delete at the end of the item above it, which pulls it up)
+// wrote `- ab\n\n- c`: the blank line after the paragraph stayed, and the
+// joined list read LOOSE. The same happened to Enter in a tight list's item
+// followed by two Backspaces (the item becomes a paragraph, then joins the
+// item above). Emptying the paragraph and leaving it already joined them
+// tight (v3.17.2 A3). Measured on 9cee37e, both engines. Lists of another
+// kind, a loose list, or a heading below keep the blank line.
+for (const [what, md, text, at, keys, to] of [
+  ['Enter then two Backspaces in a tight list item', '- aa\n- bb', 'aa', 1, ['Enter', 'Backspace', 'Backspace'], '- aa\n- bb'],
+  ['Backspace at the start of the paragraph', '- a\n\nb\n\n- c', 'b', 0, ['Backspace'], '- ab\n- c'],
+  ['Delete at the end of the item above', '- a\n\nb\n\n- c', 'a', 1, ['Delete'], '- ab\n- c'],
+  ['Backspace twice at the end of the paragraph', '- a\n\nb\n\n- c', 'b', 1, ['Backspace', 'Backspace'], '- a\n- c'],
+  ['an ordered pair, Backspace at the start of the paragraph', '1. a\n\nb\n\n1. c\n2. d', 'b', 0, ['Backspace'], '1. ab\n1. c\n2. d'],
+  ['guard: a loose list below keeps the blank line', '- a\n\nb\n\n- c\n\n- d', 'b', 0, ['Backspace'], '- ab\n\n- c\n\n- d'],
+  ['guard: a list of another kind below keeps the blank line', '- a\n\nb\n\n* c', 'b', 0, ['Backspace'], '- ab\n\n* c'],
+  ['guard: Delete with a list of another kind below keeps the blank line', '- a\n\nb\n\n1. c', 'a', 1, ['Delete'], '- ab\n\n1. c'],
+  ['guard: Enter then two Backspaces in a LOOSE list item keeps it loose', '- loose one\n\n- loose two', 'loose one', 3, ['Enter', 'Backspace', 'Backspace'], '- loose one\n\n- loose two'],
+  ['guard: two Backspaces at a loose item\'s start keep the list loose', '- a1\n\n- b1\n\n- c1', 'b1', 0, ['Backspace', 'Backspace'], '- a1b1\n\n- c1'],
+  ['two Backspaces at a tight item\'s start keep the list tight', '- a1\n- b1\n- c1', 'b1', 0, ['Backspace', 'Backspace'], '- a1b1\n- c1'],
+]) {
+  check('v31811 K36: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) { await page.keyboard.press(k); await renderIdle(page); }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+
+// ── v3.18.11 K37: Tab then Shift+Tab on an ordered item keeps its number ──
+// Tab made the item the first of a sublist, which carries the list-start mark
+// (data-list-start); Shift+Tab left the mark on, and the serializer restarted
+// the ordinal there: `1. first\n2. second\n3. third`, Tab then Shift+Tab on
+// `third`, wrote `1. first\n2. second\n1. third` (it reads 1, 2, 3, but the
+// file no longer says so). Measured on 9cee37e, both engines.
+for (const [what, md, text, keys, to] of [
+  ['Tab then Shift+Tab on the last item', '1. first\n2. second\n3. third', 'third', ['Tab', 'Shift+Tab'], '1. first\n2. second\n3. third'],
+  ['Tab then Shift+Tab on a middle item', '1. first\n2. second\n3. third', 'second', ['Tab', 'Shift+Tab'], '1. first\n2. second\n3. third'],
+  ['Tab then Shift+Tab on a list that starts at 3', '3. a\n4. b\n5. c', 'c', ['Tab', 'Shift+Tab'], '3. a\n4. b\n5. c'],
+  ['Shift+Tab on the first item of a sublist', '1. a\n   1. c1\n   2. c2\n2. b', 'c1', ['Shift+Tab'], '1. a\n2. c1\n   1. c2\n3. b'],
+]) {
+  check('v31811 K37: ' + what + ' keeps the numbering', DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, 0);
+    for (const k of keys) { await page.keyboard.press(k); await renderIdle(page); }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+check('v31811 K37: Shift+Tab on a selected sublist keeps the numbering', DESKTOP, async (page, boot) => {
+  await page.evaluate(() => [...document.querySelectorAll('.ed-block[data-block-type="li"]')].forEach((b) => b.setAttribute('data-k37', b.textContent.trim())));
+  assert.strictEqual(await shiftClickBlock(page, '[data-k37="c1"]'), 1, 'guard: c1 selected');
+  assert.strictEqual(await shiftClickBlock(page, '[data-k37="c2"]'), 2, 'guard: c1 and c2 selected');
+  await page.keyboard.press('Shift+Tab'); await renderIdle(page);
+  assert.strictEqual(JSON.stringify(await saveAndRead(page, boot)), JSON.stringify('# Doc\n\n1. a\n2. c1\n3. c2\n4. b\n\nOmega.\n'));
+}, { md: '# Doc\n\n1. a\n   1. c1\n   2. c2\n2. b\n\nOmega.\n' });
+
+// ── v3.18.11 K38: Enter at a space, then joined back, keeps the space ──
+// Markdown keeps no space at a paragraph's end or start, so Enter next to a
+// space dropped it, and joining the two halves back (Backspace at the start of
+// the lower one, Delete at the end of the upper one, or two Backspaces in a
+// list item: item → paragraph → join) glued the words: `Some word`, Enter
+// after `Some `, then Backspace, wrote `Someword`. Measured on 9cee37e, both
+// engines. The join puts back the space the split dropped, as long as nothing
+// was written in between; the caret goes where it was (after the space when it
+// was on the upper half). A join of two blocks no split made adds nothing.
+for (const [what, md, text, at, keys, to] of [
+  ['Enter after a space, then Backspace', 'Some word here.', 'Some word here.', 5, ['Enter', 'Backspace', 'Q'], 'Some Qword here.'],
+  ['Enter before a space, then Backspace', 'Some word here.', 'Some word here.', 4, ['Enter', 'Backspace', 'Q'], 'SomeQ word here.'],
+  ['Enter after a space, then Delete at the end of the upper half', 'Some word here.', 'Some word here.', 5, ['Enter', 'ArrowUp', 'End', 'Delete'], 'Some word here.'],
+  ['Enter at a space inside emphasis, then Backspace', 'Some *em text* here.', 'Some em text here.', 8, ['Enter', 'Backspace'], 'Some *em text* here.'],
+  ['Enter after a space before bold, then Backspace', 'Some **bold** here.', 'Some bold here.', 5, ['Enter', 'Backspace'], 'Some **bold** here.'],
+  ['Enter after a space in a heading, then Backspace', '## Title text', 'Title text', 6, ['Enter', 'Backspace'], '## Title text'],
+  ['Enter after a space in a list item, then two Backspaces', '- Some word here.\n- two', 'Some word here.', 5, ['Enter', 'Backspace', 'Backspace', 'Q'], '- Some Qword here.\n- two'],
+  ['Enter after a space in a list item, then Delete at the end of the upper item', '- Some word here.\n- two', 'Some word here.', 5, ['Enter', 'ArrowUp', 'End', 'Delete'], '- Some word here.\n- two'],
+  ['guard: typing in the lower half first joins without a space', 'Some word here.', 'Some word here.', 5, ['Enter', 'X', 'Home', 'Backspace'], 'SomeXword here.'],
+  ['guard: two paragraphs no split made join without a space', 'Some\n\nword here.', 'word here.', 0, ['Backspace'], 'Someword here.'],
+]) {
+  check('v31811 K38: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) {
+      if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
+      await renderIdle(page);
+    }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+check('v31811 K38: one Ctrl+Z after the join brings the split back', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Some word here.', 5);
+  for (const k of ['Enter', 'Backspace', 'Control+z']) { await page.keyboard.press(k); await renderIdle(page); }
+  assert.strictEqual(JSON.stringify(await saveAndRead(page, boot)), JSON.stringify('# Doc\n\nSome\n\nword here.\n\nOmega.\n'));
+}, { md: '# Doc\n\nSome word here.\n\nOmega.\n' });
+
