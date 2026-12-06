@@ -1083,10 +1083,10 @@ const shortcutOrderChecks = [
   // in the block across the resolution's render); its own order — capture,
   // resolve, restore, then save only when the resolution held — is pinned
   // right after this list.
-  [/key === 's'\)\s*\{\s*e\.preventDefault\(\);[\s\S]*?commitThenSave\(\)\.catch\(showUnexpectedFailure\);/,
+  [/\(e\.key === 's' \|\| e\.key === 'S'\)\)\s*\{\s*e\.preventDefault\(\);[\s\S]*?commitThenSave\(\)\.catch\(showUnexpectedFailure\);/,
     'Ctrl+S must preventDefault() before resolving the open burst and saving'],
-  [/key === 'z'\)\s*\{\s*e\.preventDefault\(\);\s*undo\(\);/, 'Ctrl+Z must preventDefault() before undo()'],
-  [/\(e\.key === 'y' \|\| \(e\.shiftKey && e\.key === 'Z'\)\)\)\s*\{\s*e\.preventDefault\(\);\s*redo\(\);/,
+  [/\(e\.key === 'z' \|\| e\.key === 'Z'\)\)\s*\{\s*e\.preventDefault\(\);\s*undo\(\);/, 'Ctrl+Z must preventDefault() before undo()'],
+  [/\(e\.key === 'y' \|\| e\.key === 'Y' \|\| \(e\.shiftKey && \(e\.key === 'z' \|\| e\.key === 'Z'\)\)\)\)\s*\{\s*e\.preventDefault\(\);\s*redo\(\);/,
     'Ctrl+Y / Ctrl+Shift+Z must preventDefault() before redo()'],
   // v3.17.0 T9a (M-f): the raw box's two leave keys go through
   // leaveByKey(), which runs the same commit() / cancelAndMaybeDiscard() and

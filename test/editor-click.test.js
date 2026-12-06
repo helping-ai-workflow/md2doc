@@ -16041,3 +16041,39 @@ check('v31811 K38: one Ctrl+Z after the join brings the split back', DESKTOP, as
   assert.strictEqual(JSON.stringify(await saveAndRead(page, boot)), JSON.stringify('# Doc\n\nSome\n\nword here.\n\nOmega.\n'));
 }, { md: '# Doc\n\nSome word here.\n\nOmega.\n' });
 
+// ── v3.18.12 K39: Ctrl+Z / redo read the key in either letter case ──
+// The document's undo matched e.key === 'z' and its redo e.shiftKey &&
+// e.key === 'Z'. With Caps Lock on, Ctrl+Z reports 'Z' (no Shift) and
+// Ctrl+Shift+Z reports 'z'; Chrome on macOS reports Cmd+Shift+Z as 'z' too.
+// Those presses missed the editor and reached the browser's own contenteditable
+// history, which knows nothing of a Tab or a join: the structural edit stayed
+// (Tab then Caps-Lock Ctrl+Z still wrote the sublist). Measured on 032f8b7,
+// both engines. The keys below send exactly those key values.
+for (const [what, md, text, at, keys, to] of [
+  ['Tab, then Ctrl+Z with Caps Lock (key Z) undoes it', '- ab\n- cd', 'cd', 0, ['Tab', 'Control+Z'], '- ab\n- cd'],
+  ['a Backspace join, then Ctrl+Z with Caps Lock undoes it', 'ab\n\ncd', 'cd', 0, ['Backspace', 'Control+Z'], 'ab\n\ncd'],
+  ['Tab, Ctrl+Z, then Cmd+Shift+Z as Chrome on macOS sends it (key z) redoes it', '- ab\n- cd', 'cd', 0, ['Tab', 'Control+z', 'Meta+Shift+z'], '- ab\n  - cd'],
+  ['a join, Ctrl+Z, then Ctrl+Shift+Z with Caps Lock (key z) redoes it', 'ab\n\ncd', 'cd', 0, ['Backspace', 'Control+z', 'Control+Shift+z'], 'abcd'],
+  ['typing, Ctrl+Z, then Cmd+Shift+Z (key z) redoes the typing', 'ab cd', 'ab cd', 5, ['x', 'y', 'Control+z', 'Meta+Shift+z'], 'ab cdxy'],
+]) {
+  check('v31812 K39: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) {
+      if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
+      await renderIdle(page);
+    }
+    assert.strictEqual(JSON.stringify(await commitAndRead(page, boot)), JSON.stringify('# Doc\n\n' + to + '\n\nOmega.\n'));
+  }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
+}
+// Ctrl+S had the same miss: with Caps Lock on it reports 'S', and the save
+// gesture matched 's' only, so the press saved nothing (the browser's own
+// Save Page took it). Measured on 032f8b7, both engines.
+for (const [what, text, at] of [['in a paragraph', 'ab cd', 5], ['in a list item', 'li one', 6]]) {
+  check('v31812 K39: Ctrl+S with Caps Lock (key S) saves typing ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    await page.keyboard.type('xy');
+    await page.keyboard.press('Control+S'); await wait(900);
+    assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes(text + 'xy'), 'saved: ' + JSON.stringify(fs.readFileSync(boot.mdPath, 'utf8')));
+  }, { md: '# Doc\n\nab cd\n\n- li one\n\nOmega.\n' });
+}
+
