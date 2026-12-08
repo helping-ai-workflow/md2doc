@@ -1,0 +1,107 @@
+name: windows
+
+# The portable Windows app (issue #93): the launcher's unit tests (registry
+# round-trip included, against a throw-away HKCU test root), the packaged
+# folder, and a smoke run of md2doc itself on native Windows.
+#
+# NOT a required check, on purpose. It is path-filtered, and a path-filtered
+# workflow never reports on a pull request that does not touch those paths, so
+# requiring it would block every other merge (see .github/docs-only.sh and the
+# header of browser.yml). md2doc-core bugs this job finds on native Windows
+# (paths, CRLF, EPERM on save) are filed as separate issues, not fixed in the
+# pull request that found them; launcher and packaging defects are fixed here.
+#
+# Registry hygiene: every registry write goes under
+# HKCU\Software\md2doc-test\ci-<run id> (MD2DOC_REG_ROOT), never the real
+# Software\Classes keys, and the last step deletes that root whatever happened.
+on:
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'bin/**'
+      - 'vendor/**'
+      - 'windows/**'
+      - 'package.json'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      MD2DOC_REG_ROOT: ci-${{ github.run_id }}
+      PUPPETEER_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: npm install
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows/launcher/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('windows/launcher/Cargo.toml', 'windows/launcher/Cargo.lock') }}
+
+      - name: Launcher unit tests (registry round-trip on the test root)
+        working-directory: windows/launcher
+        env:
+          MD2DOC_CI_REGISTRY: '1'
+        run: cargo test --release
+
+      - name: Build the launcher
+        working-directory: windows/launcher
+        run: cargo build --release
+
+      - name: Package the portable folder
+        shell: bash
+        run: node windows/package.js --launcher windows/launcher/target/release/md2doc.exe --out "$RUNNER_TEMP/pkg"
+
+      - name: Smoke-test the unzipped folder
+        shell: bash
+        run: node windows/smoke.js "$RUNNER_TEMP/pkg/md2doc"
+
+      - name: Register, read the status, unregister (test root)
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'pkg\md2doc\md2doc.exe'
+          $status = Join-Path $env:RUNNER_TEMP 'status.json'
+          function Read-Status {
+            $p = Start-Process -FilePath $exe -ArgumentList @('--status-json', $status) -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "--status-json exited $($p.ExitCode)" }
+            Get-Content -Raw $status | ConvertFrom-Json
+          }
+          $p = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--register exited $($p.ExitCode)" }
+          $s = Read-Status
+          if (-not $s.registered) { throw "not registered after --register: $($s | ConvertTo-Json -Compress)" }
+          if ($s.command -notlike "*md2doc.exe*") { throw "unexpected command: $($s.command)" }
+          Write-Host "registered: $($s | ConvertTo-Json -Compress)"
+          $p = Start-Process -FilePath $exe -ArgumentList '--unregister' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--unregister exited $($p.ExitCode)" }
+          $s = Read-Status
+          if ($s.registered) { throw "still registered after --unregister: $($s | ConvertTo-Json -Compress)" }
+          Write-Host "unregistered: $($s | ConvertTo-Json -Compress)"
+
+      - name: Remove the registry test root
+        if: always()
+        shell: pwsh
+        run: |
+          $key = "HKCU:\Software\md2doc-test\$env:MD2DOC_REG_ROOT"
+          if (Test-Path $key) { Remove-Item -Recurse -Force $key }
+
+      - name: Upload the launcher logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: md2doc-windows-logs
+          path: ${{ runner.temp }}/pkg/md2doc/logs/
+          if-no-files-found: ignore
