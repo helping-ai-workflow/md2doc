@@ -137,7 +137,6 @@ pub fn owned_values(root: &RegRoot) -> Vec<(String, String)> {
 /// other than this exe's (the folder was moved or the exe renamed). Paths on
 /// Windows are case-insensitive, so the comparison is too. An unregistered
 /// machine is never registered by self-heal.
-#[allow(dead_code)] // called by the launch path (next task)
 pub fn needs_heal(current_command: Option<&str>, exe: &Path) -> bool {
     match current_command {
         None => false,
@@ -236,19 +235,24 @@ pub(crate) mod apply {
     }
 
     pub fn get(key: &str, name: Option<&str>) -> Option<String> {
+        get_in(HKEY_CURRENT_USER, key, name)
+    }
+
+    /// A REG_SZ value under any root key (Edge's App Paths lives under HKLM too).
+    pub fn get_in(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
         let key = wide(key);
         let name = name.map(wide);
         let name_ptr = name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr());
         let mut bytes: u32 = 0;
         // SAFETY: size query with a null buffer, then a read into a buffer of that size.
         unsafe {
-            if RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name_ptr, RRF_RT_REG_SZ, std::ptr::null_mut(),
+            if RegGetValueW(root, key.as_ptr(), name_ptr, RRF_RT_REG_SZ, std::ptr::null_mut(),
                 std::ptr::null_mut(), &mut bytes) != ERROR_SUCCESS
             {
                 return None;
             }
             let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
-            if RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name_ptr, RRF_RT_REG_SZ, std::ptr::null_mut(),
+            if RegGetValueW(root, key.as_ptr(), name_ptr, RRF_RT_REG_SZ, std::ptr::null_mut(),
                 buf.as_mut_ptr().cast(), &mut bytes) != ERROR_SUCCESS
             {
                 return None;

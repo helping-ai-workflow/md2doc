@@ -72,7 +72,7 @@ pub fn prune(dir: &Path, keep: usize, max_bytes: u64) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::NaiveDate;
     use std::path::{Path, PathBuf};

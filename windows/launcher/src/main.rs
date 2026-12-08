@@ -1,9 +1,14 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-// Items not yet called from main (or not on this platform) are used by tests.
-#[allow(dead_code)]
+// Off Windows only the pure parts are built, for the unit tests.
+mod dialog;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod edge;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod launch;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod logs;
-#[allow(dead_code)]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod paths;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod registry;
@@ -94,7 +99,8 @@ fn run(cmd: Command) -> i32 {
             let json = status_json(VERSION, registry::read_command(&root).as_deref(), &exe.display().to_string());
             std::fs::write(path, json).map_or(1, |_| 0)
         }
-        Command::Files(_) | Command::Dialog => 0,
+        Command::Files(files) => launch::run_files(&files),
+        Command::Dialog => 0,
         Command::Usage => 1,
     }
 }
