@@ -97,8 +97,22 @@ function moveDir(src, dst, fsImpl = fs) {
         fsImpl.renameSync(src, dst);
     } catch (e) {
         if (e.code !== 'EXDEV') throw e;
-        fsImpl.cpSync(src, dst, { recursive: true });
+        copyTree(src, dst, fsImpl);
         fsImpl.rmSync(src, { recursive: true, force: true });
+    }
+}
+
+// A recursive copy from readdir + mkdir + copyFile. Not fs.cpSync: in
+// windows.yml's third run, fs.cpSync into "%TEMP%\\md2doc smoke 測試" returned
+// without error and the files were not at that path. copyFile and mkdir are
+// the calls md2doc's own file handling makes, so the smoke tests those.
+function copyTree(src, dst, fsImpl = fs) {
+    fsImpl.mkdirSync(dst, { recursive: true });
+    for (const ent of fsImpl.readdirSync(src, { withFileTypes: true })) {
+        const from = path.join(src, ent.name);
+        const to = path.join(dst, ent.name);
+        if (ent.isDirectory()) copyTree(from, to, fsImpl);
+        else fsImpl.copyFileSync(from, to);
     }
 }
 
@@ -205,4 +219,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { zipName, shaFromSums, tarCommand, moveDir };
+module.exports = { zipName, shaFromSums, tarCommand, moveDir, copyTree };

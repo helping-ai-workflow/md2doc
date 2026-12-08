@@ -12,7 +12,7 @@ const assert = require('assert');
 const { spawnSync } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..');
-const { zipName, shaFromSums, tarCommand, moveDir } = require('../windows/package.js');
+const { zipName, shaFromSums, tarCommand, moveDir, copyTree } = require('../windows/package.js');
 const { htmlProblems, newestLog, eolOf } = require('../windows/smoke.js');
 
 // --- zip name follows package.json's version exactly ---
@@ -47,7 +47,7 @@ assert.strictEqual(tarCommand('linux', { SystemRoot: 'C:\\Windows' }), 'tar');
         const dst = path.join(tmp, 'out', 'app');
         fs.mkdirSync(path.dirname(dst));
         const exdev = Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
-        moveDir(src, dst, { ...fs, renameSync() { throw exdev; } });
+        moveDir(src, dst, { ...fs, renameSync() { throw exdev; }, cpSync() { throw new Error('cpSync used'); } });
         assert.strictEqual(fs.readFileSync(path.join(dst, 'bin', 'md2doc.js'), 'utf8'), 'x', 'copied across the volume boundary');
         assert.ok(!fs.existsSync(src), 'the source is removed after the copy');
         // any other rename error is not swallowed
@@ -58,6 +58,32 @@ assert.strictEqual(tarCommand('linux', { SystemRoot: 'C:\\Windows' }), 'tar');
         assert.ok(fs.existsSync(path.join(tmp, 'again', 'bin', 'md2doc.js')) && !fs.existsSync(dst));
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
+// --- copyTree: readdir + mkdir + copyFile, never fs.cpSync ---
+// windows.yml's third run: fs.cpSync(fixtures, "%TEMP%\\md2doc smoke 測試")
+// returned without error, yet crlf.md was not at that path (ENOENT). The
+// packaging scripts copy with copyTree, whose calls are the ones md2doc's own
+// file handling uses.
+{
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-copytree-'));
+    try {
+        const src = path.join(tmp, 'src');
+        fs.mkdirSync(path.join(src, 'sub dir 子'), { recursive: true });
+        fs.writeFileSync(path.join(src, 'crlf.md'), 'a\r\nb\r\n');
+        fs.writeFileSync(path.join(src, 'sub dir 子', 'x.bin'), Buffer.from([0, 1, 2]));
+        const dst = path.join(tmp, 'md2doc smoke 測試');
+        copyTree(src, dst);
+        assert.strictEqual(fs.readFileSync(path.join(dst, 'crlf.md'), 'utf8'), 'a\r\nb\r\n', 'bytes kept');
+        assert.deepStrictEqual([...fs.readFileSync(path.join(dst, 'sub dir 子', 'x.bin'))], [0, 1, 2]);
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    for (const f of ['package.js', 'smoke.js']) {
+        const code = fs.readFileSync(path.join(REPO, 'windows', f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+        assert.ok(!/\bcpSync\b/.test(code), `windows/${f} copies with copyTree, not fs.cpSync`);
     }
 }
 

@@ -28,6 +28,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const { spawnSync } = require('child_process');
+const { copyTree } = require('./package.js');
 
 // ── Pure helpers (unit-tested on every platform by test/windows-package.test.js) ──
 
@@ -151,7 +152,7 @@ async function main(argv) {
 
     const work = path.join(os.tmpdir(), 'md2doc smoke 測試');
     fs.rmSync(work, { recursive: true, force: true });
-    fs.cpSync(path.join(__dirname, 'fixtures'), work, { recursive: true });
+    copyTree(path.join(__dirname, 'fixtures'), work);
     const crlfFile = path.join(work, 'crlf.md');
     if (eolOf(fs.readFileSync(crlfFile, 'utf8')) !== 'crlf') {
         fail('windows/fixtures/crlf.md is not CRLF any more (check .gitattributes)');
