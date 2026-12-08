@@ -1,0 +1,21 @@
+[package]
+name = "md2doc-launcher"
+# The crate's own version is not the launcher's version: build.rs embeds
+# package.json's "version" as MD2DOC_VERSION, so npm and the zip never diverge.
+version = "0.0.0"
+edition = "2021"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "md2doc"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[build-dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+serde_json = "1"
