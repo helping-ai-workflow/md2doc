@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+'use strict';
+
+// Smoke test of an unzipped portable folder (issue #93). Windows only:
+//
+//   node windows/smoke.js <md2doc-folder>
+//
+// 1. Copies windows/fixtures/ to "%TEMP%\md2doc smoke 測試\" (a space and CJK
+//    in the path on purpose).
+// 2. Renders smoke.md to HTML with the folder's own runtime\node.exe and
+//    app\bin\md2doc.js, PUPPETEER_EXECUTABLE_PATH pointing at Edge as the
+//    launcher would, and checks every diagram kind is there and the draw.io
+//    file was baked (no drawio-failed).
+// 3. Runs the launcher on smoke.md and on crlf.md with
+//    MD2DOC_LAUNCHER_NO_OPEN=1 and MD2DOC_LAUNCHER_NO_DIALOG=1 (no browser
+//    window, no dialog), reads the edit URL from the newest log, loads the
+//    edit page, saves one edited line through POST /api/save the way the
+//    editor page does, and checks the file on disk — crlf.md must still be
+//    CRLF afterwards.
+// 4. Stops each editor session it started (the never-opened grace is
+//    minutes long; nobody waits for it).
+//
+// It never registers anything: the registry round trip is a separate step of
+// the CI job, against a test root.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { spawnSync } = require('child_process');
+
+// ── Pure helpers (unit-tested on every platform by test/windows-package.test.js) ──
+
+// Markers each diagram kind leaves in a rendered HTML page. A missing marker
+// is reported by its kind's name; a draw.io box that failed to bake is also
+// reported as 'drawio-failed', since that is the Edge path this smoke exists for.
+const HTML_MARKERS = [
+    ['mermaid', '<div class="mermaid"'],
+    ['graphviz', '<div class="graphviz"><svg'],
+    ['wavedrom', '<script type="WaveDrom">'],
+    ['katex', 'class="katex'],
+    ['image', 'src="data:image/png;base64,'],
+    ['drawio', '<div class="drawio" data-drawio-pages='],
+];
+
+function htmlProblems(html) {
+    const problems = HTML_MARKERS.filter(([, marker]) => !html.includes(marker)).map(([kind]) => kind);
+    if (html.includes('class="drawio drawio-failed"')) problems.push('drawio-failed');
+    return problems;
+}
+
+// Launcher logs are md2doc-<YYYYMMDD-HHMMSS>-<pid>.log: by name is by time.
+function newestLog(names) {
+    const logs = names.filter((n) => /^md2doc-.*\.log$/.test(n)).sort();
+    return logs.length ? logs[logs.length - 1] : null;
+}
+
+function eolOf(text) {
+    const crlf = (text.match(/\r\n/g) || []).length;
+    const lf = (text.match(/\n/g) || []).length - crlf;
+    if (crlf && !lf) return 'crlf';
+    if (lf && !crlf) return 'lf';
+    return crlf || lf ? 'mixed' : 'none';
+}
+
+// ── Windows run ──
+
+function fail(msg) {
+    throw new Error(msg);
+}
+
+function findEdge() {
+    const rel = path.join('Microsoft', 'Edge', 'Application', 'msedge.exe');
+    const roots = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA];
+    for (const r of roots) {
+        if (r && fs.existsSync(path.join(r, rel))) return path.join(r, rel);
+    }
+    return null;
+}
+
+function request(method, url, body) {
+    return new Promise((resolve, reject) => {
+        const data = body ? JSON.stringify(body) : null;
+        const r = http.request(url, {
+            method,
+            headers: data ? { 'content-type': 'application/json' } : {},
+        }, (res) => {
+            let buf = '';
+            res.setEncoding('utf8');
+            res.on('data', (c) => (buf += c));
+            res.on('end', () => resolve({ status: res.statusCode, body: buf }));
+        });
+        r.on('error', reject);
+        if (data) r.write(data);
+        r.end();
+    });
+}
+
+function stopSession(port) {
+    // The launcher detaches node; find it by the port it listens on.
+    spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+        `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
+        'ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }'],
+    { stdio: 'inherit' });
+}
+
+async function launchAndSave(folder, file, expectEol) {
+    const logsDir = path.join(folder, 'logs');
+    const r = spawnSync(path.join(folder, 'md2doc.exe'), [file], {
+        env: { ...process.env, MD2DOC_LAUNCHER_NO_OPEN: '1', MD2DOC_LAUNCHER_NO_DIALOG: '1' },
+        encoding: 'utf8',
+        timeout: 60000,
+    });
+    const logName = fs.existsSync(logsDir) ? newestLog(fs.readdirSync(logsDir)) : null;
+    const logText = logName ? fs.readFileSync(path.join(logsDir, logName), 'utf8') : '(no log)';
+    if (r.status !== 0) fail(`launcher exited ${r.status} on ${file}\n${logText}`);
+    const m = /^(http:\/\/127\.0\.0\.1:(\d+)\/edit\/\S+)/m.exec(logText);
+    if (!m) fail(`no edit URL in ${logName}\n${logText}`);
+    const [, url, port] = m;
+    try {
+        const page = await request('GET', url);
+        if (page.status !== 200) fail(`GET ${url} → ${page.status}`);
+        const ed = /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page.body);
+        if (!ed) fail(`the edit page for ${file} has no window.__ED__`);
+        const state = JSON.parse(ed[1].replace(/\\u003c/g, '<'));
+        if (state.eol !== expectEol) fail(`${file}: page eol ${JSON.stringify(state.eol)}, expected ${JSON.stringify(expectEol)}`);
+        const lines = state.lines.slice();
+        lines[0] = lines[0] + ' (smoke edit)';
+        const content = lines.join(state.eol);
+        const save = await request('POST', new URL('/api/save', url).href,
+            { fileId: state.fileId, content, baseMtimeMs: state.mtimeMs });
+        if (save.status !== 200) fail(`save ${file} → ${save.status} ${save.body}`);
+        const onDisk = fs.readFileSync(file, 'utf8');
+        if (onDisk !== content) fail(`${file} on disk differs from the saved content`);
+        process.stdout.write(`[smoke] saved through the editor: ${path.basename(file)} (${eolOf(onDisk)})\n`);
+        return onDisk;
+    } finally {
+        stopSession(port);
+    }
+}
+
+async function main(argv) {
+    if (process.platform !== 'win32') fail('windows/smoke.js runs on Windows only');
+    if (!argv[0]) fail('usage: node windows/smoke.js <md2doc-folder>');
+    const folder = path.resolve(argv[0]);
+    const node = path.join(folder, 'runtime', 'node.exe');
+    const script = path.join(folder, 'app', 'bin', 'md2doc.js');
+    for (const p of [node, script, path.join(folder, 'md2doc.exe')]) {
+        if (!fs.existsSync(p)) fail('missing from the folder: ' + p);
+    }
+
+    const work = path.join(os.tmpdir(), 'md2doc smoke 測試');
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.cpSync(path.join(__dirname, 'fixtures'), work, { recursive: true });
+    const crlfFile = path.join(work, 'crlf.md');
+    if (eolOf(fs.readFileSync(crlfFile, 'utf8')) !== 'crlf') {
+        fail('windows/fixtures/crlf.md is not CRLF any more (check .gitattributes)');
+    }
+
+    const edge = findEdge();
+    if (!edge) fail('Microsoft Edge not found; the draw.io bake check needs it');
+    const md = path.join(work, 'smoke.md');
+    const out = path.join(work, 'smoke.html');
+    const r = spawnSync(node, [script, md, '--out', out], {
+        env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: edge },
+        encoding: 'utf8',
+        timeout: 180000,
+    });
+    if (r.status !== 0) fail(`render exited ${r.status}\n${r.stdout}${r.stderr}`);
+    const problems = htmlProblems(fs.readFileSync(out, 'utf8'));
+    if (problems.length) fail(`rendered HTML is missing or failed: ${problems.join(', ')}\n${r.stderr}`);
+    process.stdout.write(`[smoke] rendered ${out} with every diagram kind (draw.io through ${edge})\n`);
+
+    await launchAndSave(folder, md, '\n');
+    const crlfAfter = await launchAndSave(folder, crlfFile, '\r\n');
+    if (eolOf(crlfAfter) !== 'crlf') fail(`crlf.md is ${eolOf(crlfAfter)} after the save, expected crlf`);
+    process.stdout.write('[smoke] OK\n');
+}
+
+if (require.main === module) {
+    main(process.argv.slice(2)).catch((e) => {
+        process.stderr.write(`[smoke] FAIL: ${e.message}\n`);
+        process.exit(1);
+    });
+}
+
+module.exports = { htmlProblems, newestLog, eolOf };

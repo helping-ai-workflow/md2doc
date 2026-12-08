@@ -1,0 +1,184 @@
+#!/usr/bin/env node
+'use strict';
+
+// Builds the Windows portable folder and its zip (issue #93):
+//
+//   node windows/package.js --launcher <path-to-md2doc.exe> --out <dir>
+//
+//   <dir>/md2doc/md2doc.exe          the launcher (copied from --launcher)
+//   <dir>/md2doc/runtime/node.exe    official Node.js win-x64, version pinned
+//                                    in windows/node-version.txt, SHA-256
+//                                    checked against nodejs.org's SHASUMS256.txt
+//   <dir>/md2doc/runtime/LICENSE     Node's licence, shipped with its binary
+//   <dir>/md2doc/app/                `npm pack` of this repo + production
+//                                    node_modules (PUPPETEER_SKIP_DOWNLOAD=1:
+//                                    the launcher points puppeteer at Edge)
+//   <dir>/md2doc-win-x64-v<version>.zip
+//
+// logs/ is not created here: the launcher creates it on first launch.
+//
+// Meant to run on the Windows runner (npm install there resolves the Windows
+// builds of every dependency). It also runs on Linux for a dry check; the
+// app/ it produces there carries Linux dependency builds and is not shipped.
+//
+// Reproducibility: the repo tracks no lockfile, so the exact dependency set
+// is whatever `npm install` resolves at build time. npm writes it to
+// app/package-lock.json, which stays in the zip as the record of what shipped.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const REPO = path.resolve(__dirname, '..');
+const IS_WIN = process.platform === 'win32';
+
+function zipName(version) {
+    return `md2doc-win-x64-v${version}.zip`;
+}
+
+// SHASUMS256.txt lines are "<hex>  <file name>". Exact name match only.
+function shaFromSums(sumsText, fileName) {
+    for (const line of sumsText.split(/\r?\n/)) {
+        const m = /^([0-9a-fA-F]+)\s+\*?(.+?)\s*$/.exec(line);
+        if (m && m[2] === fileName) return m[1].toLowerCase();
+    }
+    return null;
+}
+
+function parseArgs(argv) {
+    const out = {};
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a === '--launcher' || a === '--out') {
+            if (i + 1 >= argv.length) throw new Error(a + ' needs a value');
+            out[a.slice(2)] = argv[++i];
+        } else {
+            throw new Error('unknown argument: ' + a);
+        }
+    }
+    if (!out.launcher || !out.out) {
+        throw new Error('usage: node windows/package.js --launcher <path-to-md2doc.exe> --out <dir>');
+    }
+    return out;
+}
+
+// npm is npm.cmd on Windows, which Node only spawns through a shell; every
+// argument here is a path or a fixed flag with no double quote in it.
+function run(cmd, args, opts = {}) {
+    const useShell = IS_WIN && cmd === 'npm';
+    const r = useShell
+        ? spawnSync([cmd, ...args.map((a) => `"${a}"`)].join(' '), { ...opts, shell: true, encoding: 'utf8' })
+        : spawnSync(cmd, args, { ...opts, encoding: 'utf8' });
+    if (r.error) throw new Error(`${cmd} could not start: ${r.error.message}`);
+    if (r.status !== 0) {
+        throw new Error(`${cmd} ${args.join(' ')} exited ${r.status}\n${r.stdout || ''}${r.stderr || ''}`);
+    }
+    return r.stdout;
+}
+
+function step(msg) {
+    process.stdout.write(`[package] ${msg}\n`);
+}
+
+// curl ships with Windows 10+ and honours the proxy settings of the machine
+// it runs on; -f turns an HTTP error into a non-zero exit.
+function download(url, dest) {
+    run('curl', ['-fsSL', '--retry', '3', '-o', dest, url]);
+}
+
+function sha256File(file) {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function fetchNode(nodeVersion, cacheDir, runtimeDir) {
+    const base = `https://nodejs.org/dist/${nodeVersion}/`;
+    const zipFile = `node-${nodeVersion}-win-x64.zip`;
+    const zipPath = path.join(cacheDir, zipFile);
+    const sumsPath = path.join(cacheDir, 'SHASUMS256.txt');
+    step(`downloading ${base}SHASUMS256.txt`);
+    download(base + 'SHASUMS256.txt', sumsPath);
+    const want = shaFromSums(fs.readFileSync(sumsPath, 'utf8'), zipFile);
+    if (!want) throw new Error(`SHASUMS256.txt for ${nodeVersion} has no entry for ${zipFile}`);
+    step(`downloading ${base}${zipFile}`);
+    download(base + zipFile, zipPath);
+    const got = sha256File(zipPath);
+    if (got !== want) {
+        throw new Error(`SHA-256 mismatch for ${zipFile}: expected ${want}, got ${got} — refusing to package it`);
+    }
+    step(`verified ${zipFile} (sha256 ${got})`);
+
+    const inner = `node-${nodeVersion}-win-x64`;
+    const extractDir = path.join(cacheDir, 'node-extract');
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.mkdirSync(extractDir, { recursive: true });
+    const members = [`${inner}/node.exe`, `${inner}/LICENSE`];
+    // Windows' tar.exe (bsdtar) reads zip; GNU tar does not, so unzip there.
+    if (IS_WIN) run('tar', ['-xf', zipPath, '-C', extractDir, ...members]);
+    else run('unzip', ['-q', '-o', zipPath, ...members, '-d', extractDir]);
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    fs.copyFileSync(path.join(extractDir, inner, 'node.exe'), path.join(runtimeDir, 'node.exe'));
+    fs.copyFileSync(path.join(extractDir, inner, 'LICENSE'), path.join(runtimeDir, 'LICENSE'));
+}
+
+function buildApp(cacheDir, appDir) {
+    const packDir = path.join(cacheDir, 'pack');
+    fs.rmSync(packDir, { recursive: true, force: true });
+    fs.mkdirSync(packDir, { recursive: true });
+    step('npm pack');
+    const packed = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', packDir], { cwd: REPO }));
+    const tarball = path.join(packDir, packed[0].filename);
+    run('tar', ['-xzf', tarball, '-C', packDir]);
+    fs.renameSync(path.join(packDir, 'package'), appDir);
+    step('npm install --omit=dev in app/ (PUPPETEER_SKIP_DOWNLOAD=1)');
+    run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], {
+        cwd: appDir,
+        env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: '1' },
+    });
+}
+
+function makeZip(outDir, folderName, zipPath) {
+    fs.rmSync(zipPath, { force: true });
+    step(`zipping ${path.basename(zipPath)}`);
+    // Windows' tar.exe writes a zip with -a and a .zip name.
+    if (IS_WIN) run('tar', ['-a', '-c', '-f', zipPath, '-C', outDir, folderName]);
+    else run('zip', ['-q', '-r', zipPath, folderName], { cwd: outDir });
+}
+
+function main(argv) {
+    const args = parseArgs(argv);
+    const version = require(path.join(REPO, 'package.json')).version;
+    const nodeVersion = fs.readFileSync(path.join(__dirname, 'node-version.txt'), 'utf8').trim();
+    if (!/^v\d+\.\d+\.\d+$/.test(nodeVersion)) throw new Error('windows/node-version.txt is not vX.Y.Z: ' + nodeVersion);
+    const launcher = path.resolve(args.launcher);
+    if (!fs.statSync(launcher).isFile()) throw new Error('--launcher is not a file: ' + launcher);
+
+    const outDir = path.resolve(args.out);
+    const root = path.join(outDir, 'md2doc');
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-winpkg-'));
+    try {
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.mkdirSync(root, { recursive: true });
+        fetchNode(nodeVersion, cacheDir, path.join(root, 'runtime'));
+        buildApp(cacheDir, path.join(root, 'app'));
+        fs.copyFileSync(launcher, path.join(root, 'md2doc.exe'));
+        const zipPath = path.join(outDir, zipName(version));
+        makeZip(outDir, 'md2doc', zipPath);
+        step(`done: ${zipPath}`);
+        return zipPath;
+    } finally {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+}
+
+if (require.main === module) {
+    try {
+        main(process.argv.slice(2));
+    } catch (e) {
+        process.stderr.write(`[package] error: ${e.message}\n`);
+        process.exit(1);
+    }
+}
+
+module.exports = { zipName, shaFromSums };

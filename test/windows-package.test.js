@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+'use strict';
+
+// Pure parts of the Windows portable-app packaging (issue #93). Runs on any
+// platform: windows/package.js's download / pack / zip steps and
+// windows/smoke.js's Windows-only run are not exercised here, only the
+// helpers they decide with.
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { spawnSync } = require('child_process');
+
+const REPO = path.resolve(__dirname, '..');
+const { zipName, shaFromSums } = require('../windows/package.js');
+const { htmlProblems, newestLog, eolOf } = require('../windows/smoke.js');
+
+// --- zip name follows package.json's version exactly ---
+assert.strictEqual(zipName('3.19.0'), 'md2doc-win-x64-v3.19.0.zip');
+
+// --- SHASUMS256.txt lookup: exact file name, null when absent ---
+assert.strictEqual(shaFromSums('abc  node-v22.1.0-win-x64.zip\ndef  other.zip\n', 'node-v22.1.0-win-x64.zip'), 'abc');
+assert.strictEqual(shaFromSums('def  other.zip\n', 'node-v22.1.0-win-x64.zip'), null);
+// a longer name that merely ends with the wanted one is not a match
+assert.strictEqual(shaFromSums('abc  win-x64/node-v22.1.0-win-x64.zip.asc\n', 'node-v22.1.0-win-x64.zip'), null);
+// CRLF line ends (a sums file saved on Windows) still match
+assert.strictEqual(shaFromSums('abc  node-v22.1.0-win-x64.zip\r\n', 'node-v22.1.0-win-x64.zip'), 'abc');
+
+// --- the pinned Node version is a plain vX.Y.Z ---
+assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'utf8').trim(), /^v\d+\.\d+\.\d+$/);
+
+// --- the npm package does not ship the launcher sources or the packaging scripts ---
+{
+    const r = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+        cwd: REPO, encoding: 'utf8', shell: process.platform === 'win32',
+    });
+    assert.strictEqual(r.status, 0, 'npm pack --dry-run exits 0\n' + r.stderr);
+    const files = JSON.parse(r.stdout)[0].files.map((f) => f.path.replace(/\\/g, '/'));
+    assert.ok(files.length > 0, 'npm pack --dry-run lists files');
+    const leaked = files.filter((f) => f.startsWith('windows/'));
+    assert.deepStrictEqual(leaked, [], 'no path under windows/ in the npm package');
+}
+
+// --- smoke: what a rendered fixture must contain ---
+{
+    const good = [
+        '<div class="mermaid">', '<div class="graphviz"><svg>', '<script type="WaveDrom">',
+        '<span class="katex">', '<img src="data:image/png;base64,AAAA">',
+        '<div class="drawio" data-drawio-pages="x">',
+    ].join('\n');
+    assert.deepStrictEqual(htmlProblems(good), []);
+    assert.deepStrictEqual(htmlProblems(''), ['mermaid', 'graphviz', 'wavedrom', 'katex', 'image', 'drawio']);
+    // a draw.io box that failed to bake is a problem even though the baked marker is absent anyway
+    const failed = good.replace('<div class="drawio" data-drawio-pages="x">',
+        '<div class="drawio drawio-failed"><p>drawio 圖無法渲染：x</p></div>');
+    assert.deepStrictEqual(htmlProblems(failed), ['drawio', 'drawio-failed']);
+}
+
+// --- smoke: the newest launcher log is the last md2doc-*.log by name ---
+assert.strictEqual(newestLog(['notes.txt', 'md2doc-20261208-090503-12.log', 'md2doc-20261208-100000-7.log']),
+    'md2doc-20261208-100000-7.log');
+assert.strictEqual(newestLog(['notes.txt']), null);
+
+// --- smoke: line-ending census (the CRLF fixture must stay CRLF after a save) ---
+assert.strictEqual(eolOf('a\r\nb\r\n'), 'crlf');
+assert.strictEqual(eolOf('a\nb\n'), 'lf');
+assert.strictEqual(eolOf('a\r\nb\n'), 'mixed');
+
+console.log('windows-package.test.js OK');
