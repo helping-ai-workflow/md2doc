@@ -17,12 +17,25 @@ name: Publish to npm
 # - a tag pushed by hand (vX.Y.Z), as before v3.18.6: the same checks, no tag to
 #   create.
 # A version already on npm is never published again (the run says so and passes).
+#
+# The Windows zip (issue #93): after a release run publishes, the windows-zip
+# job builds md2doc-win-x64-vX.Y.Z.zip from the release tag and attaches it to
+# the GitHub Release vX.Y.Z. It needs the publish job but never blocks it: npm
+# is out before the zip starts. When it fails, rebuild it with "Run workflow"
+# (workflow_dispatch) and the version, e.g. 3.20.0; that run skips the publish
+# job and only builds and attaches the zip for the existing tag. A launcher fix
+# ships with the next npm version, so the zip and npm versions never diverge.
 on:
   push:
     branches:
       - main
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Existing released version to rebuild the Windows zip for (e.g. 3.20.0)'
+        required: true
 
 concurrency:
   group: publish
@@ -30,7 +43,11 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    outputs:
+      make: ${{ steps.rel.outputs.make }}
+      tag: ${{ steps.rel.outputs.tag }}
     permissions:
       contents: write   # the tag, on a push to main
       id-token: write
@@ -100,3 +117,50 @@ jobs:
           npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  windows-zip:
+    needs: publish
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.publish.result == 'success' && needs.publish.outputs.make != 'nothing'))
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write   # create the GitHub Release / upload the zip
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: '1'
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || needs.publish.outputs.tag }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Version agrees with the tag
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          test "v$v" = "$TAG" || { echo "package.json says v$v, tag is $TAG"; exit 1; }
+
+      - name: Build the launcher
+        working-directory: windows/launcher
+        run: cargo build --release
+
+      - name: Package the portable folder
+        shell: bash
+        run: node windows/package.js --launcher windows/launcher/target/release/md2doc.exe --out "$RUNNER_TEMP/pkg"
+
+      - name: Smoke-test the unzipped folder
+        shell: bash
+        run: node windows/smoke.js "$RUNNER_TEMP/pkg/md2doc"
+
+      - name: Attach the zip to the GitHub Release
+        shell: bash
+        run: |
+          zip="$RUNNER_TEMP/pkg/md2doc-win-x64-$TAG.zip"
+          test -s "$zip"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "See CHANGELOG.md"
+          gh release upload "$TAG" "$zip" --clobber
