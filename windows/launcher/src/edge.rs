@@ -30,7 +30,7 @@ pub fn app_paths_value() -> Option<PathBuf> {
 pub fn candidates() -> Vec<PathBuf> {
     ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
         .iter()
-        .filter_map(|v| std::env::var_os(v))
+        .filter_map(std::env::var_os)
         .map(|base| PathBuf::from(base).join(r"Microsoft\Edge\Application\msedge.exe"))
         .collect()
 }

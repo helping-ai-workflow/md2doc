@@ -1,6 +1,9 @@
-#![cfg_attr(windows, windows_subsystem = "windows")]
+// GUI subsystem: no console window on a double-click. Test builds stay
+// console programs so the harness's output reaches the CI log.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 // Off Windows only the pure parts are built, for the unit tests.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod dialog;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod edge;
@@ -100,7 +103,13 @@ fn run(cmd: Command) -> i32 {
             std::fs::write(path, json).map_or(1, |_| 0)
         }
         Command::Files(files) => launch::run_files(&files),
-        Command::Dialog => 0,
+        Command::Dialog => {
+            // Development and CI never open a window (owner rule).
+            if !launch::env_flag("MD2DOC_LAUNCHER_NO_DIALOG") {
+                dialog::show_main(&root, &exe);
+            }
+            0
+        }
         Command::Usage => 1,
     }
 }
