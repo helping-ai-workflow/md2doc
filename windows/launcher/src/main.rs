@@ -1,0 +1,169 @@
+// GUI subsystem: no console window on a double-click. Test builds stay
+// console programs so the harness's output reaches the CI log.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
+// Off Windows only the pure parts are built, for the unit tests.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod dialog;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod edge;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod launch;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod logs;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod paths;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod registry;
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+pub const VERSION: &str = env!("MD2DOC_VERSION");
+
+/// What one launch does, decided from its arguments alone.
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    /// No arguments (the user double-clicked md2doc.exe): the status dialog.
+    Dialog,
+    /// Explorer's `"%1"`: open each file in md2doc's editor.
+    Files(Vec<OsString>),
+    /// Hidden flags for CI and scripts; they never show a dialog.
+    Register,
+    Unregister,
+    StatusJson(PathBuf),
+    /// An unknown flag, or `--status-json` without its path.
+    Usage,
+}
+
+fn parse_args(args: Vec<OsString>) -> Command {
+    let mut it = args.into_iter();
+    let Some(first) = it.next() else { return Command::Dialog };
+    match first.to_str() {
+        Some("--register") if it.len() == 0 => Command::Register,
+        Some("--unregister") if it.len() == 0 => Command::Unregister,
+        Some("--status-json") => match (it.next(), it.next()) {
+            (Some(p), None) => Command::StatusJson(p.into()),
+            _ => Command::Usage,
+        },
+        Some("--") => {
+            let files: Vec<OsString> = it.collect();
+            if files.is_empty() { Command::Dialog } else { Command::Files(files) }
+        }
+        Some(f) if f.starts_with("--") => Command::Usage,
+        _ => Command::Files(std::iter::once(first).chain(it).collect()),
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// `--status-json`'s file: `{"version","registered","command","exe"}`.
+fn status_json(version: &str, command: Option<&str>, exe: &str) -> String {
+    format!(
+        r#"{{"version":{},"registered":{},"command":{},"exe":{}}}"#,
+        json_str(version),
+        command.is_some(),
+        command.map_or("null".to_string(), json_str),
+        json_str(exe)
+    )
+}
+
+fn main() {
+    let cmd = parse_args(std::env::args_os().skip(1).collect());
+    std::process::exit(run(cmd));
+}
+
+#[cfg(windows)]
+fn run(cmd: Command) -> i32 {
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(_) => return 1,
+    };
+    let root = registry::RegRoot::from_env();
+    match cmd {
+        Command::Register => registry::register(&root, &exe).map_or(1, |_| 0),
+        Command::Unregister => registry::unregister(&root).map_or(1, |_| 0),
+        Command::StatusJson(path) => {
+            let json = status_json(VERSION, registry::read_command(&root).as_deref(), &exe.display().to_string());
+            std::fs::write(path, json).map_or(1, |_| 0)
+        }
+        Command::Files(files) => launch::run_files(&files),
+        Command::Dialog => {
+            // Development and CI never open a window (owner rule).
+            if !launch::env_flag("MD2DOC_LAUNCHER_NO_DIALOG") {
+                dialog::show_main(&root, &exe);
+            }
+            0
+        }
+        Command::Usage => 1,
+    }
+}
+
+#[cfg(not(windows))]
+fn run(_cmd: Command) -> i32 {
+    eprintln!("md2doc's launcher runs on Windows only.");
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn os(v: &[&str]) -> Vec<OsString> {
+        v.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn parse_flags() {
+        assert_eq!(parse_args(os(&["--register"])), Command::Register);
+        assert_eq!(parse_args(os(&["--unregister"])), Command::Unregister);
+        assert_eq!(parse_args(os(&["--status-json", r"C:\s.json"])), Command::StatusJson(r"C:\s.json".into()));
+        assert_eq!(parse_args(os(&["--status-json"])), Command::Usage);
+        assert_eq!(parse_args(os(&["--bogus"])), Command::Usage);
+    }
+
+    #[test]
+    fn parse_files_and_nothing() {
+        assert_eq!(parse_args(os(&[])), Command::Dialog);
+        assert_eq!(parse_args(os(&[r"C:\a b.md", r"C:\c.md"])), Command::Files(os(&[r"C:\a b.md", r"C:\c.md"])));
+        // A file whose name starts with "--" is still a file after a "--" separator.
+        assert_eq!(parse_args(os(&["--", "--register"])), Command::Files(os(&["--register"])));
+    }
+
+    #[test]
+    fn status_json_shape() {
+        assert_eq!(
+            status_json("3.19.0", Some(r#""C:\t\md2doc.exe" "%1""#), r"C:\t\md2doc.exe"),
+            r#"{"version":"3.19.0","registered":true,"command":"\"C:\\t\\md2doc.exe\" \"%1\"","exe":"C:\\t\\md2doc.exe"}"#
+        );
+        assert_eq!(
+            status_json("3.19.0", None, "C:\\測試\u{1}.exe"),
+            "{\"version\":\"3.19.0\",\"registered\":false,\"command\":null,\"exe\":\"C:\\\\測試\\u0001.exe\"}"
+        );
+        let v: serde_json::Value = serde_json::from_str(&status_json("1", Some("a\"b"), "x")).unwrap();
+        assert_eq!(v["command"], "a\"b");
+    }
+    #[test]
+    fn version_matches_package_json() {
+        let pkg = concat!(env!("CARGO_MANIFEST_DIR"), "/../../package.json");
+        let text = std::fs::read_to_string(pkg).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(env!("MD2DOC_VERSION"), json["version"].as_str().unwrap());
+    }
+}
