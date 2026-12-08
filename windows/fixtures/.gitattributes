@@ -1,0 +1,4 @@
+# Byte-exact fixtures for windows/smoke.js: crlf.md must stay CRLF and
+# smoke.md must stay LF on a Windows checkout (core.autocrlf=true on the
+# GitHub runner would otherwise rewrite both).
+* -text
