@@ -12,7 +12,7 @@ const assert = require('assert');
 const { spawnSync } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..');
-const { zipName, shaFromSums, tarCommand } = require('../windows/package.js');
+const { zipName, shaFromSums, tarCommand, moveDir } = require('../windows/package.js');
 const { htmlProblems, newestLog, eolOf } = require('../windows/smoke.js');
 
 // --- zip name follows package.json's version exactly ---
@@ -34,6 +34,32 @@ assert.strictEqual(tarCommand('win32', { SystemRoot: 'C:\\Windows' }), 'C:\\Wind
 assert.strictEqual(tarCommand('win32', { SYSTEMROOT: 'D:\\WIN' }), 'D:\\WIN\\System32\\tar.exe');
 assert.strictEqual(tarCommand('win32', {}), 'C:\\Windows\\System32\\tar.exe');
 assert.strictEqual(tarCommand('linux', { SystemRoot: 'C:\\Windows' }), 'tar');
+
+// --- moveDir: a rename across volumes (EXDEV) falls back to copy + remove ---
+// windows.yml's second run: the npm-pack temp dir is on C:, $RUNNER_TEMP on D:.
+{
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-movedir-'));
+    try {
+        const src = path.join(tmp, 'src');
+        fs.mkdirSync(path.join(src, 'bin'), { recursive: true });
+        fs.writeFileSync(path.join(src, 'bin', 'md2doc.js'), 'x');
+        const dst = path.join(tmp, 'out', 'app');
+        fs.mkdirSync(path.dirname(dst));
+        const exdev = Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
+        moveDir(src, dst, { ...fs, renameSync() { throw exdev; } });
+        assert.strictEqual(fs.readFileSync(path.join(dst, 'bin', 'md2doc.js'), 'utf8'), 'x', 'copied across the volume boundary');
+        assert.ok(!fs.existsSync(src), 'the source is removed after the copy');
+        // any other rename error is not swallowed
+        const eperm = Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        assert.throws(() => moveDir(dst, path.join(tmp, 'x'), { ...fs, renameSync() { throw eperm; } }), /EPERM/);
+        // the plain same-volume case still renames
+        moveDir(dst, path.join(tmp, 'again'));
+        assert.ok(fs.existsSync(path.join(tmp, 'again', 'bin', 'md2doc.js')) && !fs.existsSync(dst));
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
 
 // --- the pinned Node version is a plain vX.Y.Z ---
 assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'utf8').trim(), /^v\d+\.\d+\.\d+$/);

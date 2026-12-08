@@ -90,6 +90,18 @@ function tarCommand(platform = process.platform, env = process.env) {
 }
 const TAR = tarCommand();
 
+// rename, or copy + remove when the two paths are on different volumes
+// (EXDEV): on the GitHub runner os.tmpdir() is on C: and $RUNNER_TEMP on D:.
+function moveDir(src, dst, fsImpl = fs) {
+    try {
+        fsImpl.renameSync(src, dst);
+    } catch (e) {
+        if (e.code !== 'EXDEV') throw e;
+        fsImpl.cpSync(src, dst, { recursive: true });
+        fsImpl.rmSync(src, { recursive: true, force: true });
+    }
+}
+
 function step(msg) {
     process.stdout.write(`[package] ${msg}\n`);
 }
@@ -142,7 +154,7 @@ function buildApp(cacheDir, appDir) {
     const packed = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', packDir], { cwd: REPO }));
     const tarball = path.join(packDir, packed[0].filename);
     run(TAR, ['-xzf', tarball, '-C', packDir]);
-    fs.renameSync(path.join(packDir, 'package'), appDir);
+    moveDir(path.join(packDir, 'package'), appDir);
     step('npm install --omit=dev in app/ (PUPPETEER_SKIP_DOWNLOAD=1)');
     run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], {
         cwd: appDir,
@@ -193,4 +205,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { zipName, shaFromSums, tarCommand };
+module.exports = { zipName, shaFromSums, tarCommand, moveDir };
