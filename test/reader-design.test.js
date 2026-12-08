@@ -269,7 +269,10 @@ const SIDE_MD = ['# Doc', '', '## 1. Alpha', '', 'zebrafinch alpha text.', '', '
 check('sidebar: markup — Contents row, icon buttons, labelled clear, keyboard-only submit', async () => {
   const { html } = render(SIDE_MD);
   assert.match(html, /<span class="toc-title">Contents<\/span>/);
-  assert.match(html, /placeholder="Search this document"/);
+  // v3.19.0 (issue 92): one word, as the documentation sites it was compared with use;
+  // the long form (143px) did not fit a 220px sidebar's pill.
+  assert.match(html, /placeholder="Search"/);
+  assert.doesNotMatch(html, /Search this document/);
   assert.match(html, />Search<\/label>/, 'label text kept for screen readers');
   assert.match(html, /<button id="doc-search-submit" type="button" tabindex="-1">Search<\/button>/);
   assert.match(html, /<button id="doc-search-clear" type="button" aria-label="Clear search" title="Clear search"><svg/);
@@ -277,8 +280,14 @@ check('sidebar: markup — Contents row, icon buttons, labelled clear, keyboard-
     assert.match(html, new RegExp('<button id="' + id + '"[^>]*><svg'), id + ' carries an icon');
   }
 });
-check('sidebar: one grey panel, no inner cards, visually hidden label', async () => {
+// v3.19.0 (issue 92): the desktop sidebar has no panel at all (transparent);
+// the <= 1080px drawer keeps its grey panel.
+check('sidebar: no panel on desktop, grey drawer on the phone, no inner cards, visually hidden label', async () => {
   const { htmlPath } = render(SIDE_MD);
+  const phone = await openPage(htmlPath, 390, 844);
+  const drawer = await phone.$eval('.reader-sidebar', (e) => getComputedStyle(e).backgroundColor);
+  await phone.close();
+  assert.strictEqual(drawer, 'rgb(243, 245, 247)', 'the drawer keeps its panel');
   const page = await openPage(htmlPath);
   const s = await page.evaluate(() => {
     const c = (sel) => getComputedStyle(document.querySelector(sel));
@@ -286,7 +295,7 @@ check('sidebar: one grey panel, no inner cards, visually hidden label', async ()
       labelW: document.querySelector('.reader-search-label').getBoundingClientRect().width, headerDir: c('.toc-header').flexDirection };
   });
   await page.close();
-  assert.strictEqual(s.panel, 'rgb(243, 245, 247)');
+  assert.strictEqual(s.panel, 'rgba(0, 0, 0, 0)');
   assert.strictEqual(s.tocBorder, '0px');
   assert.strictEqual(s.toolsBg, 'rgba(0, 0, 0, 0)');
   assert.ok(s.labelW <= 1, 'label visually hidden, width ' + s.labelW);
