@@ -75,4 +75,10 @@ const { resolveViewerCommand } = require('../lib/editor/open.js');
     assert.deepStrictEqual(win.args, ['/c', 'start', '""', 'http://127.0.0.1:1234/edit/0']);
 }
 
+// The viewer is spawned with a hidden window (issue #93): the Windows
+// launcher starts node with CREATE_NO_WINDOW, and without windowsHide a
+// `cmd /c start` spawned from a console-less node allocates a console and
+// flashes a window on every double-click.
+assert.deepStrictEqual(require('../lib/editor/open.js').VIEWER_SPAWN_OPTS, { stdio: 'ignore', windowsHide: true });
+
 console.log('open-viewer.test.js OK');
