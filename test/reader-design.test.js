@@ -329,13 +329,22 @@ check('sidebar: current location is blue and its whole path is bold', async () =
   const s = await page.evaluate(() => {
     const active = document.querySelector('.toc a.is-active');
     const parent = active.closest('li').parentElement.closest('li').querySelector(':scope > details > summary > a');
-    return { bg: getComputedStyle(active).backgroundColor, color: getComputedStyle(active).color, parentWeight: getComputedStyle(parent).fontWeight, crumb: getComputedStyle(document.querySelector('.toc-breadcrumb')).display };
+    return { bg: getComputedStyle(active).backgroundColor, color: getComputedStyle(active).color, edge: getComputedStyle(active).borderLeftColor, parentWeight: getComputedStyle(parent).fontWeight, crumb: getComputedStyle(document.querySelector('.toc-breadcrumb')).display };
   });
   await page.close();
-  assert.strictEqual(s.bg, 'rgb(219, 230, 243)');
-  assert.strictEqual(s.color, 'rgb(5, 80, 174)');
+  // v3.19.0 (issue 92): on desktop the active row is blue text on a blue left
+  // edge, no fill; the <= 1080px drawer keeps the filled row (checked below).
+  assert.strictEqual(s.bg, 'rgba(0, 0, 0, 0)');
+  assert.strictEqual(s.color, 'rgb(9, 105, 218)');
+  assert.strictEqual(s.edge, 'rgb(9, 105, 218)');
   assert.strictEqual(s.parentWeight, '600', 'ancestor row bold');
   assert.strictEqual(s.crumb, 'none', 'breadcrumb replaced by the path highlight');
+  const phone = await openPage(htmlPath, 390, 844);
+  await phone.evaluate(() => document.getElementById('1-1-alpha-child').scrollIntoView());
+  await new Promise((r) => setTimeout(r, 500));
+  const d = await phone.$eval('.toc a.is-active', (a) => ({ bg: getComputedStyle(a).backgroundColor, color: getComputedStyle(a).color }));
+  await phone.close();
+  assert.deepStrictEqual(d, { bg: 'rgb(219, 230, 243)', color: 'rgb(5, 80, 174)' }, 'the drawer keeps the filled active row');
 });
 
 check('sidebar: an active PARENT row keeps the active colour', async () => {
@@ -354,8 +363,9 @@ check('sidebar: an active PARENT row keeps the active colour', async () => {
   });
   await page.close();
   assert.strictEqual(s.inSummary, 'SUMMARY', 'active row is a parent row, got ' + JSON.stringify(s));
-  assert.strictEqual(s.color, 'rgb(5, 80, 174)');
-  assert.strictEqual(s.bg, 'rgb(219, 230, 243)');
+  // v3.19.0 (issue 92): the desktop active colour (no fill).
+  assert.strictEqual(s.color, 'rgb(9, 105, 218)');
+  assert.strictEqual(s.bg, 'rgba(0, 0, 0, 0)');
 });
 
 // ── Task 8: TOC root ───────────────────────────────────────────────────────
