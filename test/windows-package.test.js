@@ -12,7 +12,7 @@ const assert = require('assert');
 const { spawnSync } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..');
-const { zipName, shaFromSums } = require('../windows/package.js');
+const { zipName, shaFromSums, tarCommand } = require('../windows/package.js');
 const { htmlProblems, newestLog, eolOf } = require('../windows/smoke.js');
 
 // --- zip name follows package.json's version exactly ---
@@ -25,6 +25,15 @@ assert.strictEqual(shaFromSums('def  other.zip\n', 'node-v22.1.0-win-x64.zip'), 
 assert.strictEqual(shaFromSums('abc  win-x64/node-v22.1.0-win-x64.zip.asc\n', 'node-v22.1.0-win-x64.zip'), null);
 // CRLF line ends (a sums file saved on Windows) still match
 assert.strictEqual(shaFromSums('abc  node-v22.1.0-win-x64.zip\r\n', 'node-v22.1.0-win-x64.zip'), 'abc');
+
+// --- tar on Windows is the system's bsdtar by absolute path, never PATH's ---
+// windows.yml runs package.js from Git Bash, whose PATH puts GNU tar first:
+// GNU tar reads "C:\\..." as a remote host ("Cannot connect to C: resolve
+// failed", windows.yml's first run) and cannot read a zip at all.
+assert.strictEqual(tarCommand('win32', { SystemRoot: 'C:\\Windows' }), 'C:\\Windows\\System32\\tar.exe');
+assert.strictEqual(tarCommand('win32', { SYSTEMROOT: 'D:\\WIN' }), 'D:\\WIN\\System32\\tar.exe');
+assert.strictEqual(tarCommand('win32', {}), 'C:\\Windows\\System32\\tar.exe');
+assert.strictEqual(tarCommand('linux', { SystemRoot: 'C:\\Windows' }), 'tar');
 
 // --- the pinned Node version is a plain vX.Y.Z ---
 assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'utf8').trim(), /^v\d+\.\d+\.\d+$/);

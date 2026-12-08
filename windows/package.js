@@ -78,6 +78,18 @@ function run(cmd, args, opts = {}) {
     return r.stdout;
 }
 
+// Windows' own tar.exe (bsdtar, System32) by absolute path. windows.yml runs
+// this script from Git Bash, whose PATH finds GNU tar first, and GNU tar both
+// reads "C:\\..." as host:path ("Cannot connect to C: resolve failed") and
+// cannot read or write a zip. Node's env lookup is case-insensitive on
+// Windows only, so both spellings are tried for the pure test.
+function tarCommand(platform = process.platform, env = process.env) {
+    if (platform !== 'win32') return 'tar';
+    const root = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
+    return path.win32.join(root, 'System32', 'tar.exe');
+}
+const TAR = tarCommand();
+
 function step(msg) {
     process.stdout.write(`[package] ${msg}\n`);
 }
@@ -115,7 +127,7 @@ function fetchNode(nodeVersion, cacheDir, runtimeDir) {
     fs.mkdirSync(extractDir, { recursive: true });
     const members = [`${inner}/node.exe`, `${inner}/LICENSE`];
     // Windows' tar.exe (bsdtar) reads zip; GNU tar does not, so unzip there.
-    if (IS_WIN) run('tar', ['-xf', zipPath, '-C', extractDir, ...members]);
+    if (IS_WIN) run(TAR, ['-xf', zipPath, '-C', extractDir, ...members]);
     else run('unzip', ['-q', '-o', zipPath, ...members, '-d', extractDir]);
     fs.mkdirSync(runtimeDir, { recursive: true });
     fs.copyFileSync(path.join(extractDir, inner, 'node.exe'), path.join(runtimeDir, 'node.exe'));
@@ -129,7 +141,7 @@ function buildApp(cacheDir, appDir) {
     step('npm pack');
     const packed = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', packDir], { cwd: REPO }));
     const tarball = path.join(packDir, packed[0].filename);
-    run('tar', ['-xzf', tarball, '-C', packDir]);
+    run(TAR, ['-xzf', tarball, '-C', packDir]);
     fs.renameSync(path.join(packDir, 'package'), appDir);
     step('npm install --omit=dev in app/ (PUPPETEER_SKIP_DOWNLOAD=1)');
     run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], {
@@ -142,7 +154,7 @@ function makeZip(outDir, folderName, zipPath) {
     fs.rmSync(zipPath, { force: true });
     step(`zipping ${path.basename(zipPath)}`);
     // Windows' tar.exe writes a zip with -a and a .zip name.
-    if (IS_WIN) run('tar', ['-a', '-c', '-f', zipPath, '-C', outDir, folderName]);
+    if (IS_WIN) run(TAR, ['-a', '-c', '-f', zipPath, '-C', outDir, folderName]);
     else run('zip', ['-q', '-r', zipPath, folderName], { cwd: outDir });
 }
 
@@ -181,4 +193,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { zipName, shaFromSums };
+module.exports = { zipName, shaFromSums, tarCommand };
