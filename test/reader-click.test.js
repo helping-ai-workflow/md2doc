@@ -92,17 +92,28 @@ fs.writeFileSync(themeMdPath, themeMd.join('\n'), 'utf8');
 const themeRun = spawnSync(process.execPath, [LIB, themeMdPath, themeHtmlPath], { cwd: REPO, encoding: 'utf8' });
 assert.strictEqual(themeRun.status, 0, 'theme fixture renders: ' + themeRun.stderr);
 const THEME_URL = 'file://' + themeHtmlPath;
+// The same document with Mermaid drawn by the page itself, the path a render
+// without Chromium still takes (bakeMermaidHtml falls back to it): the checks
+// that spy on the in-page engine run against this one, since a reader drawn at
+// render time carries no engine to spy on.
+const themeLiveHtmlPath = path.join(tmpDir, 'theme-live.html');
+const themeLiveRun = spawnSync(process.execPath, [LIB, themeMdPath, themeLiveHtmlPath], { cwd: REPO, encoding: 'utf8',
+  env: Object.assign({}, process.env, { PUPPETEER_EXECUTABLE_PATH: path.join(tmpDir, 'no-such-browser') }) });
+assert.strictEqual(themeLiveRun.status, 0, 'live theme fixture renders: ' + themeLiveRun.stderr);
+assert.ok(/data-md2doc-diagram-engine="mermaid"/.test(fs.readFileSync(themeLiveHtmlPath, 'utf8')), 'guard: the live theme fixture draws mermaid in the page');
+const THEME_LIVE_URL = 'file://' + themeLiveHtmlPath;
 const plainMdPath = path.join(tmpDir, 'plain.md');
 const plainHtmlPath = path.join(tmpDir, 'plain.html');
 fs.writeFileSync(plainMdPath, 'Just a paragraph with no heading and no diagram.\n', 'utf8');
 assert.strictEqual(spawnSync(process.execPath, [LIB, plainMdPath, plainHtmlPath], { cwd: REPO, encoding: 'utf8' }).status, 0);
 const PLAIN_URL = 'file://' + plainHtmlPath;
 // Per-check fixtures live in their own files so the shared theme fixture stays unchanged.
-function fixtureUrl(name, mdLines) {
+function fixtureUrl(name, mdLines, env) {
   const mdFile = path.join(tmpDir, name + '.md');
   const htmlFile = path.join(tmpDir, name + '.html');
   fs.writeFileSync(mdFile, mdLines.join('\n'), 'utf8');
-  const r = spawnSync(process.execPath, [LIB, mdFile, htmlFile], { cwd: REPO, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [LIB, mdFile, htmlFile], { cwd: REPO, encoding: 'utf8',
+    env: env ? Object.assign({}, process.env, env) : process.env });
   assert.strictEqual(r.status, 0, name + ' renders: ' + r.stderr);
   return 'file://' + htmlFile;
 }
@@ -1535,7 +1546,7 @@ async function mermaidFill(page) {
   return page.$eval('.content .mermaid svg .node rect, .content .mermaid svg .node polygon', (r) => getComputedStyle(r).fill);
 }
 check('desktop: mermaid redraws dark and swaps back to the same light render', DESKTOP, async (page) => {
-  await gotoTheme(page); await wait(1200);
+  await gotoTheme(page, THEME_LIVE_URL); await wait(1200);
   const light = await mermaidFill(page);
   assert.strictEqual(light, 'rgb(234, 242, 253)', 'light primaryColor');
   await page.evaluate(() => { window.__runs = 0; const render = mermaid.render.bind(mermaid); mermaid.render = (a, b) => { window.__runs++; return render(a, b); }; });
@@ -1554,7 +1565,7 @@ check('desktop: a saved dark choice draws mermaid dark on load', DESKTOP, async 
   assert.strictEqual(await mermaidFill(page), 'rgb(36, 54, 79)');
 });
 check('desktop: two quick toggles while dark is still drawing end light', DESKTOP, async (page) => {
-  await gotoTheme(page); await wait(1200);
+  await gotoTheme(page, THEME_LIVE_URL); await wait(1200);
   await page.evaluate(() => { window.__runs = 0; const render = mermaid.render.bind(mermaid); mermaid.render = (a, b) => { window.__runs++; return new Promise((r) => setTimeout(r, 600)).then(() => render(a, b)); }; });
   await page.click('#md2doc-theme-toggle'); await page.click('#md2doc-theme-toggle');
   await wait(2500);
@@ -2110,7 +2121,9 @@ check('desktop: toggling dark does not move the reading position (mermaid-heavy 
 check('desktop: one broken mermaid block does not defeat the cache', DESKTOP, async (page) => {
   const url = fixtureUrl('mermaid-broken', ['# Broken', '', '## 1. A', '',
     '\x60\x60\x60mermaid', 'graph LR', '  A[ok] --> B[fine]', '\x60\x60\x60', '',
-    '\x60\x60\x60mermaid', 'graph LR; A -->', '\x60\x60\x60', '']);
+    '\x60\x60\x60mermaid', 'graph LR; A -->', '\x60\x60\x60', ''],
+    // Drawn by the page (the no-Chromium path): this check counts engine calls.
+    { PUPPETEER_EXECUTABLE_PATH: path.join(tmpDir, 'no-such-browser') });
   await gotoTheme(page, url); await wait(1500);
   await page.evaluate(() => {
     window.__draws = 0;

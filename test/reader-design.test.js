@@ -221,7 +221,10 @@ check('mermaid: base theme with md2doc link blue, in reader and edit mode', asyn
   // directly as their stroke, so the computed colour is unambiguous.
   const { html, htmlPath } = render(['# M', '', '\x60\x60\x60mermaid', 'graph TD', '  A[Start] --> B[End]', '\x60\x60\x60', '']);
   assert.ok(!/theme: 'default'/.test(html), 'default theme gone');
-  assert.match(html, /mermaid\.initialize\(\{ startOnLoad: true, theme: 'base', themeVariables: \{[^}]*primaryBorderColor: '#0969da'/);
+  // v3.21: the reader is drawn at render time (bakeMermaidHtml), with the
+  // runtime's light variables; the engine and its init are no longer shipped.
+  assert.match(html, /<div class="mermaid" data-processed="true" data-md2doc-baked=""[^>]*><svg/, 'drawn at render time');
+  assert.ok(!/data-md2doc-diagram-engine="mermaid"/.test(html), 'no mermaid engine in the reader');
   const page = await openPage(htmlPath);
   await page.waitForFunction(() => document.querySelector('.mermaid svg .node rect, .mermaid svg rect.basic'), { timeout: 15000 });
   const stroke = await page.evaluate(() => getComputedStyle(document.querySelector('.mermaid svg .node rect, .mermaid svg rect.basic')).stroke);
@@ -722,7 +725,9 @@ check('theme: print is light even with the dark attribute set', async () => {
   assert.deepStrictEqual(r, { bg: 'rgb(255, 255, 255)', toggle: 'none' });
 });
 check('theme: mermaid light variables match the init md2doc ships', async () => {
-  const { html } = render(THEME_MD);
+  // v3.21: the reader no longer ships a mermaid init (it is drawn at render
+  // time with MERMAID_LIGHT_VARS); the edit page's init hook still does.
+  const { html } = await renderMarkdown(THEME_MD.join('\n'), path.join(tmpDir, 'mvars.md'), { editMode: true });
   const m = html.match(/themeVariables: (\{[^}]*\})/);
   assert.ok(m, 'mermaid init present');
   const shipped = Function('return ' + m[1])();
