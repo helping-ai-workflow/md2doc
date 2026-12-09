@@ -20,8 +20,20 @@ in the commit that adds this sentence, a 6242-line file.
 | ⤷ HTML template | The `<!DOCTYPE html>` template literal the rest of the output is assembled into | 1266–5899 — `// ── HTML template` (1266), `const html = ` + backtick (2245), closing `</html>` + backtick (5899) |
 | ⤷ `<style>` block | Embedded CSS for HTML output | 2251–3935 — `<style>` (2251) to its `</style>` (3935) |
 | ⤷ `<script>` reader runtime | Search / scroll-sync / TOC collapse / sidebar drawer / zoom-resize scroll anchoring / diagram lightbox / diagram readability floor (`applyDiagramScale`) | 3985–5897 — `<!-- Reader runtime -->` (3985) to its `</script>` (5897) |
-| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` — the async post-passes that resolve the deferred-diagram placeholders | 5935–6171 — `async function bakeGraphviz(` (5974) |
+| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeWaveDromBody` / `bakeMermaidHtml` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` — the async post-passes that resolve the deferred-diagram placeholders | 5935–6171 — `async function bakeGraphviz(` (5974) |
 | Output dispatch / CLI | `.html` write or puppeteer-driven `.pdf` export | 6173–6242 (end) — `// ── CLI` (6173), `const [,, src, dst] = process.argv;` (6175) |
+
+**Reader diagrams are drawn at render time (open-time perf).** The reader page ships no
+WaveDrom or Mermaid engine: `bakeWaveDromBody(` draws every ```` ```wavedrom ```` fence in Node
+with the engine's own `renderAny` (same index / `notFirstSignal` as `WaveDrom.ProcessAll`, sources
+parsed by `waveCodec.parseSource`, never eval'd), and `bakeMermaidHtml(` draws every mermaid host
+light and dark in the bake Chromium (the drawio browser), light in the host, dark in a
+`<template data-md2doc-mermaid-dark>` after it; `lib/theme/runtime.js` swaps the two as markup
+(`bakedMermaid`). Either one falls back to the old in-browser drawing (engine embedded) when it
+cannot bake: a source the codec cannot read, `WAVEDROM_JS` / `WAVEDROM_SKIN_JS` set, no Chromium
+(`[WARN] mermaid not pre-rendered`). Edit mode is untouched (live engines, `renderMermaid`).
+`test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget and the parity with
+the live drawing.
 
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s

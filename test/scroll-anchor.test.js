@@ -131,9 +131,10 @@ async function drift(page, from, to) {
       const content = document.querySelector('main.content');
       const rect = content.getBoundingClientRect();
       const out = [];
-      const scripts = Array.from(content.querySelectorAll(':scope > script[type="WaveDrom"]'));
+      // v3.21: each fence is drawn at render time into its own display div
+      // (bakeWaveDromBody); the gap sought is the one after the third.
+      const scripts = Array.from(content.querySelectorAll(':scope > [id^="WaveDrom_Display_"]'));
       const third = scripts[2];
-      // The script itself has an all-zero rect; measure its rendered neighbour.
       let nb = third ? third.nextElementSibling : null;
       while (nb && !nb.getClientRects().length) nb = nb.nextElementSibling;
       const minY = nb ? nb.getBoundingClientRect().top + window.scrollY : 0;
@@ -143,7 +144,7 @@ async function drift(page, from, to) {
       }
       return { count: scripts.length, ys: out };
     });
-    assert.ok(gapYs.count >= 3, 'wavedrom fixture has at least 3 WaveDrom script children, got ' + gapYs.count);
+    assert.ok(gapYs.count >= 3, 'wavedrom fixture has at least 3 WaveDrom diagrams, got ' + gapYs.count);
     assert.ok(gapYs.ys.length >= 3, 'found gap positions past the third fence, got ' + gapYs.ys.length);
     for (const y of [gapYs.ys[0], gapYs.ys[Math.floor(gapYs.ys.length / 2)], gapYs.ys[gapYs.ys.length - 1]]) {
       await wd.setViewport({ width: 1400, height: 900 });

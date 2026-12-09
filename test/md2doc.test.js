@@ -369,19 +369,33 @@ console.log('md2doc heading rendering test passed');
     assert.strictEqual(mrun.status, 0, 'mermaid fixture renders');
     const mhtml = fs.readFileSync(mermaidHtml, 'utf8');
 
-    // Source must be HTML-escaped inside the .mermaid div so the browser hands
-    // mermaid the literal source text (GitHub-equivalent semantics): the
-    // author's `&lt;IP&gt;` must arrive escaped once more, and a raw `<br/>`
-    // must arrive as text, not be parsed into an element the HTML parser eats.
-    assert.match(mhtml, /<div class="mermaid">[\s\S]*?&amp;lt;IP&amp;gt;[\s\S]*?<\/div>/,
-        'entity-written labels survive HTML parsing');
-    assert.match(mhtml, /<div class="mermaid">[\s\S]*?&lt;br\/&gt;[\s\S]*?<\/div>/,
-        'raw <br/> in mermaid source is escaped, not element-ified');
-
-    // mermaid is now a bundled dep: the local inline-embed path always fires.
-    // No CDN reference, and the local-only init guard must be present.
+    // v3.21 (open-time diagram drawing): the reader draws mermaid at render
+    // time, so the host holds the svg and the source travels in
+    // data-md2doc-src. The source must still be escaped exactly once more:
+    // the author's `&lt;IP&gt;` reaches mermaid as written (so the label reads
+    // <IP>), and a raw `<br/>` stays text instead of becoming an element.
+    assert.match(mhtml, /<div class="mermaid" data-processed="true" data-md2doc-baked="" data-md2doc-src="[^"]*&amp;lt;IP&amp;gt;[^"]*&lt;br\/&gt;[^"]*">/,
+        'baked host keeps the escaped source');
+    assert.match(mhtml, /<div class="mermaid"[^>]*><svg[\s\S]*?&lt;IP&gt;[\s\S]*?<\/svg><\/div><template data-md2doc-mermaid-dark=""><svg[^>]*data-md2doc-live=""/,
+        'light svg in the host (label drawn as <IP>), dark svg in the template after it');
     assert.doesNotMatch(mhtml, /cdn\.jsdelivr\.net/, 'mermaid bundled — no CDN fallback');
-    assert.match(mhtml, /if \(typeof mermaid !== 'undefined'\)/, 'local mermaid init guard present (bundled path taken)');
+    assert.doesNotMatch(mhtml, /data-md2doc-diagram-engine/, 'a baked page embeds no diagram engine');
+
+    // No Chromium: the page draws mermaid on open, as before v3.21, and says so once.
+    const fallbackHtml = path.join(tmpDir, 'mermaid-fallback.html');
+    const frun = spawnSync('node', ['lib/md2doc.js', mermaidMd, fallbackHtml], {
+        cwd: path.resolve(__dirname, '..'),
+        encoding: 'utf8',
+        env: Object.assign({}, process.env, { PUPPETEER_EXECUTABLE_PATH: path.join(tmpDir, 'no-such-chrome') }),
+    });
+    assert.strictEqual(frun.status, 0, 'mermaid fixture renders without Chromium: ' + frun.stderr);
+    assert.match(frun.stderr, /\[WARN\] mermaid not pre-rendered/, 'the fallback is reported');
+    const fhtml = fs.readFileSync(fallbackHtml, 'utf8');
+    assert.match(fhtml, /<div class="mermaid">[\s\S]*?&amp;lt;IP&amp;gt;[\s\S]*?<\/div>/,
+        'entity-written labels survive HTML parsing');
+    assert.match(fhtml, /<div class="mermaid">[\s\S]*?&lt;br\/&gt;[\s\S]*?<\/div>/,
+        'raw <br/> in mermaid source is escaped, not element-ified');
+    assert.match(fhtml, /if \(typeof mermaid !== 'undefined'\)/, 'local mermaid init guard present (fallback embeds the engine)');
 }
 
 console.log('md2doc mermaid escaping test passed');
