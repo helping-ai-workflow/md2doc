@@ -231,14 +231,17 @@ assert.match(
 // Task 6 (layout) — A2: TOC collapse toggle + persistence
 assert.match(html, /<button[^>]+id="toc-collapse-toggle"[^>]*>/, 'expected collapse toggle button');
 assert.match(html, /aria-label="Collapse table of contents"/, 'expected accessible label');
+// v3.19.0 (issue 92): the collapsed rail is 32px and its flex-basis stays
+// auto (a 36px flex-basis could not be interpolated, so collapse snapped).
 assert.match(
   html,
-  /body\[data-toc-collapsed\] \.reader-sidebar \{[^}]*flex-basis: 36px;[^}]*width: 36px;[^}]*\}/,
+  /body\[data-toc-collapsed\] \.reader-sidebar,\s*\.reader-sidebar\[data-toc-anim="closing"\] \{\s*width: 32px;\s*min-width: 32px;\s*\}/,
   'expected collapsed sidebar CSS'
 );
+assert.doesNotMatch(html, /flex-basis: 36px/, 'collapsed state keeps flex-basis auto');
 assert.match(
   html,
-  /body\[data-toc-collapsed\] \.reader-tools,\s*body\[data-toc-collapsed\] \.search-results,\s*body\[data-toc-collapsed\] \.toc \> \.toc-list,\s*body\[data-toc-collapsed\] \.toc-breadcrumb \{\s*display: none;\s*\}/,
+  /body\[data-toc-collapsed\] \.reader-tools,\s*body\[data-toc-collapsed\] \.search-results,\s*body\[data-toc-collapsed\] \.toc \> \.toc-list,\s*body\[data-toc-collapsed\] \.toc-breadcrumb,\s*body\[data-toc-collapsed\] \.toc-title,\s*body\[data-toc-collapsed\] \.toc-header-actions > :is\(#toc-expand-all, #toc-collapse-all, #capture-mode-toggle\) \{\s*display: none;\s*\}/,
   'expected collapsed inner-element hide rules'
 );
 
@@ -262,7 +265,7 @@ assert.match(html, /function renderBreadcrumb\(/, 'expected renderBreadcrumb fun
 assert.match(html, /renderBreadcrumb\(sectionId\)/, 'expected renderBreadcrumb invoked from sync');
 assert.match(html, /localStorage\.getItem\('md2doc\.toc\.collapsed'\)/, 'expected localStorage read');
 assert.match(html, /localStorage\.setItem\('md2doc\.toc\.collapsed'/, 'expected localStorage write');
-assert.match(html, /toggleAttribute\('data-toc-collapsed'\)/, 'expected toggle handler');
+assert.match(html, /toggleAttribute\('data-toc-collapsed', collapsed\)/, 'expected toggle handler');
 
 console.log('md2doc heading rendering test passed');
 
@@ -528,7 +531,9 @@ console.log('md2doc dot WASM test passed');
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto('file://' + path.resolve(tocHtmlOut), { waitUntil: 'load' });
 
+    // v3.19.0: the collapse animates (about 250ms) before the state lands.
     await page.click('#toc-collapse-toggle');
+    await new Promise((r) => setTimeout(r, 600));
     const collapsed = await page.evaluate(() => document.body.hasAttribute('data-toc-collapsed'));
     assert.strictEqual(collapsed, true, 'sidebar collapses on toggle click');
 
@@ -547,6 +552,7 @@ console.log('md2doc dot WASM test passed');
     assert.strictEqual(fits, true, 'restore toggle stays within the collapsed rail (clickable, not clipped)');
 
     await page.click('#toc-collapse-toggle');
+    await new Promise((r) => setTimeout(r, 600));
     const restored = await page.evaluate(() => !document.body.hasAttribute('data-toc-collapsed'));
     assert.strictEqual(restored, true, 'clicking the toggle restores the sidebar');
     console.log('md2doc toc-collapse restore test passed');

@@ -269,7 +269,10 @@ const SIDE_MD = ['# Doc', '', '## 1. Alpha', '', 'zebrafinch alpha text.', '', '
 check('sidebar: markup — Contents row, icon buttons, labelled clear, keyboard-only submit', async () => {
   const { html } = render(SIDE_MD);
   assert.match(html, /<span class="toc-title">Contents<\/span>/);
-  assert.match(html, /placeholder="Search this document"/);
+  // v3.19.0 (issue 92): one word, as the documentation sites it was compared with use;
+  // the long form (143px) did not fit a 220px sidebar's pill.
+  assert.match(html, /placeholder="Search"/);
+  assert.doesNotMatch(html, /Search this document/);
   assert.match(html, />Search<\/label>/, 'label text kept for screen readers');
   assert.match(html, /<button id="doc-search-submit" type="button" tabindex="-1">Search<\/button>/);
   assert.match(html, /<button id="doc-search-clear" type="button" aria-label="Clear search" title="Clear search"><svg/);
@@ -277,8 +280,14 @@ check('sidebar: markup — Contents row, icon buttons, labelled clear, keyboard-
     assert.match(html, new RegExp('<button id="' + id + '"[^>]*><svg'), id + ' carries an icon');
   }
 });
-check('sidebar: one grey panel, no inner cards, visually hidden label', async () => {
+// v3.19.0 (issue 92): the desktop sidebar has no panel at all (transparent);
+// the <= 1080px drawer keeps its grey panel.
+check('sidebar: no panel on desktop, grey drawer on the phone, no inner cards, visually hidden label', async () => {
   const { htmlPath } = render(SIDE_MD);
+  const phone = await openPage(htmlPath, 390, 844);
+  const drawer = await phone.$eval('.reader-sidebar', (e) => getComputedStyle(e).backgroundColor);
+  await phone.close();
+  assert.strictEqual(drawer, 'rgb(243, 245, 247)', 'the drawer keeps its panel');
   const page = await openPage(htmlPath);
   const s = await page.evaluate(() => {
     const c = (sel) => getComputedStyle(document.querySelector(sel));
@@ -286,7 +295,7 @@ check('sidebar: one grey panel, no inner cards, visually hidden label', async ()
       labelW: document.querySelector('.reader-search-label').getBoundingClientRect().width, headerDir: c('.toc-header').flexDirection };
   });
   await page.close();
-  assert.strictEqual(s.panel, 'rgb(243, 245, 247)');
+  assert.strictEqual(s.panel, 'rgba(0, 0, 0, 0)');
   assert.strictEqual(s.tocBorder, '0px');
   assert.strictEqual(s.toolsBg, 'rgba(0, 0, 0, 0)');
   assert.ok(s.labelW <= 1, 'label visually hidden, width ' + s.labelW);
@@ -320,13 +329,22 @@ check('sidebar: current location is blue and its whole path is bold', async () =
   const s = await page.evaluate(() => {
     const active = document.querySelector('.toc a.is-active');
     const parent = active.closest('li').parentElement.closest('li').querySelector(':scope > details > summary > a');
-    return { bg: getComputedStyle(active).backgroundColor, color: getComputedStyle(active).color, parentWeight: getComputedStyle(parent).fontWeight, crumb: getComputedStyle(document.querySelector('.toc-breadcrumb')).display };
+    return { bg: getComputedStyle(active).backgroundColor, color: getComputedStyle(active).color, edge: getComputedStyle(active).borderLeftColor, parentWeight: getComputedStyle(parent).fontWeight, crumb: getComputedStyle(document.querySelector('.toc-breadcrumb')).display };
   });
   await page.close();
-  assert.strictEqual(s.bg, 'rgb(219, 230, 243)');
-  assert.strictEqual(s.color, 'rgb(5, 80, 174)');
+  // v3.19.0 (issue 92): on desktop the active row is blue text on a blue left
+  // edge, no fill; the <= 1080px drawer keeps the filled row (checked below).
+  assert.strictEqual(s.bg, 'rgba(0, 0, 0, 0)');
+  assert.strictEqual(s.color, 'rgb(9, 105, 218)');
+  assert.strictEqual(s.edge, 'rgb(9, 105, 218)');
   assert.strictEqual(s.parentWeight, '600', 'ancestor row bold');
   assert.strictEqual(s.crumb, 'none', 'breadcrumb replaced by the path highlight');
+  const phone = await openPage(htmlPath, 390, 844);
+  await phone.evaluate(() => document.getElementById('1-1-alpha-child').scrollIntoView());
+  await new Promise((r) => setTimeout(r, 500));
+  const d = await phone.$eval('.toc a.is-active', (a) => ({ bg: getComputedStyle(a).backgroundColor, color: getComputedStyle(a).color }));
+  await phone.close();
+  assert.deepStrictEqual(d, { bg: 'rgb(219, 230, 243)', color: 'rgb(5, 80, 174)' }, 'the drawer keeps the filled active row');
 });
 
 check('sidebar: an active PARENT row keeps the active colour', async () => {
@@ -345,8 +363,9 @@ check('sidebar: an active PARENT row keeps the active colour', async () => {
   });
   await page.close();
   assert.strictEqual(s.inSummary, 'SUMMARY', 'active row is a parent row, got ' + JSON.stringify(s));
-  assert.strictEqual(s.color, 'rgb(5, 80, 174)');
-  assert.strictEqual(s.bg, 'rgb(219, 230, 243)');
+  // v3.19.0 (issue 92): the desktop active colour (no fill).
+  assert.strictEqual(s.color, 'rgb(9, 105, 218)');
+  assert.strictEqual(s.bg, 'rgba(0, 0, 0, 0)');
 });
 
 // ── Task 8: TOC root ───────────────────────────────────────────────────────

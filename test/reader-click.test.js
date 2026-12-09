@@ -22,7 +22,8 @@ const REPO = path.resolve(__dirname, '..');
 const LIB = path.join(REPO, 'lib', 'md2doc.js');
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
-const ACTIVE = { color: 'rgb(5, 80, 174)', bg: 'rgb(219, 230, 243)' };
+// v3.19.0 (issue 92): the desktop TOC marks the active row with a blue left edge and blue text, no fill.
+const ACTIVE = { color: 'rgb(9, 105, 218)', bg: 'rgba(0, 0, 0, 0)' };
 const HIT_BG = 'rgb(255, 245, 194)';
 const RING = 'solid 2px rgb(9, 105, 218)';
 
@@ -188,12 +189,19 @@ async function focusRing(page) {
     const r = el.getBoundingClientRect();
     const box = { l: r.left - extent, t: r.top - extent, r: r.right + extent, b: r.bottom + extent };
     const clippers = [];
+    // Only ancestors on the containing-block chain clip: an absolutely
+    // positioned element escapes every non-positioned ancestor's overflow
+    // (v3.19.0's sidebar toggle sits in the TOC header's markup but is
+    // positioned against the sidebar, above the TOC box).
+    let mode = cs.position;
     for (let a = el.parentElement; a; a = a.parentElement) {
       // The root's border box is the whole scrolled document, not the viewport
       // window that clips, so measuring it reports a false clip once the page
       // has scrolled. The viewport edge is not what this helper is for.
       if (a === document.documentElement) continue;
       const s = getComputedStyle(a);
+      if (mode === 'fixed' || (mode === 'absolute' && s.position === 'static')) continue;
+      mode = s.position;
       if ([s.overflowX, s.overflowY].some((v) => v !== 'visible')) {
         const ar = a.getBoundingClientRect();
         const bl = parseFloat(s.borderLeftWidth), bt = parseFloat(s.borderTopWidth);
@@ -268,7 +276,10 @@ check('desktop: TOC links jump and light exactly one blue row, path bold', DESKT
   }
   assert.ok((await overflowX(page)) <= 0, 'no horizontal page scroll');
 });
-check('desktop: clicking a section caret toggles it without navigating', DESKTOP, async (page) => {
+// v3.19.0 (issue 92): the desktop TOC has no caret (a left track instead);
+// the drawer keeps it, so the caret is clicked there.
+check('phone: clicking a section caret in the drawer toggles it without navigating', PHONE, async (page) => {
+  await page.click('#sidebar-toggle'); await wait(300);
   const hash = await page.evaluate(() => location.hash);
   const box = await page.$eval('.toc-list a[href="#4-section-4"]', (a) => { const s = a.closest('summary').getBoundingClientRect(); return { x: s.left + 4, y: s.top + s.height / 2 }; });
   const open = () => page.$eval('.toc-list a[href="#4-section-4"]', (a) => a.closest('details').open);
@@ -295,13 +306,14 @@ check('desktop: hide the sidebar and bring it back', DESKTOP, async (page) => {
   const wide = await page.$eval('.reader-sidebar', (s) => s.getBoundingClientRect().width);
   await page.click('#toc-collapse-toggle');
   await wait(250);
+  await wait(450); // v3.19.0: the collapse animates, then the state lands
   const rail = await page.$eval('.reader-sidebar', (s) => s.getBoundingClientRect().width);
-  assert.ok(Math.abs(rail - 36) <= 1, 'collapsed to the 36px rail, got ' + rail);
+  assert.ok(Math.abs(rail - 32) <= 1, 'collapsed to the 32px rail, got ' + rail);
   assert.ok(await onScreen(page, '#toc-collapse-toggle'), 'toggle still on screen');
   const hit = await page.evaluate(() => { const r = document.getElementById('toc-collapse-toggle').getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!(e && e.closest('#toc-collapse-toggle')); });
   assert.ok(hit, 'nothing covers the toggle in the rail');
   await page.click('#toc-collapse-toggle');
-  await wait(250);
+  await wait(450);
   const back = await page.$eval('.reader-sidebar', (s) => s.getBoundingClientRect().width);
   assert.ok(Math.abs(back - wide) <= 1, 'restored to ' + wide + ', got ' + back);
 });
@@ -465,9 +477,376 @@ check('desktop: screenshot mode leaves only the document at its reading width; E
 check('desktop: the screenshot button sits between Collapse all and the sidebar toggle; the rail hides it', DESKTOP, async (page) => {
   const shown = () => page.$$eval('.toc-header-actions button', (bs) => bs.filter((b) => b.getClientRects().length > 0).map((b) => b.id));
   assert.deepStrictEqual(await shown(), ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle', 'toc-collapse-toggle']);
-  await page.click('#toc-collapse-toggle'); await wait(250);
-  assert.deepStrictEqual(await shown(), ['toc-collapse-toggle'], 'the 36px rail keeps only its restore toggle');
+  await page.click('#toc-collapse-toggle'); await wait(700);
+  assert.deepStrictEqual(await shown(), ['toc-collapse-toggle'], 'the 32px rail keeps only its restore toggle');
 });
+
+// ── Sidebar redesign (v3.19.0, issue 92): D1 expanded, I1 collapsed rail ────
+// Every number below is read from the page (the sidebar's own edges, the
+// pill's own centre), so a font or a sidebar width change moves both halves
+// of each comparison together.
+const TOOL_IDS = ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle'];
+const box = (page, sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, cy: r.top + r.height / 2 }; });
+const toolOpacity = (page) => page.evaluate((ids) => ids.map((id) => getComputedStyle(document.getElementById(id)).opacity), TOOL_IDS);
+// Records, every animation frame from now on, what `read` returns; a real
+// click is then made from outside, so the first frames are not missed.
+async function startFrames(page, read) {
+  await page.evaluate((src) => {
+    const read = new Function('return (' + src + ')()');
+    window.__frames = [];
+    window.__framesOn = true;
+    const tick = () => { if (!window.__framesOn) return; window.__frames.push(read()); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, read.toString());
+}
+async function stopFrames(page) {
+  return page.evaluate(() => { window.__framesOn = false; return window.__frames; });
+}
+const toggleFrame = () => {
+  const t = document.getElementById('toc-collapse-toggle').getBoundingClientRect();
+  const s = document.querySelector('.reader-sidebar').getBoundingClientRect();
+  return { top: t.top, left: t.left, w: s.width };
+};
+async function collapseRail(page) {
+  await page.click('#toc-collapse-toggle');
+  await wait(700);
+  assert.ok(await page.evaluate(() => document.body.hasAttribute('data-toc-collapsed')), 'collapsed');
+}
+
+check('sidebar D1: the toggle shares the pill row, centres equal, aria names the action', DESKTOP, async (page) => {
+  const side = await box(page, '.reader-sidebar');
+  const pill = await box(page, '#doc-search-input');
+  const tog = await box(page, '#toc-collapse-toggle');
+  assert.ok(Math.abs(tog.cy - pill.cy) <= 0.5, 'toggle centre ' + tog.cy + ' vs pill centre ' + pill.cy);
+  assert.ok(Math.abs(tog.w - 32) <= 0.5 && Math.abs(tog.h - 32) <= 0.5, 'toggle is 32x32, ' + JSON.stringify(tog));
+  assert.ok(Math.abs(side.r - 8 - tog.r) <= 0.5, 'toggle 8px inside the right edge: ' + side.r + ' / ' + tog.r);
+  assert.ok(Math.abs(pill.r + 8 - tog.l) <= 0.5, 'pill ends 8px before the toggle: ' + pill.r + ' / ' + tog.l);
+  assert.ok(Math.abs(pill.l - side.l - 10) <= 0.5, 'pill starts on the 10px left padding: ' + side.l + ' / ' + pill.l);
+  assert.ok(Math.abs(pill.h - 32) <= 0.5, 'pill is 32px tall, got ' + pill.h);
+  const look = await page.evaluate(() => {
+    const i = getComputedStyle(document.getElementById('doc-search-input'));
+    return { radius: parseFloat(i.borderTopLeftRadius), pad: i.paddingLeft, panel: getComputedStyle(document.querySelector('.reader-sidebar')).backgroundColor,
+      ph: document.getElementById('doc-search-input').placeholder };
+  });
+  assert.ok(look.radius >= 16, 'pill radius, got ' + look.radius);
+  assert.deepStrictEqual({ pad: look.pad, panel: look.panel, ph: look.ph }, { pad: '14px', panel: 'rgba(0, 0, 0, 0)', ph: 'Search' });
+  assert.deepStrictEqual(await page.$eval('#toc-collapse-toggle', (b) => [b.getAttribute('aria-expanded'), b.getAttribute('aria-label')]), ['true', 'Collapse table of contents']);
+  await collapseRail(page);
+  assert.deepStrictEqual(await page.$eval('#toc-collapse-toggle', (b) => [b.getAttribute('aria-expanded'), b.getAttribute('aria-label')]), ['false', 'Expand table of contents']);
+});
+
+check('sidebar D1: the toggle keeps its y in every frame of both animations and slides one way', DESKTOP, async (page) => {
+  const side = await box(page, '.reader-sidebar');
+  const open = await box(page, '#toc-collapse-toggle');
+  await startFrames(page, toggleFrame);
+  await page.click('#toc-collapse-toggle');
+  await wait(700);
+  const closing = await stopFrames(page);
+  const shut = await box(page, '#toc-collapse-toggle');
+  await startFrames(page, toggleFrame);
+  await page.click('#toc-collapse-toggle');
+  await wait(700);
+  const opening = await stopFrames(page);
+  const back = await box(page, '#toc-collapse-toggle');
+  assert.ok(closing.length >= 3 && opening.length >= 3, 'frames recorded: ' + closing.length + ' / ' + opening.length);
+  assert.ok(Math.abs(shut.t - open.t) <= 0.5, 'same top expanded and collapsed: ' + open.t + ' / ' + shut.t);
+  assert.ok(Math.abs(shut.l - side.l) <= 0.5, 'collapsed toggle at the rail top-left: ' + shut.l + ' / ' + side.l);
+  const tops = closing.concat(opening).map((f) => f.top);
+  assert.ok(Math.max(...tops) - Math.min(...tops) <= 0.5, 'top constant in every frame: ' + Math.min(...tops) + '..' + Math.max(...tops));
+  for (let i = 1; i < closing.length; i++) assert.ok(closing[i].left <= closing[i - 1].left + 0.5, 'collapse slides left only, frame ' + i + ': ' + JSON.stringify(closing.map((f) => Math.round(f.left))));
+  for (let i = 1; i < opening.length; i++) assert.ok(opening[i].left >= opening[i - 1].left - 0.5, 'expand slides right only, frame ' + i + ': ' + JSON.stringify(opening.map((f) => Math.round(f.left))));
+  assert.ok(Math.abs(back.l - open.l) <= 0.5 && Math.abs(back.t - open.t) <= 0.5, 'back where it was: ' + JSON.stringify([open, back]));
+});
+
+check('sidebar D1: collapse animates (100ms after the click the width is between the two states)', DESKTOP, async (page) => {
+  const wide = (await box(page, '.reader-sidebar')).w;
+  await page.evaluate(() => {
+    document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
+      setTimeout(() => { window.__w100 = document.querySelector('.reader-sidebar').getBoundingClientRect().width; }, 100);
+    }, { once: true });
+  });
+  await page.click('#toc-collapse-toggle');
+  await wait(700);
+  const w100 = await page.evaluate(() => window.__w100);
+  assert.ok(w100 > 32.5 && w100 < wide - 0.5, 'mid-animation width strictly between 32 and ' + wide + ', got ' + w100);
+  assert.ok(Math.abs((await box(page, '.reader-sidebar')).w - 32) <= 0.5, 'ends on the 32px rail');
+  await page.evaluate(() => {
+    document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
+      setTimeout(() => { window.__w100 = document.querySelector('.reader-sidebar').getBoundingClientRect().width; }, 100);
+    }, { once: true });
+  });
+  await page.click('#toc-collapse-toggle');
+  await wait(700);
+  const e100 = await page.evaluate(() => window.__w100);
+  assert.ok(e100 > 32.5 && e100 < wide - 0.5, 'expand animates too, got ' + e100);
+  assert.ok(Math.abs((await box(page, '.reader-sidebar')).w - wide) <= 0.5, 'ends at ' + wide);
+});
+
+check('sidebar D1: nothing jumps on expand (Contents and the first row keep their y)', DESKTOP, async (page) => {
+  const firstRow = '.toc > .toc-list > .toc-item > a, .toc > .toc-list > .toc-item > details > summary > a';
+  const before = { title: (await box(page, '.toc-title')).t, row: (await box(page, firstRow)).t };
+  await collapseRail(page);
+  await startFrames(page, () => {
+    const title = document.querySelector('.toc-title').getBoundingClientRect();
+    const row = document.querySelector('.toc > .toc-list > .toc-item > a, .toc > .toc-list > .toc-item > details > summary > a').getBoundingClientRect();
+    return { title: title.height ? title.top : null, row: row.height ? row.top : null };
+  });
+  await page.click('#toc-collapse-toggle');
+  await wait(700);
+  const frames = (await stopFrames(page)).filter((f) => f.title !== null);
+  const after = { title: (await box(page, '.toc-title')).t, row: (await box(page, firstRow)).t };
+  assert.ok(frames.length >= 3, 'frames recorded: ' + frames.length);
+  for (const k of ['title', 'row']) {
+    const ys = frames.map((f) => f[k]).concat([after[k]]);
+    assert.ok(Math.max(...ys) - Math.min(...ys) <= 0.5, k + ' y constant through the opening and after: ' + JSON.stringify(ys.map((y) => +y.toFixed(1))));
+    assert.ok(Math.abs(after[k] - before[k]) <= 0.5, k + ' back where it started: ' + before[k] + ' / ' + after[k]);
+  }
+});
+
+check('sidebar D1: the TOC tools follow Contents and show on hover or keyboard focus only', DESKTOP, async (page) => {
+  const title = await box(page, '.toc-title');
+  const first = await box(page, '#toc-expand-all');
+  assert.ok(Math.abs(first.l - (title.r + 6)) <= 1, 'first tool 6px after the label: ' + title.r + ' -> ' + first.l);
+  const tools = await Promise.all(TOOL_IDS.map((id) => box(page, '#' + id)));
+  for (const t of tools) assert.ok(Math.abs(t.w - 24) <= 0.5 && Math.abs(t.h - 24) <= 0.5, 'tool 24x24, ' + JSON.stringify(t));
+  for (let i = 1; i < tools.length; i++) assert.ok(Math.abs(tools[i].l - tools[i - 1].r - 2) <= 0.5, 'tools 2px apart');
+  // Nothing overhangs: the tools sit inside the sidebar and clear the toggle and the pill.
+  const side = await box(page, '.reader-sidebar');
+  const tog = await box(page, '#toc-collapse-toggle');
+  const pill = await box(page, '#doc-search-input');
+  const last = tools[tools.length - 1];
+  assert.ok(last.r <= side.r - 8 + 0.5, 'tools end inside the panel: ' + last.r + ' / ' + side.r);
+  for (const other of [tog, pill]) assert.ok(first.t >= other.b - 0.5, 'tools below the search row: ' + first.t + ' / ' + other.b);
+  await page.mouse.move(side.r + 400, 450);
+  await wait(300);
+  assert.deepStrictEqual(await toolOpacity(page), ['0', '0', '0'], 'hidden with the pointer outside the sidebar');
+  await page.mouse.move(side.l + side.w / 2, 600);
+  await wait(300);
+  assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown while the pointer is over the sidebar');
+  await page.mouse.move(side.r + 400, 450);
+  await wait(300);
+  assert.deepStrictEqual(await toolOpacity(page), ['0', '0', '0'], 'hidden again when it leaves');
+  await page.focus('#doc-search-input');
+  await page.keyboard.press('Tab');
+  await wait(300);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.id), 'toc-expand-all', 'Tab reaches the first tool');
+  assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown while focus is in the header');
+});
+
+check('sidebar D1: the TOC is a left track (no caret, 14 / 28px indent, blue active edge)', DESKTOP, async (page) => {
+  await page.click('#toc-expand-all');
+  const s = await page.evaluate(() => {
+    const top = document.querySelector('.toc > .toc-list > .toc-item.toc-parent > details > summary > a');
+    const sub = document.querySelector('.toc-list-level-2 > .toc-item > a, .toc-list-level-2 > .toc-item > details > summary > a');
+    const nested = getComputedStyle(document.querySelector('.toc details > .toc-list'));
+    const c = (e) => getComputedStyle(e);
+    return {
+      caret: getComputedStyle(top.closest('summary'), '::before').display,
+      border: c(top).borderLeftWidth + ' ' + c(top).borderLeftStyle, radius: c(top).borderTopLeftRadius,
+      pad: [c(top).paddingTop, c(top).paddingBottom], indent: [c(top).paddingLeft, c(sub).paddingLeft],
+      nested: [nested.borderLeftWidth, nested.marginLeft, nested.paddingLeft],
+      x: [top.getBoundingClientRect().left, sub.getBoundingClientRect().left],
+    };
+  });
+  assert.deepStrictEqual({ caret: s.caret, border: s.border, radius: s.radius, pad: s.pad, indent: s.indent, nested: s.nested },
+    { caret: 'none', border: '2px solid', radius: '0px', pad: ['4px', '4px'], indent: ['14px', '28px'], nested: ['0px', '0px', '0px'] });
+  assert.ok(Math.abs(s.x[0] - s.x[1]) <= 0.5, 'one track: every level starts on the same edge, ' + s.x);
+  await page.click('.toc-list a[href="#2-section-2"]', { position: { x: 24, y: 10 } });
+  await wait(400);
+  const act = await page.$eval('.toc a.is-active', (a) => { const c = getComputedStyle(a); return [a.getAttribute('href'), c.color, c.backgroundColor, c.borderLeftColor]; });
+  assert.deepStrictEqual(act, ['#2-section-2', 'rgb(9, 105, 218)', 'rgba(0, 0, 0, 0)', 'rgb(9, 105, 218)']);
+  const row = await box(page, '.toc-list a[href="#3-section-3"]');
+  await page.mouse.move(row.l + 30, row.cy);
+  await wait(200);
+  const hov = await page.$eval('.toc-list a[href="#3-section-3"]', (a) => { const c = getComputedStyle(a); return [c.color, c.backgroundColor, c.borderLeftColor]; });
+  assert.deepStrictEqual(hov, ['rgb(31, 35, 40)', 'rgba(0, 0, 0, 0)', 'rgb(201, 206, 212)']);
+});
+
+check('sidebar D1: every painted sidebar element is at least 8px from its left edge', DESKTOP, async (page) => {
+  await page.click('#toc-expand-all');
+  await page.mouse.move(150, 600);
+  await wait(300);
+  const bad = await page.evaluate(() => {
+    const side = document.querySelector('.reader-sidebar');
+    const left = side.getBoundingClientRect().left;
+    const out = [];
+    for (const e of side.querySelectorAll('*')) {
+      const r = e.getBoundingClientRect();
+      if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden') continue;
+      // Visually hidden (clipped to nothing) is not painted.
+      if (r.width <= 1 && r.height <= 1) continue;
+      if (r.left - left < 8 - 0.5) out.push((e.id || e.className || e.tagName) + '@' + (r.left - left).toFixed(1));
+    }
+    return { out, n: side.querySelectorAll('*').length };
+  });
+  assert.ok(bad.n > 20, 'guard: the scan saw the sidebar');
+  assert.deepStrictEqual(bad.out, [], 'elements closer than 8px to the left edge');
+});
+
+check('sidebar I1: the rail has a mark per top-level section, a band for the viewport, and marks jump', DESKTOP, async (page) => {
+  const sections = await page.$$eval('.toc > .toc-list > .toc-item', (lis) => lis.map((li) => li.querySelector(':scope > a, :scope > details > summary > a').getAttribute('href').slice(1)));
+  await collapseRail(page);
+  const rail = await page.evaluate(() => ({ marks: document.querySelectorAll('.toc-rail-mark').length, subs: document.querySelectorAll('.toc-rail-sub').length,
+    level2: document.querySelectorAll('.toc > .toc-list > .toc-item > details > .toc-list > .toc-item').length }));
+  assert.strictEqual(rail.marks, sections.length, 'one mark per top-level section');
+  assert.strictEqual(rail.subs, rail.level2, 'one tick per level-2 section');
+  const tog = await box(page, '#toc-collapse-toggle');
+  const track = await box(page, '.toc-rail-track');
+  assert.ok(Math.abs(track.w - 4) <= 0.5, 'track is 4px wide');
+  assert.ok(Math.abs(track.t - (tog.b + 12)) <= 0.5, 'track starts 12px under the toggle: ' + tog.b + ' / ' + track.t);
+  assert.ok(Math.abs((track.l + track.r) / 2 - (tog.l + tog.r) / 2) <= 0.5, 'track centred under the toggle');
+  const readRail = () => page.evaluate(() => {
+    const t = document.querySelector('.toc-rail-track').getBoundingClientRect();
+    const b = document.querySelector('.toc-rail-band').getBoundingClientRect();
+    const H = document.documentElement.scrollHeight;
+    const marks = [...document.querySelectorAll('.toc-rail-mark')];
+    return { trackTop: t.top, trackH: t.height, bandTop: b.top - t.top, bandH: b.height, scrollY: scrollY, H, inner: innerHeight,
+      on: marks.map((m, i) => m.classList.contains('on') ? i : -1).filter((i) => i >= 0),
+      marks: marks.map((m) => { const r = m.getBoundingClientRect(); return r.top + r.height / 2 - t.top; }) };
+  });
+  for (let i = 0; i < sections.length; i++) {
+    await page.click('.toc-rail-mark[data-rail-index="' + i + '"]');
+    await wait(450);
+    const top = await topOf(page, sections[i]);
+    assert.ok(top >= -1 && top <= 130, 'mark ' + i + ' lands section ' + sections[i] + ' near the top, top=' + top);
+    const r = await readRail();
+    assert.deepStrictEqual(r.on, [i], 'mark ' + i + ' is the one .on mark');
+    const docTop = await page.evaluate((id) => document.getElementById(id).getBoundingClientRect().top + scrollY, sections[i]);
+    assert.ok(Math.abs(r.marks[i] - docTop / r.H * r.trackH) <= 1.5, 'mark ' + i + ' at its heading fraction: ' + r.marks[i] + ' / ' + (docTop / r.H * r.trackH));
+    assert.ok(Math.abs(r.bandTop - r.scrollY / r.H * r.trackH) <= 1, 'band top at the viewport fraction: ' + r.bandTop + ' / ' + (r.scrollY / r.H * r.trackH));
+    assert.ok(Math.abs(r.bandH - r.inner / r.H * r.trackH) <= 1, 'band height at the viewport fraction: ' + r.bandH + ' / ' + (r.inner / r.H * r.trackH));
+  }
+  // The mark follows the reader's own highlight: the top-level row holding .is-active.
+  const owner = await page.evaluate(() => {
+    const a = document.querySelector('.toc a.is-active');
+    const tops = [...document.querySelectorAll('.toc > .toc-list > .toc-item')];
+    return tops.findIndex((li) => li.contains(a));
+  });
+  assert.deepStrictEqual((await readRail()).on, [owner], 'the .on mark is the active row\'s top-level ancestor');
+});
+
+check('sidebar I1: hovering the rail shows every label beside the track, the active one bold', DESKTOP, async (page) => {
+  await collapseRail(page);
+  await page.click('.toc-rail-mark[data-rail-index="2"]');
+  await wait(450);
+  await page.mouse.move(1000, 450);
+  await wait(250);
+  const hidden = await page.$$eval('.toc-rail-label', (ls) => ls.map((l) => getComputedStyle(l).opacity));
+  assert.ok(hidden.every((o) => o === '0'), 'labels hidden at rest: ' + hidden);
+  const track = await box(page, '.toc-rail-track');
+  await page.mouse.move(track.l + 2, track.t + track.h * 0.9);
+  await wait(250);
+  const s = await page.evaluate(() => {
+    const t = document.querySelector('.toc-rail-track').getBoundingClientRect();
+    return { z: getComputedStyle(document.querySelector('.reader-sidebar')).zIndex,
+      labels: [...document.querySelectorAll('.toc-rail-label')].map((l) => { const r = l.getBoundingClientRect(); const c = getComputedStyle(l); return { o: c.opacity, w: c.fontWeight, size: c.fontSize, gap: r.left - t.right, text: l.textContent }; }) };
+  });
+  assert.ok(Number(s.z) > 0, 'the rail sits above the content, z-index ' + s.z);
+  assert.ok(s.labels.every((l) => l.o === '1' && l.size === '12px'), 'every label shown at 12px: ' + JSON.stringify(s.labels));
+  assert.ok(s.labels.every((l) => l.gap > 0), 'labels sit right of the track');
+  assert.deepStrictEqual(s.labels.map((l) => Number(l.w) >= 600), s.labels.map((_, i) => i === 2), 'only the active label is bold');
+  assert.strictEqual(s.labels[2].text, '3. Section 3');
+});
+
+check('sidebar: dark mode themes the pill, the track, the active row and the rail', DESKTOP, async (page) => {
+  await page.evaluate(() => document.documentElement.setAttribute('data-md2doc-theme', 'dark'));
+  await page.click('.toc-list a[href="#2-section-2"]', { position: { x: 24, y: 10 } });
+  await wait(400);
+  const open = await page.evaluate(() => {
+    const c = (sel) => getComputedStyle(document.querySelector(sel));
+    return { panel: c('.reader-sidebar').backgroundColor, pill: c('#doc-search-input').backgroundColor, pillEdge: c('#doc-search-input').borderTopColor,
+      row: c('.toc-list a[href="#3-section-3"]').borderLeftColor, active: [c('.toc a.is-active').color, c('.toc a.is-active').borderLeftColor] };
+  });
+  assert.deepStrictEqual(open, { panel: 'rgba(0, 0, 0, 0)', pill: 'rgb(42, 42, 45)', pillEdge: 'rgb(56, 57, 60)', row: 'rgb(56, 57, 60)', active: ['rgb(110, 168, 245)', 'rgb(110, 168, 245)'] });
+  await collapseRail(page);
+  const shut = await page.evaluate(() => {
+    const c = (sel) => getComputedStyle(document.querySelector(sel));
+    return { track: c('.toc-rail-track').backgroundColor, on: c('.toc-rail-mark.on').backgroundColor, label: c('.toc-rail-label').backgroundColor };
+  });
+  assert.deepStrictEqual(shut, { track: 'rgb(56, 57, 60)', on: 'rgb(110, 168, 245)', label: 'rgb(27, 27, 29)' });
+});
+
+check('sidebar: with reduced motion the toggle switches at once both ways', DESKTOP, async (page) => {
+  const wide = (await box(page, '.reader-sidebar')).w;
+  const now = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r({
+    w: document.querySelector('.reader-sidebar').getBoundingClientRect().width, collapsed: document.body.hasAttribute('data-toc-collapsed'),
+    anim: document.querySelector('.reader-sidebar').getAttribute('data-toc-anim') }))));
+  await page.click('#toc-collapse-toggle');
+  assert.deepStrictEqual(await now(), { w: 32, collapsed: true, anim: null }, 'collapsed in the next frame');
+  await page.click('#toc-collapse-toggle');
+  const back = await now();
+  assert.deepStrictEqual({ collapsed: back.collapsed, anim: back.anim }, { collapsed: false, anim: null });
+  assert.ok(Math.abs(back.w - wide) <= 0.5, 'expanded in the next frame: ' + back.w);
+}, { reducedMotion: 'reduce' });
+
+check('sidebar: the collapsed state persists, and a collapsed page load does not animate', DESKTOP, async (page) => {
+  await collapseRail(page);
+  await page.addInitScript(() => {
+    window.__loadFrames = [];
+    const tick = () => {
+      const s = document.querySelector('.reader-sidebar');
+      const t = document.getElementById('toc-collapse-toggle');
+      if (s && t && document.readyState !== 'loading') {
+        window.__loadFrames.push({ w: s.getBoundingClientRect().width, left: t.getBoundingClientRect().left, anim: s.getAttribute('data-toc-anim'), collapsed: document.body.hasAttribute('data-toc-collapsed') });
+      }
+      if (window.__loadFrames.length < 30) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.reload({ waitUntil: 'load' });
+  await wait(700);
+  const frames = await page.evaluate(() => window.__loadFrames);
+  const side = await box(page, '.reader-sidebar');
+  assert.ok(frames.length >= 5, 'frames recorded from load: ' + frames.length);
+  assert.ok(frames.every((f) => f.collapsed && f.anim === null && Math.abs(f.w - 32) <= 0.5 && Math.abs(f.left - side.l) <= 0.5),
+    'every frame from load is the settled rail: ' + JSON.stringify(frames.slice(0, 4)));
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.reader-sidebar').getAnimations({ subtree: true }).length), 0, 'no running animation');
+  assert.deepStrictEqual(await page.$eval('#toc-collapse-toggle', (b) => b.getAttribute('aria-expanded')), 'false');
+});
+
+// Edit mode renders the same sidebar without the Screenshot button; the
+// D1 row must still line up there (opened as a static page: only the layout
+// and the reader runtime are under test, not the editor's server).
+check('sidebar D1: the edit-mode sidebar (no Screenshot button) lines up the same way', DESKTOP, async (page) => {
+  const { renderMarkdown } = require(LIB);
+  const src = path.join(tmpDir, 'editmode.md');
+  fs.writeFileSync(src, md.join('\n'), 'utf8');
+  const { html } = await renderMarkdown(md.join('\n'), src, { editMode: true });
+  const out = path.join(tmpDir, 'editmode.html');
+  fs.writeFileSync(out, html, 'utf8');
+  await page.goto('file://' + out, { waitUntil: 'load' });
+  await wait(400);
+  assert.strictEqual(await page.$('#capture-mode-toggle'), null, 'no Screenshot button in edit mode');
+  const side = await box(page, '.reader-sidebar');
+  const pill = await box(page, '#doc-search-input');
+  const tog = await box(page, '#toc-collapse-toggle');
+  const title = await box(page, '.toc-title');
+  const tools = await Promise.all(['#toc-expand-all', '#toc-collapse-all'].map((s) => box(page, s)));
+  assert.ok(Math.abs(tog.cy - pill.cy) <= 0.5, 'toggle centre ' + tog.cy + ' vs pill centre ' + pill.cy);
+  assert.ok(Math.abs(side.r - 8 - tog.r) <= 0.5 && Math.abs(pill.r + 8 - tog.l) <= 0.5, 'toggle on the pill row: ' + JSON.stringify([side, pill, tog]));
+  assert.ok(Math.abs(tools[0].l - (title.r + 6)) <= 1, 'first tool 6px after the label');
+  assert.ok(tools[1].r <= side.r - 8 + 0.5 && tools[0].t >= tog.b - 0.5, 'tools inside the panel, below the search row');
+});
+
+check('phone: a stored collapsed state leaves the drawer as it was (panel, padding, caret, no rail)', PHONE, async (page) => {
+  const drawer = () => page.evaluate(() => {
+    const s = document.querySelector('.reader-sidebar');
+    const r = s.getBoundingClientRect();
+    const c = getComputedStyle(s);
+    return { w: r.width, top: r.top, bg: c.backgroundColor, pad: c.padding, toggle: getComputedStyle(document.getElementById('toc-collapse-toggle')).display,
+      rail: getComputedStyle(document.querySelector('.toc-rail')).display, caret: getComputedStyle(document.querySelector('.toc summary'), '::before').display,
+      pill: getComputedStyle(document.getElementById('doc-search-input')).borderTopLeftRadius, search: getComputedStyle(document.querySelector('.reader-tools')).display };
+  });
+  await page.click('#sidebar-toggle'); await wait(300);
+  const plain = await drawer();
+  assert.deepStrictEqual({ top: plain.top, bg: plain.bg, pad: plain.pad, toggle: plain.toggle, rail: plain.rail, pill: plain.pill },
+    { top: 44, bg: 'rgb(243, 245, 247)', pad: '16px', toggle: 'none', rail: 'none', pill: '6px' });
+  assert.notStrictEqual(plain.caret, 'none', 'the drawer keeps its section carets');
+  await page.evaluate(() => { try { localStorage.setItem('md2doc.toc.collapsed', '1'); } catch (e) { /* file:// */ } });
+  await page.reload({ waitUntil: 'load' }); await wait(400);
+  await page.click('#sidebar-toggle'); await wait(300);
+  assert.deepStrictEqual(await drawer(), plain, 'the drawer ignores the desktop collapsed state');
+}, { hasTouch: true, isMobile: true });
 check('desktop: in screenshot mode Esc closes an open diagram first and stays in the mode', DESKTOP, async (page) => {
   await page.click('#capture-mode-toggle'); await wait(300);
   await page.click('main.content .graphviz svg'); await wait(250);
