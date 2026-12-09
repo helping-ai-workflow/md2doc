@@ -29,6 +29,7 @@ enum Command {
     /// Explorer's `"%1"`: open each file in md2doc's editor.
     Files(Vec<OsString>),
     /// Hidden flags for CI and scripts; they never show a dialog.
+    /// `--register` also makes md2doc the default; `--unregister` clears the default.
     Register,
     Unregister,
     StatusJson(PathBuf),
@@ -72,14 +73,15 @@ fn json_str(s: &str) -> String {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-/// `--status-json`'s file: `{"version","registered","command","exe"}`.
-fn status_json(version: &str, command: Option<&str>, exe: &str) -> String {
+/// `--status-json`'s file: `{"version","registered","command","exe","isDefault"}`.
+fn status_json(version: &str, command: Option<&str>, exe: &str, is_default: bool) -> String {
     format!(
-        r#"{{"version":{},"registered":{},"command":{},"exe":{}}}"#,
+        r#"{{"version":{},"registered":{},"command":{},"exe":{},"isDefault":{}}}"#,
         json_str(version),
         command.is_some(),
         command.map_or("null".to_string(), json_str),
-        json_str(exe)
+        json_str(exe),
+        is_default
     )
 }
 
@@ -99,7 +101,12 @@ fn run(cmd: Command) -> i32 {
         Command::Register => registry::register(&root, &exe).map_or(1, |_| 0),
         Command::Unregister => registry::unregister(&root).map_or(1, |_| 0),
         Command::StatusJson(path) => {
-            let json = status_json(VERSION, registry::read_command(&root).as_deref(), &exe.display().to_string());
+            let json = status_json(
+                VERSION,
+                registry::read_command(&root).as_deref(),
+                &exe.display().to_string(),
+                registry::read_default_state(&root).is_default(),
+            );
             std::fs::write(path, json).map_or(1, |_| 0)
         }
         Command::Files(files) => launch::run_files(&files),
@@ -149,15 +156,16 @@ mod tests {
     #[test]
     fn status_json_shape() {
         assert_eq!(
-            status_json("3.19.0", Some(r#""C:\t\md2doc.exe" "%1""#), r"C:\t\md2doc.exe"),
-            r#"{"version":"3.19.0","registered":true,"command":"\"C:\\t\\md2doc.exe\" \"%1\"","exe":"C:\\t\\md2doc.exe"}"#
+            status_json("3.19.0", Some(r#""C:\t\md2doc.exe" "%1""#), r"C:\t\md2doc.exe", true),
+            r#"{"version":"3.19.0","registered":true,"command":"\"C:\\t\\md2doc.exe\" \"%1\"","exe":"C:\\t\\md2doc.exe","isDefault":true}"#
         );
         assert_eq!(
-            status_json("3.19.0", None, "C:\\測試\u{1}.exe"),
-            "{\"version\":\"3.19.0\",\"registered\":false,\"command\":null,\"exe\":\"C:\\\\測試\\u0001.exe\"}"
+            status_json("3.19.0", None, "C:\\測試\u{1}.exe", false),
+            "{\"version\":\"3.19.0\",\"registered\":false,\"command\":null,\"exe\":\"C:\\\\測試\\u0001.exe\",\"isDefault\":false}"
         );
-        let v: serde_json::Value = serde_json::from_str(&status_json("1", Some("a\"b"), "x")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&status_json("1", Some("a\"b"), "x", false)).unwrap();
         assert_eq!(v["command"], "a\"b");
+        assert_eq!(v["isDefault"], false);
     }
     #[test]
     fn version_matches_package_json() {

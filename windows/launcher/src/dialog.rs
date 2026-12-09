@@ -6,6 +6,8 @@
 //! Windows display language. It needs Common Controls v6, which build.rs
 //! embeds through md2doc.exe.manifest.
 
+use crate::registry::DefaultState;
+
 pub const SETTINGS_URI: &str = "ms-settings:defaultapps";
 
 const ID_REGISTER: i32 = 100;
@@ -14,7 +16,7 @@ const ID_SETTINGS: i32 = 102;
 const ID_CLOSE: i32 = 103;
 
 pub const BUTTONS: [(i32, &str); 4] = [
-    (ID_REGISTER, "Register as a .md app"),
+    (ID_REGISTER, "Make md2doc the .md app"),
     (ID_UNREGISTER, "Unregister"),
     (ID_SETTINGS, "Open Windows default apps settings"),
     (ID_CLOSE, "Close"),
@@ -27,6 +29,24 @@ fn exe_of_command(cmd: &str) -> &str {
         Some(rest) => rest.split('"').next().unwrap_or(rest),
         None => cmd.split(" \"%1\"").next().unwrap_or(cmd).split(" %1").next().unwrap_or(cmd),
     }
+}
+
+/// Shown under the buttons (the dialog's footer).
+pub const UNREGISTER_NOTE: &str =
+    "Unregistering also clears the default app for .md and .markdown; Windows will ask which app to use.";
+
+/// Whether a double-click on a `.md` opens md2doc (issue #97).
+pub fn default_line(state: DefaultState) -> &'static str {
+    match state {
+        DefaultState::Md2doc => "Double-click opens .md files in md2doc.",
+        DefaultState::Other => "Double-click opens .md files in another app.",
+        DefaultState::NoDefault => ".md files have no default app.",
+    }
+}
+
+/// The dialog's status: registration, then what a double-click runs.
+pub fn full_status(version: &str, command: Option<&str>, state: DefaultState) -> String {
+    format!("{}\n{}", status_text(version, command), default_line(state))
 }
 
 pub fn status_text(version: &str, command: Option<&str>) -> String {
@@ -76,7 +96,8 @@ mod win {
     impl State {
         fn status(&self, note: Option<String>) -> (String, bool) {
             let cmd = registry::read_command(&self.root);
-            let mut text = status_text(crate::VERSION, cmd.as_deref());
+            let state = registry::read_default_state(&self.root);
+            let mut text = full_status(crate::VERSION, cmd.as_deref(), state);
             if let Some(n) = note {
                 text.push_str("\n\n");
                 text.push_str(&n);
@@ -135,12 +156,14 @@ mod win {
         }
     }
 
-    /// The no-argument dialog: status plus Register / Unregister / settings / Close.
+    /// The no-argument dialog: status plus Make default / Unregister / settings / Close,
+    /// with what Unregister does to the default app in the footer.
     pub fn show_main(root: &RegRoot, exe: &Path) {
         let mut state = State { root: root.clone(), exe: exe.to_path_buf(), content: Vec::new() };
         let (text, _) = state.status(None);
         state.content = wide(&text);
         let title = wide("md2doc");
+        let footer = wide(UNREGISTER_NOTE);
         let labels: Vec<Vec<u16>> = BUTTONS.iter().map(|(_, l)| wide(l)).collect();
         let buttons: Vec<TASKDIALOG_BUTTON> = BUTTONS
             .iter()
@@ -153,6 +176,7 @@ mod win {
         cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
         cfg.pszWindowTitle = title.as_ptr();
         cfg.pszContent = state.content.as_ptr();
+        cfg.pszFooter = footer.as_ptr();
         cfg.cButtons = buttons.len() as u32;
         cfg.pButtons = buttons.as_ptr();
         cfg.nDefaultButton = ID_CLOSE;
@@ -195,9 +219,29 @@ mod tests {
     }
 
     #[test]
+    fn status_default_line() {
+        use crate::registry::DefaultState::*;
+        assert_eq!(default_line(Md2doc), "Double-click opens .md files in md2doc.");
+        assert_eq!(default_line(Other), "Double-click opens .md files in another app.");
+        assert_eq!(default_line(NoDefault), ".md files have no default app.");
+        assert_eq!(
+            full_status("3.20.1", Some(r#""C:\t\md2doc.exe" "%1""#), Md2doc),
+            "md2doc 3.20.1\nRegistered for .md and .markdown:\nC:\\t\\md2doc.exe\nDouble-click opens .md files in md2doc."
+        );
+        assert_eq!(
+            full_status("3.20.1", None, NoDefault),
+            "md2doc 3.20.1\nNot registered as a .md app.\n.md files have no default app."
+        );
+        assert_eq!(
+            UNREGISTER_NOTE,
+            "Unregistering also clears the default app for .md and .markdown; Windows will ask which app to use."
+        );
+    }
+
+    #[test]
     fn button_labels_exact() {
         assert_eq!(BUTTONS.map(|(_, l)| l), [
-            "Register as a .md app",
+            "Make md2doc the .md app",
             "Unregister",
             "Open Windows default apps settings",
             "Close",
