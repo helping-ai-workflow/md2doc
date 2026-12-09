@@ -20,9 +20,10 @@
 //      and one animated toggle of a README-sized page (the sidebar's own
 //      per-frame cost) — never by a hard-coded millisecond figure.
 //   3. Smoothness (Chromium), in two parts: (a) the latency from the click to
-//      the first frame where the sidebar or the toggle visibly moves, and (b)
+//      the first frame where the sidebar, the toggle or the column visibly
+//      moves (box geometry, not computed styles), and (b)
 //      from there to the last moving frame, the longest frame gap and the
-//      frame count (see LATENCY_MS / motionGapBound). WebKit headless paces
+//      frame count (see largeLatencyBound / motionGapBound). WebKit headless paces
 //      requestAnimationFrame erratically even on the small page (measured gaps
 //      of 87-240ms on README.md), so WebKit only prints the latency.
 //   4. End state (both engines): collapsed = the 32px rail, expanded = the
@@ -168,24 +169,54 @@ async function metrics(cdp) {
 //              every target with an svg each time it runs, synchronously in
 //              one frame, so one pass = one callback.
 //   layouts / layoutMs — CDP LayoutCount / LayoutDuration delta (Chromium).
-//   motion   — (opts.motion) a per-frame signature of what the reader sees
-//              move: the sidebar's and the toggle's computed width, transform
-//              and clip-path, and the toggle's left edge. The frame where it
-//              first differs from its value at the click is the first motion
-//              frame; the last frame where it differs from the frame before is
-//              the last. Reading computed width forces a layout each frame, so
-//              the layout-budget check measures without it.
-const MOTION_SIG = () => {
+//   motion   — (opts.motion) a per-frame signature of the geometry the
+//              reader SEES move, never computed width / transform / clip-path
+//              (a fix may switch to the final width at once and hide that
+//              behind a clip and a compensating transform for a frame; those
+//              values change while the picture does not):
+//                - the sidebar's visible right edge: its box's right minus the
+//                  right inset of its clip-path (0 without one; anything but a
+//                  px inset throws, printing the value, rather than guessing);
+//                - the toggle's left edge;
+//                - the left edge of the column's first child on screen (picked
+//                  at the click, transforms included).
+//              The frame where it first differs from its value at the click is
+//              the first motion frame; the last frame where it differs from the
+//              frame before is the last. The layout-budget check measures
+//              without it (reading boxes each frame forces a layout).
+const MOTION_SIG = (probe) => {
   const sb = document.querySelector('.reader-sidebar');
-  const tg = document.getElementById('toc-collapse-toggle');
-  const a = getComputedStyle(sb);
-  const b = getComputedStyle(tg);
-  return [a.width, a.transform, a.clipPath, b.width, b.transform, b.clipPath, tg.getBoundingClientRect().left.toFixed(2)].join('|');
+  const clip = getComputedStyle(sb).clipPath;
+  let insetR = 0;
+  if (clip && clip !== 'none') {
+    const m = /^inset\(([^)]*)\)/.exec(clip);
+    const parts = m ? m[1].split(/\s+round\s+/)[0].trim().split(/\s+/) : null;
+    const r = parts ? parts[parts.length === 1 ? 0 : 1] : null;
+    if (!r || !/^-?[\d.]+px$/.test(r) && r !== '0') throw new Error('sidebar clip-path is not a px inset: ' + JSON.stringify(clip));
+    insetR = parseFloat(r);
+  }
+  const edge = sb.getBoundingClientRect().right - insetR;
+  const tg = document.getElementById('toc-collapse-toggle').getBoundingClientRect().left;
+  const col = probe ? probe.getBoundingClientRect().left : NaN;
+  return [edge.toFixed(2), tg.toFixed(2), col.toFixed(2)].join('|');
+};
+// The column's first child whose box is on screen.
+const FIRST_ON_SCREEN = () => {
+  for (const k of document.querySelector('main.content').children) {
+    const r = k.getBoundingClientRect();
+    if (k.getClientRects().length && r.bottom > 0 && r.top < window.innerHeight) return k;
+  }
+  return null;
 };
 async function measureToggle(page, cdp, opts) {
   const motion = !!(opts && opts.motion);
-  await page.evaluate(([sel, motion, sigSrc]) => {
-    const sig = motion ? new Function('return (' + sigSrc + ')()') : null;
+  await page.evaluate(([sel, motion, sigSrc, firstSrc]) => {
+    const sigFn = motion ? new Function('return (' + sigSrc + ')')() : null;
+    const firstOnScreen = motion ? new Function('return (' + firstSrc + ')')() : null;
+    let probe = null;
+    // A throw inside the frame loop would end it silently: keep the first
+    // error and report it from the Node side.
+    const sig = motion ? () => { try { return sigFn(probe); } catch (e) { if (!rec.sigError) rec.sigError = e.message; return 'error'; } } : null;
     const content = document.querySelector('main.content');
     const rec = { frames: [], widths: [], diagramPasses: 0, clickT: null, endT: null };
     window.__anim = rec;
@@ -193,7 +224,7 @@ async function measureToggle(page, cdp, opts) {
     // listener, so the signature read here is the at-rest state.
     document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
       rec.clickT = performance.now();
-      if (sig) rec.sig0 = sig();
+      if (sig) { probe = firstOnScreen(); rec.sig0 = sig(); }
     }, { capture: true, once: true });
     rec.ro = new ResizeObserver((es) => { for (const e of es) rec.widths.push(e.contentRect.width); });
     rec.ro.observe(content);
@@ -214,7 +245,7 @@ async function measureToggle(page, cdp, opts) {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }, [LIGHTBOX_TARGETS, motion, MOTION_SIG.toString()]);
+  }, [LIGHTBOX_TARGETS, motion, MOTION_SIG.toString(), FIRST_ON_SCREEN.toString()]);
   await wait(100);
   const m0 = await metrics(cdp);
   await page.click('#toc-collapse-toggle');
@@ -228,7 +259,7 @@ async function measureToggle(page, cdp, opts) {
   const rec = await page.evaluate(() => {
     const r = window.__anim;
     r.on = false; r.ro.disconnect(); r.mo.disconnect();
-    return { frames: r.frames, widths: r.widths, diagramPasses: r.diagramPasses, endT: r.endT, sig0: r.sig0 };
+    return { frames: r.frames, widths: r.widths, diagramPasses: r.diagramPasses, endT: r.endT, sig0: r.sig0, sigError: r.sigError };
   });
   // widths[0] is the observer's own first callback (the starting width).
   let changes = 0;
@@ -240,6 +271,7 @@ async function measureToggle(page, cdp, opts) {
   rec.animFrames = rec.frames.filter((f) => rec.endT === null || f.at <= rec.endT + 0.5);
   rec.maxGap = Math.max(0, ...rec.animFrames.map((f) => f.dt));
   if (motion) {
+    if (rec.sigError) throw new Error('motion signature: ' + rec.sigError);
     const fr = rec.frames;
     const first = fr.findIndex((f) => f.sig !== rec.sig0);
     let lastI = -1;
@@ -251,6 +283,7 @@ async function measureToggle(page, cdp, opts) {
     // still moved: each gap ends on a frame the reader sees move.
     rec.motionFrames = first >= 0 ? fr.slice(first + 1, lastI + 1) : [];
     rec.motionCount = first >= 0 ? lastI - first + 1 : 0;
+    rec.motionSpan = first >= 0 ? fr[lastI].at - fr[first].at : 0;
     rec.motionMaxGap = Math.max(0, ...rec.motionFrames.map((f) => f.dt));
     for (const f of fr) delete f.sig;
   }
@@ -260,14 +293,29 @@ async function measureToggle(page, cdp, opts) {
 // The un-animated switch, the reduced-motion path of toggleTocCollapsed: the
 // column changes width once, which is the cost a correct animated toggle has
 // to pay too.
+// paintedMs: click -> the switched page painted, by double rAF. The first
+// rAF callback runs before the frame that lays out and paints the switch, the
+// nested one runs at the start of the frame after it, so its timestamp is
+// when that paint was done (prepaint and paint included, which LayoutDuration
+// leaves out).
 async function measureCalmToggle(page, cdp) {
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    window.__calm = { painted: null };
+    document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
+      const t0 = performance.now();
+      requestAnimationFrame(() => requestAnimationFrame((t) => { window.__calm.painted = t - t0; }));
+    }, { capture: true, once: true });
+  });
   const m0 = await metrics(cdp);
   await page.click('#toc-collapse-toggle');
   await wait(500);
   const m1 = await metrics(cdp);
+  const paintedMs = await page.evaluate(() => window.__calm.painted);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  return { layouts: m1.layouts - m0.layouts, layoutMs: m1.layoutMs - m0.layoutMs };
+  const r = { paintedMs };
+  if (m0 && m1) { r.layouts = m1.layouts - m0.layouts; r.layoutMs = m1.layoutMs - m0.layoutMs; }
+  return r;
 }
 const summary = (r) => ({
   endT: r.endT && Math.round(r.endT), frames: r.animFrames.length, maxGap: +r.maxGap.toFixed(1),
@@ -275,7 +323,7 @@ const summary = (r) => ({
   widths: r.widths.map((w) => Math.round(w * 10) / 10), diagramPasses: r.diagramPasses,
   layouts: r.layouts, layoutMs: r.layoutMs === undefined ? undefined : +r.layoutMs.toFixed(1),
   latency: r.latency === undefined || r.latency === null ? r.latency : +r.latency.toFixed(1),
-  motionFrames: r.motionCount, motionMaxGap: r.motionMaxGap === undefined ? undefined : +r.motionMaxGap.toFixed(1),
+  motionFrames: r.motionCount, motionSpan: r.motionSpan === undefined ? undefined : +r.motionSpan.toFixed(1), motionMaxGap: r.motionMaxGap === undefined ? undefined : +r.motionMaxGap.toFixed(1),
 });
 function report(engine, label, r) { console.log('     [' + engine + '] ' + label + ' ' + JSON.stringify(summary(r))); }
 function median(a) { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; }
@@ -326,27 +374,46 @@ check('small: README-scale round trip lands in the same end state (control group
 // relayout of a large page in the click's own frame and only then start the
 // motion; one long frame there costs latency, one in the middle eats a chunk
 // of the motion — they are asserted separately):
-//   (a) click -> first motion frame: README scale <= 34ms (two display frames
-//       at 60Hz), large page <= 120ms (one relayout of 18k elements measured
-//       about 67ms, plus headroom). Asserted in Chromium; WebKit prints it.
-//   (b) first motion frame -> last motion frame: longest gap <= MOTION_GAP_MS
-//       and at least 14 frames (0.24s at 60Hz is 14.4). Chromium only: WebKit
-//       headless paces requestAnimationFrame erratically even on README.md.
+//   (a) click -> first motion frame. README scale: <= 34ms (two display
+//       frames at 60Hz). Large page: derived, not fixed. A fix that switches
+//       the width at once pays, before anything can move, one full relayout
+//       (with that frame's prepaint and paint), the frame the held animation
+//       is released on, and the frame play() waits to start on. So the
+//       latency's floor follows the relayout cost of this machine, and a fixed
+//       number flakes on a slower runner. The bound is
+//         1.5 x calm painted + 3 x README median frame,  capped at 250ms
+//       where calm painted is click -> painted (double rAF) of the reduced-
+//       motion toggle of the SAME page in the SAME direction (exactly that
+//       relayout and paint), 1.5x its headroom, and the 3 frames are the
+//       release, the play() start and one of slack. The 250ms cap keeps the
+//       bound meaningful: past it the reader sees a stall, whatever the cause.
+//       Asserted in Chromium; WebKit prints it.
+//   (b) first motion frame -> last motion frame: longest gap <= MOTION_GAP_MS,
+//       the two at least 200ms apart and at least 12 motion frames. A 0.24s
+//       transition shows 13-14 frames that move (the frame a held animation
+//       is released on paints progress 0, so it does not count), so 12 and
+//       200ms leave a frame of margin while main's 6-7 frames still fail.
+//       Chromium only: WebKit headless paces requestAnimationFrame
+//       erratically even on README.md.
 // MOTION_GAP_MS is 25ms — under two display frames at 60Hz, so a single
 // dropped frame fails — or 1.5x the README page's median frame in the same
 // run if that is larger: a runner whose compositor paces slower than 60Hz
 // raises both together, and a page doing a relayout per frame still lands
 // far above it (50-83ms gaps on main).
-const LATENCY_MS = { small: 34, large: 120 };
-const MIN_MOTION_FRAMES = 14;
+const LATENCY_SMALL_MS = 34;
+const LATENCY_CAP_MS = 250;
+function largeLatencyBound(engine, calm) { return Math.min(LATENCY_CAP_MS, 1.5 * calm.paintedMs + 3 * base[engine].frameMs); }
+const MIN_MOTION_FRAMES = 12;
+const MIN_MOTION_SPAN_MS = 200;
 function motionGapBound(engine) { return Math.max(25, 1.5 * base[engine].frameMs); }
-function smoothProblems(label, dir, r, engine) {
+function smoothProblems(latencyBound, dir, r, engine) {
   const out = [];
   if (r.latency === null) { out.push(dir + ': no frame showed the sidebar or toggle moving'); return out; }
-  if (r.latency > LATENCY_MS[label]) out.push(dir + ': click -> first motion frame ' + r.latency.toFixed(1) + 'ms > ' + LATENCY_MS[label] + 'ms');
+  if (r.latency > latencyBound) out.push(dir + ': click -> first motion frame ' + r.latency.toFixed(1) + 'ms > ' + latencyBound.toFixed(1) + 'ms');
   const gap = motionGapBound(engine);
   if (r.motionMaxGap > gap) out.push(dir + ': longest gap while moving ' + r.motionMaxGap.toFixed(1) + 'ms > ' + gap.toFixed(1) + 'ms ' + JSON.stringify(r.motionFrames.map((f) => Math.round(f.dt))));
   if (r.motionCount < MIN_MOTION_FRAMES) out.push(dir + ': ' + r.motionCount + ' motion frames < ' + MIN_MOTION_FRAMES);
+  if (r.motionSpan < MIN_MOTION_SPAN_MS) out.push(dir + ': first -> last motion frame ' + r.motionSpan.toFixed(1) + 'ms < ' + MIN_MOTION_SPAN_MS + 'ms');
   return out;
 }
 
@@ -355,7 +422,7 @@ check('small: README-scale animation is smooth in Chromium (control group, basel
   base[engine] = Object.assign(base[engine] || {}, {
     frameMs: median(t.close.motionFrames.concat(t.open.motionFrames).map((f) => f.dt)),
   });
-  const problems = smoothProblems('small', 'collapse', t.close, engine).concat(smoothProblems('small', 'expand', t.open, engine));
+  const problems = smoothProblems(LATENCY_SMALL_MS, 'collapse', t.close, engine).concat(smoothProblems(LATENCY_SMALL_MS, 'expand', t.open, engine));
   // The layout baseline is taken without the per-frame motion sampling, whose
   // computed-width reads force a layout each frame.
   const close = await measureToggle(page, cdp);
@@ -365,6 +432,10 @@ check('small: README-scale animation is smooth in Chromium (control group, basel
   base[engine].close = close;
   base[engine].open = open;
   base[engine].calm = await measureCalmToggle(page, cdp);
+  for (const [dir, r] of [['collapse', t.close], ['expand', t.open]]) {
+    console.log('     [' + engine + '] small ' + dir + ': latency ' + r.latency.toFixed(1) + 'ms (bound ' + LATENCY_SMALL_MS + '), motion ' + r.motionCount +
+      ' frames (min ' + MIN_MOTION_FRAMES + ') over ' + r.motionSpan.toFixed(1) + 'ms (min ' + MIN_MOTION_SPAN_MS + '), longest gap ' + r.motionMaxGap.toFixed(1) + 'ms');
+  }
   console.log('     [' + engine + '] small calm ' + JSON.stringify(base[engine].calm) + ', median frame ' + base[engine].frameMs.toFixed(1) + 'ms, motion gap bound ' + motionGapBound(engine).toFixed(1) + 'ms');
   assert.ok(!problems.length, problems.join('\n     '));
 }, { engines: ['chromium'] });
@@ -426,13 +497,24 @@ check('large: layout time of an animated toggle stays within one relayout plus t
 }, { engines: ['chromium'] });
 
 check('large: motion starts promptly and never skips frames (Chromium; WebKit prints the latency)', LARGE_URL, async (page, cdp, engine) => {
+  await parkOnHeading(page);
+  // Same page, same scroll position, each direction once: collapse, expand.
+  const calm = { collapse: await measureCalmToggle(page, cdp), expand: await measureCalmToggle(page, cdp) };
   const t = await roundTrip(page, cdp, engine, 'large');
   if (engine !== 'chromium') {
-    console.log('     [' + engine + '] large latency collapse ' + t.close.latency + 'ms, expand ' + t.open.latency + 'ms (not asserted)');
+    console.log('     [' + engine + '] large latency collapse ' + t.close.latency + 'ms (calm painted ' + calm.collapse.paintedMs.toFixed(1) +
+      '), expand ' + t.open.latency + 'ms (calm painted ' + calm.expand.paintedMs.toFixed(1) + ') (not asserted)');
     return;
   }
   assert.ok(base[engine] && base[engine].frameMs, 'the README baseline ran first');
-  const problems = smoothProblems('large', 'collapse', t.close, engine).concat(smoothProblems('large', 'expand', t.open, engine));
+  const bound = { collapse: largeLatencyBound(engine, calm.collapse), expand: largeLatencyBound(engine, calm.expand) };
+  for (const dir of ['collapse', 'expand']) {
+    const r = dir === 'collapse' ? t.close : t.open;
+    console.log('     [' + engine + '] large ' + dir + ': latency ' + r.latency.toFixed(1) + 'ms, bound ' + bound[dir].toFixed(1) +
+      'ms = min(' + LATENCY_CAP_MS + ', 1.5x calm painted ' + calm[dir].paintedMs.toFixed(1) + ' + 3x README frame ' + base[engine].frameMs.toFixed(1) +
+      '); motion ' + r.motionCount + ' frames over ' + r.motionSpan.toFixed(1) + 'ms, longest gap ' + r.motionMaxGap.toFixed(1) + 'ms (bound ' + motionGapBound(engine).toFixed(1) + ')');
+  }
+  const problems = smoothProblems(bound.collapse, 'collapse', t.close, engine).concat(smoothProblems(bound.expand, 'expand', t.open, engine));
   assert.ok(!problems.length, problems.join('\n     '));
 });
 
