@@ -110,7 +110,12 @@ clicks every reader control for real in Chromium and WebKit at 1440×900 and 390
 asserts from DOM geometry, never screenshots. One check is the exception: the drawer TOC
 jump runs in Chromium only, at 900×800 with classic (space-taking) scrollbars, in its own
 browser (`opts.engines` + `opts.launch`). It is not part of `npm test`; CI runs it in
-`.github/workflows/browser.yml` when `lib/**`, `vendor/**`, the click test or `package.json` change. Any change to the reading
+`.github/workflows/browser.yml`, which has no path filter: its `click` job is a required check and
+runs on every pull request. `test:browser` also runs `test/reader-anim-perf.test.js` (v3.20.1): the
+sidebar toggle's animation on a README-scale page and on a generated document the size of a real
+spec, asserting that the column width changes once per toggle, the layout budget, the latency from
+the click to the first moving frame, and no skipped frame while it moves (the timing bounds in
+Chromium only; WebKit prints its numbers). Any change to the reading
 view (sidebar, TOC, search, mobile bar, tables, focus, lightbox) adds or updates a click
 check in the same change and runs this suite before it is called done — the user should
 never be the one who finds a reader UI bug. One-time setup: `npx playwright install chromium webkit`.
