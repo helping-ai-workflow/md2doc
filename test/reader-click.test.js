@@ -628,6 +628,50 @@ check('sidebar: the column width changes once per toggle and the reading positio
   }
 });
 
+// v3.20.1: the slide moves only the blocks that were on screen at the click,
+// so a scroll, a resize or another click during it lands the toggle at once in
+// the state it was heading for: no mark, no running animation, final width.
+check('sidebar: a scroll, a resize or a second click mid-slide lands the toggle at once', DESKTOP, async (page) => {
+  const wide = (await box(page, '.reader-sidebar')).w;
+  const settled = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => {
+    const s = document.querySelector('.reader-sidebar');
+    r({ anim: s.getAttribute('data-toc-anim'), hold: s.hasAttribute('data-toc-hold'), collapsed: document.body.hasAttribute('data-toc-collapsed'),
+      w: Math.round(s.getBoundingClientRect().width), clip: getComputedStyle(s).clipPath,
+      running: document.querySelector('.page-layout').getAnimations({ subtree: true }).filter((a) => a.playState === 'running' || a.playState === 'paused').length });
+  })));
+  // Two frames into the slide: past the hold, the blocks moving.
+  const midSlide = () => page.evaluate(() => new Promise((r) => {
+    document.getElementById('toc-collapse-toggle').click();
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+      r({ anim: document.querySelector('.reader-sidebar').getAttribute('data-toc-anim'),
+        slides: [...document.querySelector('.content').children].filter((e) => e.getAnimations().length).length });
+    })));
+  }));
+  const interrupts = [
+    ['scroll', () => page.evaluate(() => window.scrollBy(0, 300))],
+    ['resize', () => page.setViewportSize({ width: DESKTOP.width - 40, height: DESKTOP.height })],
+    ['second click', () => page.evaluate(() => document.getElementById('toc-collapse-toggle').click())],
+  ];
+  let collapsed = false;
+  for (const [what, act] of interrupts) {
+    for (const dir of ['collapse', 'expand']) {
+      await page.setViewportSize(DESKTOP);
+      await wait(300);
+      const mid = await midSlide();
+      assert.strictEqual(mid.anim, dir === 'collapse' ? 'closing' : 'opening', what + ' / ' + dir + ': still sliding when interrupted');
+      assert.ok(mid.slides > 0, what + ' / ' + dir + ': the on-screen blocks are sliding, ' + mid.slides);
+      await act();
+      const s = await settled();
+      collapsed = dir === 'collapse';
+      assert.deepStrictEqual({ anim: s.anim, hold: s.hold, collapsed: s.collapsed, clip: s.clip, running: s.running },
+        { anim: null, hold: false, collapsed, clip: 'none', running: 0 }, what + ' / ' + dir + ': landed at once ' + JSON.stringify(s));
+      if (collapsed) assert.strictEqual(s.w, 32, what + ' / ' + dir + ': the 32px rail');
+      else assert.ok(Math.abs(s.w - wide) <= 24, what + ' / ' + dir + ': the full panel, ' + s.w);
+    }
+  }
+  assert.strictEqual(collapsed, false, 'ends expanded');
+});
+
 check('sidebar D1: nothing jumps on expand (Contents and the first row keep their y)', DESKTOP, async (page) => {
   const firstRow = '.toc > .toc-list > .toc-item > a, .toc > .toc-list > .toc-item > details > summary > a';
   const before = { title: (await box(page, '.toc-title')).t, row: (await box(page, firstRow)).t };
