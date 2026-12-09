@@ -23,6 +23,23 @@ All notable changes to this project will be documented here. This project adhere
   Chromium 上量得：重算樣式 744–1020 次 → 8–13 次，排版 30–88 次 → 1 次，點擊到畫面更新 79–166ms → 53–73ms。
   畫面外的圖會在捲到之前換好色。
 
+## v3.20.2 — 2026-12-09
+
+### Changed — Windows 免安裝版：Register 接手 `.md` 預設、Unregister 清空（issue #97）
+
+- **規則改了：從「絕不改使用者的預設程式」改為「Register 接手預設、Unregister 清空預設」。**
+  v3.20.0 只把 md2doc 加進「開啟檔案」清單，另一個程式（例如 Notion）寫過 `.md` 的預設時，雙擊 `.md` 還是開那個程式。
+- 對話框的按鈕改名 **Make md2doc the .md app**：除了 v3.20.0 寫的機碼，還把目前使用者的 `.md`／`.markdown`
+  預設（`HKCU\Software\Classes\<ext>` 的預設值）設成 md2doc，並刪掉之前「一律使用這個應用程式」留下的
+  `UserChoice`／`UserChoiceLatest`（它們比預設值優先）。不備份原本的值。`--register` 做的事相同。
+- **Unregister**（與 `--unregister`）另外清空 `.md`／`.markdown` 的預設值，不管它指向哪個程式，
+  並刪掉 `UserChoice`／`UserChoiceLatest`：之後雙擊 `.md`，Windows 會問要用哪個程式打開。
+  其他程式在「開啟檔案」清單裡的項目（`OpenWithProgids`）保留。對話框底下寫明這件事。
+- 資料夾搬家後的自動修正只更新路徑，**不會**把預設搶回來：取消登記或改用別的程式的人，選擇會被保留。
+- 對話框多一行，寫出現在雙擊 `.md` 會用 md2doc、別的程式，或沒有預設程式；`--status-json` 多了 `"isDefault"`。
+- Windows CI 多測三種情境（全部在測試用機碼下，`FileExts` 也是）：外來預設與 `UserChoice` 被 `--register` 接手、
+  `--unregister` 清空預設但保留其他程式的 `OpenWithProgids`、自動修正只改指令不動預設。
+
 ## v3.20.1 — 2026-12-09
 
 ### Fixed

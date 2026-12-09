@@ -1,7 +1,17 @@
-//! HKCU registration as an Open-with app for `.md` / `.markdown`.
+//! HKCU registration for `.md` / `.markdown` (issues #93 and #97).
 //!
-//! The plan is pure (tested on Linux); `apply` writes it on Windows. Nothing
-//! here ever writes `UserChoice`: becoming the default app is the user's click.
+//! Two halves, both planned as pure [`Op`] lists (tested on Linux) and written
+//! by `apply` on Windows:
+//! - `register_app`: the Open-with app (ProgID, Applications, Capabilities).
+//!   Self-heal after the folder moved runs this half only.
+//! - `claim_default`: the class default `Software\Classes\<ext>` = our ProgID,
+//!   and the per-user `UserChoice` / `UserChoiceLatest` keys deleted, since a
+//!   prior "Always" choice outranks the class default. Only the dialog's
+//!   button and `--register` run it.
+//!
+//! Unregister removes the app and clears the class default whatever it points
+//! at, plus `UserChoice` / `UserChoiceLatest`, so Windows asks which app to use.
+//! Nothing here ever WRITES `UserChoice` (Windows hashes it); it only deletes.
 use std::path::Path;
 
 pub const PROGID: &str = "md2doc.markdown";
@@ -11,13 +21,17 @@ const FRIENDLY_TYPE: &str = "Markdown document (md2doc)";
 const DESCRIPTION: &str = "Open Markdown files in md2doc's editor in your browser.";
 const EXTENSIONS: [&str; 2] = [".md", ".markdown"];
 
-/// The three HKCU-relative roots the plan writes under.
+/// The HKCU-relative roots the plan writes under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegRoot {
     pub classes: String,
     pub software: String,
     pub registered_apps: String,
+    /// Explorer's per-user choices (`<ext>\UserChoice`); under the test root in CI too.
+    pub file_exts: String,
 }
+
+const FILE_EXTS: &str = r"Microsoft\Windows\CurrentVersion\Explorer\FileExts";
 
 const TEST_BASE: &str = r"Software\md2doc-test";
 
@@ -27,6 +41,7 @@ impl RegRoot {
             classes: r"Software\Classes".into(),
             software: "Software".into(),
             registered_apps: r"Software\RegisteredApplications".into(),
+            file_exts: format!(r"Software\{FILE_EXTS}"),
         }
     }
 
@@ -44,6 +59,7 @@ impl RegRoot {
                     classes: format!(r"{base}\Software\Classes"),
                     software: format!(r"{base}\Software"),
                     registered_apps: format!(r"{base}\Software\RegisteredApplications"),
+                    file_exts: format!(r"{base}\Software\{FILE_EXTS}"),
                 }
             }
             _ => RegRoot::real(),
@@ -51,7 +67,6 @@ impl RegRoot {
     }
 
     /// The isolated test root's own key (`Software\md2doc-test\<value>`); None for the real root.
-    #[allow(dead_code)] // used by the CI registry test
     pub fn base(&self) -> Option<String> {
         self.software
             .strip_suffix(r"\Software")
@@ -70,6 +85,18 @@ impl RegRoot {
     }
     pub fn command_key(&self) -> String {
         format!(r"{}\shell\open\command", self.progid_key())
+    }
+    /// `Software\Classes\<ext>`, whose default value is the class default.
+    pub fn ext_key(&self, ext: &str) -> String {
+        format!(r"{}\{ext}", self.classes)
+    }
+    pub fn user_choice_keys(&self, ext: &str) -> [String; 2] {
+        let base = format!(r"{}\{ext}", self.file_exts);
+        [format!(r"{base}\UserChoice"), format!(r"{base}\UserChoiceLatest")]
+    }
+    /// True for the isolated CI root (never reads machine-wide keys then).
+    pub fn is_test(&self) -> bool {
+        self.base().is_some()
     }
 }
 
@@ -118,6 +145,95 @@ pub fn plan(root: &RegRoot, exe: &Path) -> Vec<Entry> {
     e
 }
 
+/// One registry operation under HKCU.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    Set(Entry),
+    /// A key md2doc owns, with everything under it.
+    DeleteTree(String),
+    /// A `UserChoice` / `UserChoiceLatest` key: deleted key by key (no value
+    /// writes, which Windows denies there); missing is fine.
+    DeleteKey(String),
+    /// One value (`None` = the key's default value); missing is fine.
+    DeleteValue(String, Option<String>),
+}
+
+impl Op {
+    #[allow(dead_code)] // used by the tests
+    pub fn key(&self) -> &str {
+        match self {
+            Op::Set(e) => &e.key,
+            Op::DeleteTree(k) | Op::DeleteKey(k) | Op::DeleteValue(k, _) => k,
+        }
+    }
+}
+
+/// The Open-with app: everything v3.20.0 registered.
+pub fn app_ops(root: &RegRoot, exe: &Path) -> Vec<Op> {
+    plan(root, exe).into_iter().map(Op::Set).collect()
+}
+
+/// md2doc becomes what a double-click runs: the class default, and no
+/// per-user choice left to outrank it. No backup of what was there.
+pub fn claim_ops(root: &RegRoot) -> Vec<Op> {
+    let mut v: Vec<Op> = EXTENSIONS.iter().map(|ext| Op::Set(entry(root.ext_key(ext), None, PROGID))).collect();
+    for ext in EXTENSIONS {
+        v.extend(root.user_choice_keys(ext).into_iter().map(Op::DeleteKey));
+    }
+    v
+}
+
+/// Unregister: md2doc's keys and values, then the class default (whatever it
+/// points at) and the per-user choices. Other apps' `OpenWithProgids` stay.
+pub fn unregister_ops(root: &RegRoot) -> Vec<Op> {
+    let mut v: Vec<Op> = owned_keys(root).into_iter().map(Op::DeleteTree).collect();
+    v.extend(owned_values(root).into_iter().map(|(k, n)| Op::DeleteValue(k, Some(n))));
+    v.extend(EXTENSIONS.iter().map(|ext| Op::DeleteValue(root.ext_key(ext), None)));
+    for ext in EXTENSIONS {
+        v.extend(root.user_choice_keys(ext).into_iter().map(Op::DeleteKey));
+    }
+    v
+}
+
+/// What a double-click on a `.md` runs, as far as md2doc can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultState {
+    Md2doc,
+    Other,
+    NoDefault,
+}
+
+impl DefaultState {
+    pub fn is_default(self) -> bool {
+        self == DefaultState::Md2doc
+    }
+}
+
+fn non_empty(v: Option<&str>) -> Option<&str> {
+    v.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Precedence as Explorer applies it: `UserChoiceLatest`, then `UserChoice`,
+/// then the HKCU class default, then the machine-wide (HKLM) one.
+pub fn default_state(
+    class_default: Option<&str>,
+    user_choice: Option<&str>,
+    user_choice_latest: Option<&str>,
+    machine_default: Option<&str>,
+) -> DefaultState {
+    let effective = non_empty(user_choice_latest)
+        .or(non_empty(user_choice))
+        .or(non_empty(class_default))
+        .or(non_empty(machine_default));
+    match effective {
+        None => DefaultState::NoDefault,
+        Some(p) if p.eq_ignore_ascii_case(PROGID) || p.eq_ignore_ascii_case(&format!(r"Applications\{APP_EXE_KEY}")) => {
+            DefaultState::Md2doc
+        }
+        Some(_) => DefaultState::Other,
+    }
+}
+
 /// Keys Unregister deletes whole.
 pub fn owned_keys(root: &RegRoot) -> Vec<String> {
     vec![root.progid_key(), root.app_key(), format!(r"{}\{APP_NAME}", root.software)]
@@ -145,24 +261,68 @@ pub fn needs_heal(current_command: Option<&str>, exe: &Path) -> bool {
 }
 
 #[cfg(windows)]
-pub fn register(root: &RegRoot, exe: &Path) -> std::io::Result<()> {
-    for e in plan(root, exe) {
-        apply::set(&e)?;
+fn run_ops(ops: Vec<Op>) -> std::io::Result<()> {
+    for op in ops {
+        match op {
+            Op::Set(e) => apply::set(&e)?,
+            Op::DeleteTree(k) => apply::delete_tree(&k)?,
+            Op::DeleteKey(k) => apply::delete_key(&k)?,
+            Op::DeleteValue(k, n) => apply::delete_value(&k, n.as_deref())?,
+        }
     }
-    apply::notify_assoc_changed();
     Ok(())
+}
+
+/// The Open-with app only (what self-heal rewrites).
+#[cfg(windows)]
+pub fn register_app(root: &RegRoot, exe: &Path) -> std::io::Result<()> {
+    run_ops(app_ops(root, exe))
+}
+
+/// The class default and the per-user choices (the button / `--register` only).
+#[cfg(windows)]
+pub fn claim_default(root: &RegRoot) -> std::io::Result<()> {
+    run_ops(claim_ops(root))
+}
+
+/// The dialog's "Make md2doc the .md app" and `--register`: `register_app`, then `claim_default`.
+#[cfg(windows)]
+pub fn register(root: &RegRoot, exe: &Path) -> std::io::Result<()> {
+    let r = register_app(root, exe).and_then(|_| claim_default(root));
+    apply::notify_assoc_changed();
+    r
+}
+
+/// Self-heal: rewrites the registered paths, never claims the default.
+#[cfg(windows)]
+pub fn heal(root: &RegRoot, exe: &Path) -> std::io::Result<()> {
+    let r = register_app(root, exe);
+    apply::notify_assoc_changed();
+    r
 }
 
 #[cfg(windows)]
 pub fn unregister(root: &RegRoot) -> std::io::Result<()> {
-    for k in owned_keys(root) {
-        apply::delete_tree(&k)?;
-    }
-    for (k, n) in owned_values(root) {
-        apply::delete_value(&k, &n)?;
-    }
+    let r = run_ops(unregister_ops(root));
     apply::notify_assoc_changed();
-    Ok(())
+    r
+}
+
+/// What a double-click on `.md` runs now. The test root never reads HKLM.
+#[cfg(windows)]
+pub fn read_default_state(root: &RegRoot) -> DefaultState {
+    use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    let ext = EXTENSIONS[0];
+    let [uc, ucl] = root.user_choice_keys(ext);
+    let progid = |k: &str| apply::get(k, Some("ProgId"));
+    let latest = progid(&ucl).or_else(|| progid(&format!(r"{ucl}\ProgId")));
+    let machine = if root.is_test() {
+        None
+    } else {
+        apply::get_in(HKEY_LOCAL_MACHINE, &format!(r"Software\Classes\{ext}"), None)
+    };
+    default_state(apply::get(&root.ext_key(ext), None).as_deref(), progid(&uc).as_deref(), latest.as_deref(),
+        machine.as_deref())
 }
 
 /// The registered open command, or None when md2doc is not registered.
@@ -175,11 +335,11 @@ pub fn read_command(root: &RegRoot) -> Option<String> {
 pub(crate) mod apply {
     use super::Entry;
     use std::io;
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, WIN32_ERROR};
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
-        RRF_RT_REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteKeyW, RegDeleteTreeW, RegEnumKeyExW,
+        RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_ENUMERATE_SUB_KEYS, KEY_READ,
+        KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
     };
     use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
@@ -284,11 +444,58 @@ pub(crate) mod apply {
         unsafe { ok_or_missing(RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr())) }
     }
 
-    /// Deletes one value; a missing key or value is not an error.
-    pub fn delete_value(key: &str, name: &str) -> io::Result<()> {
-        let (key, name) = (wide(key), wide(name));
+    /// Deletes one value (`None` = the default value); a missing key or value is not an error.
+    pub fn delete_value(key: &str, name: Option<&str>) -> io::Result<()> {
+        let key = wide(key);
+        let name = name.map(wide);
+        let name_ptr = name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr());
+        // SAFETY: as in `set`; a null value name is the key's default value.
+        unsafe { ok_or_missing(RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name_ptr)) }
+    }
+
+    /// Deletes `key` and its subkeys one key at a time with `RegDeleteKeyW`,
+    /// which needs only DELETE on each key. `RegDeleteTreeW` deletes values
+    /// first, which needs KEY_SET_VALUE, and Windows denies that on
+    /// `UserChoice`. A missing key is not an error.
+    pub fn delete_key(key: &str) -> io::Result<()> {
+        for sub in subkeys(key)? {
+            delete_key(&format!(r"{key}\{sub}"))?;
+        }
+        let k = wide(key);
         // SAFETY: as in `set`.
-        unsafe { ok_or_missing(RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr())) }
+        unsafe { ok_or_missing(RegDeleteKeyW(HKEY_CURRENT_USER, k.as_ptr())) }
+    }
+
+    fn subkeys(key: &str) -> io::Result<Vec<String>> {
+        let k = wide(key);
+        let mut h: HKEY = std::ptr::null_mut();
+        // SAFETY: as in `set`; the name buffer holds the 255-character maximum plus NUL.
+        unsafe {
+            let r = RegOpenKeyExW(HKEY_CURRENT_USER, k.as_ptr(), 0, KEY_ENUMERATE_SUB_KEYS, &mut h);
+            if r == ERROR_FILE_NOT_FOUND {
+                return Ok(Vec::new());
+            }
+            check(r)?;
+            let mut out = Vec::new();
+            let mut i = 0;
+            loop {
+                let mut buf = [0u16; 256];
+                let mut len = buf.len() as u32;
+                let r = RegEnumKeyExW(h, i, buf.as_mut_ptr(), &mut len, std::ptr::null(), std::ptr::null_mut(),
+                    std::ptr::null_mut(), std::ptr::null_mut());
+                if r == ERROR_NO_MORE_ITEMS {
+                    break;
+                }
+                if r != ERROR_SUCCESS {
+                    RegCloseKey(h);
+                    return Err(io::Error::from_raw_os_error(r as i32));
+                }
+                out.push(String::from_utf16_lossy(&buf[..len as usize]));
+                i += 1;
+            }
+            RegCloseKey(h);
+            Ok(out)
+        }
     }
 
     pub fn notify_assoc_changed() {
@@ -341,6 +548,11 @@ mod tests {
         }
         for (k, _) in owned_values(&root) {
             assert!(k.starts_with(prefix), "{k}");
+        }
+        let exe = Path::new(r"C:\t\md2doc.exe");
+        let all = app_ops(&root, exe).into_iter().chain(claim_ops(&root)).chain(unregister_ops(&root));
+        for o in all {
+            assert!(o.key().starts_with(prefix), "{o:?}");
         }
         // The RegisteredApplications value points at the test root's Capabilities.
         assert!(has(&e, r"Software\md2doc-test\ci1\Software\RegisteredApplications", Some("md2doc"),
@@ -396,6 +608,105 @@ mod tests {
         assert!(!needs_heal(None, Path::new(r"C:\t\md2doc.exe")));
     }
 
+    fn sets(ops: &[Op]) -> Vec<Entry> {
+        ops.iter().filter_map(|o| match o { Op::Set(e) => Some(e.clone()), _ => None }).collect()
+    }
+
+    const UC_KEYS: [&str; 4] = [
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md\UserChoice",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md\UserChoiceLatest",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.markdown\UserChoice",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.markdown\UserChoiceLatest",
+    ];
+
+    #[test]
+    fn claim_default_sets_class_defaults_and_drops_user_choice() {
+        let ops = claim_ops(&RegRoot::real());
+        let mut want = vec![
+            Op::Set(entry(r"Software\Classes\.md", None, PROGID)),
+            Op::Set(entry(r"Software\Classes\.markdown", None, PROGID)),
+        ];
+        want.extend(UC_KEYS.iter().map(|k| Op::DeleteKey(k.to_string())));
+        assert_eq!(ops, want);
+    }
+
+    #[test]
+    fn app_ops_are_the_v3_20_0_plan() {
+        let (r, exe) = (RegRoot::real(), Path::new(r"C:\t\md2doc.exe"));
+        assert_eq!(sets(&app_ops(&r, exe)), plan(&r, exe));
+        assert_eq!(app_ops(&r, exe).len(), plan(&r, exe).len());
+    }
+
+    #[test]
+    fn unregister_clears_class_defaults_and_user_choice() {
+        let ops = unregister_ops(&RegRoot::real());
+        // The class default goes whatever it points at; the key and its other values stay.
+        assert!(ops.contains(&Op::DeleteValue(r"Software\Classes\.md".into(), None)));
+        assert!(ops.contains(&Op::DeleteValue(r"Software\Classes\.markdown".into(), None)));
+        for k in UC_KEYS {
+            assert!(ops.contains(&Op::DeleteKey(k.into())), "{k}");
+        }
+        // Never the extension keys whole: other apps' OpenWithProgids live there.
+        assert!(!ops.contains(&Op::DeleteTree(r"Software\Classes\.md".into())));
+        assert!(!ops.contains(&Op::DeleteTree(r"Software\Classes\.markdown".into())));
+        for k in owned_keys(&RegRoot::real()) {
+            assert!(ops.contains(&Op::DeleteTree(k.clone())), "{k}");
+        }
+        for (k, n) in owned_values(&RegRoot::real()) {
+            assert!(ops.contains(&Op::DeleteValue(k.clone(), Some(n.clone()))), "{k} {n}");
+        }
+        assert_eq!(ops.len(), 3 + 3 + 2 + 4);
+        assert!(ops.iter().all(|o| !matches!(o, Op::Set(_))));
+    }
+
+    #[test]
+    fn heal_never_claims_default() {
+        // Self-heal runs `register_app`, i.e. `app_ops` only.
+        let (r, exe) = (RegRoot::real(), Path::new(r"D:\new\md2doc.exe"));
+        let ops = app_ops(&r, exe);
+        for o in &ops {
+            match o {
+                Op::Set(e) => {
+                    assert!(!(e.name.is_none() && (e.key == r"Software\Classes\.md" || e.key == r"Software\Classes\.markdown")), "{e:?}");
+                    assert!(!e.key.contains("FileExts") && !e.key.contains("UserChoice"), "{e:?}");
+                }
+                other => panic!("self-heal only writes: {other:?}"),
+            }
+        }
+        for c in claim_ops(&r) {
+            assert!(!ops.contains(&c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn default_state_three_ways() {
+        use DefaultState::*;
+        // (class default, UserChoice ProgId, UserChoiceLatest ProgId, HKLM default)
+        assert_eq!(default_state(Some(PROGID), None, None, None), Md2doc);
+        assert_eq!(default_state(Some("Markdown Document"), None, None, None), Other);
+        assert_eq!(default_state(None, None, None, None), NoDefault);
+        assert_eq!(default_state(Some(""), None, None, None), NoDefault);
+        // A UserChoice pointing elsewhere outranks md2doc's class default, and the other way round.
+        assert_eq!(default_state(Some(PROGID), Some("Notion.md"), None, None), Other);
+        assert_eq!(default_state(Some("Other"), Some(PROGID), None, None), Md2doc);
+        assert_eq!(default_state(Some("Other"), Some(r"Applications\md2doc.exe"), None, None), Md2doc);
+        // UserChoiceLatest outranks UserChoice.
+        assert_eq!(default_state(Some(PROGID), Some(PROGID), Some("Notion.md"), None), Other);
+        assert_eq!(default_state(None, Some("Notion.md"), Some(PROGID), None), Md2doc);
+        // With no HKCU default, the machine-wide one decides.
+        assert_eq!(default_state(None, None, None, Some("Notion.md")), Other);
+        assert_eq!(default_state(None, None, None, Some(PROGID)), Md2doc);
+        assert_eq!(default_state(Some(PROGID), None, None, Some("Notion.md")), Md2doc);
+        assert!(Md2doc.is_default() && !Other.is_default() && !NoDefault.is_default());
+    }
+
+    #[test]
+    fn file_exts_root() {
+        assert_eq!(RegRoot::real().file_exts, r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts");
+        assert_eq!(RegRoot::from_env_value(Some("ci1")).file_exts,
+            r"Software\md2doc-test\ci1\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts");
+    }
+
     #[cfg(windows)]
     #[test]
     fn ci_register_roundtrip() {
@@ -423,6 +734,89 @@ mod tests {
         }
         assert_eq!(apply::get(&root.registered_apps, Some("other-app")).as_deref(), Some("x"));
         assert_eq!(read_command(&root), None);
+        apply::delete_tree(&root.base().unwrap()).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn ci_root(suffix: &str) -> Option<RegRoot> {
+        if std::env::var("MD2DOC_CI_REGISTRY").as_deref() != Ok("1") {
+            return None; // Never touch a developer's real HKCU: CI runners only.
+        }
+        let id = std::env::var("MD2DOC_REG_ROOT").unwrap_or_else(|_| "ci-local".into());
+        let root = RegRoot::from_env_value(Some(&format!("{id}-{suffix}")));
+        assert!(root.is_test());
+        apply::delete_tree(&root.base().unwrap()).unwrap();
+        Some(root)
+    }
+
+    /// A fake "Always" choice for every extension, as Explorer would leave it.
+    #[cfg(windows)]
+    fn plant_user_choice(root: &RegRoot, progid: &str) {
+        for ext in EXTENSIONS {
+            let [uc, ucl] = root.user_choice_keys(ext);
+            apply::set(&entry(&uc, Some("ProgId"), progid)).unwrap();
+            apply::set(&entry(&uc, Some("Hash"), "fake")).unwrap();
+            apply::set(&entry(format!(r"{ucl}\ProgId"), Some("ProgId"), progid)).unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ci_register_claims_and_unregister_clears_default() {
+        let Some(root) = ci_root("default") else { return };
+        let exe = Path::new(r"C:\md2doc test 測試\md2doc.exe");
+        for ext in EXTENSIONS {
+            apply::set(&entry(root.ext_key(ext), None, "Notion-like")).unwrap();
+            apply::set(&entry(format!(r"{}\OpenWithProgids", root.ext_key(ext)), Some("Markdown Document"), "")).unwrap();
+        }
+        plant_user_choice(&root, "Notion-like");
+        assert_eq!(read_default_state(&root), DefaultState::Other);
+
+        register(&root, exe).unwrap();
+        for ext in EXTENSIONS {
+            assert_eq!(apply::get(&root.ext_key(ext), None).as_deref(), Some(PROGID), "{ext}");
+            for k in root.user_choice_keys(ext) {
+                assert!(!apply::key_exists(&k), "{k} still exists");
+            }
+        }
+        assert_eq!(read_default_state(&root), DefaultState::Md2doc);
+
+        plant_user_choice(&root, "Other");
+        for ext in EXTENSIONS {
+            apply::set(&entry(root.ext_key(ext), None, "Other")).unwrap();
+        }
+        unregister(&root).unwrap();
+        for ext in EXTENSIONS {
+            assert_eq!(apply::get(&root.ext_key(ext), None), None, "{ext} class default still set");
+            for k in root.user_choice_keys(ext) {
+                assert!(!apply::key_exists(&k), "{k} still exists");
+            }
+            let owp = format!(r"{}\OpenWithProgids", root.ext_key(ext));
+            assert_eq!(apply::get(&owp, Some("Markdown Document")).as_deref(), Some(""), "{owp}");
+            assert_eq!(apply::get(&owp, Some(PROGID)), None, "{owp}");
+        }
+        assert_eq!(read_default_state(&root), DefaultState::NoDefault);
+        apply::delete_tree(&root.base().unwrap()).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ci_heal_rewrites_paths_only() {
+        let Some(root) = ci_root("heal") else { return };
+        let (old, new) = (Path::new(r"C:\old place\md2doc.exe"), Path::new(r"D:\new place\md2doc.exe"));
+        register(&root, old).unwrap();
+        for ext in EXTENSIONS {
+            apply::set(&entry(root.ext_key(ext), None, "Other")).unwrap();
+        }
+        assert!(needs_heal(read_command(&root).as_deref(), new));
+        heal(&root, new).unwrap();
+        assert_eq!(read_command(&root).as_deref(), Some(open_command(new).as_str()));
+        for ext in EXTENSIONS {
+            assert_eq!(apply::get(&root.ext_key(ext), None).as_deref(), Some("Other"), "{ext}");
+            for k in root.user_choice_keys(ext) {
+                assert!(!apply::key_exists(&k), "{k}");
+            }
+        }
         apply::delete_tree(&root.base().unwrap()).unwrap();
     }
 }

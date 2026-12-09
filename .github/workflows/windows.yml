@@ -13,7 +13,9 @@ name: windows
 #
 # Registry hygiene: every registry write goes under
 # HKCU\Software\md2doc-test\ci-<run id> (MD2DOC_REG_ROOT), never the real
-# Software\Classes keys, and the last step deletes that root whatever happened.
+# Software\Classes or Explorer\FileExts keys (the FileExts / UserChoice keys
+# of issue #97 live under the test root too), and the last step deletes that
+# root and its ci-<run id>-* siblings whatever happened.
 on:
   pull_request:
     paths:
@@ -91,12 +93,118 @@ jobs:
           if ($s.registered) { throw "still registered after --unregister: $($s | ConvertTo-Json -Compress)" }
           Write-Host "unregistered: $($s | ConvertTo-Json -Compress)"
 
+      # Issue #97: --register claims the .md / .markdown default, --unregister
+      # clears it, and self-heal (folder moved) rewrites paths only. Every key
+      # below is under the test root, FileExts included; the exe reads the same
+      # MD2DOC_REG_ROOT, so it never sees the runner's real associations.
+      - name: Default app claimed, cleared, and left alone by self-heal (test root)
+        shell: pwsh
+        env:
+          MD2DOC_CI_REGISTRY: '1'
+          MD2DOC_LAUNCHER_NO_DIALOG: '1'
+          MD2DOC_LAUNCHER_NO_OPEN: '1'
+        run: |
+          if (-not $env:MD2DOC_REG_ROOT) { throw 'MD2DOC_REG_ROOT is not set: refusing to touch the real HKCU' }
+          $base = "HKCU:\Software\md2doc-test\$env:MD2DOC_REG_ROOT\Software"
+          $exe = Join-Path $env:RUNNER_TEMP 'pkg\md2doc\md2doc.exe'
+          $status = Join-Path $env:RUNNER_TEMP 'status-default.json'
+          $exts = @('.md', '.markdown')
+          function ClassKey($ext) { "$base\Classes\$ext" }
+          function ChoiceKeys($ext) { @("$base\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$ext\UserChoice", "$base\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$ext\UserChoiceLatest") }
+          function Set-Default($key, $value) {
+            if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+            Set-ItemProperty -Path $key -Name '(default)' -Value $value
+          }
+          function Get-Default($key) {
+            if (-not (Test-Path $key)) { return $null }
+            (Get-Item -Path $key).GetValue('')
+          }
+          function Plant-Choice($progid) {
+            foreach ($ext in $exts) {
+              $uc, $ucl = ChoiceKeys $ext
+              New-Item -Path $uc -Force | Out-Null
+              Set-ItemProperty -Path $uc -Name 'ProgId' -Value $progid
+              Set-ItemProperty -Path $uc -Name 'Hash' -Value 'fake'
+              New-Item -Path "$ucl\ProgId" -Force | Out-Null
+              Set-ItemProperty -Path "$ucl\ProgId" -Name 'ProgId' -Value $progid
+            }
+          }
+          function Assert-NoChoice {
+            foreach ($ext in $exts) { foreach ($k in (ChoiceKeys $ext)) { if (Test-Path $k) { throw "$k still exists" } } }
+          }
+          function Run-Exe($argv) {
+            $p = Start-Process -FilePath $exe -ArgumentList $argv -Wait -PassThru
+            $p.ExitCode
+          }
+          function Read-Status {
+            if ((Run-Exe @('--status-json', $status)) -ne 0) { throw '--status-json failed' }
+            Get-Content -Raw $status | ConvertFrom-Json
+          }
+
+          # 1. A foreign class default and a prior "Always" choice; --register takes over.
+          foreach ($ext in $exts) {
+            Set-Default (ClassKey $ext) 'Notion-like'
+            New-Item -Path "$(ClassKey $ext)\OpenWithProgids" -Force | Out-Null
+            Set-ItemProperty -Path "$(ClassKey $ext)\OpenWithProgids" -Name 'Markdown Document' -Value ''
+          }
+          Plant-Choice 'Notion-like'
+          if ((Read-Status).isDefault) { throw 'isDefault before --register' }
+          if ((Run-Exe '--register') -ne 0) { throw '--register failed' }
+          foreach ($ext in $exts) {
+            $d = Get-Default (ClassKey $ext)
+            if ($d -ne 'md2doc.markdown') { throw "$ext class default after --register: '$d'" }
+          }
+          Assert-NoChoice
+          $s = Read-Status
+          if (-not $s.registered -or -not $s.isDefault) { throw "after --register: $($s | ConvertTo-Json -Compress)" }
+          Write-Host "claimed: $($s | ConvertTo-Json -Compress)"
+
+          # 2. Another app's default and choice; --unregister clears both, siblings stay.
+          Plant-Choice 'Other'
+          foreach ($ext in $exts) { Set-Default (ClassKey $ext) 'Other' }
+          if ((Run-Exe '--unregister') -ne 0) { throw '--unregister failed' }
+          foreach ($ext in $exts) {
+            $d = Get-Default (ClassKey $ext)
+            if ($null -ne $d) { throw "$ext class default after --unregister: '$d'" }
+            $owp = Get-ItemProperty -Path "$(ClassKey $ext)\OpenWithProgids"
+            if ($null -eq $owp.'Markdown Document') { throw "$ext OpenWithProgids sibling 'Markdown Document' is gone" }
+            if ($null -ne $owp.'md2doc.markdown') { throw "$ext OpenWithProgids still lists md2doc.markdown" }
+          }
+          Assert-NoChoice
+          $s = Read-Status
+          if ($s.registered -or $s.isDefault) { throw "after --unregister: $($s | ConvertTo-Json -Compress)" }
+          Write-Host "cleared: $($s | ConvertTo-Json -Compress)"
+
+          # 3. Self-heal: registered at an old path, the user switched to 'Other'.
+          #    A launch (a WSL path: self-heal runs, then the launcher stops before
+          #    starting node) rewrites the command and leaves the default alone.
+          if ((Run-Exe '--register') -ne 0) { throw '--register failed' }
+          $cmdKey = "$base\Classes\md2doc.markdown\shell\open\command"
+          Set-Default $cmdKey '"C:\old place\md2doc.exe" "%1"'
+          foreach ($ext in $exts) { Set-Default (ClassKey $ext) 'Other' }
+          $code = Run-Exe '"\\wsl$\Ubuntu\home\heal.md"'
+          if ($code -ne 2) { throw "WSL launch exited $code, expected 2" }
+          $cmd = Get-Default $cmdKey
+          if ($cmd -ne "`"$exe`" `"%1`"") { throw "self-heal did not rewrite the command: $cmd" }
+          foreach ($ext in $exts) {
+            $d = Get-Default (ClassKey $ext)
+            if ($d -ne 'Other') { throw "self-heal changed the $ext class default to '$d'" }
+          }
+          Assert-NoChoice
+          if ((Read-Status).isDefault) { throw 'isDefault after self-heal' }
+          Write-Host "self-heal rewrote the command only: $cmd"
+          if ((Run-Exe '--unregister') -ne 0) { throw '--unregister failed' }
+
       - name: Remove the registry test root
         if: always()
         shell: pwsh
         run: |
-          $key = "HKCU:\Software\md2doc-test\$env:MD2DOC_REG_ROOT"
-          if (Test-Path $key) { Remove-Item -Recurse -Force $key }
+          # The root itself and the unit tests' siblings (ci-<run id>-roundtrip, -default, -heal).
+          $parent = 'HKCU:\Software\md2doc-test'
+          if (Test-Path $parent) {
+            Get-ChildItem -Path $parent | Where-Object { $_.PSChildName -like "$env:MD2DOC_REG_ROOT*" } |
+              ForEach-Object { Remove-Item -Recurse -Force -Path $_.PSPath }
+          }
 
       - name: Upload the launcher logs
         if: failure()
