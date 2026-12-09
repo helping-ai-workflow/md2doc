@@ -19,10 +19,12 @@
 //      run — one un-animated toggle of the same page (a single full relayout)
 //      and one animated toggle of a README-sized page (the sidebar's own
 //      per-frame cost) — never by a hard-coded millisecond figure.
-//   3. Smoothness (Chromium): frame gaps during the animation, relative to the
-//      README-sized page's frames in the same run. WebKit headless paces
+//   3. Smoothness (Chromium), in two parts: (a) the latency from the click to
+//      the first frame where the sidebar or the toggle visibly moves, and (b)
+//      from there to the last moving frame, the longest frame gap and the
+//      frame count (see LATENCY_MS / motionGapBound). WebKit headless paces
 //      requestAnimationFrame erratically even on the small page (measured gaps
-//      of 150-240ms on README.md), so frame timing is Chromium-only.
+//      of 87-240ms on README.md), so WebKit only prints the latency.
 //   4. End state (both engines): collapsed = the 32px rail, expanded = the
 //      original width, and the heading at the top of the screen stays there.
 //
@@ -166,12 +168,33 @@ async function metrics(cdp) {
 //              every target with an svg each time it runs, synchronously in
 //              one frame, so one pass = one callback.
 //   layouts / layoutMs — CDP LayoutCount / LayoutDuration delta (Chromium).
-async function measureToggle(page, cdp) {
-  await page.evaluate((sel) => {
+//   motion   — (opts.motion) a per-frame signature of what the reader sees
+//              move: the sidebar's and the toggle's computed width, transform
+//              and clip-path, and the toggle's left edge. The frame where it
+//              first differs from its value at the click is the first motion
+//              frame; the last frame where it differs from the frame before is
+//              the last. Reading computed width forces a layout each frame, so
+//              the layout-budget check measures without it.
+const MOTION_SIG = () => {
+  const sb = document.querySelector('.reader-sidebar');
+  const tg = document.getElementById('toc-collapse-toggle');
+  const a = getComputedStyle(sb);
+  const b = getComputedStyle(tg);
+  return [a.width, a.transform, a.clipPath, b.width, b.transform, b.clipPath, tg.getBoundingClientRect().left.toFixed(2)].join('|');
+};
+async function measureToggle(page, cdp, opts) {
+  const motion = !!(opts && opts.motion);
+  await page.evaluate(([sel, motion, sigSrc]) => {
+    const sig = motion ? new Function('return (' + sigSrc + ')()') : null;
     const content = document.querySelector('main.content');
     const rec = { frames: [], widths: [], diagramPasses: 0, clickT: null, endT: null };
     window.__anim = rec;
-    document.getElementById('toc-collapse-toggle').addEventListener('click', () => { rec.clickT = performance.now(); }, { capture: true, once: true });
+    // Capture phase on the toggle itself: runs before the product's own
+    // listener, so the signature read here is the at-rest state.
+    document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
+      rec.clickT = performance.now();
+      if (sig) rec.sig0 = sig();
+    }, { capture: true, once: true });
     rec.ro = new ResizeObserver((es) => { for (const e of es) rec.widths.push(e.contentRect.width); });
     rec.ro.observe(content);
     rec.mo = new MutationObserver((rs) => { if (rs.some((r) => r.target.matches && r.target.matches(sel))) rec.diagramPasses++; });
@@ -181,7 +204,9 @@ async function measureToggle(page, cdp) {
     const tick = (t) => {
       if (!rec.on) return;
       if (rec.clickT !== null) {
-        if (last !== null && t > rec.clickT) rec.frames.push({ at: t - rec.clickT, dt: t - Math.max(last, rec.clickT) });
+        if (last !== null && t > rec.clickT) {
+          rec.frames.push(sig ? { at: t - rec.clickT, dt: t - Math.max(last, rec.clickT), sig: sig() } : { at: t - rec.clickT, dt: t - Math.max(last, rec.clickT) });
+        }
         const anim = document.querySelector('.reader-sidebar').getAttribute('data-toc-anim');
         if (anim === null && rec.endT === null && t - rec.clickT > 32) rec.endT = t - rec.clickT;
       }
@@ -189,7 +214,7 @@ async function measureToggle(page, cdp) {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }, LIGHTBOX_TARGETS);
+  }, [LIGHTBOX_TARGETS, motion, MOTION_SIG.toString()]);
   await wait(100);
   const m0 = await metrics(cdp);
   await page.click('#toc-collapse-toggle');
@@ -203,7 +228,7 @@ async function measureToggle(page, cdp) {
   const rec = await page.evaluate(() => {
     const r = window.__anim;
     r.on = false; r.ro.disconnect(); r.mo.disconnect();
-    return { frames: r.frames, widths: r.widths, diagramPasses: r.diagramPasses, endT: r.endT };
+    return { frames: r.frames, widths: r.widths, diagramPasses: r.diagramPasses, endT: r.endT, sig0: r.sig0 };
   });
   // widths[0] is the observer's own first callback (the starting width).
   let changes = 0;
@@ -214,6 +239,21 @@ async function measureToggle(page, cdp) {
   // The animation window: frames up to the end of the animation.
   rec.animFrames = rec.frames.filter((f) => rec.endT === null || f.at <= rec.endT + 0.5);
   rec.maxGap = Math.max(0, ...rec.animFrames.map((f) => f.dt));
+  if (motion) {
+    const fr = rec.frames;
+    const first = fr.findIndex((f) => f.sig !== rec.sig0);
+    let lastI = -1;
+    for (let i = Math.max(first, 1); i < fr.length; i++) if (fr[i].sig !== fr[i - 1].sig) lastI = i;
+    if (first >= 0 && lastI < first) lastI = first;
+    // (a) click -> the first frame that shows motion.
+    rec.latency = first >= 0 ? fr[first].at : null;
+    // (b) the frames after the first motion frame up to the last one that
+    // still moved: each gap ends on a frame the reader sees move.
+    rec.motionFrames = first >= 0 ? fr.slice(first + 1, lastI + 1) : [];
+    rec.motionCount = first >= 0 ? lastI - first + 1 : 0;
+    rec.motionMaxGap = Math.max(0, ...rec.motionFrames.map((f) => f.dt));
+    for (const f of fr) delete f.sig;
+  }
   if (m0 && m1) { rec.layouts = m1.layouts - m0.layouts; rec.layoutMs = m1.layoutMs - m0.layoutMs; }
   return rec;
 }
@@ -234,6 +274,8 @@ const summary = (r) => ({
   gaps: r.animFrames.map((f) => Math.round(f.dt)), widthChanges: r.widthChanges,
   widths: r.widths.map((w) => Math.round(w * 10) / 10), diagramPasses: r.diagramPasses,
   layouts: r.layouts, layoutMs: r.layoutMs === undefined ? undefined : +r.layoutMs.toFixed(1),
+  latency: r.latency === undefined || r.latency === null ? r.latency : +r.latency.toFixed(1),
+  motionFrames: r.motionCount, motionMaxGap: r.motionMaxGap === undefined ? undefined : +r.motionMaxGap.toFixed(1),
 });
 function report(engine, label, r) { console.log('     [' + engine + '] ' + label + ' ' + JSON.stringify(summary(r))); }
 function median(a) { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; }
@@ -243,10 +285,10 @@ async function roundTrip(page, cdp, engine, label) {
   const id = await parkOnHeading(page);
   const top0 = await headingTop(page, id);
   const openW = await sidebarW(page);
-  const close = await measureToggle(page, cdp);
+  const close = await measureToggle(page, cdp, { motion: true });
   report(engine, label + ' collapse', close);
   const shut = { collapsed: await collapsed(page), w: await sidebarW(page), top: await headingTop(page, id) };
-  const open = await measureToggle(page, cdp);
+  const open = await measureToggle(page, cdp, { motion: true });
   report(engine, label + ' expand  ', open);
   const back = { collapsed: await collapsed(page), w: await sidebarW(page), top: await headingTop(page, id) };
   return { id, top0, openW, close, shut, open, back };
@@ -280,17 +322,51 @@ check('small: README-scale round trip lands in the same end state (control group
   base[engine] = { close: t.close, open: t.open };
 });
 
+// The smoothness bounds, split in two (a fix may pay the unavoidable full
+// relayout of a large page in the click's own frame and only then start the
+// motion; one long frame there costs latency, one in the middle eats a chunk
+// of the motion — they are asserted separately):
+//   (a) click -> first motion frame: README scale <= 34ms (two display frames
+//       at 60Hz), large page <= 120ms (one relayout of 18k elements measured
+//       about 67ms, plus headroom). Asserted in Chromium; WebKit prints it.
+//   (b) first motion frame -> last motion frame: longest gap <= MOTION_GAP_MS
+//       and at least 14 frames (0.24s at 60Hz is 14.4). Chromium only: WebKit
+//       headless paces requestAnimationFrame erratically even on README.md.
+// MOTION_GAP_MS is 25ms — under two display frames at 60Hz, so a single
+// dropped frame fails — or 1.5x the README page's median frame in the same
+// run if that is larger: a runner whose compositor paces slower than 60Hz
+// raises both together, and a page doing a relayout per frame still lands
+// far above it (50-83ms gaps on main).
+const LATENCY_MS = { small: 34, large: 120 };
+const MIN_MOTION_FRAMES = 14;
+function motionGapBound(engine) { return Math.max(25, 1.5 * base[engine].frameMs); }
+function smoothProblems(label, dir, r, engine) {
+  const out = [];
+  if (r.latency === null) { out.push(dir + ': no frame showed the sidebar or toggle moving'); return out; }
+  if (r.latency > LATENCY_MS[label]) out.push(dir + ': click -> first motion frame ' + r.latency.toFixed(1) + 'ms > ' + LATENCY_MS[label] + 'ms');
+  const gap = motionGapBound(engine);
+  if (r.motionMaxGap > gap) out.push(dir + ': longest gap while moving ' + r.motionMaxGap.toFixed(1) + 'ms > ' + gap.toFixed(1) + 'ms ' + JSON.stringify(r.motionFrames.map((f) => Math.round(f.dt))));
+  if (r.motionCount < MIN_MOTION_FRAMES) out.push(dir + ': ' + r.motionCount + ' motion frames < ' + MIN_MOTION_FRAMES);
+  return out;
+}
+
 check('small: README-scale animation is smooth in Chromium (control group, baseline for the large page)', SMALL_URL, async (page, cdp, engine) => {
   const t = await roundTrip(page, cdp, engine, 'small');
-  for (const r of [t.close, t.open]) {
-    // A page this size animates at the display rate on any machine CI runs.
-    assert.ok(r.animFrames.length >= 8, 'frames during the animation: ' + r.animFrames.length);
-    assert.ok(r.maxGap < 50, 'longest frame gap ' + r.maxGap.toFixed(1) + 'ms');
-  }
-  base[engine] = Object.assign(base[engine] || {}, { close: t.close, open: t.open,
-    // One un-animated switch of the same small page, for the record.
-    calm: await measureCalmToggle(page, cdp) });
-  console.log('     [' + engine + '] small calm ' + JSON.stringify(base[engine].calm));
+  base[engine] = Object.assign(base[engine] || {}, {
+    frameMs: median(t.close.motionFrames.concat(t.open.motionFrames).map((f) => f.dt)),
+  });
+  const problems = smoothProblems('small', 'collapse', t.close, engine).concat(smoothProblems('small', 'expand', t.open, engine));
+  // The layout baseline is taken without the per-frame motion sampling, whose
+  // computed-width reads force a layout each frame.
+  const close = await measureToggle(page, cdp);
+  const open = await measureToggle(page, cdp);
+  report(engine, 'small collapse (no sampling)', close);
+  report(engine, 'small expand   (no sampling)', open);
+  base[engine].close = close;
+  base[engine].open = open;
+  base[engine].calm = await measureCalmToggle(page, cdp);
+  console.log('     [' + engine + '] small calm ' + JSON.stringify(base[engine].calm) + ', median frame ' + base[engine].frameMs.toFixed(1) + 'ms, motion gap bound ' + motionGapBound(engine).toFixed(1) + 'ms');
+  assert.ok(!problems.length, problems.join('\n     '));
 }, { engines: ['chromium'] });
 
 check('large: fixture is the size of the real spec', LARGE_URL, async (page) => {
@@ -349,28 +425,16 @@ check('large: layout time of an animated toggle stays within one relayout plus t
   assert.ok(!problems.length, problems.join('\n     '));
 }, { engines: ['chromium'] });
 
-check('large: frames stay smooth during the animation (Chromium)', LARGE_URL, async (page, cdp, engine) => {
-  assert.ok(base[engine] && base[engine].close, 'the README baseline ran first');
+check('large: motion starts promptly and never skips frames (Chromium; WebKit prints the latency)', LARGE_URL, async (page, cdp, engine) => {
   const t = await roundTrip(page, cdp, engine, 'large');
-  const problems = [];
-  for (const [dir, r, small] of [['collapse', t.close, base[engine].close], ['expand', t.open, base[engine].open]]) {
-    // A "long" frame is one that took 2.5x the README page's median frame in
-    // this run (at 60Hz: anything that missed two display frames, i.e. 50ms+).
-    // Gaps come quantised to display frames, so the threshold sits between
-    // two multiples instead of on one.
-    const frame = median(small.animFrames.map((f) => f.dt));
-    const longMs = 2.5 * frame;
-    const long = r.animFrames.filter((f) => f.dt > longMs);
-    // Two long frames are allowed: the single relayout when the column jumps
-    // to its final width, plus one for a slow runner. Following the sidebar
-    // makes nearly every frame of the animation long.
-    if (long.length > 2) problems.push(dir + ': ' + long.length + ' frames over ' + longMs.toFixed(1) + 'ms: ' + JSON.stringify(r.animFrames.map((f) => Math.round(f.dt))));
-    // At least half the README page's frame count over the same animation.
-    const minFrames = Math.floor(small.animFrames.length / 2);
-    if (r.animFrames.length < minFrames) problems.push(dir + ': ' + r.animFrames.length + ' frames during the animation, README page drew ' + small.animFrames.length + ' (min ' + minFrames + ')');
+  if (engine !== 'chromium') {
+    console.log('     [' + engine + '] large latency collapse ' + t.close.latency + 'ms, expand ' + t.open.latency + 'ms (not asserted)');
+    return;
   }
+  assert.ok(base[engine] && base[engine].frameMs, 'the README baseline ran first');
+  const problems = smoothProblems('large', 'collapse', t.close, engine).concat(smoothProblems('large', 'expand', t.open, engine));
   assert.ok(!problems.length, problems.join('\n     '));
-}, { engines: ['chromium'] });
+});
 
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
