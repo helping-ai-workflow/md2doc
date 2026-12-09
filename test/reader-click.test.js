@@ -364,6 +364,11 @@ check('desktop: heading anchor appears on hover and puts the hash in the URL', D
   await page.click('[id="5-section-5"] .heading-anchor');
   await wait(300);
   assert.strictEqual(await page.evaluate(() => location.hash), '#5-section-5');
+  // The clicked anchor keeps focus; it still fades once the pointer leaves the heading.
+  const h = await box(page, '[id="5-section-5"]');
+  await page.mouse.move(h.l + 5, h.b + 200);
+  await wait(300);
+  assert.strictEqual(await page.$eval('[id="5-section-5"] .heading-anchor', (a) => getComputedStyle(a).opacity), '0', 'anchor hidden after the pointer leaves');
   const top = await topOf(page, '5-section-5');
   assert.ok(top >= -1 && top <= 130, 'heading near the top, top=' + top);
 });
@@ -716,6 +721,16 @@ check('sidebar D1: the TOC tools follow Contents and show on hover or keyboard f
   await page.mouse.move(side.r + 400, 450);
   await wait(300);
   assert.deepStrictEqual(await toolOpacity(page), ['0', '0', '0'], 'hidden again when it leaves');
+  // A mouse click leaves focus on the button it pressed; the tools still go
+  // when the pointer leaves, without a click anywhere else first.
+  for (const id of ['toc-collapse-all', 'toc-expand-all']) {
+    await page.click('#' + id);
+    await wait(300);
+    assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown under the pointer after clicking ' + id);
+    await page.mouse.move(side.r + 400, 450);
+    await wait(300);
+    assert.deepStrictEqual(await toolOpacity(page), ['0', '0', '0'], 'hidden once the pointer leaves after clicking ' + id);
+  }
   await page.focus('#doc-search-input');
   await page.keyboard.press('Tab');
   await wait(300);
