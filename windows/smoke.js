@@ -35,10 +35,14 @@ const { copyTree } = require('./package.js');
 // Markers each diagram kind leaves in a rendered HTML page. A missing marker
 // is reported by its kind's name; a draw.io box that failed to bake is also
 // reported as 'drawio-failed', since that is the Edge path this smoke exists for.
+// Since v3.21.0 WaveDrom and Mermaid are drawn at render time (WaveDrom in
+// Node, Mermaid in the same browser as draw.io, Edge here), so the markers are
+// the baked forms: a page that fell back to drawing them in the reader fails.
 const HTML_MARKERS = [
-    ['mermaid', '<div class="mermaid"'],
+    ['mermaid', '<div class="mermaid" data-processed="true" data-md2doc-baked'],
+    ['mermaid-dark', '<template data-md2doc-mermaid-dark'],
     ['graphviz', '<div class="graphviz"><svg'],
-    ['wavedrom', '<script type="WaveDrom">'],
+    ['wavedrom', '<div id="WaveDrom_Display_0"><svg'],
     ['katex', 'class="katex'],
     ['image', 'src="data:image/png;base64,'],
     ['drawio', '<div class="drawio" data-drawio-pages='],
