@@ -58,6 +58,28 @@ md2doc --edit spec.md
 
 ---
 
+## Windows 免安裝版（不需要 Node.js）
+
+給沒有裝 Node.js、不用終端機的 Windows 10／11（x64）使用者：在檔案總管裡雙擊 `.md`，
+就會在預設瀏覽器打開 md2doc 的編輯頁（同 `md2doc --edit`）。
+
+1. 到 [GitHub Releases](https://github.com/helping-ai-workflow/md2doc/releases) 下載
+   `md2doc-win-x64-vX.Y.Z.zip`，解壓到任何你有寫入權限的資料夾（例如 `下載\md2doc\`）。
+   不需要安裝程式，也不需要系統管理員權限。
+2. 雙擊資料夾裡的 `md2doc.exe`，按 **Register as a .md app**。只會寫入目前使用者的登錄機碼（HKCU）。
+3. 在任何 `.md` 上按右鍵 →「開啟檔案」→ 選 md2doc；勾「一律使用這個應用程式」就會設成預設。
+   md2doc 不會自己改你的預設程式，這一步一定要你自己按。
+
+- 第一次執行時 Windows SmartScreen 可能擋下（程式沒有簽章）：按「其他資訊」→「仍要執行」。
+- draw.io 圖與 PDF 用 Windows 內建的 Microsoft Edge 繪製，不另外下載 Chromium。
+- WSL 裡的檔案（`\\wsl.localhost\…`、`\\wsl$\…`）暫不支援：請先複製到 Windows 的資料夾再開。
+- 每次開檔的紀錄在資料夾裡的 `logs\`（保留最新 20 個、最多 5 MB）；資料夾不能寫入時改寫到
+  `%LOCALAPPDATA%\md2doc\logs\`。出錯時的對話框會寫出這次的 log 檔路徑。
+- 搬移資料夾後，下次開檔會自動把登錄改成新位置。
+- 更新：下載新版 zip，取代整個資料夾。移除：先按 **Unregister**，再刪掉資料夾。
+
+---
+
 ## 介面一覽
 
 <table>

@@ -48,6 +48,23 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/editor/code-edit.js` | The pure core of the editor's in-place code editing, no DOM and no editor state: the language table (`CODE_LANGS`, equal to `lib/highlight.js`'s registered list; a unit row keeps them in step) with `langLabel` / `filterLangs` / `setFenceLang` for the language chip and menu; `parseFence` / `buildFence` for the fence around the body (the fence is lengthened past any backtick run in the body, char and info string kept); `newlineWithIndent` (Enter keeps the indent) and `indentLines` (Tab / Shift+Tab); and `TextHistory`, the edit's own Ctrl+Z stack. UMD: `window.md2docCodeEdit`, injected by `lib/editor/server.js` the same way as `block-catalog.js`, so never a closing script tag in it; tested by `test/code-edit.test.js` | `function buildFence(` |
 | `lib/editor/dot-preview.js` + `lib/editor/dot-worker.js` | The Graphviz preview's worker thread: `dot-preview.js` keeps one `worker_threads` Worker alive (created on the first preview, `unref`'d while idle, recreated after a crash) and hands each source to `dot-worker.js`, which calls `renderDotSvg` off the main thread, so a large diagram's layout never blocks the editor server. An engine error comes back as an ordinary Error (the server answers 422); a dead worker is flagged `crashed` (the server answers 500). `/api/preview` is the only caller; tested by the `graphviz worker` row in `test/editor-server.test.js` | `function createDotPreview(` |
 
+**Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
+does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
+
+| Path | Purpose | Anchor |
+|---|---|---|
+| `windows/launcher/` | Rust GUI-subsystem launcher `md2doc.exe`: HKCU-only Open-with registration (`--register` / `--unregister` / `--status-json`, self-heal when the folder moved), launching `runtime\node.exe app\bin\md2doc.js --edit <file>` with no console and output to `logs\`, the no-argument status dialog. Pure decisions are unit-tested on Linux (`cargo test`); `#[cfg(windows)]` code is checked by cross-compiling (`--target x86_64-pc-windows-gnu`) and run only on the GitHub Windows runner | `fn plan(` |
+| `windows/package.js`, `windows/smoke.js` | Build `md2doc-win-x64-v<version>.zip` (official `node.exe`, SHA-256 checked; `npm pack` of this repo installed with `PUPPETEER_SKIP_DOWNLOAD=1`; the launcher) and smoke-test the unzipped folder on Windows | `function zipName(` |
+
+`.github/workflows/windows.yml` runs all of it on `windows-latest` and is **not a required check**:
+it is path-filtered, and a path-filtered required check never reports on a PR that does not touch
+those paths, which would block every other merge (see `.github/docs-only.sh`). md2doc-core bugs it
+finds on native Windows are filed as issues, not fixed in the PR that found them. Development never
+touches the owner's real HKCU and never opens a window on the owner's desktop: registry writes go
+under `HKCU\Software\md2doc-test\<MD2DOC_REG_ROOT>` on the runner only. The release attaches the zip
+from a `windows-zip` job in `publish.yml` that runs after the npm publish and never blocks it; a failed
+zip is rebuilt with that workflow's *Run workflow* and the version.
+
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
 heartbeat reads them). `POST /api/preview` (v3.17.0) serves the diagram panel's live Graphviz

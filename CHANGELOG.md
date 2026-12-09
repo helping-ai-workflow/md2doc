@@ -3,6 +3,29 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.20.0 — 2026-12-09
+
+### Added — Windows 免安裝版（issue #93）
+
+- **`md2doc-win-x64-vX.Y.Z.zip`：不需要 Node.js、不需要安裝程式與系統管理員權限的 Windows 10／11（x64）版。**
+  解壓後雙擊 `md2doc.exe`，按 **Register as a .md app**，md2doc 就會出現在 `.md`／`.markdown` 的「開啟檔案」清單；
+  之後雙擊 `.md` 會在預設瀏覽器打開編輯頁（同 `md2doc --edit`），不會閃出主控台視窗，關掉分頁後背景程式自己結束。
+  只寫入目前使用者的登錄機碼（HKCU），**Unregister** 會把寫入的機碼全部移除；不會自己改預設程式，
+  資料夾搬家後下次開檔會自動更新登錄位置。WSL 裡的檔案暫不支援，會跳出說明。
+  每次開檔的紀錄寫在資料夾的 `logs\`（保留最新 20 個、最多 5 MB）。
+  draw.io 圖與 PDF 改用 Windows 內建的 Microsoft Edge 繪製，zip 裡不帶 Chromium。
+- 每次 npm 發版時自動建置 zip 並附到 GitHub Release（版號與 npm 相同）；建置失敗不影響 npm 發版，
+  可以用 *Run workflow* 指定版號重建。
+- 新增在 Windows 上跑的 CI（`windows.yml`）：launcher 的單元測試（含登錄的寫入與移除，只在測試用的機碼下）、
+  打包，以及在 Windows 上實際 render 與編輯存檔的 smoke test。它不是合併的必要檢查。
+
+### Fixed
+
+- **找不到瀏覽器時，含 draw.io 圖的文件整份打不開。** 沒有可用的 Chrome／Chromium／Edge 時，draw.io 圖本來應該顯示
+  「無法繪製」的方框，但關閉瀏覽器的步驟會把啟動失敗再丟一次，`md2doc` 轉檔以 exit 1 結束，`--edit` 頁面也打不開。
+  現在只有那張圖顯示失敗方框，其餘照常。
+- Windows 上從沒有主控台的程式啟動 md2doc 時，打開瀏覽器不再閃出主控台視窗。
+
 ## v3.19.0 — 2026-12-08
 
 ### Changed — 閱讀頁面（桌面版，寬度超過 1080px）
