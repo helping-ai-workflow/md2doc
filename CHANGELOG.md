@@ -3,6 +3,26 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.21.0 — 2026-12-09
+
+### Changed
+
+- **WaveDrom 與 Mermaid 圖改在轉檔時畫好，閱讀頁不再內嵌繪圖引擎。** 以前每張圖都在讀者打開頁面時才在瀏覽器裡畫，
+  圖多的大文件開頁時會因畫圖卡頓；現在 WaveDrom 在 Node 裡用引擎自己的 `renderAny` 畫，Mermaid 在轉檔用的 Chromium
+  裡淺色、深色各畫一份，深淺切換只是換掉標記。HTML 少約 3.4MB（不再帶兩個引擎）。行為差異：
+  - WaveDrom 圖不再有引擎自帶的右鍵「Save as PNG/SVG」選單；lightbox 的 ⧉ 仍可複製 PNG。
+  - 沒有 Chromium 時 Mermaid 退回在瀏覽器裡畫（引擎照舊內嵌），並印出 `[WARN] mermaid not pre-rendered`；
+    WaveDrom 在 Node 裡畫、不需要 Chromium，只有設了 `WAVEDROM_JS`／`WAVEDROM_SKIN_JS` 或來源讀不懂時才退回。
+  - 含 Mermaid 的文件轉檔多約 1–2 秒（啟動 Chromium 並畫兩份）。
+  - Gantt 這類依寬度排版的圖固定以 1060px 欄寬畫：視窗更寬時置中，更窄時等比縮小。
+  - 編輯模式不變，仍用即時引擎。
+
+### Fixed
+
+- **大文件上深淺切換卡頓。** 切換時對每張圖交錯讀寫樣式與版面；現在改為先讀後寫、分批進行，畫面內的圖先換色。
+  Chromium 上量得：重算樣式 744–1020 次 → 8–13 次，排版 30–88 次 → 1 次，點擊到畫面更新 79–166ms → 53–73ms。
+  畫面外的圖會在捲到之前換好色。
+
 ## v3.20.1 — 2026-12-09
 
 ### Fixed
