@@ -1,0 +1,411 @@
+#!/usr/bin/env node
+'use strict';
+
+// Sidebar collapse / expand animation on a LARGE document (desktop, 1440x900).
+//
+// The desktop toggle (#toc-collapse-toggle, toggleTocCollapsed) animates the
+// sidebar's width for 0.24s. If the reading column follows that width frame by
+// frame, every frame re-lays out the whole document, and the two ResizeObservers
+// on .content (the scroll-anchor hold and applyDiagramScale's) each run a pass
+// per frame on top. A README-sized page hides that; a real design spec (18k
+// elements, ~900 table rows, a dozen diagrams) drops to 100ms+ frames.
+//
+// What is asserted, in order of how much it depends on the machine:
+//   1. Structure (both engines, machine-independent): during one toggle the
+//      column's width changes at most ONCE (it jumps to its final width), and
+//      applyDiagramScale runs at most once.
+//   2. Cost (Chromium, CDP Performance metrics): the layout time of one animated
+//      toggle is bounded by numbers measured on the same machine in the same
+//      run — one un-animated toggle of the same page (a single full relayout)
+//      and one animated toggle of a README-sized page (the sidebar's own
+//      per-frame cost) — never by a hard-coded millisecond figure.
+//   3. Smoothness (Chromium): frame gaps during the animation, relative to the
+//      README-sized page's frames in the same run. WebKit headless paces
+//      requestAnimationFrame erratically even on the small page (measured gaps
+//      of 150-240ms on README.md), so frame timing is Chromium-only.
+//   4. End state (both engines): collapsed = the 32px rail, expanded = the
+//      original width, and the heading at the top of the screen stays there.
+//
+// The large fixture is generated here (nothing big is committed). The README
+// rows are the control group: they run first in each engine, must pass on any
+// tree, and provide the baselines the large-page bounds are derived from.
+//
+// Run:   npm run test:browser          (after: npx playwright install chromium webkit)
+// One engine:  MD2DOC_ENGINES=chromium node test/reader-anim-perf.test.js
+// A subset:    node test/reader-anim-perf.test.js "large:"
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { spawnSync } = require('child_process');
+const playwright = require('playwright');
+
+const REPO = path.resolve(__dirname, '..');
+const LIB = path.join(REPO, 'lib', 'md2doc.js');
+const DESKTOP = { width: 1440, height: 900 };
+const RAIL_W = 32;
+const LIGHTBOX_TARGETS = 'img, .mermaid, .graphviz, .drawio, [id^="WaveDrom_Display_"], .wavedrom-diagram';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── Fixtures ────────────────────────────────────────────────────────────────
+// Large: shaped like the design spec this was measured on (650KB, 18k
+// elements, ~214 headings over four levels, ~900 table rows, 9 WaveDrom, 5 dot,
+// 1 mermaid, 5 verilog listings, 6 PNGs), at roughly the same element count.
+const F = '\x60\x60\x60';
+const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+function prose(tag, n) {
+  return Array.from({ length: n }, (_, i) =>
+    'The ' + tag + ' block ' + i + ' forwards each beat on `axis_tdata` and keeps the **sideband** aligned with the ' +
+    '*preemptable* stream while `rg_verify_status` reports the handshake verdict to the host. ' +
+    'Retries are bounded by the verify timer on `clk_tx` (see [the timer table](#timers)), and a late response is dropped without touching the express path.').join('\n\n');
+}
+function largeMd() {
+  const md = ['# Synthetic Large Design Spec', '', '**Document Type:** Design spec', '**Version:** 1.0', ''];
+  const n = { table: 0, wave: 0, dot: 0, code: 0, img: 0 };
+  for (let s = 1; s <= 30; s++) {
+    md.push('## ' + s + '. Chapter ' + s, '', prose(s, 4), '');
+    for (let k = 1; k <= 4; k++) {
+      md.push('### ' + s + '.' + k + ' Section ' + s + '.' + k, '', prose(s + '.' + k, 2), '');
+      if (k % 2 === 0) {
+        md.push('#### ' + s + '.' + k + '.1 Detail', '', prose(s + '.' + k + '.1', 1), '',
+          '- item one with `code`', '- item two', '  - nested item', '- item three', '');
+      }
+      if (k === 1 && n.table < 18) {
+        n.table++;
+        md.push('| Signal | Dir | Width | Clock | Reset | Description |', '|---|---|---|---|---|---|');
+        for (let r = 0; r < 50; r++) {
+          md.push('| `rg_sig_' + n.table + '_' + r + '[7:0]` | Out | 8 | `clk_tx` | `rst_n` | Status bit ' + r + ' reported to the host after every handshake attempt |');
+        }
+        md.push('');
+      }
+      if (k === 2 && n.wave < 9) {
+        n.wave++;
+        md.push(F + 'wavedrom', '{ "signal": [ { "name": "clk", "wave": "p.........." }, { "name": "valid", "wave": "01..0.1..0." }, ' +
+          '{ "name": "data", "wave": "x3.4x5.6.x.", "data": ["A", "B", "C", "D"] }, { "name": "ready", "wave": "1.0.1......" } ] }', F, '');
+      }
+      if (k === 3 && n.dot < 5 && s % 2 === 0) {
+        n.dot++;
+        md.push(F + 'dot', 'digraph { rankdir=LR; idle -> verify [label="start"]; verify -> active [label="ok"]; ' +
+          'verify -> idle [label="fail"]; active -> idle [label="stop"]; }', F, '');
+      }
+      if (k === 4 && n.code < 5 && s % 3 === 0) {
+        n.code++;
+        md.push(F + 'verilog');
+        for (let l = 0; l < 30; l++) md.push('always @(posedge clk) if (!rst_n) r' + l + ' <= 8\'d0; else r' + l + ' <= {r' + l + '[6:0], d_in[' + (l % 8) + ']};');
+        md.push(F, '');
+      }
+      if (k === 3 && n.img < 6 && s % 4 === 1) { n.img++; md.push('![figure ' + n.img + '](fig' + n.img + '.png)', ''); }
+    }
+    if (s === 12) md.push(F + 'mermaid', 'graph LR', '  A[Idle] --> B[Verify]', '  B --> C[Active]', '  C --> A', F, '');
+  }
+  return md.join('\n');
+}
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-anim-'));
+for (let i = 1; i <= 6; i++) fs.writeFileSync(path.join(tmpDir, 'fig' + i + '.png'), Buffer.from(PNG_1PX, 'base64'));
+function render(name, mdText) {
+  const mdFile = path.join(tmpDir, name + '.md');
+  const htmlFile = path.join(tmpDir, name + '.html');
+  fs.writeFileSync(mdFile, mdText, 'utf8');
+  const r = spawnSync(process.execPath, [LIB, mdFile, htmlFile], { cwd: REPO, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, name + ' renders: ' + r.stderr);
+  return 'file://' + htmlFile;
+}
+const LARGE_URL = render('large', largeMd());
+// Small: the repository's own README, the page the problem does not show on.
+const SMALL_URL = render('small', fs.readFileSync(path.join(REPO, 'README.md'), 'utf8'));
+
+// ── Page helpers ────────────────────────────────────────────────────────────
+// Every diagram engine finished: the mermaid svg is in, and the WaveDrom
+// engine's last scheduled pass (load + 1000ms) is over, so no class mutation
+// from a late render lands inside a measurement.
+async function settle(page) {
+  await page.waitForFunction(() => document.readyState === 'complete' &&
+    [...document.querySelectorAll('.mermaid')].every((m) => m.querySelector('svg')), null, { timeout: 30000 });
+  await wait(1500);
+}
+async function census(page) {
+  return page.evaluate((sel) => ({
+    elements: document.getElementsByTagName('*').length,
+    headings: document.querySelectorAll('main.content :is(h1, h2, h3, h4)').length,
+    rows: document.querySelectorAll('main.content tr').length,
+    diagrams: document.querySelectorAll('.graphviz svg, .mermaid svg, [id^="WaveDrom_Display_"] svg').length,
+    lightboxTargets: document.querySelectorAll(sel).length,
+  }), LIGHTBOX_TARGETS);
+}
+// Puts a heading about a third of the way down the document at y=100, the
+// position the reader is in when they reach for the toggle.
+async function parkOnHeading(page) {
+  const id = await page.evaluate(() => {
+    const hs = [...document.querySelectorAll('main.content :is(h2, h3)[id]')];
+    const h = hs[Math.floor(hs.length / 3)];
+    window.scrollBy(0, h.getBoundingClientRect().top - 100);
+    return h.id;
+  });
+  await wait(400);
+  return id;
+}
+const headingTop = (page, id) => page.evaluate((i) => document.getElementById(i).getBoundingClientRect().top, id);
+const sidebarW = (page) => page.$eval('.reader-sidebar', (s) => s.getBoundingClientRect().width);
+const collapsed = (page) => page.evaluate(() => document.body.hasAttribute('data-toc-collapsed'));
+
+async function metrics(cdp) {
+  if (!cdp) return null;
+  const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((x) => [x.name, x.value]));
+  return { layouts: m.LayoutCount, layoutMs: m.LayoutDuration * 1000, styles: m.RecalcStyleCount };
+}
+
+// One real click on the toggle, recorded from the click to the end of the
+// animation (data-toc-anim gone) plus 300ms for anything that trails it:
+//   frames   — every requestAnimationFrame gap, with its time after the click
+//   widths   — .content widths as its own ResizeObserver reports them (no
+//              forced layout: reading getBoundingClientRect every frame would
+//              itself add a layout per frame to the thing being measured)
+//   diagramPasses — MutationObserver callbacks carrying a class mutation on a
+//              lightbox target. applyDiagramScale toggles .diagram-scroll on
+//              every target with an svg each time it runs, synchronously in
+//              one frame, so one pass = one callback.
+//   layouts / layoutMs — CDP LayoutCount / LayoutDuration delta (Chromium).
+async function measureToggle(page, cdp) {
+  await page.evaluate((sel) => {
+    const content = document.querySelector('main.content');
+    const rec = { frames: [], widths: [], diagramPasses: 0, clickT: null, endT: null };
+    window.__anim = rec;
+    document.getElementById('toc-collapse-toggle').addEventListener('click', () => { rec.clickT = performance.now(); }, { capture: true, once: true });
+    rec.ro = new ResizeObserver((es) => { for (const e of es) rec.widths.push(e.contentRect.width); });
+    rec.ro.observe(content);
+    rec.mo = new MutationObserver((rs) => { if (rs.some((r) => r.target.matches && r.target.matches(sel))) rec.diagramPasses++; });
+    rec.mo.observe(content, { attributes: true, attributeFilter: ['class'], subtree: true });
+    let last = null;
+    rec.on = true;
+    const tick = (t) => {
+      if (!rec.on) return;
+      if (rec.clickT !== null) {
+        if (last !== null && t > rec.clickT) rec.frames.push({ at: t - rec.clickT, dt: t - Math.max(last, rec.clickT) });
+        const anim = document.querySelector('.reader-sidebar').getAttribute('data-toc-anim');
+        if (anim === null && rec.endT === null && t - rec.clickT > 32) rec.endT = t - rec.clickT;
+      }
+      last = t;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, LIGHTBOX_TARGETS);
+  await wait(100);
+  const m0 = await metrics(cdp);
+  await page.click('#toc-collapse-toggle');
+  const t0 = Date.now();
+  while (Date.now() - t0 < 3000) {
+    await wait(50);
+    if (await page.evaluate(() => window.__anim.endT !== null)) break;
+  }
+  await wait(300);
+  const m1 = await metrics(cdp);
+  const rec = await page.evaluate(() => {
+    const r = window.__anim;
+    r.on = false; r.ro.disconnect(); r.mo.disconnect();
+    return { frames: r.frames, widths: r.widths, diagramPasses: r.diagramPasses, endT: r.endT };
+  });
+  // widths[0] is the observer's own first callback (the starting width).
+  let changes = 0;
+  for (let i = 1; i < rec.widths.length; i++) if (Math.abs(rec.widths[i] - rec.widths[i - 1]) > 0.01) changes++;
+  rec.widthChanges = changes;
+  rec.startW = rec.widths[0];
+  rec.endW = rec.widths[rec.widths.length - 1];
+  // The animation window: frames up to the end of the animation.
+  rec.animFrames = rec.frames.filter((f) => rec.endT === null || f.at <= rec.endT + 0.5);
+  rec.maxGap = Math.max(0, ...rec.animFrames.map((f) => f.dt));
+  if (m0 && m1) { rec.layouts = m1.layouts - m0.layouts; rec.layoutMs = m1.layoutMs - m0.layoutMs; }
+  return rec;
+}
+// The un-animated switch, the reduced-motion path of toggleTocCollapsed: the
+// column changes width once, which is the cost a correct animated toggle has
+// to pay too.
+async function measureCalmToggle(page, cdp) {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const m0 = await metrics(cdp);
+  await page.click('#toc-collapse-toggle');
+  await wait(500);
+  const m1 = await metrics(cdp);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  return { layouts: m1.layouts - m0.layouts, layoutMs: m1.layoutMs - m0.layoutMs };
+}
+const summary = (r) => ({
+  endT: r.endT && Math.round(r.endT), frames: r.animFrames.length, maxGap: +r.maxGap.toFixed(1),
+  gaps: r.animFrames.map((f) => Math.round(f.dt)), widthChanges: r.widthChanges,
+  widths: r.widths.map((w) => Math.round(w * 10) / 10), diagramPasses: r.diagramPasses,
+  layouts: r.layouts, layoutMs: r.layoutMs === undefined ? undefined : +r.layoutMs.toFixed(1),
+});
+function report(engine, label, r) { console.log('     [' + engine + '] ' + label + ' ' + JSON.stringify(summary(r))); }
+function median(a) { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; }
+
+// Collapse then expand, with the reading position checked after each.
+async function roundTrip(page, cdp, engine, label) {
+  const id = await parkOnHeading(page);
+  const top0 = await headingTop(page, id);
+  const openW = await sidebarW(page);
+  const close = await measureToggle(page, cdp);
+  report(engine, label + ' collapse', close);
+  const shut = { collapsed: await collapsed(page), w: await sidebarW(page), top: await headingTop(page, id) };
+  const open = await measureToggle(page, cdp);
+  report(engine, label + ' expand  ', open);
+  const back = { collapsed: await collapsed(page), w: await sidebarW(page), top: await headingTop(page, id) };
+  return { id, top0, openW, close, shut, open, back };
+}
+function assertEndState(t) {
+  assert.strictEqual(t.shut.collapsed, true, 'collapsed after the first click');
+  assert.ok(Math.abs(t.shut.w - RAIL_W) <= 0.5, 'collapsed sidebar is the ' + RAIL_W + 'px rail, got ' + t.shut.w);
+  assert.strictEqual(t.back.collapsed, false, 'expanded after the second click');
+  assert.ok(Math.abs(t.back.w - t.openW) <= 0.5, 'expanded sidebar back to ' + t.openW + ', got ' + t.back.w);
+  // The scroll anchor re-pins the heading after the re-wrap; 2px absorbs
+  // sub-pixel rounding of the column width, a lost anchor moves it by a
+  // paragraph or more.
+  assert.ok(Math.abs(t.shut.top - t.top0) <= 2, 'heading #' + t.id + ' stays put when collapsed: ' + t.top0 + ' -> ' + t.shut.top);
+  assert.ok(Math.abs(t.back.top - t.top0) <= 2, 'heading #' + t.id + ' stays put when expanded: ' + t.top0 + ' -> ' + t.back.top);
+}
+
+// ── Checks ──────────────────────────────────────────────────────────────────
+// Each check gets a fresh page; `base` carries the README numbers of the
+// current engine to the large-page checks after it (checks run in order).
+const checks = [];
+function check(name, url, fn, opts) { checks.push({ name, url, fn, opts: opts || {} }); }
+const base = {};
+
+check('small: README-scale round trip lands in the same end state (control group)', SMALL_URL, async (page, cdp, engine) => {
+  const t = await roundTrip(page, cdp, engine, 'small');
+  assertEndState(t);
+  // The observer saw the column move at all (today it follows the sidebar,
+  // about 15 steps; after a fix it may jump once, so >= 1 is the only claim
+  // that holds on both trees). 0 would mean the measurement is blind.
+  assert.ok(t.close.widthChanges >= 1 && t.open.widthChanges >= 1, 'the column width changed: ' + t.close.widthChanges + ' / ' + t.open.widthChanges);
+  base[engine] = { close: t.close, open: t.open };
+});
+
+check('small: README-scale animation is smooth in Chromium (control group, baseline for the large page)', SMALL_URL, async (page, cdp, engine) => {
+  const t = await roundTrip(page, cdp, engine, 'small');
+  for (const r of [t.close, t.open]) {
+    // A page this size animates at the display rate on any machine CI runs.
+    assert.ok(r.animFrames.length >= 8, 'frames during the animation: ' + r.animFrames.length);
+    assert.ok(r.maxGap < 50, 'longest frame gap ' + r.maxGap.toFixed(1) + 'ms');
+  }
+  base[engine] = Object.assign(base[engine] || {}, { close: t.close, open: t.open,
+    // One un-animated switch of the same small page, for the record.
+    calm: await measureCalmToggle(page, cdp) });
+  console.log('     [' + engine + '] small calm ' + JSON.stringify(base[engine].calm));
+}, { engines: ['chromium'] });
+
+check('large: fixture is the size of the real spec', LARGE_URL, async (page) => {
+  const c = await census(page);
+  console.log('     ' + JSON.stringify(c));
+  assert.ok(c.elements >= 18000, 'elements ' + c.elements);
+  assert.ok(c.headings >= 200, 'headings ' + c.headings);
+  assert.ok(c.rows >= 900, 'table rows ' + c.rows);
+  assert.ok(c.diagrams >= 15, 'rendered diagrams ' + c.diagrams);
+}, { engines: ['chromium'] });
+
+check('large: the column width changes at most once per toggle, applyDiagramScale runs at most once', LARGE_URL, async (page, cdp, engine) => {
+  const t = await roundTrip(page, cdp, engine, 'large');
+  const problems = [];
+  for (const [dir, r] of [['collapse', t.close], ['expand', t.open]]) {
+    // Jumping straight to the final width is ONE change; following the
+    // sidebar is one per frame. The end width must differ from the start, or
+    // the observer saw nothing and "at most once" would be vacuous.
+    if (!(Math.abs(r.endW - r.startW) > 1)) problems.push(dir + ': column width never changed (' + r.startW + ' -> ' + r.endW + '), measurement broken');
+    if (r.widthChanges > 1) problems.push(dir + ': .content width changed ' + r.widthChanges + ' times during the animation ' + JSON.stringify(summary(r).widths));
+    // One pass after the single width change is the correct behaviour; one per
+    // frame is the defect.
+    if (r.diagramPasses > 1) problems.push(dir + ': applyDiagramScale ran ' + r.diagramPasses + ' times during the animation');
+  }
+  assert.ok(!problems.length, problems.join('\n     '));
+});
+
+check('large: end state and reading position match the README-scale page', LARGE_URL, async (page, cdp, engine) => {
+  assertEndState(await roundTrip(page, cdp, engine, 'large'));
+});
+
+check('large: layout time of an animated toggle stays within one relayout plus the sidebar\'s own cost (Chromium)', LARGE_URL, async (page, cdp, engine) => {
+  assert.ok(base[engine] && base[engine].calm, 'the README baseline ran first');
+  // calm  = one un-animated toggle of THIS page in the same direction (the
+  //         reduced-motion path): exactly one full relayout of the document,
+  //         the unavoidable cost of the column changing width once.
+  // small = one animated toggle of the README page in the same direction: the
+  //         sidebar's own per-frame cost with a document too small to matter.
+  // A correct toggle costs about calm + small. The bound is 1.5x calm + 2x
+  // small + 5ms (headroom for frame pacing, GC and the rail's relayout at the
+  // end). All of it is measured on this machine in this run, so a slower CI
+  // runner scales the bound with the cost. Following the sidebar costs a full
+  // relayout PER FRAME: 3.5-5x calm when this was written.
+  await parkOnHeading(page);
+  const calm = { collapse: await measureCalmToggle(page, cdp), expand: await measureCalmToggle(page, cdp) };
+  const problems = [];
+  for (const [dir, small] of [['collapse', base[engine].close], ['expand', base[engine].open]]) {
+    const r = await measureToggle(page, cdp);
+    report(engine, 'large ' + dir, r);
+    const bound = 1.5 * calm[dir].layoutMs + 2 * small.layoutMs + 5;
+    const line = dir + ': layout ' + r.layoutMs.toFixed(1) + 'ms in ' + r.layouts + ' layouts, bound ' + bound.toFixed(1) +
+      'ms = 1.5x calm ' + calm[dir].layoutMs.toFixed(1) + ' + 2x small ' + small.layoutMs.toFixed(1) + ' + 5 (small: ' + small.layouts + ' layouts)';
+    console.log('     [' + engine + '] large ' + line);
+    if (r.layoutMs > bound) problems.push(line);
+  }
+  assert.ok(!problems.length, problems.join('\n     '));
+}, { engines: ['chromium'] });
+
+check('large: frames stay smooth during the animation (Chromium)', LARGE_URL, async (page, cdp, engine) => {
+  assert.ok(base[engine] && base[engine].close, 'the README baseline ran first');
+  const t = await roundTrip(page, cdp, engine, 'large');
+  const problems = [];
+  for (const [dir, r, small] of [['collapse', t.close, base[engine].close], ['expand', t.open, base[engine].open]]) {
+    // A "long" frame is one that took 2.5x the README page's median frame in
+    // this run (at 60Hz: anything that missed two display frames, i.e. 50ms+).
+    // Gaps come quantised to display frames, so the threshold sits between
+    // two multiples instead of on one.
+    const frame = median(small.animFrames.map((f) => f.dt));
+    const longMs = 2.5 * frame;
+    const long = r.animFrames.filter((f) => f.dt > longMs);
+    // Two long frames are allowed: the single relayout when the column jumps
+    // to its final width, plus one for a slow runner. Following the sidebar
+    // makes nearly every frame of the animation long.
+    if (long.length > 2) problems.push(dir + ': ' + long.length + ' frames over ' + longMs.toFixed(1) + 'ms: ' + JSON.stringify(r.animFrames.map((f) => Math.round(f.dt))));
+    // At least half the README page's frame count over the same animation.
+    const minFrames = Math.floor(small.animFrames.length / 2);
+    if (r.animFrames.length < minFrames) problems.push(dir + ': ' + r.animFrames.length + ' frames during the animation, README page drew ' + small.animFrames.length + ' (min ' + minFrames + ')');
+  }
+  assert.ok(!problems.length, problems.join('\n     '));
+}, { engines: ['chromium'] });
+
+(async () => {
+  const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
+  const only = process.argv[2];
+  let failed = 0;
+  let ran = 0;
+  for (const engine of engines) {
+    const browser = await playwright[engine].launch();
+    try {
+      for (const c of checks) {
+        if (only && !c.name.includes(only) && !c.name.startsWith('small:')) continue;
+        if (c.opts.engines && !c.opts.engines.includes(engine)) continue;
+        ran++;
+        const context = await browser.newContext({ viewport: DESKTOP });
+        const page = await context.newPage();
+        try {
+          let cdp = null;
+          if (engine === 'chromium') { cdp = await context.newCDPSession(page); await cdp.send('Performance.enable'); }
+          await page.goto(c.url, { waitUntil: 'load' });
+          await settle(page);
+          await c.fn(page, cdp, engine);
+          console.log('ok   [' + engine + '] ' + c.name);
+        } catch (e) {
+          failed++;
+          console.log('FAIL [' + engine + '] ' + c.name + '\n     ' + (e && e.message));
+        } finally {
+          await context.close();
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  if (!ran) { console.error('no check matched ' + JSON.stringify(only)); process.exit(1); }
+  if (failed) { console.error(failed + ' of ' + ran + ' animation check(s) failed'); process.exit(1); }
+  console.log('reader-anim-perf: ' + ran + ' checks passed');
+})();
