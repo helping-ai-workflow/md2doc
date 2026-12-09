@@ -53,7 +53,7 @@ does not cover it), and the npm package never ships it (`package.json` `files` w
 
 | Path | Purpose | Anchor |
 |---|---|---|
-| `windows/launcher/` | Rust GUI-subsystem launcher `md2doc.exe`: HKCU-only registration (`--register` / `--unregister` / `--status-json`, self-heal when the folder moved). Since v3.20.1 (issue #97) Register = `register_app` (the Open-with app) + `claim_default` (class default `Software\Classes\<ext>` = `md2doc.markdown`, `FileExts\<ext>\UserChoice` / `UserChoiceLatest` deleted); Unregister also clears that class default whatever it points at, plus `UserChoice` / `UserChoiceLatest`; self-heal runs `register_app` only and never claims the default. `RegRoot.file_exts` puts the `FileExts` keys under the test root too; launching `runtime\node.exe app\bin\md2doc.js --edit <file>` with no console and output to `logs\`, the no-argument status dialog. Pure decisions are unit-tested on Linux (`cargo test`); `#[cfg(windows)]` code is checked by cross-compiling (`--target x86_64-pc-windows-gnu`) and run only on the GitHub Windows runner | `fn plan(` |
+| `windows/launcher/` | Rust GUI-subsystem launcher `md2doc.exe`: HKCU-only registration (`--register` / `--unregister` / `--status-json`, self-heal when the folder moved). Since v3.20.2 (issue #97) Register = `register_app` (the Open-with app) + `claim_default` (class default `Software\Classes\<ext>` = `md2doc.markdown`, `FileExts\<ext>\UserChoice` / `UserChoiceLatest` deleted); Unregister also clears that class default whatever it points at, plus `UserChoice` / `UserChoiceLatest`; self-heal runs `register_app` only and never claims the default. `RegRoot.file_exts` puts the `FileExts` keys under the test root too; launching `runtime\node.exe app\bin\md2doc.js --edit <file>` with no console and output to `logs\`, the no-argument status dialog. Pure decisions are unit-tested on Linux (`cargo test`); `#[cfg(windows)]` code is checked by cross-compiling (`--target x86_64-pc-windows-gnu`) and run only on the GitHub Windows runner | `fn plan(` |
 | `windows/package.js`, `windows/smoke.js` | Build `md2doc-win-x64-v<version>.zip` (official `node.exe`, SHA-256 checked; `npm pack` of this repo installed with `PUPPETEER_SKIP_DOWNLOAD=1`; the launcher) and smoke-test the unzipped folder on Windows | `function zipName(` |
 
 `.github/workflows/windows.yml` runs all of it on `windows-latest` and is **not a required check**:
@@ -110,7 +110,12 @@ clicks every reader control for real in Chromium and WebKit at 1440×900 and 390
 asserts from DOM geometry, never screenshots. One check is the exception: the drawer TOC
 jump runs in Chromium only, at 900×800 with classic (space-taking) scrollbars, in its own
 browser (`opts.engines` + `opts.launch`). It is not part of `npm test`; CI runs it in
-`.github/workflows/browser.yml` when `lib/**`, `vendor/**`, the click test or `package.json` change. Any change to the reading
+`.github/workflows/browser.yml`, which has no path filter: its `click` job is a required check and
+runs on every pull request. `test:browser` also runs `test/reader-anim-perf.test.js` (v3.20.1): the
+sidebar toggle's animation on a README-scale page and on a generated document the size of a real
+spec, asserting that the column width changes once per toggle, the layout budget, the latency from
+the click to the first moving frame, and no skipped frame while it moves (the timing bounds in
+Chromium only; WebKit prints its numbers). Any change to the reading
 view (sidebar, TOC, search, mobile bar, tables, focus, lightbox) adds or updates a click
 check in the same change and runs this suite before it is called done — the user should
 never be the one who finds a reader UI bug. One-time setup: `npx playwright install chromium webkit`.
