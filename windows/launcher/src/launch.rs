@@ -170,7 +170,8 @@ mod win {
         let root = registry::RegRoot::from_env();
         let current = registry::read_command(&root);
         if registry::needs_heal(current.as_deref(), exe) {
-            match registry::register(&root, exe) {
+            // Paths only: a user who unregistered or picked another app keeps that choice (#97).
+            match registry::heal(&root, exe) {
                 Ok(()) => log.line(&format!("self-heal: registration moved to {}", exe.display())),
                 Err(e) => log.line(&format!("self-heal failed: {e}")),
             }
