@@ -3,6 +3,18 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.20.1 — 2026-12-09
+
+### Fixed
+
+- **大文件上側欄開闔動畫掉幀。** 桌面版（寬度 > 1080px）按側欄的收合／展開鈕時，動畫每一幀都改變內文欄寬，
+  整份文件每幀重新排版：一份 650KB、一萬八千個元素的規格書在 600ms 內只畫出 17 幀，最長一幀 133ms。
+  現在內文欄寬在點擊當下一次到位，側欄的滑動改用裁切（clip-path）與位移（transform）畫出來，
+  畫面上的內文跟著側欄邊緣滑到新位置；外觀與 v3.19.0 相同（32px rail、toggle 位置、rail 淡入）。
+  捲動錨點仍在那一次重排的同一幀保住閱讀位置，rail、目前章節與圖表可讀性的重算等動畫結束後補跑一次。
+- 收合成 rail 後，rail 每次更新（出現的那一幀、以及之後每次捲動）都對每個章節交錯讀寫版面，
+  大文件上一次要兩百多毫秒；改為先讀完再寫。
+
 ## v3.20.0 — 2026-12-09
 
 ### Added — Windows 免安裝版（issue #93）
