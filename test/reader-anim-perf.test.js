@@ -374,8 +374,13 @@ check('small: README-scale round trip lands in the same end state (control group
 // relayout of a large page in the click's own frame and only then start the
 // motion; one long frame there costs latency, one in the middle eats a chunk
 // of the motion — they are asserted separately):
-//   (a) click -> first motion frame. README scale: <= 34ms (two display
-//       frames at 60Hz). Large page: derived, not fixed. A fix that switches
+//   (a) click -> first motion frame. README scale: derived the same way as
+//       the large page, without the 1.5x headroom: calm painted + 3 x median
+//       frame, capped at 250ms. A fixed 34ms (two 60Hz frames) passed here and
+//       failed on the CI runner at 44.8ms, whose calm painted alone was 29.4ms
+//       (PR 96): the README page's floor is a relayout and paint too, just a
+//       small one, and that cost belongs to the machine. Large page: derived,
+//       not fixed. A fix that switches
 //       the width at once pays, before anything can move, one full relayout
 //       (with that frame's prepaint and paint), the frame the held animation
 //       is released on, and the frame play() waits to start on. So the
@@ -400,8 +405,8 @@ check('small: README-scale round trip lands in the same end state (control group
 // run if that is larger: a runner whose compositor paces slower than 60Hz
 // raises both together, and a page doing a relayout per frame still lands
 // far above it (50-83ms gaps on main).
-const LATENCY_SMALL_MS = 34;
 const LATENCY_CAP_MS = 250;
+function smallLatencyBound(engine) { return Math.min(LATENCY_CAP_MS, base[engine].calm.paintedMs + 3 * base[engine].frameMs); }
 function largeLatencyBound(engine, calm) { return Math.min(LATENCY_CAP_MS, 1.5 * calm.paintedMs + 3 * base[engine].frameMs); }
 const MIN_MOTION_FRAMES = 12;
 const MIN_MOTION_SPAN_MS = 200;
@@ -422,7 +427,6 @@ check('small: README-scale animation is smooth in Chromium (control group, basel
   base[engine] = Object.assign(base[engine] || {}, {
     frameMs: median(t.close.motionFrames.concat(t.open.motionFrames).map((f) => f.dt)),
   });
-  const problems = smoothProblems(LATENCY_SMALL_MS, 'collapse', t.close, engine).concat(smoothProblems(LATENCY_SMALL_MS, 'expand', t.open, engine));
   // The layout baseline is taken without the per-frame motion sampling, whose
   // computed-width reads force a layout each frame.
   const close = await measureToggle(page, cdp);
@@ -432,8 +436,11 @@ check('small: README-scale animation is smooth in Chromium (control group, basel
   base[engine].close = close;
   base[engine].open = open;
   base[engine].calm = await measureCalmToggle(page, cdp);
+  // The latency bound needs this run's calm relayout, so it is checked after it.
+  const smallBound = smallLatencyBound(engine);
+  const problems = smoothProblems(smallBound, 'collapse', t.close, engine).concat(smoothProblems(smallBound, 'expand', t.open, engine));
   for (const [dir, r] of [['collapse', t.close], ['expand', t.open]]) {
-    console.log('     [' + engine + '] small ' + dir + ': latency ' + r.latency.toFixed(1) + 'ms (bound ' + LATENCY_SMALL_MS + '), motion ' + r.motionCount +
+    console.log('     [' + engine + '] small ' + dir + ': latency ' + r.latency.toFixed(1) + 'ms (bound ' + smallBound.toFixed(1) + ' = min(' + LATENCY_CAP_MS + ', calm painted ' + base[engine].calm.paintedMs.toFixed(1) + ' + 3x frame ' + base[engine].frameMs.toFixed(1) + ')), motion ' + r.motionCount +
       ' frames (min ' + MIN_MOTION_FRAMES + ') over ' + r.motionSpan.toFixed(1) + 'ms (min ' + MIN_MOTION_SPAN_MS + '), longest gap ' + r.motionMaxGap.toFixed(1) + 'ms');
   }
   console.log('     [' + engine + '] small calm ' + JSON.stringify(base[engine].calm) + ', median frame ' + base[engine].frameMs.toFixed(1) + 'ms, motion gap bound ' + motionGapBound(engine).toFixed(1) + 'ms');
