@@ -558,28 +558,74 @@ check('sidebar D1: the toggle keeps its y in every frame of both animations and 
   assert.ok(Math.abs(back.l - open.l) <= 0.5 && Math.abs(back.t - open.t) <= 0.5, 'back where it was: ' + JSON.stringify([open, back]));
 });
 
-check('sidebar D1: collapse animates (100ms after the click the width is between the two states)', DESKTOP, async (page) => {
+// v3.20.1: the sidebar's layout width jumps to its final value at the click
+// (the column is laid out once) and the slide is the clip-path closing onto
+// or opening from the rail, so "between the two states" is the PAINTED width:
+// the box's width less the clip's right inset (negative while the expanded
+// content overflows the 32px box on the way in).
+const paintedSidebarAt100 = () => {
+  document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
+    setTimeout(() => {
+      const s = document.querySelector('.reader-sidebar');
+      const clip = getComputedStyle(s).clipPath;
+      const m = /^inset\(\s*(-?[\d.]+)px\s+(-?[\d.]+)px/.exec(clip);
+      window.__w100 = { box: s.getBoundingClientRect().width, clip, painted: m ? s.getBoundingClientRect().width - parseFloat(m[2]) : null };
+    }, 100);
+  }, { once: true });
+};
+check('sidebar D1: collapse animates (100ms after the click the painted width is between the two states)', DESKTOP, async (page) => {
   const wide = (await box(page, '.reader-sidebar')).w;
-  await page.evaluate(() => {
-    document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
-      setTimeout(() => { window.__w100 = document.querySelector('.reader-sidebar').getBoundingClientRect().width; }, 100);
-    }, { once: true });
-  });
+  await page.evaluate(paintedSidebarAt100);
   await page.click('#toc-collapse-toggle');
   await wait(700);
   const w100 = await page.evaluate(() => window.__w100);
-  assert.ok(w100 > 32.5 && w100 < wide - 0.5, 'mid-animation width strictly between 32 and ' + wide + ', got ' + w100);
+  assert.ok(w100.painted > 32.5 && w100.painted < wide - 0.5, 'mid-animation painted width strictly between 32 and ' + wide + ', got ' + JSON.stringify(w100));
   assert.ok(Math.abs((await box(page, '.reader-sidebar')).w - 32) <= 0.5, 'ends on the 32px rail');
-  await page.evaluate(() => {
-    document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
-      setTimeout(() => { window.__w100 = document.querySelector('.reader-sidebar').getBoundingClientRect().width; }, 100);
-    }, { once: true });
-  });
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.reader-sidebar')).clipPath), 'none', 'no clip at rest');
+  await page.evaluate(paintedSidebarAt100);
   await page.click('#toc-collapse-toggle');
   await wait(700);
   const e100 = await page.evaluate(() => window.__w100);
-  assert.ok(e100 > 32.5 && e100 < wide - 0.5, 'expand animates too, got ' + e100);
+  assert.ok(e100.painted > 32.5 && e100.painted < wide - 0.5, 'expand animates too, got ' + JSON.stringify(e100));
   assert.ok(Math.abs((await box(page, '.reader-sidebar')).w - wide) <= 0.5, 'ends at ' + wide);
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.reader-sidebar')).clipPath), 'none', 'no clip at rest');
+});
+
+// v3.20.1: on a large document every frame that changed the column's width
+// re-laid out the whole page (17 frames in 600ms, one of 133ms). The column's
+// width now moves once per toggle and the sidebar's slide is painted, not laid
+// out: a ResizeObserver on .content sees every width the layout produced, so a
+// width animated over several frames shows up as several entries however fast
+// the machine is. The reader's place (the heading at the top) survives both.
+check('sidebar: the column width changes once per toggle and the reading position stays', DESKTOP, async (page) => {
+  await page.evaluate(() => document.getElementById('5-section-5').scrollIntoView());
+  await wait(400);
+  const headTop = () => page.evaluate(() => document.getElementById('5-section-5').getBoundingClientRect().top);
+  const top0 = await headTop();
+  const watch = () => page.evaluate(() => {
+    window.__colWidths = [];
+    const c = document.querySelector('.content');
+    let first = true;
+    window.__colRO = new ResizeObserver((es) => {
+      if (first) { first = false; return; }
+      for (const e of es) window.__colWidths.push(+e.contentRect.width.toFixed(2));
+    });
+    window.__colRO.observe(c);
+  });
+  const stop = () => page.evaluate(() => { window.__colRO.disconnect(); return window.__colWidths; });
+  for (const dir of ['collapse', 'expand']) {
+    const w0 = (await box(page, '.content')).w;
+    await watch();
+    await wait(100);
+    await page.click('#toc-collapse-toggle');
+    await wait(800);
+    const widths = await stop();
+    const w1 = (await box(page, '.content')).w;
+    assert.ok(Math.abs(w1 - w0) > 100, dir + ': the column changed width, ' + w0 + ' -> ' + w1);
+    assert.strictEqual(widths.length, 1, dir + ': one width change for the whole animation, saw ' + JSON.stringify(widths));
+    const top = await headTop();
+    assert.ok(Math.abs(top - top0) <= 2, dir + ': the heading at the top stays put, ' + top0 + ' -> ' + top);
+  }
 });
 
 check('sidebar D1: nothing jumps on expand (Contents and the first row keep their y)', DESKTOP, async (page) => {
