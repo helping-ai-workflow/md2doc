@@ -75,7 +75,10 @@ finds on native Windows are filed as issues, not fixed in the PR that found them
 touches the owner's real HKCU and never opens a window on the owner's desktop: registry writes go
 under `HKCU\Software\md2doc-test\<MD2DOC_REG_ROOT>` on the runner only. The release attaches the zip
 from a `windows-zip` job in `publish.yml` that runs after the npm publish and never blocks it; a failed
-zip is rebuilt with that workflow's *Run workflow* and the version.
+zip is rebuilt with that workflow's *Run workflow* and the version. **Only the newest GitHub Release is
+kept** (owner decision 2026-12-10): the same job then deletes every older release and its zip with
+`gh release delete` (never `--cleanup-tag`: the git tags stay, `publish.yml` reads them to know what
+is released, and each version's notes stay in `CHANGELOG.md`). No binary is ever committed to git.
 
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
