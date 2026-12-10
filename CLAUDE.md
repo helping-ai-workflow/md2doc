@@ -35,6 +35,15 @@ cannot bake: a source the codec cannot read, `WAVEDROM_JS` / `WAVEDROM_SKIN_JS` 
 `test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget and the parity with
 the live drawing.
 
+**Edit-page screenshot mode (v3.21.1).** The toolbar's `capture` button (📷, last in the view
+group, enabled with no block) calls `enterCaptureMode(` in `client.js`: it resolves the open session
+(`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
+CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
+`window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
+paste and drop while `body[data-capture-mode]` is set; Esc runs `exitCaptureMode(`, which puts the
+caret back with `restoreCaretForSave()` and the scroll position back. The CSS that hides the editor's
+chrome sits beside `.page-layout { padding-top: var(--ed-toolbar-h); }` in `editModeLayoutCss`.
+
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
 `pushListItemBlocks()`; both ask the same `continuationPlan(item)` whether an item splits. A split
@@ -48,7 +57,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the last one since v3.17.3):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the last one since v3.21.1):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -59,6 +68,7 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/editor/block-catalog.js` | The block catalogue behind the editor's "/" menu (＋ and the toolbar's 在上方／在下方插入 open the same menu): the 16 items in four groups (基本 / 清單 / 區塊 / 圖表), the menu filter (case-insensitive prefix match on each word of an item's label and keywords), the empty skeleton each item writes (`TABLE_SKELETON` is the one 3 × 2 table for every entry point), and the Markdown-shortcut matcher (`matchShortcut`, `shortcutLines`). Pure UMD, no DOM: `window.md2docBlockCatalog`, injected by `lib/editor/server.js` the same way as `convert-md.js`, interpolated raw into a `<script>` (so never a closing script tag in it); tested by `test/block-catalog.test.js` | `function filterSlashItems(` |
 | `lib/editor/code-edit.js` | The pure core of the editor's in-place code editing, no DOM and no editor state: the language table (`CODE_LANGS`, equal to `lib/highlight.js`'s registered list; a unit row keeps them in step) with `langLabel` / `filterLangs` / `setFenceLang` for the language chip and menu; `parseFence` / `buildFence` for the fence around the body (the fence is lengthened past any backtick run in the body, char and info string kept); `newlineWithIndent` (Enter keeps the indent) and `indentLines` (Tab / Shift+Tab); and `TextHistory`, the edit's own Ctrl+Z stack. UMD: `window.md2docCodeEdit`, injected by `lib/editor/server.js` the same way as `block-catalog.js`, so never a closing script tag in it; tested by `test/code-edit.test.js` | `function buildFence(` |
 | `lib/editor/dot-preview.js` + `lib/editor/dot-worker.js` | The Graphviz preview's worker thread: `dot-preview.js` keeps one `worker_threads` Worker alive (created on the first preview, `unref`'d while idle, recreated after a crash) and hands each source to `dot-worker.js`, which calls `renderDotSvg` off the main thread, so a large diagram's layout never blocks the editor server. An engine error comes back as an ordinary Error (the server answers 422); a dead worker is flagged `crashed` (the server answers 500). `/api/preview` is the only caller; tested by the `graphviz worker` row in `test/editor-server.test.js` | `function createDotPreview(` |
+| `lib/editor/settings.js` | The edit page's remembered theme, kept server-side in `settings.json` under `MD2DOC_CONFIG_DIR` or `~/.md2doc` (the home folder, not the Windows portable folder, which the next zip replaces). The editor's port is random, so its origin and its localStorage change every session; `createEditorServer({ configDir })` writes the stored theme onto the served page's `<html>` (`withStoredTheme(` in `server.js`, which also swaps the localStorage boot script for `window.__md2docThemeStore='server'`), and `lib/theme/runtime.js` then posts a toggle to `POST /api/theme`. Only `lib/editor/cli.js` passes a `configDir`; a server built without one (every test that does not ask for it) keeps the old localStorage behaviour and answers `/api/theme` 404. The reader page is untouched | `function writeTheme(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):

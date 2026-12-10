@@ -3,6 +3,22 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.21.1 — 2026-12-10
+
+### Added
+
+- **編輯頁也有拍照模式。** 工具列最右邊的相機（📷）進入：工具列、⠿ ＋、選字工具列、選單、側欄、深淺切換鈕都藏起來，
+  只留內容，欄寬維持進入前的寬度，行的斷點不變。拍照模式中文件不能被改：鍵盤、輸入法、點擊、貼上、拖放都不會寫進文件
+  （方向鍵、PageUp／PageDown、Space 仍可捲動）。進入時會先提交還沒提交的編輯（和離開一個區塊相同）。Esc 離開，游標和捲動位置回到原處。
+
+### Fixed
+
+- **編輯頁的深淺模式記不住。** 編輯伺服器每次開檔用隨機埠，頁面的 origin（`http://127.0.0.1:<埠>`）每次都不同，
+  存在 localStorage 的選擇換了 origin 就讀不到。現在 `md2doc --edit` 把選擇存在伺服器端的設定檔
+  `~/.md2doc/settings.json`（可用環境變數 `MD2DOC_CONFIG_DIR` 指到別處），開頁時直接寫進頁面的 `<html>`，第一幀就是正確的主題、不會先閃淺色。
+  同時開兩份文件不受影響（不改用固定埠）。放在家目錄而不是免安裝版的資料夾，因為換新版時整個資料夾會被新的 zip 取代。
+  閱讀頁（`.html` 檔）照舊用 localStorage。
+
 ## v3.21.0 — 2026-12-09
 
 ### Changed

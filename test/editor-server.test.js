@@ -1301,5 +1301,62 @@ function assertNoAutoCloseFor(server, ms) {
     console.log('server: graphviz worker keeps /api/ping responsive and recovers from a dead worker — OK');
   }
 
+  // v3.21.1: the theme choice lives in the settings folder, not in the
+  // page's localStorage (whose origin changes with the random port).
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-srv-theme-'));
+    const md = path.join(dir, 'doc.md');
+    fs.writeFileSync(md, '# T\n\nhello\n');
+    const cfg = path.join(dir, 'cfg');
+    const plain = await createEditorServer({ files: [md] });
+    try {
+      const page = (await req(plain.port, 'GET', '/edit/0')).body;
+      assert.ok(page.includes("localStorage.getItem('md2doc-theme')"), 'no settings folder: the localStorage boot script stays');
+      assert.ok(!page.includes("window.__md2docThemeStore='server'"), 'no settings folder: nothing posts the theme');
+      assert.strictEqual((await req(plain.port, 'POST', '/api/theme', { theme: 'dark' })).status, 404);
+    } finally { plain.close(); }
+    const a = await createEditorServer({ files: [md], configDir: cfg });
+    let portA;
+    try {
+      portA = a.port;
+      const light = (await req(a.port, 'GET', '/edit/0')).body;
+      assert.ok(/<html lang=/.test(light), 'nothing stored: the page opens light');
+      assert.ok(light.includes("window.__md2docThemeStore='server'"), 'the page posts its choice back');
+      assert.ok(!light.includes("localStorage.getItem('md2doc-theme')"), 'a stale localStorage value cannot override the stored one');
+      assert.strictEqual((await req(a.port, 'POST', '/api/theme', { theme: 'purple' })).status, 400);
+      const bare = await new Promise((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port: a.port, method: 'POST', path: '/api/theme',
+          headers: { 'content-type': 'text/plain' } }, (res) => { res.resume(); resolve(res.statusCode); });
+        r.on('error', reject); r.end('{"theme":"dark"}');
+      });
+      assert.strictEqual(bare, 415, 'a cross-site simple POST cannot set the theme');
+      assert.ok(!fs.existsSync(path.join(cfg, 'settings.json')), 'refused writes leave no file');
+      assert.strictEqual((await req(a.port, 'POST', '/api/theme', { theme: 'dark' })).status, 200);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cfg, 'settings.json'), 'utf8')), { theme: 'dark' });
+    } catch (e) { a.close(); throw e; }
+    fs.writeFileSync(path.join(cfg, 'settings.json'), JSON.stringify({ theme: 'dark', other: 1 }));
+    // Opened while the first one still listens, so the two ports differ.
+    const b = await createEditorServer({ files: [md], configDir: cfg });
+    a.close();
+    try {
+      assert.notStrictEqual(b.port, portA, 'a second session listens on another port');
+      const dark = (await req(b.port, 'GET', '/edit/0')).body;
+      assert.ok(/^<!DOCTYPE html>\n<html data-md2doc-theme="dark" lang=/.test(dark), 'the stored dark is on <html> itself: ' + dark.slice(0, 80));
+      assert.strictEqual((await req(b.port, 'POST', '/api/theme', { theme: 'light' })).status, 200);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cfg, 'settings.json'), 'utf8')), { theme: 'light', other: 1 },
+        'other keys in the file are kept');
+      assert.ok(/<html lang=/.test((await req(b.port, 'GET', '/edit/0')).body), 'light again');
+    } finally { b.close(); }
+    fs.writeFileSync(path.join(cfg, 'settings.json'), '{not json');
+    const c = await createEditorServer({ files: [md], configDir: cfg });
+    try {
+      assert.ok(/<html lang=/.test((await req(c.port, 'GET', '/edit/0')).body), 'an unreadable file opens light');
+    } finally { c.close(); }
+    const settings = require('../lib/editor/settings.js');
+    assert.strictEqual(settings.defaultConfigDir({ MD2DOC_CONFIG_DIR: dir }), path.resolve(dir));
+    assert.strictEqual(settings.defaultConfigDir({}), path.join(os.homedir(), '.md2doc'));
+    console.log('server: the theme choice is stored in the settings folder and written into the page — OK');
+  }
+
   console.log('editor-server.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
