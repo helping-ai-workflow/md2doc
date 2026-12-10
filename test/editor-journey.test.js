@@ -993,7 +993,7 @@ async function main() {
         .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
     }));
     assert.notStrictEqual(b.active, 'BODY', 'B 態轉換後焦點不得掉到 BODY');
-    assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 3 顆，got ' + b.enabled);
+    assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 4 顆，got ' + b.enabled);
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: conversion without a selection restores the caret — OK');
   }
@@ -1046,7 +1046,7 @@ async function main() {
         .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
     }));
     assert.notStrictEqual(h.active, 'BODY', 'H▾ 改既有標題層級後焦點不得掉到 BODY');
-    assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 3 顆，got ' + h.enabled);
+    assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 4 顆，got ' + h.enabled);
     const disk = await saveAndRead(ctx);
     assert.notStrictEqual(disk.indexOf('#### Alpha heading'), -1,
       'H▾ 標題 4 必須真的改寫層級，got:\n' + disk);
@@ -1871,7 +1871,8 @@ async function main() {
   //             而是 activeElement 的 class 必須含 ed-wys-armed（段落／標題／
   //             清單項）、ed-wys-cell（表格儲存格）或 ed-raw（MD 原始碼
   //             textarea）三者之一；而且工具列沒有塌回「沒有瞄準任何 block」
-  //             的 3 顆（v3.10.0 之前是 4 顆，第 4 顆是已移除的原始碼模式鈕）。
+  //             的 4 顆（undo / redo / outline / capture；v3.10.0 之前多一顆已移除的
+  //             原始碼模式鈕，v3.21.1 加了 capture）。
   //   bar-only  目標沒有可聚焦的編輯面、也沒有 raw editor 可以退回去 —— BODY
   //             是合法答案，但工具列必須還瞄著那個 block。這裡不只數按鈕數，
   //             還真的再按一次「在下方插入區塊」並確認游標落在新段落上，
@@ -1883,7 +1884,7 @@ async function main() {
   //             接著開的 raw editor 把落點升級成 caret（見 TB_ROWS / GUTTER_ROWS
   //             各自的 review M4 註解）。目前唯一還在用這個答案的是 V2d
   //             的「🔗 in a table cell」。
-  //   BROKEN    今天實測就是壞的：把【當下的壞值】（BODY + 工具列 3 顆）釘住，
+  //   BROKEN    今天實測就是壞的：把【當下的壞值】（BODY + 工具列 4 顆）釘住，
   //             修好的那天這一列會變紅，逼人把它搬回 caret / bar-only。
   //             ⚠ v3.2.1 Task 11b 之後【沒有任何一列】用這個答案 —— Task 11
   //             量到的三個壞掉的入口（🔗 link / ⠿ 建立副本 / ⠿ 刪除）都修好
@@ -2007,6 +2008,8 @@ async function main() {
   const V2_TEXT_ZZ = 'H | ZZ bravo charlie delta. | Bravo paragraph.';
   const V2_NEST_TEXT0 = 'H | one item | two item | nested item | three item | Tail para.';
   const same = (b, a) => b.types === a.types && b.text === a.text && b.marks === a.marks;
+  // v3.21.1: what the capture row's afterPress saw while the mode was on.
+  let captureSeen = null;
   // undo / redo / indent 在原本的 fixture 上是無事可做的 no-op —— undo 沒有歷史，
   // 而 indent 原本的落點 'nested item' 按下去磁碟逐位元組不變（實測）。
   // 無事可做的按鈕與壞掉的按鈕在任何謂詞下都長得一樣，所以這三列先把事情安排
@@ -2068,8 +2071,9 @@ async function main() {
     if (answer !== 'BROKEN') throw new Error('unknown 必需答案: ' + JSON.stringify(answer));
     // BROKEN —— 釘住今天量到的壞值。
     // v3.10.0：沒有區塊時開著的是 undo / redo / outline 三顆（原始碼模式鈕移除前是 4）。
-    if (st.active !== 'BODY' || st.enabled !== 3) {
-      return shown + '（這一列被釘成「今天已知是壞的」：BODY + 工具列 3 顆。' +
+    // v3.21.1：加上 capture（拍照模式不需要區塊），四顆。
+    if (st.active !== 'BODY' || st.enabled !== 4) {
+      return shown + '（這一列被釘成「今天已知是壞的」：BODY + 工具列 4 顆。' +
         '現在量到的不是那個值 —— 如果是修好了，把它從 BROKEN 搬到 caret / bar-only；' +
         '如果是壞成別的樣子，那是新缺陷）';
     }
@@ -2085,7 +2089,7 @@ async function main() {
       await ctx.page.close(); ctx.srv.close();
       return r;
     })();
-    assert.strictEqual(ids.length, 22, '工具列應為 22 顆，got ' + ids.length);
+    assert.strictEqual(ids.length, 23, '工具列應為 23 顆（v3.21.1 加 capture），got ' + ids.length);
 
     const TB_ROWS = [
       // v3.4.0 §3: `ctx.dirty` is wired now (lib/editor/client.js's
@@ -2284,6 +2288,23 @@ async function main() {
           : (a.sidebarOpen && a.toggleExpanded === 'true' ? null
             : '必須把抽屜打開、並且讓 .sidebar-toggle 說自己 expanded，got ' +
               a.sidebarOpen + ' / ' + a.toggleExpanded) },
+      // v3.21.1: 拍照模式。按下去畫面上只剩內容（工具列藏起來、焦點離開編輯面），
+      // afterPress 在那一刻量，再按 Esc 離開；caret 這個必需答案說的是「離開
+      // 之後游標回到原來的編輯面」，effect 說的是「真的進去過、而且什麼都沒改」。
+      { id: 'capture',      state: 'sel',  answer: 'caret',
+        afterPress: async (ctx) => {
+          captureSeen = await ctx.page.evaluate(() => ({
+            mode: document.body.hasAttribute('data-capture-mode'),
+            toolbar: getComputedStyle(document.querySelector('.ed-toolbar')).display,
+            active: document.activeElement ? document.activeElement.tagName : null,
+          }));
+          await ctx.page.keyboard.press('Escape');
+        },
+        effect: (b, a) => !(captureSeen && captureSeen.mode && captureSeen.toolbar === 'none' &&
+            captureSeen.active === 'BODY')
+          ? '必須進入拍照模式：工具列藏起來、焦點離開編輯面，got ' + JSON.stringify(captureSeen)
+          : (same(b, a) ? null : '拍照模式不得改變任何區塊內容，got before ' +
+            JSON.stringify(b) + ' after ' + JSON.stringify(a)) },
     ];
     assert.deepStrictEqual(TB_ROWS.map((r) => r.id).slice().sort(), ids.slice().sort(),
       'V2 表必須恰好覆蓋工具列上的每一顆按鈕 —— 新增按鈕時必須同時決定它的必需答案');
@@ -2515,7 +2536,8 @@ async function main() {
       // ("clicking a DISABLED button changes nothing"), independent of
       // whether typing 'XY' above also lit the save button itself.
       // v3.10.0：15 → 14，第 15 顆是已移除的原始碼模式鈕（preview）。
-      assert.strictEqual(st.enabled, 14,
+      // v3.21.1：14 → 15，新的第 15 顆是拍照模式（capture），一律可按。
+      assert.strictEqual(st.enabled, 15,
         'V2c(dirty=' + dirty + '): 工具列不得改變 —— 沒有 commit、沒有 render，' +
         'got ' + JSON.stringify(st));
       assert.strictEqual(ctx.errs.length, 0, 'V2c: 不得有 pageerror / unhandledrejection: ' + ctx.errs.join(' | '));
@@ -2746,8 +2768,9 @@ async function main() {
       // excludes `save` (see its own comment), so typing 'X' lighting it up
       // does not move this count.
       // v3.10.0：15 → 14，第 15 顆是已移除的原始碼模式鈕（preview）。
-      assert.strictEqual(before.enabled, 14,
-        'V2g(' + name + ') 前提：打字後工具列應是 14 顆，got ' + JSON.stringify(before));
+      // v3.21.1：14 → 15，新的第 15 顆是拍照模式（capture），一律可按。
+      assert.strictEqual(before.enabled, 15,
+        'V2g(' + name + ') 前提：打字後工具列應是 15 顆，got ' + JSON.stringify(before));
       if (shift) await ctx.page.keyboard.down('Shift');
       await ctx.page.keyboard.press('Tab');
       if (shift) await ctx.page.keyboard.up('Shift');
@@ -2758,8 +2781,8 @@ async function main() {
         'V2g(' + name + ')：游標必須留在（或落到）' + wantTag + '，got ' + JSON.stringify(st));
       assert.ok(/\bed-wys-armed\b/.test(st.activeClass),
         'V2g(' + name + ')：而且必須是一個真的編輯面，got ' + JSON.stringify(st));
-      assert.strictEqual(st.enabled, 14,
-        'V2g(' + name + ')：工具列不得塌成 3 顆 —— primed 變體上這一條是 C1，' +
+      assert.strictEqual(st.enabled, 15,
+        'V2g(' + name + ')：工具列不得塌成 4 顆 —— primed 變體上這一條是 C1，' +
         '游標還在但整條工具列已經被 applyPatch() 的 resetToolbarBlock() 收掉了，got ' +
         JSON.stringify(st));
       // 夾住的那兩列必須是真的 no-op：磁碟上的 # 數量不能變。
@@ -2910,7 +2933,7 @@ async function main() {
       assert.ok(/\bed-wys-armed\b/.test(st.activeClass),
         'V2h(' + name + ')：被拒絕之後游標必須留在原來那個編輯面上，got ' + JSON.stringify(st));
       assert.ok(st.enabled > 4,
-        'V2h(' + name + ')：被拒絕之後工具列不得塌成 3 顆 —— primed 變體上這一條是 C1，' +
+        'V2h(' + name + ')：被拒絕之後工具列不得塌成 4 顆 —— primed 變體上這一條是 C1，' +
         '游標還在（上一條是綠的）但整條工具列已經被 applyPatch() 的 ' +
         'resetToolbarBlock() 收掉了，got ' + JSON.stringify(st));
       // 拒絕 ＝ 檔案只該帶著剛剛那次打字，不該有任何結構改動。
@@ -6786,7 +6809,7 @@ async function main() {
     });
     // 前提：這一列在「工具列沒有任何按鈕」時會自動空過 —— btns 是空的、
     // 兩個差集也都是空的。先把數量釘住，前提倒了就要大聲紅。
-    assert.strictEqual(shape.count, 22,   // v3.10.0: 23 -> 22, the source-mode button is gone
+    assert.strictEqual(shape.count, 23,   // v3.10.0: 23 -> 22, the source-mode button is gone; v3.21.1: 22 -> 23, capture
       w + '×900 F12 前提失敗：工具列必須真的有按鈕可掃，got ' + shape.count);
     assert.deepStrictEqual(shape.unreachable, [],
       w + '×900：這些按鈕在整個捲動範圍內都拿不到: ' + JSON.stringify(shape.unreachable));
@@ -7011,7 +7034,8 @@ async function main() {
   }
   console.log('journey: the toolbar is reachable from the keyboard and gives the caret back — OK');
 
-  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除）。420 寬時
+  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除；v3.21.1 起是
+  // 📷 capture）。420 寬時
   // 它在靜止位置根本不在畫面上 —— 這一列斷的是
   // 游標每一站都被捲進「按鈕真正站得住」的那條帶子裡（畫面內，且不在模式槽
   // 底下），而不只是「屬性寫對了」。
@@ -7021,11 +7045,14 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
+    // A traversal bound, derived from the bar itself (CLAUDE.md, "A Traversal
+    // Bound Is Not a Count"): v3.21.1's 23rd button outgrew the old literal 22.
+    const walkCap = await ctx.page.evaluate(() => document.querySelectorAll('.ed-toolbar .ed-toolbar-btn').length);
     const stops = [];
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < walkCap; i++) {
       const s = await f12Snap(ctx.page);
       stops.push(s);
-      if (s.at === 'outline') break;
+      if (s.at === 'capture') break;
       await ctx.page.keyboard.press('ArrowRight');
       await new Promise((r) => setTimeout(r, 90));
     }
@@ -7033,7 +7060,7 @@ async function main() {
     // 再走回來。往左走有自己的邊界判斷，往右那一條蓋不到它：少了它，游標會
     // 停在被切掉的左緣外面。
     const backStops = [];
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < walkCap; i++) {
       await ctx.page.keyboard.press('ArrowLeft');
       await new Promise((r) => setTimeout(r, 90));
       const s2 = await f12Snap(ctx.page);
@@ -7049,7 +7076,7 @@ async function main() {
       '往左走必須走得回列首，got ' + JSON.stringify(backStops.map((x) => x.at)));
     assert.deepStrictEqual(
       { at: last.at, scrolled: last.scrolled, who: last.who },
-      { at: 'outline', scrolled: true, who: 'P.ed-wys-armed' },
+      { at: 'capture', scrolled: true, who: 'P.ed-wys-armed' },
       '往右走必須真的走到列尾那顆，而且工具列必須為了它捲動過，got ' +
       JSON.stringify(last));
     assert.strictEqual(ctx.errs.length, 0,
@@ -9305,7 +9332,7 @@ async function main() {
       'save', 'undo', 'redo', 'headings', 'quote', 'code', 'list', 'ordered-list',
       'check', 'bold', 'italic', 'strike', 'inline-code', 'link', 'outdent',
       'indent', 'table', 'insert-before', 'insert-after', 'line', 'image',
-      'outline',
+      'outline', 'capture',
     ];
     const hitTestAllButtons = () => ctx.page.evaluate((ids) => {
       const out = {};

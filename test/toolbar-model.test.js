@@ -16,7 +16,9 @@ function ok(cond, msg) {
 // --- BUTTONS roster ----------------------------------------------------------
 
 ok(Array.isArray(tm.BUTTONS), 'BUTTONS is an array');
-eq(tm.BUTTONS.length, 22, '22 顆（v3.10.0 移除原始碼模式）');
+eq(tm.BUTTONS.length, 23, '23 顆（v3.10.0 移除原始碼模式，v3.21.1 加拍照模式）');
+eq(tm.BUTTONS[tm.BUTTONS.length - 1].id, 'capture', 'v3.21.1: the camera ends the view group');
+eq(tm.deriveState({ blockType: null }).capture.disabled, false, 'v3.21.1: screenshot mode needs no block');
 ok(!tm.BUTTONS.some((b) => b.id === 'preview'), 'the source-mode button is gone');
 
 const ids = tm.BUTTONS.map((b) => b.id);
@@ -62,7 +64,7 @@ const expectedByGroup = {
   inline: ['bold', 'italic', 'strike', 'inline-code', 'link'],
   indent: ['outdent', 'indent'],
   insert: ['table', 'insert-before', 'insert-after', 'line', 'image'],
-  view: ['outline'],
+  view: ['outline', 'capture'],
 };
 for (const g of tm.GROUPS) {
   eq(tm.BUTTONS.filter((b) => b.group === g).map((b) => b.id), expectedByGroup[g],
@@ -193,7 +195,7 @@ function baseCtx(overrides) {
 
 {
   const state = tm.deriveState(baseCtx({ blockType: null }));
-  const allowed = new Set(['undo', 'redo', 'outline']);
+  const allowed = new Set(['undo', 'redo', 'outline', 'capture']);
   for (const id of ids) {
     if (allowed.has(id)) {
       eq(state[id].disabled, false, id + ' stays enabled with no block');

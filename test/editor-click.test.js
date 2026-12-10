@@ -134,6 +134,161 @@ check('theme: on a phone the toggle stays visible in edit mode', PHONE, async (p
   assert.ok(box && box.width > 0 && box.y + box.height <= 844, 'toggle on screen: ' + JSON.stringify(box));
 });
 
+// ── v3.21.1: the theme choice outlives the port ──
+// The edit server listens on a random port, so each session is a new origin
+// and the reader's localStorage forgot a dark choice (measured on 2cb1529: dark
+// on one port, a second server on another port opened light). The choice is
+// kept in the settings folder (configDir) and written into the page. The second
+// page opens in a fresh browser profile, so no localStorage can be what makes
+// it dark, and its first frame is read before anything has painted.
+check('theme: a dark choice outlives the port, a second server opens dark from its first frame', DESKTOP, async (page, boot) => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-edclick-cfg-'));
+  const settingsOf = () => JSON.parse(fs.readFileSync(path.join(cfg, 'settings.json'), 'utf8'));
+  const a = await createEditorServer({ files: [boot.mdPath], clientJs: CLIENT_SRC, configDir: cfg });
+  servers.push(a);
+  await page.goto(a.urlFor(boot.mdPath), { waitUntil: 'load' });
+  await page.waitForSelector('.ed-toolbar'); await wait(300);
+  assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-md2doc-theme')), null, 'guard: opens light');
+  await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === '/api/theme'),
+    page.locator('#md2doc-theme-toggle').click(),
+  ]);
+  assert.deepStrictEqual(settingsOf(), { theme: 'dark' }, 'the toggle wrote the choice');
+  const b = await createEditorServer({ files: [boot.mdPath], clientJs: CLIENT_SRC, configDir: cfg });
+  servers.push(b);
+  await a.close();
+  assert.notStrictEqual(new URL(b.urlFor(boot.mdPath)).port, new URL(a.urlFor(boot.mdPath)).port, 'guard: another port');
+  const ctx = await page.context().browser().newContext({ viewport: DESKTOP });
+  try {
+    const p2 = await ctx.newPage();
+    await p2.addInitScript(() => {
+      const seen = window.__themeSeen = {};
+      const theme = () => document.documentElement && document.documentElement.getAttribute('data-md2doc-theme');
+      new MutationObserver((recs, mo) => {
+        if (!('firstStyle' in seen) && document.querySelector('style')) seen.firstStyle = theme();
+        if (document.body) { seen.atBody = theme(); mo.disconnect(); }
+      }).observe(document, { childList: true, subtree: true });
+      requestAnimationFrame(() => {
+        seen.frame = { theme: theme(), bg: document.body ? getComputedStyle(document.body).backgroundColor : null };
+      });
+    });
+    await p2.goto(b.urlFor(boot.mdPath), { waitUntil: 'load' });
+    await p2.waitForSelector('.ed-toolbar'); await wait(300);
+    const seen = await p2.evaluate(() => window.__themeSeen);
+    assert.deepStrictEqual(seen, { firstStyle: 'dark', atBody: 'dark', frame: { theme: 'dark', bg: 'rgb(27, 27, 29)' } },
+      'dark before the first stylesheet and in the first frame');
+    assert.strictEqual(await p2.evaluate(() => { try { return localStorage.getItem('md2doc-theme'); } catch (e) { return 'blocked'; } }), null,
+      'guard: the fresh profile holds no localStorage choice');
+    await Promise.all([
+      p2.waitForResponse((r) => new URL(r.url()).pathname === '/api/theme'),
+      p2.locator('#md2doc-theme-toggle').click(),
+    ]);
+    assert.deepStrictEqual(settingsOf(), { theme: 'light' }, 'toggling back writes light');
+  } finally {
+    await ctx.close();
+    await b.close();
+  }
+});
+
+// ── v3.21.1: screenshot mode on the edit page (the toolbar's camera) ──
+// The reader has had it since v3.16.0; the edit page did not draw the button.
+// Entered from the toolbar, it hides every piece of editor chrome, the page
+// cannot be edited while it is on (keys, IME, presses), and Esc gives back the
+// caret and the scroll position. Measured on 2cb1529: no camera in the
+// toolbar, so every check below fails at its first click.
+const CAPTURE_MD = '# Doc\n\nAlpha paragraph here.\n\n- one\n- two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n' +
+  Array.from({ length: 40 }, (_, i) => 'Filler paragraph ' + (i + 1) + '.').join('\n\n') + '\n\nOmega.\n';
+const CAPTURE_CHROME = ['.ed-toolbar', '.ed-handle', '.ed-insert', '.reader-sidebar', '#md2doc-theme-toggle'];
+async function captureState(page) {
+  return page.evaluate((sels) => {
+    const shown = (el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0; };
+    const out = { mode: document.body.hasAttribute('data-capture-mode'), chrome: {} };
+    for (const s of sels) out.chrome[s] = [...document.querySelectorAll(s)].filter(shown).length;
+    out.blocks = [...document.querySelectorAll('main.content .ed-block')].filter(shown).length;
+    out.padTop = getComputedStyle(document.querySelector('.page-layout')).paddingTop;
+    out.active = document.activeElement ? document.activeElement.tagName : null;
+    return out;
+  }, CAPTURE_CHROME);
+}
+const pressCamera = (page) => page.locator('.ed-toolbar [data-ed-tb="capture"]').click();
+for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
+  check('capture: the toolbar camera hides the editor chrome and Esc brings it back (' + label + ')', vp, async (page) => {
+    // On a phone ⠿ ＋ show on a press only; a press shows them before the mode.
+    await focusSurface(page, 'Alpha paragraph here.', 2);
+    const before = await captureState(page);
+    assert.ok(before.chrome['.ed-toolbar'] === 1 && before.blocks > 40, 'guard: chrome and blocks shown: ' + JSON.stringify(before));
+    await pressCamera(page); await renderIdle(page);
+    const on = await captureState(page);
+    assert.strictEqual(on.mode, true, 'in screenshot mode');
+    for (const s of CAPTURE_CHROME) assert.strictEqual(on.chrome[s], 0, s + ' hidden: ' + JSON.stringify(on));
+    assert.strictEqual(on.blocks, before.blocks, 'every block still shown');
+    assert.strictEqual(on.padTop, '0px', 'the toolbar\'s room is given back');
+    assert.strictEqual(on.active, 'BODY', 'nothing editable holds focus');
+    await page.keyboard.press('Escape'); await renderIdle(page);
+    const off = await captureState(page);
+    assert.strictEqual(off.mode, false, 'Esc leaves');
+    assert.strictEqual(off.chrome['.ed-toolbar'], 1, 'toolbar back');
+    assert.strictEqual(off.padTop, before.padTop, 'layout back');
+  }, { md: CAPTURE_MD });
+}
+check('capture: keys and presses in screenshot mode write nothing, Esc puts the caret back', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha paragraph here.', 5);
+  await page.keyboard.type('X');   // an uncommitted edit: entering commits it
+  await pressCamera(page); await renderIdle(page);
+  for (const k of ['q', 'w', 'Backspace', 'Delete', 'Enter', 'Tab', 'Control+z', 'Control+y', 'Control+b', '/', 'Control+s']) {
+    if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
+  }
+  const para = page.locator('main.content p', { hasText: 'Filler paragraph 3.' });
+  const box = await para.boundingBox();
+  await page.mouse.click(box.x + 10, box.y + box.height / 2);
+  await page.mouse.dblclick(box.x + 10, box.y + box.height / 2);
+  await page.keyboard.type('zz');
+  await renderIdle(page); await wait(300);
+  const on = await captureState(page);
+  assert.strictEqual(on.mode, true, 'still in screenshot mode');
+  assert.strictEqual(on.active, 'BODY', 'no press focused a block');
+  const text = await page.evaluate(() => document.querySelector('main.content').textContent);
+  assert.ok(text.includes('AlphaX paragraph here.') && !/[qwz]/.test(text.replace(/paragraph|Filler|Omega|two/g, '')), 'nothing typed reached the page');
+  assert.ok(!fs.readFileSync(boot.mdPath, 'utf8').includes('AlphaX'), 'Ctrl+S in the mode saved nothing');
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  await page.keyboard.type('Y'); await renderIdle(page);
+  assert.strictEqual(await commitAndRead(page, boot), CAPTURE_MD.replace('Alpha paragraph', 'AlphaXY paragraph'),
+    'only the edits made outside the mode, the caret back after X');
+}, { md: CAPTURE_MD });
+check('capture: an IME composition in screenshot mode writes nothing', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha paragraph here.', 5);
+  await pressCamera(page); await renderIdle(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: '你' });
+  await renderIdle(page); await wait(200);
+  assert.ok(!(await page.evaluate(() => document.querySelector('main.content').textContent)).includes('你'), 'no composed text on the page');
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await commitAndRead(page, boot), CAPTURE_MD, 'the file is unchanged');
+}, { md: CAPTURE_MD, engines: ['chromium'] });
+check('capture: the scroll position, the column and the caret hold across the mode', DESKTOP, async (page) => {
+  await focusSurface(page, 'Filler paragraph 20.', 4);
+  await page.evaluate(() => window.scrollBy(0, 150));
+  const read = () => page.evaluate(() => {
+    const p = [...document.querySelectorAll('main.content p')].find((el) => el.textContent === 'Filler paragraph 20.');
+    const sel = getSelection();
+    return { y: Math.round(window.scrollY), w: Math.round(p.getBoundingClientRect().width * 10) / 10,
+      caret: sel.rangeCount && sel.focusNode ? (sel.focusNode.parentElement || sel.focusNode).closest('p') === p && sel.focusOffset : null };
+  });
+  const before = await read();
+  assert.strictEqual(before.caret, 4, 'guard: caret at 4');
+  await pressCamera(page); await renderIdle(page);
+  const on = await read();
+  assert.strictEqual(on.y, before.y, 'the page does not jump on entering');
+  assert.strictEqual(on.w, before.w, 'the text column keeps its width, so lines break as they did');
+  await page.evaluate(() => window.scrollBy(0, -300)); await wait(100);
+  assert.strictEqual((await read()).y, before.y - 300, 'the page still scrolls in the mode');
+  await page.evaluate((y) => window.scrollTo(0, y), before.y); await wait(100);
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  const off = await read();
+  assert.deepStrictEqual(off, before, 'scroll, column and caret as before');
+}, { md: CAPTURE_MD });
+
 check('chrome: light toolbar is paper white with no dark pill', DESKTOP, async (page) => {
   const s = await page.evaluate(() => {
     const bar = getComputedStyle(document.querySelector('.ed-toolbar'));
@@ -2592,7 +2747,7 @@ check('source mode: gone from the page', DESKTOP, async (page) => {
     ta: !!document.querySelector('textarea.ed-source'),
     count: document.querySelectorAll('.ed-toolbar-btn').length,
   }));
-  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 22 });
+  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 23 });   // v3.21.1: + capture
 });
 
 check('save status: clean, dirty with save lit, then saved after Ctrl+S', DESKTOP, async (page, boot) => {
