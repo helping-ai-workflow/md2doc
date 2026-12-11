@@ -7,6 +7,10 @@
 // on the desktop.
 //
 //   node docs/readme/shots.js
+//
+// The demo is rendered with bin/md2doc.js, which draws Mermaid in puppeteer's
+// Chromium. Without one it falls back to drawing in the page (a WARN), so give
+// it one (PUPPETEER_EXECUTABLE_PATH) to shoot what a user sees.
 
 const fs = require('fs');
 const os = require('os');
@@ -20,12 +24,15 @@ const demo = path.join(__dirname, 'demo.md');
 const outDir = path.join(repo, 'docs', 'images', 'readme');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const DESKTOP = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5 };
+// JPEG quality: the owner keeps the repo small, so every shot stays at or under
+// the size of the one it replaces (v3.14.1's set came to about 830 KB).
+const QUALITY = 78;
 const PHONE = { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 
 // caret: 'initial' — Playwright hides the caret by injecting a <style>, and the
 // edit page counts that DOM change as an edit (the status turns to unsaved).
 async function shot(page, name, clip) {
-  await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality: 82, clip, caret: 'initial' });
+  await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality: QUALITY, clip, caret: 'initial' });
   console.log('wrote docs/images/readme/' + name);
 }
 
@@ -77,6 +84,17 @@ async function setDark(page) {
   await setDark(page);
   await scrollTo(page, '5. 時序', 24);
   await shot(page, 'dark.jpg');
+  await page.context().close();
+
+  // Collapsed sidebar (v3.19.0): the 32px rail, hovered so it lists the sections.
+  page = await open(DESKTOP);
+  await scrollTo(page, '4. 狀態機', 24);
+  await page.click('#toc-collapse-toggle');
+  await wait(900);
+  const track = await page.locator('.toc-rail-track').boundingBox();
+  await page.mouse.move(track.x + track.width / 2, track.y + track.height * 0.6);
+  await wait(500);
+  await shot(page, 'rail.jpg');
   await page.context().close();
 
   // Lightbox on the block diagram.
