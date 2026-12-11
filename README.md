@@ -240,8 +240,10 @@ WaveDrom 圖裡有資料標籤比它那一段還寬。訊息會說最寬的是�
 
 ```bash
 npm test                 # 轉檔與編輯器的測試
+npm run test:parallel    # 同一批測試，兩個長的編輯器套件各開一個行程並行
 npm run test:browser     # 在 Chromium 與 WebKit 實際點過閱讀頁和編輯頁
                          # （第一次先跑 npx playwright install chromium webkit）
+                         # 點擊檢查預設每個 CPU 核心一個行程並行，最多 4 個（MD2DOC_WORKERS 可改）
 node docs/readme/shots.js   # 重新產生 README 的截圖（用 docs/readme/demo.md）
 ```
 

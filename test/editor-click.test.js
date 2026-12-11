@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const playwright = require('playwright');
+const shard = require('./tools/shard.js');
 const { createEditorServer } = require('../lib/editor/server.js');
 
 const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
@@ -12752,13 +12753,24 @@ check('v31712: Enter in an emptied paragraph holding a space and a comment opens
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];
+  // Checks registered below this function are only in `checks` once the
+  // module body has finished, so nothing here may read `checks` before the
+  // first await (the browser launch used to be it).
+  await new Promise((r) => setImmediate(r));
+  // Sharding and parallel workers: test/tools/shard.js.
+  if (shard.LISTING) return shard.listAndExit(checks, engines, only);
+  const forked = await shard.forkWorkers(__filename, 'editor-click');
+  if (forked) {
+    if (!forked.ran && !forked.code) { console.error('no check matched ' + JSON.stringify(only)); process.exit(1); }
+    if (forked.code) { console.error(forked.failed + ' of ' + forked.ran + ' editor click check(s) failed'); process.exit(1); }
+    console.log('editor-click: ' + forked.ran + ' checks passed');
+    process.exit(0);
+  }
   let failed = 0; let ran = 0;
   for (const engine of engines) {
     const browser = await playwright[engine].launch();
     try {
-      for (const c of checks) {
-        if (only && !c.name.includes(only)) continue;
-        if (c.opts.engines && c.opts.engines.indexOf(engine) === -1) continue;
+      for (const { c } of shard.selected(checks, engine, only)) {
         ran++;
         const boot = await bootEditor(c.opts.md, c.opts.srv, c.opts.assets);
         const context = await browser.newContext(Object.assign({ viewport: c.viewport }, c.opts.ctx));
@@ -12785,9 +12797,10 @@ check('v31712: Enter in an emptied paragraph holding a space and a comment opens
       await browser.close();
     }
   }
-  if (!ran) { console.error('no check matched ' + JSON.stringify(only)); process.exit(1); }
+  if (shard.SHARD) shard.printTally(ran, failed);
+  if (!ran && !shard.CHILD) { console.error('no check matched ' + JSON.stringify(only)); process.exit(1); }
   if (failed) { console.error(failed + ' of ' + ran + ' editor click check(s) failed'); process.exit(1); }
-  console.log('editor-click: ' + ran + ' checks passed');
+  console.log('editor-click: ' + ran + ' checks passed' + (shard.SHARD ? ' (shard ' + shard.SHARD.index + '/' + shard.SHARD.total + ')' : ''));
   process.exit(0);
 })();
 
