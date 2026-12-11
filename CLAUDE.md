@@ -234,6 +234,15 @@ file at or under the one it replaces (`QUALITY` in `shots.js`). For Mermaid to b
 user sees it, run the script with a Chromium puppeteer can launch (in a cloud session:
 `PUPPETEER_EXECUTABLE_PATH` set to the `chrome` under `/opt/pw-browsers/chromium-*/chrome-linux64/`).
 
+### Reader and Edit Page Stay Consistent
+
+A control that exists on the reader page and is brought to the edit page (or the reverse) keeps the
+same position, icon and behaviour unless the owner asks otherwise. v3.21.1 put the edit page's
+screenshot button in the editor toolbar instead of the reader's TOC header (`#capture-mode-toggle`),
+nobody compared the two pages, and the owner found it (fixed in v3.21.3). Before calling such a change
+done, screenshot the reader and the edit page side by side at the same viewport and compare where the
+control sits.
+
 ### Docs-Only Pull Requests
 
 A PR that changes nothing but `README.md`, `CLAUDE.md` and `docs/**` skips the
