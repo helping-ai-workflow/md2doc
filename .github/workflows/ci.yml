@@ -1,40 +1,75 @@
 name: CI
 
-# Runs once per pull request. main is protected: a PR can only merge when this
-# check (and the browser job) is green and the branch is up to date with main,
-# so a merge lands exactly the tree that was tested. Pushes to main and the
-# release tag do not re-run the suite (v3.12.1 ran npm test four times).
-# A PR that only changes README.md, CLAUDE.md or docs/** skips install and
-# test and reports success (.github/docs-only.sh says why it must still report).
+# Runs once per pull request. main is protected: a PR can only merge when the
+# `test` check (and the browser workflow's `click`) is green and the branch is
+# up to date with main, so a merge lands exactly the tree that was tested.
+# Pushes to main and the release tag do not re-run the suite (v3.12.1 ran npm
+# test four times). A PR that only changes README.md, CLAUDE.md or docs/**
+# runs the scope job only and `test` reports success (.github/docs-only.sh
+# says why it must still report).
+#
+# `npm test` is split over three jobs by test/tools/run-suites.js: the two long
+# puppeteer suites (editor-client-runtime, editor-journey) each on a runner of
+# their own, every other file of the script in `main`, in script order. The
+# groups are derived from package.json's `test` script, so their union is the
+# whole script. `test` is the required check: green only when all three were.
+# Before the split it was one job of about 39 min (v3.21.2, run 48716948307:
+# npm test 38 min 35 s, of which editor-client-runtime 15 min 48 s and
+# editor-journey 18 min 40 s).
 on:
   pull_request:
   workflow_dispatch:
 
 jobs:
-  test:
+  scope:
     runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-
       - name: Docs-only change?
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: .github/docs-only.sh
 
+  suite:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [main, runtime, journey]
+    name: test (${{ matrix.group }})
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
       - name: Setup Node
-        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '20'
-
       - name: Install
-        if: steps.scope.outputs.docs_only != 'true'
         run: npm ci || npm install
-
       - name: Test
-        if: steps.scope.outputs.docs_only != 'true'
-        run: npm test
+        run: node test/tools/run-suites.js --group ${{ matrix.group }}
+
+  test:
+    needs: [scope, suite]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every test group passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | .key + ": " + .value.result'
+          scope=$(jq -r '.scope.result' <<<"$NEEDS")
+          docs=$(jq -r '.scope.outputs.docs_only' <<<"$NEEDS")
+          if [ "$scope" != success ]; then echo "scope job: $scope"; exit 1; fi
+          if [ "$docs" = true ]; then echo "docs-only change: nothing to run"; exit 0; fi
+          suite=$(jq -r '.suite.result' <<<"$NEEDS")
+          if [ "$suite" != success ]; then echo "test groups: $suite"; exit 1; fi
+          echo "every test group passed"

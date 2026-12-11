@@ -1,25 +1,36 @@
 name: browser
 
-# Reader click-through checks (test/reader-click.test.js) in Chromium and WebKit —
-# the engine of iPhone Safari / Files / LINE previews. Runs only when something
-# that shapes the reading page can change, like tripwork's browser.yml.
-# Every pull request, no path filter: this is a required check on main, and a
-# path-filtered required check never reports on a PR that does not touch those
-# paths, which would block the merge. It runs beside the CI job (about 14 min
-# against 39), so it adds no wall-clock time. A PR that only changes README.md,
-# CLAUDE.md or docs/** skips every step after the scope check and reports
-# success (.github/docs-only.sh).
+# Reader and editor click-through checks plus the browser timing suites, in
+# Chromium and WebKit (the engine of iPhone Safari / Files / LINE previews).
+#
+# Every pull request, no path filter: `click` is a required check on main, and
+# a path-filtered required check never reports on a PR that does not touch
+# those paths, which would block the merge. A PR that only changes README.md,
+# CLAUDE.md or docs/** runs the scope job only, skips every other job, and
+# `click` reports success (.github/docs-only.sh).
+#
+# `npm run test:browser` ran here as one job of about three hours (v3.21.2,
+# runs 48642350894 / 48716948358: the click step 2 h 51 min to 3 h 00 min,
+# editor-click alone 2 h 37 min). It is now split over parallel jobs, every
+# check still run once in each engine it ran in:
+#   reader-click   one job per engine
+#   editor-click   one job per engine and shard (test/tools/shard.js:
+#                  MD2DOC_SHARD=i/N, round-robin over the checks)
+#   perf           the four timing suites, on a runner of their own so no
+#                  other work shares their CPU
+#   click          the required check: green only when every job above was
+#                  (or, on a docs-only PR, when they were all skipped)
+# test/shard-partition.test.js (npm test) reads the shard counts below and
+# proves the shards of each suite are disjoint and add up to the whole run.
 on:
   pull_request:
   workflow_dispatch:
 
 jobs:
-  click:
-    # Pinned, not ubuntu-latest: the label moved to Ubuntu 26.04 in October 2026
-    # and the cached WebKit (built for 24.04) could not start there for want of
-    # libicudata.so.74 (PR #54, PR #55). The CI WebKit budget in wave-canvas.test.js
-    # was also measured on 24.04. Move this on purpose, with the cache key below.
+  scope:
     runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,34 +40,82 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: .github/docs-only.sh
-      - uses: actions/setup-node@v7
-        if: steps.scope.outputs.docs_only != 'true'
+
+  reader-click:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    # Pinned, not ubuntu-latest: the label moved to Ubuntu 26.04 in October 2026
+    # and the cached WebKit (built for 24.04) could not start there for want of
+    # libicudata.so.74 (PR #54, PR #55). The CI WebKit budget in wave-canvas.test.js
+    # was also measured on 24.04. Move this on purpose, with the cache key in
+    # .github/actions/browsers.
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+        # shards: reader-click=1
+        shard: [1]
+    name: reader-click (${{ matrix.engine }} ${{ matrix.shard }}/1)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browsers
         with:
-          node-version: '20'
-      - name: Install
-        if: steps.scope.outputs.docs_only != 'true'
-        run: npm ci || npm install
-      - name: Playwright version
-        if: steps.scope.outputs.docs_only != 'true'
-        id: pw
+          engines: ${{ matrix.engine }}
+      - name: Reader click checks
+        env:
+          MD2DOC_ENGINES: ${{ matrix.engine }}
+          MD2DOC_SHARD: ${{ matrix.shard }}/1
+        run: node test/reader-click.test.js
+
+  editor-click:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+        # shards: editor-click=5
+        shard: [1, 2, 3, 4, 5]
+    name: editor-click (${{ matrix.engine }} ${{ matrix.shard }}/5)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browsers
+        with:
+          engines: ${{ matrix.engine }}
+      - name: Editor click checks
+        env:
+          MD2DOC_ENGINES: ${{ matrix.engine }}
+          MD2DOC_SHARD: ${{ matrix.shard }}/5
+        run: node test/editor-click.test.js
+
+  perf:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/browsers
+        with:
+          engines: chromium webkit
+      - name: Timing suites
+        run: npm run test:browser:perf
+
+  click:
+    needs: [scope, reader-click, editor-click, perf]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every click job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
-          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
-        if: steps.scope.outputs.docs_only != 'true'
-        id: cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          # The runner image is in the key: browsers cached on one Ubuntu release
-          # link against libraries another release may not ship.
-          key: playwright-cw-${{ runner.os }}-${{ steps.pw.outputs.image }}-${{ steps.pw.outputs.version }}
-      - name: Install Chromium and WebKit
-        if: steps.scope.outputs.docs_only != 'true' && steps.cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium webkit
-      - name: Install Chromium and WebKit system deps
-        if: steps.scope.outputs.docs_only != 'true' && steps.cache.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium webkit
-      - name: Click-through checks
-        if: steps.scope.outputs.docs_only != 'true'
-        run: npm run test:browser
+          echo "$NEEDS" | jq -r 'to_entries[] | .key + ": " + .value.result'
+          scope=$(jq -r '.scope.result' <<<"$NEEDS")
+          docs=$(jq -r '.scope.outputs.docs_only' <<<"$NEEDS")
+          if [ "$scope" != success ]; then echo "scope job: $scope"; exit 1; fi
+          if [ "$docs" = true ]; then echo "docs-only change: nothing to run"; exit 0; fi
+          bad=$(jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(" ")' <<<"$NEEDS")
+          if [ -n "$bad" ]; then echo "not green: $bad"; exit 1; fi
+          echo "every click job passed"

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Prints docs_only=true to $GITHUB_OUTPUT when a pull request changes nothing
 # but README.md, CLAUDE.md and docs/**, so ci.yml and browser.yml can skip
-# their install and test steps. The jobs still run and report success: both
-# are required checks on main, and a required check that never reports (a
-# path-filtered workflow) blocks the merge.
+# their test jobs. Each runs it in a `scope` job; the aggregate jobs `test` and
+# `click` still run and report success: both are required checks on main, and
+# a required check that never reports (a path-filtered workflow) blocks the
+# merge.
 #
 # An allow-list, not a deny-list: any other path runs the full suite.
 # CHANGELOG.md is deliberately not on it, because editor-client-runtime.test.js

@@ -1,0 +1,42 @@
+name: Node and Playwright browsers
+description: >
+  Node 20, the package's dependencies and the given Playwright engines with
+  their system libraries, the browsers cached per runner image and version.
+inputs:
+  engines:
+    description: Space-separated Playwright engines, e.g. "chromium webkit"
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '20'
+    - name: Install
+      shell: bash
+      run: npm ci || npm install
+    - name: Playwright version
+      id: pw
+      shell: bash
+      env:
+        ENGINES: ${{ inputs.engines }}
+      run: |
+        echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+        echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
+        echo "key=$(tr ' ' '-' <<<"$ENGINES")" >> "$GITHUB_OUTPUT"
+    - name: Cache Playwright browsers
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/ms-playwright
+        # The runner image is in the key: browsers cached on one Ubuntu release
+        # link against libraries another release may not ship.
+        key: playwright-${{ steps.pw.outputs.key }}-${{ runner.os }}-${{ steps.pw.outputs.image }}-${{ steps.pw.outputs.version }}
+    - name: Install browsers
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npx playwright install --with-deps ${{ inputs.engines }}
+    - name: Install browser system deps
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: npx playwright install-deps ${{ inputs.engines }}
