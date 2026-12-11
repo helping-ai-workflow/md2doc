@@ -3,6 +3,20 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.21.3 — 2026-12-11
+
+### Changed
+
+- **Windows 免安裝版換了新圖示。** `md2doc.exe` 的圖示改成藍色漸層的 M 字底板，後面交織著一個斜體的 #
+  （四條藍色圓角橫豎條上下交錯，從底板的上、右、下方露出來）；大尺寸的底板下有淡淡的陰影。
+  檔案總管裡 `.md`／`.markdown` 檔的圖示改成一張折角的淺色紙，右半邊是藍色內文線，左緣疊著藍色的 M 字底板。
+  24 px 以下仍用簡化版（較粗的線條、沒有陰影）。
+- **編輯頁的截圖模式鈕（📷）搬到側欄，和閱讀頁同一個位置。** 滑鼠移到側欄，「Contents」後面的全部展開、全部收合旁邊就是它；
+  窄視窗先按工具列的 ☰ 打開目錄抽屜。工具列不再有相機鈕：視窗窄於約 830 px 時，那顆鈕原本會被擠出畫面而按不到。
+  進入與離開的行為不變：先收掉正在編輯的區塊，期間文件不會被改到，按 Esc 回到原本的游標與捲動位置。
+- **`--help` 裡 `--bake-svg` 的說明改正。** 從 v3.21.0 起圖表平常就在轉檔時畫成 SVG，這個參數只會把退回在瀏覽器裡畫的圖也畫好，
+  讓輸出不帶任何圖表 JavaScript；舊說明寫成「把 mermaid／wavedrom 預先畫成 SVG」，像是不加就不會畫。只對 HTML 有效（PDF 會忽略），需要 Chromium。
+
 ## v3.21.2 — 2026-12-11
 
 ### Added

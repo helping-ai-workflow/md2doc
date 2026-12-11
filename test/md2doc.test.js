@@ -787,7 +787,7 @@ console.log('md2doc dot WASM test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
 
 // v3.16.0: the reader's TOC header carries the screenshot-mode button, between
-// Collapse all and the sidebar toggle; the edit page does not offer it.
+// Collapse all and the sidebar toggle; since v3.21.3 the edit page has it there too.
 (async () => {
   const { renderMarkdown } = require('../lib/md2doc.js');
   const fake = path.join(tmpDir, 'capture.md');
@@ -797,8 +797,14 @@ console.log('md2doc dot WASM test passed');
   assert.ok(order.every((at) => at > 0), 'all four header buttons present: ' + order);
   assert.deepStrictEqual([...order].sort((a, b) => a - b), order, 'button order in the header: ' + order);
   assert.match(html, /<button id="capture-mode-toggle" type="button" aria-label="Screenshot mode" title="[^"]*Esc[^"]*"><svg/);
+  // v3.21.3: the edit page has the same button in the same place, marked for
+  // lib/editor/client.js (the reader runtime leaves its click alone there).
   const edit = await renderMarkdown(md, fake, { editMode: true });
-  assert.ok(!edit.html.includes('<button id="capture-mode-toggle"'), 'edit mode has no screenshot-mode button');
+  const editOrder = ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle', 'toc-collapse-toggle'].map((id) => edit.html.indexOf('<button id="' + id + '"'));
+  assert.ok(editOrder.every((at) => at > 0), 'edit mode: all four header buttons present: ' + editOrder);
+  assert.deepStrictEqual([...editOrder].sort((a, b) => a - b), editOrder, 'edit mode: button order in the header: ' + editOrder);
+  assert.match(edit.html, /<button id="capture-mode-toggle" type="button" data-edit-capture aria-label="Screenshot mode"/);
+  assert.ok(!/<button id="capture-mode-toggle"[^>]*data-edit-capture/.test(html), 'the reader page keeps its own click handler');
   console.log('md2doc screenshot mode button render test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
 
