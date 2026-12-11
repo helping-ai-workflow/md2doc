@@ -923,7 +923,7 @@ check('sidebar: the collapsed state persists, and a collapsed page load does not
 // Edit mode renders the same sidebar without the Screenshot button; the
 // D1 row must still line up there (opened as a static page: only the layout
 // and the reader runtime are under test, not the editor's server).
-check('sidebar D1: the edit-mode sidebar (no Screenshot button) lines up the same way', DESKTOP, async (page) => {
+check('sidebar D1: the edit-mode sidebar (Screenshot button since v3.21.3) lines up the same way', DESKTOP, async (page) => {
   const { renderMarkdown } = require(LIB);
   const src = path.join(tmpDir, 'editmode.md');
   fs.writeFileSync(src, md.join('\n'), 'utf8');
@@ -932,16 +932,24 @@ check('sidebar D1: the edit-mode sidebar (no Screenshot button) lines up the sam
   fs.writeFileSync(out, html, 'utf8');
   await page.goto('file://' + out, { waitUntil: 'load' });
   await wait(400);
-  assert.strictEqual(await page.$('#capture-mode-toggle'), null, 'no Screenshot button in edit mode');
+  // v3.21.3: the edit page draws the reader's Screenshot button in the same
+  // place; its click belongs to lib/editor/client.js, so on this page (the
+  // reader runtime alone, no editor) a press must not enter the mode.
+  assert.ok(await page.$('#capture-mode-toggle[data-edit-capture]'), 'the Screenshot button, marked for the editor');
+  await page.hover('.reader-sidebar');
+  await page.click('#capture-mode-toggle'); await wait(200);
+  assert.strictEqual(await page.evaluate(() => document.body.hasAttribute('data-capture-mode')), false,
+    'the reader runtime leaves the edit page\'s camera alone');
   const side = await box(page, '.reader-sidebar');
   const pill = await box(page, '#doc-search-input');
   const tog = await box(page, '#toc-collapse-toggle');
   const title = await box(page, '.toc-title');
-  const tools = await Promise.all(['#toc-expand-all', '#toc-collapse-all'].map((s) => box(page, s)));
+  const tools = await Promise.all(['#toc-expand-all', '#toc-collapse-all', '#capture-mode-toggle'].map((s) => box(page, s)));
   assert.ok(Math.abs(tog.cy - pill.cy) <= 0.5, 'toggle centre ' + tog.cy + ' vs pill centre ' + pill.cy);
   assert.ok(Math.abs(side.r - 8 - tog.r) <= 0.5 && Math.abs(pill.r + 8 - tog.l) <= 0.5, 'toggle on the pill row: ' + JSON.stringify([side, pill, tog]));
   assert.ok(Math.abs(tools[0].l - (title.r + 6)) <= 1, 'first tool 6px after the label');
-  assert.ok(tools[1].r <= side.r - 8 + 0.5 && tools[0].t >= tog.b - 0.5, 'tools inside the panel, below the search row');
+  for (let i = 1; i < tools.length; i++) assert.ok(Math.abs(tools[i].l - tools[i - 1].r - 2) <= 0.5, 'tools 2px apart');
+  assert.ok(tools[tools.length - 1].r <= side.r - 8 + 0.5 && tools[0].t >= tog.b - 0.5, 'tools inside the panel, below the search row');
 });
 
 check('phone: a stored collapsed state leaves the drawer as it was (panel, padding, caret, no rail)', PHONE, async (page) => {

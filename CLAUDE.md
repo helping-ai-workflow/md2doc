@@ -35,8 +35,13 @@ cannot bake: a source the codec cannot read, `WAVEDROM_JS` / `WAVEDROM_SKIN_JS` 
 `test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget and the parity with
 the live drawing.
 
-**Edit-page screenshot mode (v3.21.1).** The toolbar's `capture` button (📷, last in the view
-group, enabled with no block) calls `enterCaptureMode(` in `client.js`: it resolves the open session
+**Edit-page screenshot mode (v3.21.1; trigger moved in v3.21.3).** The reader's own
+`#capture-mode-toggle` (📷 in the outline's `.toc-header-actions`, beside Expand / Collapse all; on a
+phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, marked
+`data-edit-capture`: the reader runtime skips its own click listener for a button with that
+attribute, and `client.js`'s delegated `isCaptureToggle(` click listener (its mousedown is
+`preventDefault`ed like a toolbar button's, so the caret stays put) calls `enterCaptureMode(`: one
+path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons). `enterCaptureMode(` resolves the open session
 (`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
 CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
 `window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
