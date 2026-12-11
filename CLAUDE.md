@@ -216,6 +216,19 @@ Check the release: `gh api 'repos/helping-ai-workflow/md2doc/actions/workflows/p
 
 Feature branches that aren't ready to ship: just push the branch (no version bump).
 
+### README Moves With the Change
+
+**A user-visible change (a new feature, a change in behaviour, a change in the interface) updates
+`README.md` in the same PR. When the interface visibly changes, re-shoot the affected screenshots
+with `node docs/readme/shots.js`** (it renders `docs/readme/demo.md` and writes
+`docs/images/readme/*.jpg`; update the script when the UI it drives has moved, and the captions
+under each image in `README.md`). Owner decision, 2026-12-11, after the README fell behind
+v3.15–v3.21.2 (the bake-at-render-time diagrams, the sidebar rail, both screenshot modes).
+The owner watches the repo's size: keep the shots JPEG, no larger in pixels than before, and each
+file at or under the one it replaces (`QUALITY` in `shots.js`). For Mermaid to be baked the way a
+user sees it, run the script with a Chromium puppeteer can launch (in a cloud session:
+`PUPPETEER_EXECUTABLE_PATH` set to the `chrome` under `/opt/pw-browsers/chromium-*/chrome-linux64/`).
+
 ### Docs-Only Pull Requests
 
 A PR that changes nothing but `README.md`, `CLAUDE.md` and `docs/**` skips the
