@@ -61,10 +61,12 @@ function listAndExit(checks, engines, only) {
   process.stdout.write(lines.join('\n') + (lines.length ? '\n' : ''), () => process.exit(0));
 }
 
-// Two workers per four cores: the checks sleep more than they compute, but a
-// check that waits a fixed time for the page to settle must not find the
-// machine saturated. Measured on the 4-core cloud container: see CLAUDE.md.
-function defaultWorkers() { return Math.max(1, Math.floor(os.cpus().length / 2)); }
+// One worker per core, at most four. Measured on the 4-core cloud container
+// (2026-12-11, editor-click, every check green in each run): Chromium 1741
+// checks in one process 4654 s, 1742 checks with 2 workers 2360 s, with 4
+// workers 1242 s; WebKit 1727 checks with 4 workers 1348 s. More than four was
+// never measured, so it is not the default; set MD2DOC_WORKERS to try it.
+function defaultWorkers() { return Math.max(1, Math.min(4, os.cpus().length)); }
 
 function workerCount() {
   if (SHARD || LISTING) return 1;
