@@ -117,6 +117,17 @@ pub fn open_command(exe: &Path) -> String {
     format!(r#""{}" "%1""#, exe.display())
 }
 
+/// The exe's icon resources in order (build.rs embeds them): the app icon,
+/// then the `.md` file icon. A `"<exe>",N` icon location counts from 0.
+#[allow(dead_code)] // the dialog's window icon; Windows only
+pub const APP_ICON_INDEX: u32 = 0;
+pub const FILE_ICON_INDEX: u32 = 1;
+
+/// The ProgID's `DefaultIcon`: `"<exe>",1`, the file icon Explorer draws for `.md`.
+pub fn default_icon(exe: &Path) -> String {
+    format!(r#""{}",{FILE_ICON_INDEX}"#, exe.display())
+}
+
 /// Every value registration writes (spec §Registration).
 pub fn plan(root: &RegRoot, exe: &Path) -> Vec<Entry> {
     let cmd = open_command(exe);
@@ -125,7 +136,7 @@ pub fn plan(root: &RegRoot, exe: &Path) -> Vec<Entry> {
     let caps = root.capabilities_key();
     let mut e = vec![
         entry(&progid, None, FRIENDLY_TYPE),
-        entry(format!(r"{progid}\DefaultIcon"), None, format!(r#""{}",0"#, exe.display())),
+        entry(format!(r"{progid}\DefaultIcon"), None, default_icon(exe)),
         entry(format!(r"{progid}\shell\open\command"), None, &cmd),
     ];
     for ext in EXTENSIONS {
@@ -518,7 +529,8 @@ mod tests {
         let e = plan(&RegRoot::real(), Path::new(r"C:\t\md2doc.exe"));
         let cmd = r#""C:\t\md2doc.exe" "%1""#;
         assert!(has(&e, r"Software\Classes\md2doc.markdown\shell\open\command", None, cmd));
-        assert!(has(&e, r"Software\Classes\md2doc.markdown\DefaultIcon", None, r#""C:\t\md2doc.exe",0"#));
+        // The .md file icon is the exe's second icon resource (index 1); index 0 is the app icon.
+        assert!(has(&e, r"Software\Classes\md2doc.markdown\DefaultIcon", None, r#""C:\t\md2doc.exe",1"#));
         assert!(has(&e, r"Software\Classes\.md\OpenWithProgids", Some("md2doc.markdown"), ""));
         assert!(has(&e, r"Software\Classes\.markdown\OpenWithProgids", Some("md2doc.markdown"), ""));
         assert!(has(&e, r"Software\Classes\Applications\md2doc.exe", Some("FriendlyAppName"), "md2doc"));
@@ -679,6 +691,26 @@ mod tests {
     }
 
     #[test]
+    fn default_icon_is_the_file_icon_and_follows_the_exe() {
+        let r = RegRoot::real();
+        let key = r"Software\Classes\md2doc.markdown\DefaultIcon";
+        let icon = |exe: &str| -> Vec<String> {
+            sets(&app_ops(&r, Path::new(exe))).into_iter().filter(|e| e.key == key).map(|e| {
+                assert_eq!(e.name, None, "{e:?}");
+                e.value
+            }).collect()
+        };
+        assert_eq!(icon(r"C:\md2doc test 測試\md2doc.exe"), vec![r#""C:\md2doc test 測試\md2doc.exe",1"#.to_string()]);
+        // Self-heal runs app_ops with the new path, so the icon moves with the exe.
+        assert_eq!(icon(r"D:\new place\md2doc.exe"), vec![r#""D:\new place\md2doc.exe",1"#.to_string()]);
+        assert_eq!(default_icon(Path::new(r"C:\t\md2doc.exe")), r#""C:\t\md2doc.exe",1"#);
+        // Unregister removes it: it sits under the ProgID key, deleted whole.
+        assert!(unregister_ops(&r).contains(&Op::DeleteTree(r"Software\Classes\md2doc.markdown".into())));
+        assert!(key.starts_with(&format!(r"{}\", owned_keys(&r)[0])));
+        assert!(claim_ops(&r).iter().all(|o| !o.key().ends_with("DefaultIcon")));
+    }
+
+    #[test]
     fn default_state_three_ways() {
         use DefaultState::*;
         // (class default, UserChoice ProgId, UserChoiceLatest ProgId, HKLM default)
@@ -809,8 +841,12 @@ mod tests {
             apply::set(&entry(root.ext_key(ext), None, "Other")).unwrap();
         }
         assert!(needs_heal(read_command(&root).as_deref(), new));
+        let icon_key = format!(r"{}\DefaultIcon", root.progid_key());
+        assert_eq!(apply::get(&icon_key, None).as_deref(), Some(default_icon(old).as_str()));
         heal(&root, new).unwrap();
         assert_eq!(read_command(&root).as_deref(), Some(open_command(new).as_str()));
+        // The .md file icon moves with the exe too.
+        assert_eq!(apply::get(&icon_key, None).as_deref(), Some(default_icon(new).as_str()));
         for ext in EXTENSIONS {
             assert_eq!(apply::get(&root.ext_key(ext), None).as_deref(), Some("Other"), "{ext}");
             for k in root.user_choice_keys(ext) {

@@ -18,6 +18,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Controls",
@@ -27,6 +28,15 @@ windows-sys = { version = "0.59", features = [
 
 [build-dependencies]
 serde_json = "1"
+# The icons: windows/icon/*.svg rasterized and packed into .ico files at build
+# time (no binary is committed). Text and fonts are off: the SVGs have none.
+resvg = { version = "0.51", default-features = false }
+ico = "0.6"
+
+# The MSVC build compiles the icons' .rc with rc.exe, which embed-resource finds.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
 
 [dev-dependencies]
 serde_json = "1"
+ico = "0.6"

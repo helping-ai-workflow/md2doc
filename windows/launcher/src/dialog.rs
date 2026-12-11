@@ -117,6 +117,30 @@ mod win {
         }
     }
 
+    /// The title bar and Alt+Tab show md2doc's app icon (resource 1, index 0),
+    /// not the generic one a TaskDialog gets. A missing resource leaves the default.
+    fn set_window_icon(hwnd: HWND) {
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, LoadImageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON,
+            WM_SETICON,
+        };
+        // MAKEINTRESOURCEW: build.rs gives the app icon resource ID index + 1.
+        let id = (crate::registry::APP_ICON_INDEX + 1) as usize as *const u16;
+        // SAFETY: GetModuleHandleW(null) is this exe; LoadImageW reads its resources and
+        // returns null when the icon is missing; the window keeps the icons it is sent.
+        unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            for (which, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+                let px = GetSystemMetrics(metric);
+                let icon = LoadImageW(module, id, IMAGE_ICON, px, px, LR_DEFAULTCOLOR);
+                if !icon.is_null() {
+                    SendMessageW(hwnd, WM_SETICON, which as WPARAM, icon as LPARAM);
+                }
+            }
+        }
+    }
+
     unsafe extern "system" fn callback(
         hwnd: HWND,
         msg: TASKDIALOG_NOTIFICATIONS,
@@ -128,6 +152,7 @@ mod win {
         let state = unsafe { &mut *(data as *mut State) };
         match msg {
             TDN_CREATED => {
+                set_window_icon(hwnd);
                 state.refresh(hwnd, None);
                 S_OK
             }
