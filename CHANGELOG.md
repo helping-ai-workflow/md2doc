@@ -3,6 +3,16 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.21.2 — 2026-12-11
+
+### Added
+
+- **Windows 免安裝版有了自己的圖示。** `md2doc.exe` 的圖示是藍色圓角底板上疊兩張紙（前面那張印著四行藍色內文），
+  狀態對話框的標題列也用這個圖示。登記後，檔案總管裡的 `.md`／`.markdown` 檔顯示 md2doc 的檔案圖示：
+  一張折角的紙，左下角疊一個縮小的程式圖示。16 到 256 px 共八種尺寸，24 px 以下用簡化過細節的版本，小圖也看得清楚。
+  搬移資料夾後的自動修正會連圖示路徑一起改；**Unregister** 會一併移除檔案圖示的設定。
+  圖示由 `windows/icon/` 的 SVG 在建置時產生，不放二進位檔進 git。
+
 ## v3.21.1 — 2026-12-10
 
 ### Added
