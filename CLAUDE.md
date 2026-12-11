@@ -143,7 +143,8 @@ asserts from DOM geometry, never screenshots. One check is the exception: the dr
 jump runs in Chromium only, at 900×800 with classic (space-taking) scrollbars, in its own
 browser (`opts.engines` + `opts.launch`). It is not part of `npm test`; CI runs it in
 `.github/workflows/browser.yml`, which has no path filter: its `click` job is a required check and
-runs on every pull request. `test:browser` also runs `test/reader-anim-perf.test.js` (v3.20.1): the
+runs on every pull request (since the test-speed change it is an aggregate job, see **Sharded and
+parallel test runs** below). `test:browser` also runs `test/reader-anim-perf.test.js` (v3.20.1): the
 sidebar toggle's animation on a README-scale page and on a generated document the size of a real
 spec, asserting that the column width changes once per toggle, the layout budget, the latency from
 the click to the first moving frame, and no skipped frame while it moves (the timing bounds in
@@ -152,16 +153,51 @@ view (sidebar, TOC, search, mobile bar, tables, focus, lightbox) adds or updates
 check in the same change and runs this suite before it is called done — the user should
 never be the one who finds a reader UI bug. One-time setup: `npx playwright install chromium webkit`.
 
+**Sharded and parallel test runs.** `test/tools/shard.js` splits `reader-click` and
+`editor-click` by check index, round-robin: `MD2DOC_SHARD=i/N` runs checks `i-1, i-1+N, …`;
+`MD2DOC_WORKERS=K` makes the file fork K such shards of itself and print their output in shard
+order (default one per core, at most 4); `MD2DOC_LIST=1` prints the checks without a browser.
+Checks stay independent (each has its own server, context and page; each worker its own browser),
+and the runners carry on past a failure, so every shard reports every failing check.
+`test/shard-partition.test.js` (in `npm test`) reads the shard counts from `browser.yml`'s matrix
+(`# shards: <suite>=N`) and proves the shards are disjoint and add up to the unsharded run.
+`test/tools/run-suites.js` splits `npm test` into groups derived from the `test` script: `runtime`
+(editor-client-runtime), `journey` (editor-journey) and `main` (every other file, script order);
+those two long suites are not sharded inside, they stop at the first throw as before.
+
+CI: `browser.yml` runs a `scope` job (docs-only.sh), then `reader-click` per engine,
+`editor-click` per engine × 5 shards, and `perf` (the four timing suites, alone on a runner),
+then the required `click`, green only when every job was. `ci.yml` runs `scope`, then
+`test (main|runtime|journey)`, then the required `test`. Measured before (v3.21.2, run
+48716948358 / 48716948307, from the job logs): the click step 2 h 53 min (editor-click 2 h 37 min
+of it), `npm test` 38 min 35 s (runtime 15 min 48 s, journey 18 min 40 s).
+
+Measured on the 4-core cloud container, 2026-12-11, wall clock of each command: editor-click
+Chromium in one process (main at 9151188, 1741 checks) 4654 s; with `MD2DOC_WORKERS=2` 2360 s, with
+4 1242 s (1742 checks); WebKit with 4 1348 s (1727 checks); `npm run test:browser` click part
+(reader-click 273 checks 215 s + editor-click 3469 checks 2605 s, both engines, 4 workers);
+`npm run test:parallel` 1141 s (main 305 s, runtime 990 s, journey 1141 s). Every one of those runs
+green. **`wave-canvas`'s redraw budget fails on this container with or without the change**: on
+main at 9151188, idle machine, Chromium medians 15–23 ms against 16 ms (2 of 3 runs red) and WebKit
+26–48 ms against 24 ms (every run red). Do not loosen it from here; CI uses its own CI budgets on
+the `perf` runner.
+
 ## Push Once, After a Green Local Gate
 
 **Do not push a fix to see whether CI likes it.** On a feature branch, commit
 locally and keep going; push only after the full local gate is green on a clean
-tree (`git status` empty), run sequentially, never two long suites at once:
+tree (`git status` empty). The two commands run one after the other, never at the
+same time (each already uses every core it should, and the timing suites inside
+`test:browser` run only after the click workers have exited):
 
 ```bash
-rtk proxy npm test        # everything CI's test job runs, long suites included
-npm run test:browser      # Chromium + WebKit click checks (CI's browser job)
+npm run test:parallel     # everything CI's test jobs run: npm test in three parallel groups (~19 min here)
+npm run test:browser      # Chromium + WebKit click checks with parallel workers, then the timing suites (~50 min here)
 ```
+
+`rtk proxy npm test` (sequential, about 40 min) and `npm run test:browser:chromium` /
+`test:browser:webkit` / `test:browser:perf` still work; each piece is well under a cloud
+session's 2-hour limit for one background command.
 
 CI is the final confirmation and should run once per batch, not once per fix.
 It is still worth that one run: the runner lays the page out at fractional
@@ -247,8 +283,8 @@ control sits.
 
 A PR that changes nothing but `README.md`, `CLAUDE.md` and `docs/**` skips the
 whole gate: no local `npm test` / `test:browser`, no version bump, no tag. Both
-CI jobs still run but `.github/docs-only.sh` turns off every step after the
-checkout, so `test` and `click` go green in about a minute and the PR can merge.
+workflows still run, but their `scope` job (`.github/docs-only.sh`) skips every
+test job, so `test` and `click` go green in about a minute and the PR can merge.
 GitHub shows the new README at merge; the npm page keeps the old one until the
 next release that ships code. Ask the user before turning a docs-only change
 into a release. (v3.14.1 shipped a README rewrite through the full flow: about
