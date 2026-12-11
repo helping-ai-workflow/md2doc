@@ -35,8 +35,13 @@ cannot bake: a source the codec cannot read, `WAVEDROM_JS` / `WAVEDROM_SKIN_JS` 
 `test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget and the parity with
 the live drawing.
 
-**Edit-page screenshot mode (v3.21.1).** The toolbar's `capture` button (📷, last in the view
-group, enabled with no block) calls `enterCaptureMode(` in `client.js`: it resolves the open session
+**Edit-page screenshot mode (v3.21.1; trigger moved in v3.21.3).** The reader's own
+`#capture-mode-toggle` (📷 in the outline's `.toc-header-actions`, beside Expand / Collapse all; on a
+phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, marked
+`data-edit-capture`: the reader runtime skips its own click listener for a button with that
+attribute, and `client.js`'s delegated `isCaptureToggle(` click listener (its mousedown is
+`preventDefault`ed like a toolbar button's, so the caret stays put) calls `enterCaptureMode(`: one
+path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons). `enterCaptureMode(` resolves the open session
 (`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
 CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
 `window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
@@ -76,7 +81,7 @@ does not cover it), and the npm package never ships it (`package.json` `files` w
 | Path | Purpose | Anchor |
 |---|---|---|
 | `windows/launcher/` | Rust GUI-subsystem launcher `md2doc.exe`: HKCU-only registration (`--register` / `--unregister` / `--status-json`, self-heal when the folder moved). Since v3.20.2 (issue #97) Register = `register_app` (the Open-with app) + `claim_default` (class default `Software\Classes\<ext>` = `md2doc.markdown`, `FileExts\<ext>\UserChoice` / `UserChoiceLatest` deleted); Unregister also clears that class default whatever it points at, plus `UserChoice` / `UserChoiceLatest`; self-heal runs `register_app` only and never claims the default. `RegRoot.file_exts` puts the `FileExts` keys under the test root too; launching `runtime\node.exe app\bin\md2doc.js --edit <file>` with no console and output to `logs\`, the no-argument status dialog. Pure decisions are unit-tested on Linux (`cargo test`); `#[cfg(windows)]` code is checked by cross-compiling (`--target x86_64-pc-windows-gnu`) and run only on the GitHub Windows runner | `fn plan(` |
-| `windows/icon/` | The owner's icons (v3.21.2) as SVG source, the only form committed: `app.svg` / `file.svg` for 32 px and up, `app-small.svg` / `file-small.svg` (fewer details) for 24 px and under. The app icon is a blue rounded plate with two stacked pages; the file icon is a folded page with the app icon as a badge at its bottom left. **No `.ico` or `.png` is ever committed**: they are generated at build time | `viewBox="0 0 64 64"` |
+| `windows/icon/` | The owner's icons (v3.21.2, redrawn in v3.21.3) as SVG source, the only form committed: `app.svg` / `file.svg` for 32 px and up, `app-small.svg` / `file-small.svg` (fewer details) for 24 px and under. The app icon is a white M on a blue gradient letter plate (left), with an italic # of four rounded bars woven over and under each other behind it, showing above, right of and below the plate; `app.svg` adds a soft `feDropShadow` under the plate (resvg 0.51 renders it; `src/icon.rs` checks the shadow pixels) and a faint white inner stroke, `app-small.svg` has neither and thicker bars. The file icon is a light page with a grey outline and folded corner, blue text lines on its right half, and a blue M letter plate overlapping its left edge. **No `.ico` or `.png` is ever committed**: they are generated at build time | `viewBox="0 0 64 64"` |
 | `windows/launcher/build.rs` (icons) | Rasterizes each SVG with `resvg` at 16 / 20 / 24 / 32 / 40 / 48 / 64 / 256 px (`ICON_SIZES`; BMP entries below 256, PNG at 256), packs `OUT_DIR/app.ico` and `OUT_DIR/file.ico` with `ico`, and on Windows targets embeds them as icon resources 1 and 2, i.e. **index 0 = the app, index 1 = the `.md` file icon**: GNU in the same windres `.rc` as the manifest, MSVC through `embed-resource` (rc.exe; the manifest stays with the linker). The ProgID's `DefaultIcon` is `"<exe>",1` (`default_icon(` in `registry.rs`, part of `register_app`, so self-heal rewrites it and Unregister's ProgID delete removes it); the status dialog sends the app icon with `WM_SETICON` (`set_window_icon(` in `dialog.rs`). `src/icon.rs`'s tests read the generated `.ico` files (sizes, nothing blank, blue at 256 px); `windows.yml` checks the exe's two icons and the registered `DefaultIcon` | `fn build_ico(` |
 | `windows/package.js`, `windows/smoke.js` | Build `md2doc-win-x64-v<version>.zip` (official `node.exe`, SHA-256 checked; `npm pack` of this repo installed with `PUPPETEER_SKIP_DOWNLOAD=1`; the launcher) and smoke-test the unzipped folder on Windows | `function zipName(` |
 
@@ -228,6 +233,15 @@ The owner watches the repo's size: keep the shots JPEG, no larger in pixels than
 file at or under the one it replaces (`QUALITY` in `shots.js`). For Mermaid to be baked the way a
 user sees it, run the script with a Chromium puppeteer can launch (in a cloud session:
 `PUPPETEER_EXECUTABLE_PATH` set to the `chrome` under `/opt/pw-browsers/chromium-*/chrome-linux64/`).
+
+### Reader and Edit Page Stay Consistent
+
+A control that exists on the reader page and is brought to the edit page (or the reverse) keeps the
+same position, icon and behaviour unless the owner asks otherwise. v3.21.1 put the edit page's
+screenshot button in the editor toolbar instead of the reader's TOC header (`#capture-mode-toggle`),
+nobody compared the two pages, and the owner found it (fixed in v3.21.3). Before calling such a change
+done, screenshot the reader and the edit page side by side at the same viewport and compare where the
+control sits.
 
 ### Docs-Only Pull Requests
 

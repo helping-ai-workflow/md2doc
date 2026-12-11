@@ -190,12 +190,16 @@ check('theme: a dark choice outlives the port, a second server opens dark from i
   }
 });
 
-// ── v3.21.1: screenshot mode on the edit page (the toolbar's camera) ──
+// ── v3.21.1: screenshot mode on the edit page (since v3.21.3 the sidebar's camera) ──
 // The reader has had it since v3.16.0; the edit page did not draw the button.
 // Entered from the toolbar, it hides every piece of editor chrome, the page
 // cannot be edited while it is on (keys, IME, presses), and Esc gives back the
 // caret and the scroll position. Measured on 2cb1529: no camera in the
 // toolbar, so every check below fails at its first click.
+// v3.21.3: the camera moved from the toolbar to the outline's header, where
+// the reader has it (#capture-mode-toggle, beside Expand / Collapse all), so
+// the same checks press it there. On a phone the drawer is opened first with
+// the toolbar's ☰, the edit page's only way into it.
 const CAPTURE_MD = '# Doc\n\nAlpha paragraph here.\n\n- one\n- two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n' +
   Array.from({ length: 40 }, (_, i) => 'Filler paragraph ' + (i + 1) + '.').join('\n\n') + '\n\nOmega.\n';
 const CAPTURE_CHROME = ['.ed-toolbar', '.ed-handle', '.ed-insert', '.reader-sidebar', '#md2doc-theme-toggle'];
@@ -210,9 +214,16 @@ async function captureState(page) {
     return out;
   }, CAPTURE_CHROME);
 }
-const pressCamera = (page) => page.locator('.ed-toolbar [data-ed-tb="capture"]').click();
+async function pressCamera(page) {
+  if (page.viewportSize().width <= 1080) {
+    await page.locator('.ed-toolbar [data-ed-tb="outline"]').click();
+    await page.waitForFunction(() => document.body.hasAttribute('data-sidebar-open'));
+    await wait(300);   // the drawer's slide-in
+  }
+  await page.locator('.reader-sidebar #capture-mode-toggle').click();
+}
 for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
-  check('capture: the toolbar camera hides the editor chrome and Esc brings it back (' + label + ')', vp, async (page) => {
+  check('capture: the sidebar camera hides the editor chrome and Esc brings it back (' + label + ')', vp, async (page) => {
     // On a phone ⠿ ＋ show on a press only; a press shows them before the mode.
     await focusSurface(page, 'Alpha paragraph here.', 2);
     const before = await captureState(page);
@@ -229,8 +240,30 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     assert.strictEqual(off.mode, false, 'Esc leaves');
     assert.strictEqual(off.chrome['.ed-toolbar'], 1, 'toolbar back');
     assert.strictEqual(off.padTop, before.padTop, 'layout back');
+    assert.strictEqual(await page.locator('.ed-toolbar [data-ed-tb="capture"]').count(), 0, 'no camera in the toolbar');
   }, { md: CAPTURE_MD });
 }
+// One path per page: the reader runtime leaves the edit page's camera to
+// client.js (data-edit-capture), so a press enters once, through
+// enterCaptureMode, which commits the open edit first.
+check('capture: the sidebar camera enters through the editor only (one path)', DESKTOP, async (page) => {
+  await focusSurface(page, 'Alpha paragraph here.', 5);
+  await page.keyboard.type('X');
+  const attr = await page.evaluate(() => document.getElementById('capture-mode-toggle').hasAttribute('data-edit-capture'));
+  assert.strictEqual(attr, true, 'the edit page marks its camera for the editor');
+  await page.evaluate(() => {
+    const real = window.__md2docSetCaptureMode;
+    window.__captureCalls = [];
+    window.__md2docSetCaptureMode = (on) => { window.__captureCalls.push(on); return real(on); };
+  });
+  await pressCamera(page); await renderIdle(page);
+  assert.deepStrictEqual(await page.evaluate(() => window.__captureCalls), [true], 'entered once, by the editor');
+  // The reader's own setCaptureMode leaves focus alone; enterCaptureMode takes it off the page.
+  assert.strictEqual(await page.evaluate(() => document.activeElement && document.activeElement.tagName), 'BODY',
+    'focus left the page (enterCaptureMode ran)');
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.deepStrictEqual(await page.evaluate(() => window.__captureCalls), [true, false], 'Esc left once');
+}, { md: CAPTURE_MD });
 check('capture: keys and presses in screenshot mode write nothing, Esc puts the caret back', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha paragraph here.', 5);
   await page.keyboard.type('X');   // an uncommitted edit: entering commits it
@@ -2747,7 +2780,7 @@ check('source mode: gone from the page', DESKTOP, async (page) => {
     ta: !!document.querySelector('textarea.ed-source'),
     count: document.querySelectorAll('.ed-toolbar-btn').length,
   }));
-  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 23 });   // v3.21.1: + capture
+  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 22 });   // v3.21.1: + capture; v3.21.3: capture moved to the outline header
 });
 
 check('save status: clean, dirty with save lit, then saved after Ctrl+S', DESKTOP, async (page, boot) => {
