@@ -7,6 +7,7 @@
 mod dialog;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod edge;
+mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod launch;
 #[cfg_attr(not(windows), allow(dead_code))]

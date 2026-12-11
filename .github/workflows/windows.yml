@@ -63,6 +63,32 @@ jobs:
         working-directory: windows/launcher
         run: cargo build --release
 
+      # build.rs rasterizes windows/icon/*.svg and embeds two icons: index 0 the
+      # app, index 1 the .md file icon that DefaultIcon names. ExtractIconEx with
+      # index -1 returns how many icons the exe carries.
+      - name: md2doc.exe carries the app and file icons
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Md2doc -Name Shell -MemberDefinition @'
+          [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+          public static extern uint ExtractIconExW(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
+          [DllImport("user32.dll")]
+          public static extern bool DestroyIcon(IntPtr icon);
+          '@
+          $exe = (Resolve-Path 'windows\launcher\target\release\md2doc.exe').Path
+          $n = [Md2doc.Shell]::ExtractIconExW($exe, -1, $null, $null, 0)
+          if ($n -ne 2) { throw "md2doc.exe carries $n icons, expected 2 (app, file)" }
+          foreach ($i in 0, 1) {
+            $large = [IntPtr[]]::new(1); $small = [IntPtr[]]::new(1)
+            $got = [Md2doc.Shell]::ExtractIconExW($exe, $i, $large, $small, 1)
+            if ($got -lt 1 -or $large[0] -eq [IntPtr]::Zero -or $small[0] -eq [IntPtr]::Zero) { throw "icon $i did not load" }
+            [void][Md2doc.Shell]::DestroyIcon($large[0]); [void][Md2doc.Shell]::DestroyIcon($small[0])
+          }
+          Add-Type -AssemblyName System.Drawing
+          $assoc = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+          if ($null -eq $assoc) { throw 'no associated icon' }
+          Write-Host "md2doc.exe: $n icons, associated icon $($assoc.Width)x$($assoc.Height)"
+
       - name: Package the portable folder
         shell: bash
         run: node windows/package.js --launcher windows/launcher/target/release/md2doc.exe --out "$RUNNER_TEMP/pkg"
@@ -94,7 +120,8 @@ jobs:
           Write-Host "unregistered: $($s | ConvertTo-Json -Compress)"
 
       # Issue #97: --register claims the .md / .markdown default, --unregister
-      # clears it, and self-heal (folder moved) rewrites paths only. Every key
+      # clears it, and self-heal (folder moved) rewrites paths only (the open
+      # command and the DefaultIcon, "<exe>",1). Every key
       # below is under the test root, FileExts included; the exe reads the same
       # MD2DOC_REG_ROOT, so it never sees the runner's real associations.
       - name: Default app claimed, cleared, and left alone by self-heal (test root)
@@ -158,6 +185,11 @@ jobs:
           $s = Read-Status
           if (-not $s.registered -or -not $s.isDefault) { throw "after --register: $($s | ConvertTo-Json -Compress)" }
           Write-Host "claimed: $($s | ConvertTo-Json -Compress)"
+          # The .md file icon: the exe's second icon (index 1).
+          $iconKey = "$base\Classes\md2doc.markdown\DefaultIcon"
+          $icon = Get-Default $iconKey
+          if ($icon -ne "`"$exe`",1") { throw "DefaultIcon after --register: '$icon'" }
+          Write-Host "DefaultIcon: $icon"
 
           # 2. Another app's default and choice; --unregister clears both, siblings stay.
           Plant-Choice 'Other'
@@ -171,6 +203,7 @@ jobs:
             if ($null -ne $owp.'md2doc.markdown') { throw "$ext OpenWithProgids still lists md2doc.markdown" }
           }
           Assert-NoChoice
+          if (Test-Path $iconKey) { throw "DefaultIcon still there after --unregister: '$(Get-Default $iconKey)'" }
           $s = Read-Status
           if ($s.registered -or $s.isDefault) { throw "after --unregister: $($s | ConvertTo-Json -Compress)" }
           Write-Host "cleared: $($s | ConvertTo-Json -Compress)"
@@ -181,18 +214,21 @@ jobs:
           if ((Run-Exe '--register') -ne 0) { throw '--register failed' }
           $cmdKey = "$base\Classes\md2doc.markdown\shell\open\command"
           Set-Default $cmdKey '"C:\old place\md2doc.exe" "%1"'
+          Set-Default $iconKey '"C:\old place\md2doc.exe",1'
           foreach ($ext in $exts) { Set-Default (ClassKey $ext) 'Other' }
           $code = Run-Exe '"\\wsl$\Ubuntu\home\heal.md"'
           if ($code -ne 2) { throw "WSL launch exited $code, expected 2" }
           $cmd = Get-Default $cmdKey
           if ($cmd -ne "`"$exe`" `"%1`"") { throw "self-heal did not rewrite the command: $cmd" }
+          $icon = Get-Default $iconKey
+          if ($icon -ne "`"$exe`",1") { throw "self-heal did not rewrite DefaultIcon: $icon" }
           foreach ($ext in $exts) {
             $d = Get-Default (ClassKey $ext)
             if ($d -ne 'Other') { throw "self-heal changed the $ext class default to '$d'" }
           }
           Assert-NoChoice
           if ((Read-Status).isDefault) { throw 'isDefault after self-heal' }
-          Write-Host "self-heal rewrote the command only: $cmd"
+          Write-Host "self-heal rewrote the command and DefaultIcon only: $cmd / $icon"
           if ((Run-Exe '--unregister') -ne 0) { throw '--unregister failed' }
 
       - name: Remove the registry test root
