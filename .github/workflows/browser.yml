@@ -16,6 +16,9 @@ name: browser
 #   reader-click   one job per engine
 #   editor-click   one job per engine and shard (test/tools/shard.js:
 #                  MD2DOC_SHARD=i/N, round-robin over the checks)
+#                  Both run MD2DOC_WORKERS shards of their shard side by side
+#                  on the runner's cores (shard.js: child s of K runs
+#                  (i + N*(s-1))/(N*K)), each worker with its own browser.
 #   perf           the four timing suites, on a runner of their own so no
 #                  other work shares their CPU
 #   click          the required check: green only when every job above was
@@ -66,6 +69,8 @@ jobs:
         env:
           MD2DOC_ENGINES: ${{ matrix.engine }}
           MD2DOC_SHARD: ${{ matrix.shard }}/1
+          # workers: reader-click=3
+          MD2DOC_WORKERS: 3
         run: node test/reader-click.test.js
 
   editor-click:
@@ -88,6 +93,8 @@ jobs:
         env:
           MD2DOC_ENGINES: ${{ matrix.engine }}
           MD2DOC_SHARD: ${{ matrix.shard }}/5
+          # workers: editor-click=3
+          MD2DOC_WORKERS: 3
         run: node test/editor-click.test.js
 
   perf:

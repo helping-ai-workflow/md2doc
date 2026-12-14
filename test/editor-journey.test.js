@@ -719,11 +719,17 @@ function itemClickFired(page) {
   return page.evaluate(() => (window.__itemClicks > 0 ? 'ok' : 'menu-gone'));
 }
 
+// Every scenario below sits behind a seg.scenario() gate, so the suite can run
+// split into shards (CI: one per job) — test/tools/segments.js. Unsharded, it
+// runs every scenario in order, as it always did.
+const seg = require('./tools/segments.js').create('editor-journey');
+
 async function main() {
-  browser = await puppeteer.launch({ args: ['--no-sandbox'] });
+  await require('./tools/segments.js').forkOrRun(__filename, 'editor-journey');
+  if (!seg.listing) browser = await puppeteer.launch({ args: ['--no-sandbox'] });
 
   // ── R1: Escape in a raw source editor must DISCARD, never commit ──────
-  {
+  if (seg.scenario('R1 Escape discards, never commits')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     const sel = '.ed-block[data-block-type="paragraph"]';
     const blockId = await ctx.page.evaluate((s) =>
@@ -777,7 +783,7 @@ async function main() {
   // repaint. It is what pins restoreDiscardedBurst()'s focus-then-write
   // order — write first and the restored text becomes the new burst
   // baseline, and resolveBurst()'s zero-edit guard drops it on the way out.
-  {
+  if (seg.scenario('T21 Escape discards and Ctrl+Z brings it back, on all three burst surfaces')) {
     const doc = '# Doc\n\nAlpha paragraph.\n\n- alpha\n  - beta\n\n| A | B |\n| --- | --- |\n| one | two |\n';
     const cases = [
       { label: 'paragraph',
@@ -859,7 +865,7 @@ async function main() {
   // without restoreDiscardedBurst()'s "the history had only its baseline"
   // answer this row's Ctrl+Z would be swallowed and the committed edit before
   // it would stay on screen.
-  {
+  if (seg.scenario('T21 an Escape that discarded nothing leaves Ctrl+Z alone')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     // Real clicks, not element.click(): a synthetic click on a contenteditable
     // dispatches the event without moving focus, so the typing below would go
@@ -910,7 +916,7 @@ async function main() {
   }
 
   // ── openRawViaGutter: ⠿ → MD 原始碼 on a TABLE burst must discard ─────
-  {
+  if (seg.scenario('⠿ → MD 原始碼 discards a table burst')) {
     const ctx = await newPage('# Doc\n\nAnchor para.\n\n| A | B |\n| --- | --- |\n| one | two |\n\nTail para.\n');
     await ctx.page.click('.ed-block[data-block-type="table"] .ed-wys-cell');
     await ctx.page.keyboard.type('ZZZ');
@@ -941,7 +947,7 @@ async function main() {
   }
 
   // ── R2: a raw-editor commit that spawns a new block must commit ONCE ──
-  {
+  if (seg.scenario('raw-editor commit that spawns a block commits once')) {
     const ctx = await newPage('# Doc\n\n```\ncode one\n```\n\nBravo paragraph.\n');
     const sel = '.ed-block[data-block-type="code"]';
     await ctx.page.hover(sel);
@@ -972,7 +978,7 @@ async function main() {
   }
 
   // ── 轉換：B 態（無選取）必須還原焦點；A 態（有選取）必須不動 ──────────
-  {
+  if (seg.scenario('conversion without a selection restores the caret')) {
     const ctx = await newPage('alpha one\n\nbravo two\n\ncharlie three\n');
     // B 態：純點擊進 block，再按「清單」
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -997,7 +1003,7 @@ async function main() {
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: conversion without a selection restores the caret — OK');
   }
-  {
+  if (seg.scenario('conversion with a selection leaves the selection intact')) {
     const ctx = await newPage('alpha one\n\nbravo two\n\ncharlie three\n');
     // A 態：Shift+Click 立一個單塊選取，再按「清單」
     await ctx.page.keyboard.down('Shift');
@@ -1025,7 +1031,7 @@ async function main() {
 
   // ── H▾ on a block that is ALREADY a heading（走 changeHeadingDepth()，
   //    不是 convertBlockViaMenu()）也不得掉焦點 ──────────────────────────
-  {
+  if (seg.scenario('H▾ on an existing heading keeps the caret')) {
     const ctx = await newPage('## Alpha heading\n\nbravo two\n');
     // 無選取：純點擊進標題本身
     await ctx.page.click('.ed-block[data-block-id="0"] .ed-wys-armed');
@@ -1055,7 +1061,7 @@ async function main() {
   }
 
   // ── undo：游標在被改寫區塊【內】時必須還原，區塊外則不得被動到 ────────
-  {
+  if (seg.scenario('undo keeps a usable caret in the rewritten block')) {
     const ctx = await newPage('# Title\n\nAlpha paragraph.\n\nBravo paragraph.\n\nGolf paragraph.\n');
     // 在 Bravo 打字並提交（產生一個可 undo 的 op）
     await ctx.page.click('.ed-block[data-block-id="2"] .ed-wys-armed');
@@ -1086,7 +1092,7 @@ async function main() {
   }
 
   // ── 圖片：髒 block 上插入，必須落在該段落之後而非檔尾 ────────────────
-  {
+  if (seg.scenario('an image lands after the current block')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\nBravo paragraph.\n\nTail paragraph.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.keyboard.type(' DIRTY');
@@ -1115,7 +1121,7 @@ async function main() {
   }
 
   // ── 捲動：滯留的浮動選取列不得還能改到文件 ──────────────────────────
-  {
+  if (seg.scenario('the floating format bar cannot act on off-screen text')) {
     const filler = Array.from({ length: 60 }, (_, i) => 'Filler line ' + i + '.').join('\n\n');
     const ctx = await newPage('# Doc\n\nAlpha target paragraph.\n\n' + filler + '\n');
     await ctx.page.evaluate(() => {
@@ -1160,7 +1166,7 @@ async function main() {
   // 留在畫面上還能改文件」，這一列釘的是「捲回來之後那列要回得來」。v3.2.1
   // 只做了前半，而它把列從 DOM 拿掉的那一下，正好讓 onAnyScroll() 的
   // `selToolbar.parentNode` 閘門從此永遠先 return —— 於是後半不成立。
-  {
+  if (seg.scenario('the floating format bar comes back when you scroll back')) {
     const filler = Array.from({ length: 60 }, (_, i) => 'Filler ' + i + '.').join('\n\n');
     const ctx = await newPage('# Doc\n\nAlpha target paragraph.\n\n' + filler + '\n');
     await ctx.page.evaluate(() => {
@@ -1204,7 +1210,7 @@ async function main() {
   // 正好就是「編輯根裡一段非 collapsed 的選取」——捲動路徑上那些檢查會放行
   // 的形狀。settled 狀態看不出差別（Tab 之後那顆非同步的 selectionchange
   // 會再把列壓下去），所以這裡數的是 .ed-seltb 有沒有被掛上 DOM。
-  {
+  if (seg.scenario('scrolling back does not release the Tab-suppressed bar')) {
     const filler = Array.from({ length: 60 }, (_, i) => 'Filler ' + i + '.').join('\n\n');
     const ctx = await newPage(
       '# Doc\n\n| Alpha | Beta |\n|---|---|\n| GammaGammaGamma | DeltaDelta |\n\n'
@@ -1278,7 +1284,7 @@ async function main() {
   }
 
   // ── 粗體：選取含尾隨空格時，標記不得把空格包進去 ────────────────────
-  {
+  if (seg.scenario('bolding a selection with a trailing space')) {
     const ctx = await newPage('# Doc\n\nAlpha bold text here.\n');
     await ctx.page.evaluate(() => {
       const el = document.querySelector('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -1331,7 +1337,7 @@ async function main() {
   // 到。之前這裡放的是一個共用的 `*****`，它在連結那列永遠不會失敗 —— 一個在
   // 自己列上不可能紅的守衛什麼都沒守到。至於跳脫的星號本身：它不在這兩列，因為
   // 跳脫是【下一次】存檔才發生的，量它要走完整個循環，見下面的 escape-cycle。
-  for (const [tb, expect, poison, label] of [
+  if (seg.scenario('a mark starting inside an existing em leaves no empty leftover')) for (const [tb, expect, poison, label] of [
     ['bold', '# Doc\n\nAlpha ***ital* bold** text here.\n', '*****', '粗體'],
     ['link', '# Doc\n\nAlpha [*ital* bold](https://example.com) text here.\n', '**[', '連結'],
   ]) {
@@ -1360,7 +1366,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, label + '：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: a mark starting inside an existing em leaves no empty leftover — OK');
+  if (seg.also()) console.log('journey: a mark starting inside an existing em leaves no empty leftover — OK');
 
   // ── T9-4 判別式（「沒有子元素」∧「沒有文字」）的每個子句各一列 ──────────
   //
@@ -1386,7 +1392,7 @@ async function main() {
   //   `Alpha *`+`` `c` ``+`*<!-- -->***ital* bold** text here.`，讀得回來。
   //   同一族還活著的形狀（巢狀標記被 marked 的 rule of 3 讀錯）由下面的
   //   v3.17.7 那一列與 inline-md.test.js 的 fuzz 守。
-  for (const [name, md, expect] of [
+  if (seg.scenario('an emptied mark goes, a mark that still holds something stays')) for (const [name, md, expect] of [
     ['keeps-text', '# Doc\n\nAlpha *ital* bold text here.\n',
       '# Doc\n\nAlpha *it****al* bold** text here.\n'],
     ['keeps-br', '# Doc\n\nAlpha *\\\nital* bold text here.\n',
@@ -1415,7 +1421,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, name + '：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: an emptied mark goes, a mark that still holds something stays — OK');
+  if (seg.also()) console.log('journey: an emptied mark goes, a mark that still holds something stays — OK');
 
   // ── v3.17.7：工具列手勢寫出的位元組，閱讀器要讀回同樣的標記 ─────────────
   //
@@ -1427,7 +1433,7 @@ async function main() {
   //   N2 緊貼著 `~~one~~` 的 `two` 加刪除線：`~~one~~~~two~~` 讀成一個 del。
   //   N3 緊貼著 `` `one` `` 的 `two` 加行內程式碼：`` `one``two` `` 讀成一個 code。
   // 選取用「可見文字的位移」，跟 T9-4 一樣直接落在 text node 上。
-  for (const [name, md, from, to, tb, expect] of [
+  if (seg.scenario('v3.17.7 toolbar marks read back as written (nested, adjacent del, adjacent code)')) for (const [name, md, from, to, tb, expect] of [
     ['N1 bold inside em after code', '# Doc\n\nAlpha *`c`ital* bold text here.\n', 7, 8, 'bold',
       '# Doc\n\nAlpha *`c`__i__<!-- -->tal* bold text here.\n'],
     ['N2 strike next to strike', '# Doc\n\nAlpha ~~one~~two three.\n', 9, 12, 'strike',
@@ -1466,7 +1472,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, name + '：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: v3.17.7 toolbar marks read back as written (nested, adjacent del, adjacent code) — OK');
+  if (seg.also()) console.log('journey: v3.17.7 toolbar marks read back as written (nested, adjacent del, adjacent code) — OK');
 
   // ── T9-4 的其他手勢：Shift+Enter／貼上／清單裡按 Enter ────────────────
   //
@@ -1479,7 +1485,7 @@ async function main() {
   //   貼上         `# Doc\n\nAlpha **PASTED text here.\n`
   //   清單 Enter   `# Doc\n\n- Alpha **\n- *ital* rest\n- Second\n`
   // 清單那條沒有掉字：每個字元都還在正確的項目裡，壞掉的只有那對分隔符。
-  {
+  if (seg.scenario('Shift+Enter, paste and a list split leave no empty leftover either')) {
     // Shift+Enter：選取從斜體第一個字元起算
     const ctx = await newPage('# Doc\n\nAlpha *ital* bold text here.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -1507,7 +1513,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'br-leftover：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  {
+  if (seg.also()) {
     // 貼上：同一個選取。dispatchEvent 的回傳值就是「有沒有人 preventDefault」
     // —— 它必須是 false，否則這一列的貼上根本沒被編輯器接手，什麼都沒量到。
     const ctx = await newPage('# Doc\n\nAlpha *ital* bold text here.\n');
@@ -1542,7 +1548,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'paste-leftover：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  {
+  if (seg.also()) {
     // 清單項目裡按 Enter，caret 落在斜體第一個字元
     const ctx = await newPage('# Doc\n\n- Alpha *ital* rest\n- Second\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-li-text');
@@ -1567,7 +1573,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'li-enter-leftover：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: Shift+Enter, paste and a list split leave no empty leftover either — OK');
+  if (seg.also()) console.log('journey: Shift+Enter, paste and a list split leave no empty leftover either — OK');
 
   // ── nested-order：由深到淺的移除順序 ────────────────────────────────────
   //
@@ -1575,7 +1581,7 @@ async function main() {
   // 這個）。從最裡面那個 text node 的 offset 0 起算的選取會把外層與內層都清
   // 空，而外層要看得出自己空了，得先等內層被移走。順序反過來時外層先被檢查，
   // 那時它還裝著內層 —— 它會被留下來，磁碟上多一對 `**`。
-  {
+  if (seg.scenario('the outer of two emptied marks goes too')) {
     const ctx = await newPage('# Doc\n\nAlpha ***ital*** bold text here.\n');
     await ctx.page.evaluate(() => {
       const el = document.querySelector('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -1614,7 +1620,7 @@ async function main() {
   //   第二次存檔 `# Doc\n\nAlpha \*\****ital* bold** text here.Z\n`
   // 修好之後兩次都是 `Alpha ***ital* bold** text here.`（第二次多一個 Z），
   // 也就是這個形狀自己是位元組穩定的。
-  {
+  if (seg.scenario('the reported symptom — escaped asterisks on the next save — is gone')) {
     const ctx = await newPage('# Doc\n\nAlpha *ital* bold text here.\n');
     await ctx.page.evaluate(() => {
       const el = document.querySelector('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -1662,7 +1668,7 @@ async function main() {
   // (a doc with filler only BEFORE the table already caused a false pass
   // once — scrollIntoView({block:'center'}) landed exactly at max scroll,
   // making the forced scrollBy() a silent no-op).
-  {
+  if (seg.scenario('the align menu survives a scroll that interrupts its own opening')) {
     const filler = Array.from({ length: 60 }, (_, i) => 'Filler line ' + i + '.').join('\n\n');
     const b = await boot(filler + '\n\n' + ['| A | B |', '|---|---|', '| 1 | 2 |', ''].join('\n') +
       '\n\n' + filler + '\n');
@@ -1767,7 +1773,7 @@ async function main() {
   // touched this function — round 1's own scenario above is unaffected
   // because there resolveBurst() is never reached at all (no other burst is
   // open, so switchAwayFrom() no-ops before ever calling it).
-  {
+  if (seg.scenario('an unrelated burst resolving mid-align closes the menu cleanly, no zombie')) {
     const b = await boot(['Alpha paragraph text.', '', '| A | B |', '|---|---|', '| 1 | 2 |', ''].join('\n'));
     const page = await browser.newPage();
     await page.goto(b.url, { waitUntil: 'networkidle2' });
@@ -2076,7 +2082,7 @@ async function main() {
     return null;
   }
 
-  {
+  if (seg.scenario('V2 toolbar matrix')) {
     const ids = await (async () => {
       const ctx = await newPage(V2_SEL_MD);
       const r = await ctx.page.evaluate(() =>
@@ -2361,7 +2367,7 @@ async function main() {
   }
 
   // ── V2b: ⠿ 選單的每一個葉節點 ────────────────────────────────────────
-  {
+  if (seg.scenario('V2 gutter-menu matrix')) {
     const GUTTER_ROWS = [
       // v3.2.1 Task 11b：兩列都從 BROKEN 搬到 caret —— 兩條路徑都補上了
       // convertBlockViaMenu() 那個 finally 形狀的 thin wrapper，但落點各自不同。
@@ -2477,7 +2483,7 @@ async function main() {
   // focusout 走 endBurstWithoutResolve()（不 commit、不 render，工具列不塌，
   // 只掉游標）；打過字時走完整的 commit → rerenderAll()，工具列會塌成 4 顆。
   // 修好之前實測是 BODY/15 與 BODY/4，修好之後兩態都是 P.ed-wys-armed/15。
-  {
+  if (seg.scenario('V2c a disabled toolbar button keeps the caret')) {
     for (const dirty of [false, true]) {
       const ctx = await newPage(V2_SEL_MD);
       await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -2534,7 +2540,7 @@ async function main() {
   // focusBlockAtLine(line, true)，把使用者的選取塌成 block 結尾的一個游標 ——
   // 修之前實測 sel=""/collapsed=true/20→15 顆，修之後 sel="Alpha"/collapsed=false。
   // 這一段就是當初缺的那個斷言：取消是最常見的手勢，而它比接受更不該有代價。
-  {
+  if (seg.scenario('V2e cancelling the 🔗 dialog keeps the selection')) {
     const ctx = await newPage(V2_SEL_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.evaluate(() => {
@@ -2581,7 +2587,7 @@ async function main() {
   // 標題／清單／圍欄程式碼／分隔線都能在沒有空行的情況下中斷一個段落），修之前
   // 實測分別落在 H2／li／BODY／BODY，修之後四種都落在洞上面的 'Alpha para.'。
   // 落點因此改成由 body 在 commit 之前捕捉並攜帶，不再從洞的座標反推。
-  {
+  if (seg.scenario('V2f ⠿ 刪除 lands above the hole on every interrupt shape')) {
     const TAILS = [
       ['ATX heading', '# H\n\nAlpha para.\n\nBravo para.\n# H2 below\n'],
       ['list',        '# H\n\nAlpha para.\n\nBravo para.\n- item one\n- item two\n'],
@@ -2666,7 +2672,7 @@ async function main() {
   // 修好之前這裡量到的是工具列塌成 4 顆，也就是連 bar-only 都不成立。
   // N2：primed 與 unprimed 都要跑 —— 這一列的必需答案就是 bar-only，也就是
   // 「工具列還瞄著」是它唯一交付的東西，而 C1 拿掉的正好就是那個東西。
-  for (const primed of [false, true]) {
+  if (seg.scenario('V2d 🔗 in a table cell — URL field renders nothing, caret kept, link on disk')) for (const primed of [false, true]) {
     const ctx = await newPage('# H\n\n| A | B |\n| --- | --- |\n| alpha | bravo |\n\nTail para two.\n');
     if (primed) await primeOneCommit(ctx);
     await installPatchSpy(ctx);
@@ -2705,7 +2711,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'V2d: 不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: V2d 🔗 in a table cell — URL field renders nothing, caret kept, link on disk — OK');
+  if (seg.also()) console.log('journey: V2d 🔗 in a table cell — URL field renders nothing, caret kept, link on disk — OK');
 
   // ── V2g: 標題到頂／到底時按 Tab —— 夾住的那一步不得把你踢出區塊 ──────────
   //
@@ -2724,7 +2730,7 @@ async function main() {
   //
   // ⚠ 必須先打字。乾淨的 burst 走 endBurstWithoutResolve()，不提交也不重繪，
   // 著力點本來就不會掉 —— 少了這一步這個場景會空跑成綠的。
-  {
+  if (seg.scenario('V2g a clamped Tab on a heading keeps the caret')) {
     const HEAD_ROWS = [
       ['H1 + Shift+Tab', '# Title\n\nAlpha para.\n\nTail para two.\n',      true,  'H1'],
       ['H6 + Tab',       '###### Title\n\nAlpha para.\n\nTail para two.\n', false, 'H6'],
@@ -2797,7 +2803,7 @@ async function main() {
   // li 這三者都照做了，所以拒絕條件改成 §4.3 的整串閘門：bravo 含一個圍欄程式碼區塊
   // （仍不支援；v3.18.0 起第二個段落是獨立的接續段落、可編輯），alpha 本身是單一 <p> 的鬆散項目、可就地編輯 —— 對 alpha 的
   // 這三個操作都會被拒絕，同一個 fixture 仍能同時打到三條路。
-  {
+  if (seg.scenario('V2h a refused ⠿ operation keeps the caret and the bar')) {
     // v3.18.0 T5: bravo's second paragraph is a continuation block of its
     // own now (editable), so bravo holds a fenced code block instead (raw-only).
     const HARD_WRAPPED = '# H\n\n- alpha item\n- bravo item\n\n  ```\n  second para\n  ```\n\nTail para two.\n';
@@ -2954,7 +2960,7 @@ async function main() {
   // 為什麼不用「按下去看文件怎麼變」當謂詞：這個拒絕之後按工具列按鈕，原碼與
   // mutant 都是 activeElement 掉回 BODY、磁碟逐位元組不變（實測按「在下方插入
   // 區塊」與按「引用」各一次），所以那條路上沒有可鑑別的效果可以量。
-  {
+  if (seg.scenario('NF-3 a refusal aims the bar at the block the caret is in')) {
     // v3.11: the refusal grows on B's RUN (bravo holds a fenced code block,
     // still unsupported) — a hard-wrapped B converts now. v3.18.0 T5: a
     // second paragraph is a continuation block now; bravo holds a fence instead.
@@ -3060,7 +3066,7 @@ async function main() {
   //
   // 實測 477fa1b：unprimed P.ed-wys-armed / 15 顆（綠），primed
   // P.ed-wys-armed / 4 顆（紅）。修好之後兩者都是 15 顆。
-  for (const primed of [false, true]) {
+  if (seg.scenario('V2i 🔗 on a paragraph — URL field renders nothing, caret and bar kept, save commits on ...')) for (const primed of [false, true]) {
     const ctx = await newPage('# H\n\nAlpha bravo charlie.\n\nTail para two.\n');
     if (primed) await primeOneCommit(ctx);
     await installPatchSpy(ctx);
@@ -3106,7 +3112,7 @@ async function main() {
       'V2i: 不得有 pageerror / unhandledrejection: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: V2i 🔗 on a paragraph — URL field renders nothing, caret and bar kept, save commits on both routes — OK');
+  if (seg.also()) console.log('journey: V2i 🔗 on a paragraph — URL field renders nothing, caret and bar kept, save commits on both routes — OK');
 
   // ══ V3: 二十七個 position:fixed 浮層，捲動後的必需答案 ════════════════
   // lib/md2doc.js 有二十七個 `position: fixed` 宣告（v3.15.0 T1 重數：加了 .ed-slash-menu 之後，以下方守衛同一套掃法量得 18；T5 加了 .ed-linkbar → 19；T6 加了 .ed-linkcard → 20；T8 加了 .ed-tb-addrow / .ed-tb-addcol → 22；v3.16.0 加了閱讀頁的 .capture-toast → 23；v3.17.0 T3 加了 .ed-code-chips / .ed-code-langmenu → 25；T4 加了 .ed-diagram-edit-btn → 26；T7 加了 .ed-imgtb → 27）（另有若干處是註解裡的散文
@@ -3222,7 +3228,7 @@ async function main() {
     // 的 image-toolbar 檢查斷言位置與可點。
     { sel: '.ed-imgtb',                after: 'gone' },
   ];
-  {
+  if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
     //
     // 【不要】改回「行首必須是 position: 且必須以分號結尾」那種寫法。那個寫法
@@ -3307,7 +3313,7 @@ async function main() {
   }
 
   // ── live × 3：.ed-toolbar / .ed-toolbar-status（寬視窗）─────────────
-  {
+  if (seg.scenario('V3 .ed-toolbar / .ed-toolbar-status stay live across a scroll')) {
     const ctx = await newPage('# H\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     for (const sel of ['.ed-toolbar', '.ed-toolbar-status']) {
@@ -3334,7 +3340,7 @@ async function main() {
   // edit mode outright rather than only nudging its z-index. See the
   // matching comment beside `.sidebar-toggle { display: none; }` in
   // editModeLayoutCss (lib/md2doc.js) for the full measurement.
-  {
+  if (seg.scenario('T11-2 .sidebar-toggle survives in reader, is gone in edit')) {
     const ctx = await newPage('# H\n\n## Sub\n\n' + V3_FILL + '\n');
     for (const w of [800, 1400]) {
       await setViewportSettled(ctx.page, { width: w, height: 800 });
@@ -3353,7 +3359,7 @@ async function main() {
   // unaffected, while edit-mode output must carry it (otherwise the `gone`
   // assertions above would be exercising a rule the shipped edit HTML does
   // not actually contain).
-  {
+  if (seg.also()) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-journey-census-'));
     const mdPath = path.join(dir, 'doc.md');
     fs.writeFileSync(mdPath, '# H\n\n## Sub\n\nAlpha.\n', 'utf8');
@@ -3367,7 +3373,7 @@ async function main() {
     assert.ok(overrideRe.test(editOut.html),
       'edit 模式輸出必須含 T11-2 的 override，否則上面 gone 斷言測到的東西和真正出貨的 HTML 不是同一份');
   }
-  console.log('journey: T11-2 .sidebar-toggle survives in reader, is gone in edit — OK');
+  if (seg.also()) console.log('journey: T11-2 .sidebar-toggle survives in reader, is gone in edit — OK');
 
   // ── T21 item 4: the page reserves the toolbar's band and nothing else ──
   // The row T11-2 never grew. editModeLayoutCss hid .sidebar-toggle but its
@@ -3385,7 +3391,7 @@ async function main() {
   // ever retuned. The display check on .sidebar-toggle is the licence for
   // the small number — a build that shows that button again at these widths
   // needs its 60px back, and must fail here rather than silently overlap.
-  {
+  if (seg.scenario('T21 .page-layout reserves the toolbar band and nothing else')) {
     const ctx = await newPage('# H\n\n## Sub\n\nAlpha.\n');
     const widths = [1400, 1081, 1080, 800];
     const bands = {};
@@ -3416,10 +3422,10 @@ async function main() {
       '.sidebar-toggle 讓位，而 edit 模式沒有那顆按鈕），got ' + JSON.stringify(bands));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: T21 .page-layout reserves the toolbar band and nothing else — OK');
+  if (seg.also()) console.log('journey: T21 .page-layout reserves the toolbar band and nothing else — OK');
 
   // ── T11-2: edit mode 下側欄必須有辦法打開 ────────────────────────────
-  for (const w of [1080, 800]) {
+  if (seg.scenario('the sidebar toggle is never visible-but-unclickable in edit mode,')) for (const w of [1080, 800]) {
     const ctx = await newPage('# Doc\n\n## Sub\n\nAlpha.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await new Promise((r) => setTimeout(r, 200));
@@ -3457,7 +3463,7 @@ async function main() {
       JSON.stringify(outlineHit));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the sidebar toggle is never visible-but-unclickable in edit mode, ' +
+  if (seg.also()) console.log('journey: the sidebar toggle is never visible-but-unclickable in edit mode, ' +
     'and the toolbar outline button is its working replacement at both widths — OK');
 
   // ── live × 2：.sidebar-scrim / .reader-sidebar（抽屜打開時仍可見）──────
@@ -3472,7 +3478,7 @@ async function main() {
   //                    :2104），寬度是 `width: 85%; max-width: 360px`。
   //                    垂直軸兩端都釘住，所以垂直捲動一樣動不到它。
   // 它們必須留著 —— scrim 是關掉抽屜的唯一點擊目標。
-  {
+  if (seg.scenario('V3 .sidebar-scrim / .reader-sidebar stay live across a scroll')) {
     const ctx = await newPage('# H\n\n## Sub\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 800, height: 800 });
     await new Promise((r) => setTimeout(r, 250));
@@ -3513,7 +3519,7 @@ async function main() {
   // window.scrollBy(), which (per the comment on that row) moves the page
   // regardless of any lock. PageDown / End go through page.keyboard.press(),
   // which drives the real input pipeline the lock is meant to stop.
-  {
+  if (seg.scenario('the sidebar drawer actually locks the page behind it')) {
     const ctx = await newPage('# H\n\n## Sub\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 800, height: 800 });
     await new Promise((r) => setTimeout(r, 250));
@@ -3599,7 +3605,7 @@ async function main() {
   // = 40 會被夾回 0 且【一個 scroll 事件都不發】。stage 要真的能捲必須先驅動
   // 縮放控制，那是 test/lightbox.test.js 的地盤（它已經斷言縮放後
   // stage.scrollWidth > stage.clientWidth）。
-  {
+  if (seg.scenario('V3 .lightbox survives a document scroll')) {
     // boot() (not newPage()) so the png exists BEFORE the first render:
     // md2doc inlines local image srcs at render time and prints
     // "[WARN] image not found, left as-is" when the file is missing yet.
@@ -3640,7 +3646,7 @@ async function main() {
   // above uses it to test the overlay survives a scroll, not to test a
   // lock). PageDown and End go through page.keyboard.press(), which drives
   // the real input pipeline.
-  {
+  if (seg.scenario('the lightbox actually locks the page behind it')) {
     const ctx = await newPage('# Doc\n\n![x](data:image/png;base64,'
       + 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=)\n\n'
       + V3_FILL + '\n');
@@ -3690,7 +3696,7 @@ async function main() {
   // 存檔／render 失敗的橫幅是 z-index 999（全檔最高），而且是使用者唯一能
   // 知道「剛剛那次編輯沒有套用」的東西。幾何是 top/left/right 定死，捲動不
   // 可能讓它過期。升起方式：把 server 關掉再逼一次 render。
-  {
+  if (seg.scenario('V3 .ed-conflict stays live across a scroll')) {
     const ctx = await newPage('# H\n\nAlpha paragraph.\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -3711,7 +3717,7 @@ async function main() {
 
   // ── gone × 3：.ed-te-grip-col / .ed-te-menu / .ed-tb-insert ─────────
   // 列軸的 grip 由下面它自己那一列驅動 —— 這裡查的是 `-col`。
-  {
+  if (seg.scenario('V3 .ed-te-grip-col / .ed-te-menu vanish on scroll')) {
     // grip：把游標移到表頭儲存格中央。
     const ctx = await newPage(V3_TABLE_MD);
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
@@ -3744,7 +3750,7 @@ async function main() {
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: V3 .ed-te-grip-col / .ed-te-menu vanish on scroll — OK');
   }
-  {
+  if (seg.scenario('V3 .ed-tb-insert vanishes on scroll')) {
     // ＋ 泡泡：只在距離表格邊界 TB_EDGE_PX(10) 內才升起 —— 欄泡泡在表格
     // 【上緣】、對齊某個表頭儲存格的【右緣】。移到儲存格中央是升不起來的。
     const ctx = await newPage(V3_TABLE_MD);
@@ -3787,7 +3793,7 @@ async function main() {
   // left 落在表格左緣減去自己一半寬（80 → 70），縱向對齊被 hover 的那一列
   // 的中線（列 382..419 時 top=386；指標移到 419..456 那一列時變成 424）。
   // 按下去之後看得到的選單項目是「上方插入列」「下方插入列」「刪除列」（v3.15.0 T7）。
-  {
+  if (seg.scenario('V3 .ed-te-grip-row follows the hovered row and vanishes on scroll')) {
     const ctx = await newPage(V3_TABLE_MD);
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     const ts = await centreTable(ctx.page);
@@ -3868,7 +3874,7 @@ async function main() {
   }
 
   // ── gone：.ed-toolbar-menu（H▾ 下拉）────────────────────────────────
-  {
+  if (seg.scenario('V3 .ed-toolbar-menu vanishes on scroll')) {
     const ctx = await newPage('# H\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     await ctx.page.click('.ed-block[data-block-id="0"] .ed-wys-armed');
@@ -3884,7 +3890,7 @@ async function main() {
   }
 
   // ── gone：.ed-tb-addrow / .ed-tb-addcol（v3.15.0 T8 的表格尾端新增列／欄）──
-  {
+  if (seg.scenario('V3 .ed-tb-addrow / .ed-tb-addcol vanish on scroll')) {
     const ctx = await newPage(V3_TABLE_MD);
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     const ts = await centreTable(ctx.page);
@@ -3910,7 +3916,7 @@ async function main() {
   }
 
   // ── gone：.ed-slash-menu（v3.15.0 T1 的「/」區塊選單）─────────────────
-  {
+  if (seg.scenario('V3 .ed-slash-menu vanishes on scroll')) {
     const ctx = await newPage('# H\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     await ctx.page.click('.ed-block[data-block-type="paragraph"] .ed-wys-armed');
@@ -3927,7 +3933,7 @@ async function main() {
   }
 
   // ── gone：.ed-linkbar（v3.15.0 T5 的網址欄）─────────────────────────────
-  {
+  if (seg.scenario('V3 .ed-linkbar vanishes on scroll')) {
     const ctx = await newPage('# H\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     await ctx.page.click('.ed-block[data-block-type="paragraph"] .ed-wys-armed');
@@ -3947,7 +3953,7 @@ async function main() {
   }
 
   // ── gone：.ed-linkcard（v3.15.0 T6 的連結卡片）──────────────────────────
-  {
+  if (seg.scenario('V3 .ed-linkcard vanishes on scroll')) {
     const ctx = await newPage('# H\n\nSee [docs](https://a.example/) now.\n\n' + V3_FILL + '\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 800 });
     await ctx.page.click('.ed-block[data-block-type="paragraph"] .ed-wys-armed');
@@ -3981,7 +3987,7 @@ async function main() {
   //
   // 實測：把 `capture: true` 改成 `capture: false` 之後這一列會紅
   //（.ed-toolbar-menu 捲完仍然 live）；上面十一列全綠。
-  {
+  if (seg.scenario('V3b an inner .toc-list scroll still closes the overlays (capture phase)')) {
     const headings = Array.from({ length: 30 }, (_, i) => '## Section ' + i + '\n\nBody ' + i + '.\n').join('\n');
     const ctx = await newPage('# H\n\n' + headings);
     await setViewportSettled(ctx.page, { width: 800, height: 700 });
@@ -4038,7 +4044,7 @@ async function main() {
   // text」也在守，但那是【那一個場景】自己的斷言 —— 它哪天被整理掉，這張表
   // 就什麼都不剩了。brief 要求它「列進表以免被拆掉」，所以這裡自己做一次真的
   // 點擊與比對，而不是用註解指向別人。
-  {
+  if (seg.scenario('V3 .ed-seltb repositions with its selection, then goes')) {
     for (const dy of [60, 3000]) {
       const ctx = await newPage(V3_TABLE_MD);
       await setViewportSettled(ctx.page, { width: 1400, height: 800 });
@@ -4084,7 +4090,7 @@ async function main() {
   }
 
   // ── gone-on-drag-end × 2：兩個 drop indicator ───────────────────────
-  {
+  if (seg.scenario('V3 both drop indicators are inert while stale and gone after the drop')) {
     const drags = [
       {
         sel: '.ed-te-drop-indicator',
@@ -4236,7 +4242,7 @@ async function main() {
     return saveAndRead(ctx);
   }
 
-  {
+  if (seg.scenario('V4 mark property holds over')) {
     const cases = [];
     for (let i = 0; i < 18; i++) {
       let a, b;
@@ -4300,7 +4306,7 @@ async function main() {
   }
 
   // ── V4 推論 1：全空白選取是 no-op ───────────────────────────────────
-  {
+  if (seg.scenario('V4 corollary — an all-whitespace selection is a no-op')) {
     const ctx = await newPage(V4_MD);
     const ws = V4_TEXT.indexOf(' ');
     const r = await v4Apply(ctx, ws, ws + 1, false);
@@ -4316,7 +4322,7 @@ async function main() {
   }
 
   // ── V4 推論 2：collapsed 選取是 no-op ───────────────────────────────
-  {
+  if (seg.scenario('V4 corollary — a collapsed selection is a no-op')) {
     const ctx = await newPage(V4_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.evaluate(() => {
@@ -4353,7 +4359,7 @@ async function main() {
   }
 
   // ── V4 推論 3：重疊選取【移除】標記 ─────────────────────────────────
-  {
+  if (seg.scenario('V4 corollary — an overlapping selection removes the mark')) {
     const ctx = await newPage(V4_MD);
     const start = V4_TEXT.indexOf('bravo');
     await v4Apply(ctx, start, start + 5, false);
@@ -4402,7 +4408,7 @@ async function main() {
   // (on document.body, not inside the block) on a new empty paragraph; the
   // item pressed is 標題 2, whose insert is the gesture's render, so the
   // detach precondition below still has a round trip to measure.
-  for (const [openBtn, itemSel, itemText, label, itemInBlock] of [
+  if (seg.scenario('階段 0: dirty burst ＋ 真人按壓時間下，⠿ 與 ＋ 的選單項必須真的動作')) for (const [openBtn, itemSel, itemText, label, itemInBlock] of [
     ['.ed-handle', '.ed-handle-menu-btn', '建立副本', '⠿ 建立副本', true],
     ['.ed-insert', '.ed-slash-menu .ed-slash-item', '標題 2', '＋ 標題 2', false],
   ]) {
@@ -4467,7 +4473,7 @@ async function main() {
   // 這一族的偵測力【不】綁在按壓時間上：hold=0 那一列在未修版本上就已經紅
   // （raw 顯示 "Alpha paragraph.zz"），所以不需要上面那條 round-trip 前提
   // 斷言 —— 換一台機器頂多讓 80ms 那列變得跟 0ms 那列同義，紅的還是紅的。
-  for (const [md, blockSel, surfaceSel, typed, label] of [
+  if (seg.scenario('⠿ → MD 原始碼 discards a dirty')) for (const [md, blockSel, surfaceSel, typed, label] of [
     ['# Doc\n\nAlpha paragraph.\n\nBravo paragraph.\n',
      '.ed-block[data-block-id="1"]', '.ed-wys-armed', 'zz', '段落'],
     ['# Doc\n\nAnchor para.\n\n| A | B |\n| --- | --- |\n| one | two |\n\nTail para.\n',
@@ -4536,7 +4542,7 @@ async function main() {
     await page.keyboard.press(code);
     await page.keyboard.up('Control');
   };
-  for (const [label, applyMark, markRe] of [
+  if (seg.scenario('undo of a mark (')) for (const [label, applyMark, markRe] of [
     ['工具列', async (page) => { await pressClick(page, '[data-ed-tb="bold"]', 80); },
      /<strong>typed<\/strong>/],
     // 原生 Ctrl+B／I／U：md2doc 沒有這三個綁定 —— handleBurstKeydown() 只對
@@ -4606,7 +4612,7 @@ async function main() {
   // 這一列只驅動 insert-row 一個；ablation 實測它 red 的正是
   // `insert-row-pre` 一個（單獨拿掉它 → FAIL；拿掉其餘六個、留著它 → PASS），
   // 其餘六個由同一個成對形狀承擔，report 有記。
-  {
+  if (seg.scenario('undo of a table row insert keeps what you typed in a cell')) {
     const ctx = await newPage('# Doc\n\nAnchor para.\n\n' +
       '| A | B |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |\n\nTail para.\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
@@ -4692,7 +4698,7 @@ async function main() {
   // post-snap 會推的那一筆【完全相同】，所以 undo 兩邊都退到同一格。
   // 會紅的是這個手勢 —— Ctrl+B 之後【不停】繼續打字，被沖出來的那份變成
   // 「粗體 + XY」，pop 之後就少退一格，粗體跟著被帶走。
-  {
+  if (seg.scenario('undo after Ctrl+B + more typing keeps the bold')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     const SEL = '.ed-block[data-block-id="1"] .ed-wys-armed';
     await ctx.page.click(SEL);
@@ -4758,7 +4764,7 @@ async function main() {
   //   '- alpha\n  - beta\n  - x \n' --Enter-->  '- alpha\n  - alpha\n  - x\n  -\n'
   //   '- alpha\n  - beta\n  - \n'   --Tab-->    '- alpha\n  - alpha\n    - beta\n'
   // 三發都把 beta 換成了 alpha。斷言看的就是磁碟：beta 必須還在，alpha 不得變兩份。
-  for (const [md, gesture, label] of [
+  if (seg.scenario('a trailing space in a nested list no longer eats the item above')) for (const [md, gesture, label] of [
     ['# H\n\n- alpha\n  - beta\n  - \n- gamma\n', 'Enter', '空項 + Enter'],
     ['# H\n\n- alpha\n  - beta\n  - x \n- gamma\n', 'Enter', '非空項 + Enter'],
     ['# H\n\n- alpha\n  - beta\n  - \n- gamma\n', 'Tab',   '空項 + Tab'],
@@ -4790,7 +4796,7 @@ async function main() {
       label + '：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: a trailing space in a nested list no longer eats the item above — OK');
+  if (seg.also()) console.log('journey: a trailing space in a nested list no longer eats the item above — OK');
 
   // ── N4: a document that is ALREADY degraded when it opens ─────────────────
   //
@@ -4814,7 +4820,7 @@ async function main() {
   // wrapper would degrade every nested list served after it. Hence the
   // `finally`, and hence the two checks after it — one on buildBlockMap
   // directly, one on a freshly served page.
-  {
+  if (seg.scenario('a document that opens already degraded refuses with its own wording')) {
     const { marked } = require('marked');
     const { buildBlockMap } = require('../lib/editor/blockmap.js');
     const realLexer = marked.lexer;
@@ -4919,7 +4925,7 @@ async function main() {
       'N4：還原之後伺服器必須再度送出正常的行範圍');
     await fresh.page.close(); fresh.srv.close();
   }
-  console.log('journey: a document that opens already degraded refuses with its own wording — OK');
+  if (seg.also()) console.log('journey: a document that opens already degraded refuses with its own wording — OK');
 
   // ── F9: 點 code block 開 raw 編輯器，caret 必須落在圍欄【裡面】 ──────────
   //
@@ -4932,7 +4938,7 @@ async function main() {
   // 那一行上，一樣壞。所以這裡釘死【確切】的落點，再真的打一個字進去、把
   // 「打的字進了程式碼本文、沒進圍欄」一路證到磁碟上 ——「caret 有比較好一
   // 點」不是這個修法的承諾，「你打的字進得去程式碼」才是。
-  {
+  if (seg.scenario('the raw editor opens INSIDE the fence, never past the closing one')) {
     const MD = '# Doc\n\nAlpha.\n\n```js\nconst a = 1;\n```\n\nBravo.\n';
     const ctx = await newPage(MD);
     // 前提：點下去的真的是一個佔 5..7 行的 code block。fixture 一漂移（圍欄
@@ -4979,7 +4985,7 @@ async function main() {
   // raw 編輯器、同一個提交手勢，只是這次的編輯沒有吞掉任何東西 —— 控制組要求
   // 畫面上一條 banner 都不能有，這才證明信號是被【吞噬】點起來的，不是被
   // 「提交發生了」點起來的。
-  {
+  if (seg.scenario('an edit that swallows the tail raises its own visible signal')) {
     const MD = '# Doc\n\nAlpha.\n\n```js\nconst a = 1;\n```\n\n## Next\n\nBravo.\n';
     // 控制組：改動 code block 的【本文】，圍欄不動。
     {
@@ -5056,7 +5062,7 @@ async function main() {
   // 是同一行。裁定是給它一行本文，rawEditorSeed() 因此是這一族唯一會改動
   // textarea 種子的分支 —— 而那一行不得讓文件變髒、不得寫進磁碟，下面第二段
   // 就是在守這件事。
-  {
+  if (seg.scenario('every fenced shape the raw editor opens on keeps its fences')) {
     const MD = '# Doc\n\nAlpha.\n\n```js\n```\n\nBravo.\n';
     const ctx = await newPage(MD);
     assert.deepStrictEqual(
@@ -5088,7 +5094,7 @@ async function main() {
   // Escape 與「點到別的區塊」（不是所有的關法）
   // —— Escape 走 cancelAndMaybeDiscard()，點到別的區塊走 switchAwayFrom() 的
   // hasChanges() 判斷，而 hasChanges() 正是這個修法動到的東西。
-  for (const [how, close] of [
+  if (seg.also()) for (const [how, close] of [
     ['Escape', async (ctx) => { await ctx.page.keyboard.press('Escape'); }],
     ['點到別的區塊', async (ctx) => {
       await pressClick(ctx.page, '.ed-block[data-block-id="0"] .ed-wys-armed', 80);
@@ -5116,7 +5122,7 @@ async function main() {
   }
   // 另一種形狀：⠿ 的「MD 原始碼」框出一段【跨區塊】的 span，它以一道光禿禿的
   // 收尾圍欄結尾、但不是以開頭圍欄起頭。結尾落點會落在那道收尾圍欄上。
-  {
+  if (seg.also()) {
     const MD = '# Doc\n\nAlpha.\n\n```js\ncode\n```\n\nTail.\n';
     const ctx = await newPage(MD);
     await ctx.page.keyboard.down('Shift');
@@ -5160,7 +5166,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F9d：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: every fenced shape the raw editor opens on keeps its fences — OK');
+  if (seg.also()) console.log('journey: every fenced shape the raw editor opens on keeps its fences — OK');
 
   // ── F10 fix round 1 (J1): 這條信號不得在普通編輯上亂叫，而且必須能退場 ────
   //
@@ -5175,7 +5181,7 @@ async function main() {
   // 誤報住在全文原始碼（M↓）與逐區塊的 raw 編輯器（⠿ →「MD 原始碼」）。v3.10.0
   // 移除了全文原始碼模式，原本走它的列改走 editWholeDocRaw()（見它的註解）——
   // 同一次整份文件的 commitRangeEdit、同一個 rerenderAll()。
-  {
+  if (seg.scenario('the swallow signal stays silent on ordinary edits')) {
     const openRawViaGutter = async (ctx, sel) => {
       await ctx.page.hover(sel);
       await new Promise((r) => setTimeout(r, 150));
@@ -5303,7 +5309,7 @@ async function main() {
   // 補回去了】，不是「後來有一次成功的編輯」—— 圍欄還開著的時候後面的內容就
   // 還被吃著，那時候把警告收掉才是說謊。三段都驅動：升起 → 還開著時做別的
   // 編輯（留著）→ 補回收尾圍欄（退場），外加使用者自己按 ✕。
-  {
+  if (seg.scenario('the swallow signal retires when the fence is closed again')) {
     const MD = '# Doc\n\nAlpha.\n\n```js\nconst a = 1;\n```\n\n## Next\n\nBravo.\n';
     const CODE = '.ed-block[data-block-type="code"]';
     // banner 是 position: fixed; top: 0（lib/md2doc.js 的 `.ed-conflict` 規則），
@@ -5400,7 +5406,7 @@ async function main() {
   // 磁碟（實測 `588ae30` 的種子是 '~~~\n\n```\nx\n```\n~~~'、磁碟拿到
   // '~~~\nZ\n```\n…'）。收尾圍欄必須跟開頭圍欄同字元、不比它短 —— 見
   // closesFence()。
-  {
+  if (seg.scenario('a nested fence is not an empty fence, and nothing is injected')) {
     const MD = '# Doc\n\nAlpha.\n\n~~~\n```\nx\n```\n~~~\n\nBravo.\n';
     const ctx = await newPage(MD);
     assert.deepStrictEqual(
@@ -5428,7 +5434,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'K1：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: a nested fence is not an empty fence, and nothing is injected — OK');
+  if (seg.also()) console.log('journey: a nested fence is not an empty fence, and nothing is injected — OK');
 
   // ── F10 fix round 2 (K2): 使用者自己把尾巴刪掉，不是被吞噬 ───────────────
   //
@@ -5441,7 +5447,7 @@ async function main() {
   // 拿 588ae30 的 client 跑同一批（CLIENT_OVERRIDE）：X4／P1／P7 在它上面是紅的
   // （banner=YES），P2 在它上面就已經是綠的 —— P2 守的是「刪掉收尾圍欄，而它
   // 後面本來就沒東西」這個更窄的形狀，兩版都靜默，它在這裡是防迴歸而不是紅轉綠。
-  {
+  if (seg.scenario('trimming your own tail through the closing fence raises nothing')) {
     const FDOC = '# Doc\n\nAlpha.\n\n```js\nconst a = 1;\n```\n\n## Next\n\nBravo.\n';
     const CODE = '.ed-block[data-block-type="code"]';
     // X4 / P1 / P2：全文原始碼裡往檔尾 trim。
@@ -5643,7 +5649,7 @@ async function main() {
   //  * 歸屬測試的後半「這一行【現在】已經不在 code block 外面了」—— 少了它，
   //    使用者把最後一段換成一道沒閉合的圍欄、而圍欄本文剛好跟文件別處某一段
   //    一字不差時，那一段明明還好端端在外面，卻會被算成被吃掉。
-  {
+  if (seg.scenario('each half of the swallow discriminant has a row that pins it')) {
     const openRawViaGutter = async (ctx, sel) => {
       await ctx.page.hover(sel);
       await new Promise((r) => setTimeout(r, 150));
@@ -5894,7 +5900,7 @@ async function main() {
   // banner），漏報那些反過來（必須出現）。漏報那些在 588ae30 上是會叫的 —— 它
   // 們是上一版
   // （fd2913f）自己引進的迴歸。
-  {
+  if (seg.scenario('absorption is counted, not merely detected')) {
     const NL = '\n';
     const SW = SWALLOW_MSG;
     const CODE = '.ed-block[data-block-type="code"]';
@@ -6030,7 +6036,7 @@ async function main() {
   // '```\nx\n<候選>\nAFTER\n'，看 buildBlockMap 有沒有把 AFTER 留在外面）：收尾行
   // 後面跟一個 tab 時 marked 說【沒收】。上一版的 `[ \t]*` 說收了 —— 那正是 K3
   // 的 FN1 形狀，只是換一個字元。
-  {
+  if (seg.scenario('the closing-fence rule follows marked, tab and all')) {
     const TAB = String.fromCharCode(9);
     const MD = '# Doc\n\nAlpha.\n\n```js\nconst a = 1;\n```\n\n## Next\n\nBravo.\n';
     const ctx = await newPage(MD);
@@ -6061,7 +6067,7 @@ async function main() {
   // '```js' 變成 'Z```js'，開頭圍欄消失，收尾那道 ``` 反而變成開頭，後面的 Tail.
   // 被吃進去（實測 ablation 之後 blocks 從
   // heading paragraph code[4,6] paragraph 變成 heading paragraph[3,5] code[6,8]）。
-  {
+  if (seg.scenario('a backtick in the info string is not a fence opener')) {
     const MD = '# Doc\n\n``` a`b\n```js\ncode\n```\n\nTail.\n';
     const ctx = await newPage(MD);
     assert.deepStrictEqual(
@@ -6123,7 +6129,7 @@ async function main() {
   //    「真」。那正是 K2 那族誤報。
   //
   // 改成逐行、命中就 return true：一行要自己同時滿足前半與後半才算數。
-  {
+  if (seg.scenario('absorption is judged per line, not by two sums that cancel')) {
     const NL = '\n';
     const SW = SWALLOW_MSG;
     const CODE = '.ed-block[data-block-type="code"]';
@@ -6224,7 +6230,7 @@ async function main() {
   //
   // 「最多三個前導空格」與「至少三個圍欄字元」原本沒有任何一列釘住 —— 單獨把
   // 它們 ablate 掉，整份案例照樣全綠。下面補上。
-  {
+  if (seg.scenario('the fence-opener rules are pinned too')) {
     // 縮排四格的 ```sh 對 marked 而言是【縮排式】code block，不是圍欄。少了前導
     // 空格上限那一條，它會被當成 fenced —— 於是它那些行在上一份 render 裡就被算
     // 成「已經在圍欄裡」，被真的圍欄吃進去時判別式就看不見。
@@ -6304,7 +6310,7 @@ async function main() {
   //   mid-burst   title "doc"    navBlocked false   page.url() "about:blank"
   //   blur 之後    title "● doc"  navBlocked true    page.url() 沒有變
   // 也就是說整條關分頁的路徑，對「還沒 blur 的那一筆」完全沒有網。
-  {
+  if (seg.scenario('N5-undo an undo past a save point cannot make a later edit read clean')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.keyboard.type(' unsaved');
@@ -6332,7 +6338,7 @@ async function main() {
   // 仍然是綠的 —— 光是點進去不會產生任何 mutation，標題沒有人去重畫 —— 紅的
   // 是下面那一條，因為 beforeunload 是【當下】現算的：使用者什麼都沒改，卻
   // 被一個關不掉的離站對話框擋住。
-  {
+  if (seg.also()) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -6351,7 +6357,7 @@ async function main() {
   }
   // 表格 cell 也是同一個 burst 底座，而它走的是另一個開場函數 —— 少了那一邊
   // 的接線，在 cell 裡打字一樣不會亮 ●。
-  {
+  if (seg.also()) {
     const ctx = await newPage('# Doc\n\n| A | B |\n| --- | --- |\n| one | two |\n');
     await ctx.page.click('.ed-block[data-block-type="table"] td');
     await ctx.page.keyboard.type('X');
@@ -6366,7 +6372,7 @@ async function main() {
   // 反過來的一半：burst 自己被 Ctrl+Z 收回原狀（面被整段換掉，不是逐字改），
   // ● 必須跟著消失，離站警告也不能再擋。少了它，使用者撤銷完自己的輸入之後
   // 仍然會被一個沒有東西可救的對話框攔住。
-  {
+  if (seg.also()) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.keyboard.type('ZZ');
@@ -6399,7 +6405,7 @@ async function main() {
   // `TypeError: Cannot read properties of null (reading 'editEl')`，堆疊是
   // burstHasUncommittedEdit ← setDirty ← save，而存完之後標題讀回來仍然是
   // "● doc"。
-  {
+  if (seg.also()) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.keyboard.type(' typed');
@@ -6431,7 +6437,7 @@ async function main() {
   // 衝突 banner 的 Reload 會把「被撤銷掉的那次存檔」跟「新打的這一筆」一起丟掉。
   //
   // 這一列走的是離站對話框，跟 N5 家族其他列同一支觀測器。
-  {
+  if (seg.also()) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.keyboard.type(' ONE');
@@ -6499,7 +6505,7 @@ async function main() {
   // 窗口是用「延後 /api/save 的【回覆】」做出來的，不是靠時間賽跑：請求照常
   // 立刻送出（送出去的位元組因此是撤銷【之前】那一份，這正是本列的前提），
   // 只有 resolve 被押後。
-  {
+  if (seg.scenario('N5-inflight a Ctrl+Z inside a save round-trip is not marked as saved')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.evaluate(() => {
       const orig = window.fetch;
@@ -6595,7 +6601,7 @@ async function main() {
   // 覆到了才送（save() 自己排隊）。以前它帶著過期的 baseline 送出去、409、衝
   // 突卡跳出來，檔案其實已經存好了。這一列從「第二個必然 409」遷移成「第二個
   // 等第一個、然後 200，沒有衝突卡」；第一個 200 算數的性質原樣保留。
-  {
+  if (seg.scenario('N5-two-saves a second Ctrl+S waits for the first reply, and that 200 counts')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.evaluate(() => {
       const orig = window.fetch;
@@ -6692,7 +6698,7 @@ async function main() {
   // 實測（把監看的 attributes 那一項拿掉、其餘不動、同樣用真滑鼠驅動）：
   // title 停在 "doc"，而 navBlocked 仍然是 true —— 判別式看得見這筆編輯，
   // 分頁標題看不見。那個組合同時也證明這一列的 ● 不是 commit 給的。
-  {
+  if (seg.scenario('closing the tab mid-burst is blocked and the title shows ●')) {
     const ctx = await newPage('# Doc\n\n| A | B |\n| --- | --- |\n| one | two |\n');
     const colB = await ctx.page.evaluate(() => {
       const table = document.querySelector('.ed-block[data-block-type="table"] table');
@@ -6738,7 +6744,7 @@ async function main() {
       'N5 對齊：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: closing the tab mid-burst is blocked and the title shows ● — OK');
+  if (seg.also()) console.log('journey: closing the tab mid-burst is blocked and the title shows ● — OK');
 
   // ══ F12：窄視窗下的工具列 ══════════════════════════════
   //
@@ -6748,7 +6754,7 @@ async function main() {
   // pointer-events: none，所以 hit test 落在按鈕、不落在槽上。因此【被槽蓋住
   // 也算拿得到】。那條 pointer-events 規則的承重性由 lib/md2doc.js 裡
   // .ed-toolbar-status 自己的註解記下的驅動量測守著，不在這一列。
-  for (const w of [820, 640, 420]) {
+  if (seg.scenario('every toolbar button is reachable at 820/640/420')) for (const w of [820, 640, 420]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -6802,7 +6808,7 @@ async function main() {
       w + '×900 F12：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: every toolbar button is reachable at 820/640/420 — OK');
+  if (seg.also()) console.log('journey: every toolbar button is reachable at 820/640/420 — OK');
 
   // 捲動提示：兩端的漸層只在那一側真的還藏著東西時亮。斷的是 computed
   // background-image，不是屬性也不是那兩個 custom property —— 那是整條鏈的
@@ -6829,7 +6835,7 @@ async function main() {
   // runner 沒有，按鈕寬度跟著機器上裝的字型走，所以 420 不再釘 max 的精確值：
   // 只釘 at 圖案，再加下限 max ≥ 200 —— 那才是 max 原本要守的東西，讓中間
   // 取樣點 Math.round(max/2) 離 1 與 max - 1 都夠遠（不是薄冰）。1400 仍釘 0。
-  for (const w of [1400, 420]) {
+  if (seg.scenario('the toolbar says which end still has buttons behind it')) for (const w of [1400, 420]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -6870,12 +6876,12 @@ async function main() {
       w + '×900 捲動提示：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the toolbar says which end still has buttons behind it — OK');
+  if (seg.also()) console.log('journey: the toolbar says which end still has buttons behind it — OK');
 
   // 視窗變寬把藏起來的按鈕全還回來了，提示就必須熄掉。這一段不捲、也不動
   // 任何會讓 deriveState() 改變的東西（游標留在原地），所以只有 resize
   // 監聽器能把它熄掉 —— 拿掉那個監聽器這一列就紅。
-  {
+  if (seg.scenario('widening the window puts the scroll hint out')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: 420, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -6894,7 +6900,7 @@ async function main() {
       '捲動提示 resize：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: widening the window puts the scroll hint out — OK');
+  if (seg.also()) console.log('journey: widening the window puts the scroll hint out — OK');
 
   // v3.10.0 B 外觀: the "a wider button label lights the scroll hint back up"
   // scenario is retired. It needed the H key's label growing H -> H1 to open
@@ -6939,7 +6945,7 @@ async function main() {
   // 的一顆）→ 回編輯面 → 繼續打 → 存檔。整段期間磁碟必須一個位元組都沒動，
   // 打的字必須還在。順帶釘住入口手勢的兩個合取項：少了 Alt 的 F10 不得進去，
   // 帶了 Alt 但不是 F10 的鍵也不得進去。
-  {
+  if (seg.scenario('the toolbar is reachable from the keyboard and gives the caret back')) {
     const ctx = await newPage(F12_MD);
     await setViewportSettled(ctx.page, { width: 420, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -7011,13 +7017,13 @@ async function main() {
       'F12 K1：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the toolbar is reachable from the keyboard and gives the caret back — OK');
+  if (seg.also()) console.log('journey: the toolbar is reachable from the keyboard and gives the caret back — OK');
 
   // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除）。420 寬時
   // 它在靜止位置根本不在畫面上 —— 這一列斷的是
   // 游標每一站都被捲進「按鈕真正站得住」的那條帶子裡（畫面內，且不在模式槽
   // 底下），而不只是「屬性寫對了」。
-  {
+  if (seg.scenario('the keyboard cursor scrolls the bar to the button it lands on')) {
     const ctx = await newPage(F12_MD);
     await setViewportSettled(ctx.page, { width: 420, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -7061,10 +7067,10 @@ async function main() {
       'F12 K2：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the keyboard cursor scrolls the bar to the button it lands on — OK');
+  if (seg.also()) console.log('journey: the keyboard cursor scrolls the bar to the button it lands on — OK');
 
   // K3：鍵盤按下去跟滑鼠按下去要是同一件事。
-  {
+  if (seg.scenario('Enter on the keyboard cursor does what pressing the button does')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7085,7 +7091,7 @@ async function main() {
       'F12 K3：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: Enter on the keyboard cursor does what pressing the button does — OK');
+  if (seg.also()) console.log('journey: Enter on the keyboard cursor does what pressing the button does — OK');
 
   // K4：游標腳下那顆被 updateToolbar() 關掉時。真焦點在這裡會被瀏覽器丟回
   // BODY，而從 BODY 按 Tab 又拿不回來；虛擬游標改成走到下一顆還開著的。
@@ -7094,7 +7100,7 @@ async function main() {
   // 存完檔就被 updateToolbar() 關掉 —— 同一個「游標腳下那顆死掉」的形狀。
   // 期望值不寫死：從存檔【之後】實際開著的按鈕裡，取 save 之後（循環）的
   // 第一顆，跟 moveToolbarCursor() 自己的規則同一個定義。
-  {
+  if (seg.scenario('the keyboard cursor steps off a button that just went dead')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await ctx.page.keyboard.press('End');
@@ -7133,12 +7139,12 @@ async function main() {
       'F12 K4：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the keyboard cursor steps off a button that just went dead — OK');
+  if (seg.also()) console.log('journey: the keyboard cursor steps off a button that just went dead — OK');
 
   // K5：被排除的那個機制（把 .ed-toolbar 加進 focusout 豁免）就是死在這一段
   // 上 —— 打字、移焦工具列、點進【第三個地方】、再打字，磁碟少了一個字。
   // 虛擬游標沒有「離開工具列」這個焦點事件可言，所以走的還是原本那條路。
-  {
+  if (seg.scenario('visiting the bar then typing somewhere else loses nothing')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7180,11 +7186,11 @@ async function main() {
       'F12 K5：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: visiting the bar then typing somewhere else loses nothing — OK');
+  if (seg.also()) console.log('journey: visiting the bar then typing somewhere else loses nothing — OK');
 
   // K6：Escape 的名次。H▾ 是從工具列裡升起來的選單，所以它先退場，鍵盤模式
   // 才退場；兩發 Escape 都不得走到「還原 burst」那一支 —— 沒提交的字必須還在。
-  {
+  if (seg.scenario('Escape takes the H▾ menu first and the keyboard mode second')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7256,13 +7262,13 @@ async function main() {
       'F12 K6：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: Escape takes the H▾ menu first and the keyboard mode second — OK');
+  if (seg.also()) console.log('journey: Escape takes the H▾ menu first and the keyboard mode second — OK');
 
   // K7：兩種狀態都到得了，而且進去不動任何東西。區塊選取模式下，選取在進
   // 工具列之後原封不動，Escape 的名次是「先退工具列、再清選取」。順帶釘住
   // 「打字就交還鍵盤」。（v3.10.0 前還有第三種：原始碼模式的 textarea，隨原始碼
   // 模式一起移除。）
-  {
+  if (seg.scenario('edit, source and block-selection all reach the bar')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.evaluate(() => window.__edTestSetSelection(3, 5));
     await new Promise((r) => setTimeout(r, 200));
@@ -7294,7 +7300,7 @@ async function main() {
       'F12 K7：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  {
+  if (seg.also()) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7313,7 +7319,7 @@ async function main() {
       'F12 K7 handback：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  {
+  if (seg.also()) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7331,14 +7337,14 @@ async function main() {
       'F12 K7 toggle：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: edit, source and block-selection all reach the bar — OK');
+  if (seg.also()) console.log('journey: edit, source and block-selection all reach the bar — OK');
 
   // K8：游標腳下那顆若是關著的，Enter 不得把它按下去。這一格是【人造】的 ——
   // 走位本身會跳過關著的按鈕、updateToolbar() 收尾又會把游標推離剛被關掉的
   // 那顆，所以產品路徑走不到這裡。這一列直接把那顆按鈕設成 disabled 再按，
   // 量的是那道防線本身的契約：滑鼠這邊由瀏覽器不派送 disabled 按鈕的 click
   // 事件擋著，鍵盤這邊沒有人替它擋。
-  {
+  if (seg.scenario('Enter refuses a button that is switched off under the cursor')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7362,12 +7368,12 @@ async function main() {
       'F12 K8：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: Enter refuses a button that is switched off under the cursor — OK');
+  if (seg.also()) console.log('journey: Enter refuses a button that is switched off under the cursor — OK');
 
   // K9：選單升起來以後，游標提示與選單不得各說各話。修之前：交還鍵盤那一支
   // 把游標提示收掉、H▾ 卻還立在畫面上，於是那個狀態下只有 Escape 有用。
   // 兩條路各釘一列 —— 沒被指名的鍵（交還）與方向鍵（游標走開）。
-  for (const gesture of ['x', 'ArrowRight']) {
+  if (seg.scenario('the H▾ menu and the keyboard cursor go down together')) for (const gesture of ['x', 'ArrowRight']) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7409,11 +7415,11 @@ async function main() {
       'F12 K9：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the H▾ menu and the keyboard cursor go down together — OK');
+  if (seg.also()) console.log('journey: the H▾ menu and the keyboard cursor go down together — OK');
 
   // K10：Shift 被排除在交還規則外，所以 Shift+方向鍵還是走工具列游標，
   // 而不是掉下去變成區塊選取的延伸。
-  {
+  if (seg.scenario('Shift+arrow stays on the toolbar cursor')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7433,7 +7439,7 @@ async function main() {
       'F12 K10：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: Shift+arrow stays on the toolbar cursor — OK');
+  if (seg.also()) console.log('journey: Shift+arrow stays on the toolbar cursor — OK');
 
   // K11：【單獨】按下一顆修飾鍵 —— 不是和別的鍵組成和弦，就是那一顆自己。
   // 瀏覽器對這個動作照樣派送 keydown，`e.key` 就是那顆鍵的名字，而交還規則
@@ -7443,7 +7449,7 @@ async function main() {
   // 前提斷言不可省：若這台瀏覽器根本不為裸按的修飾鍵派送 keydown，下面那串
   // 斷言會在「什麼都沒發生」的情況下自動全綠，看起來像釘住了其實沒有。所以
   // 先斷「這四發 keydown 真的到了」。
-  {
+  if (seg.scenario('a bare modifier press leaves the keyboard cursor alone')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7482,7 +7488,7 @@ async function main() {
       'F12 K11：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: a bare modifier press leaves the keyboard cursor alone — OK');
+  if (seg.also()) console.log('journey: a bare modifier press leaves the keyboard cursor alone — OK');
 
   // K12 (v3.4.0 §3): `save` is now BUTTON_DEFS' own FIRST button (group
   // 'file', listed ahead of 'history'), so it is the one moveToolbarCursor()
@@ -7492,7 +7498,7 @@ async function main() {
   // halves, same fixture: a clean document must skip it (landing on 'undo'
   // instead, same as every pre-v3.4.0 F12 scenario above that opens on a
   // clean doc), and a dirty one must actually reach it.
-  {
+  if (seg.scenario('the keyboard cursor reaches save, and skips it when it is dead')) {
     const ctx = await newPage(F12_MD);
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -7521,12 +7527,12 @@ async function main() {
       'F12 K12：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the keyboard cursor reaches save, and skips it when it is dead — OK');
+  if (seg.also()) console.log('journey: the keyboard cursor reaches save, and skips it when it is dead — OK');
 
   // ── F4: 轉換子選單的項目在矮視窗下都必須可達 ────────────────────────
   // 量測基礎：開 ⠿ + 轉換成整段手勢從未讀過 window.innerHeight/innerWidth
   // （對照組 .ed-seltb 的路徑會讀），即 clamp 從未寫過，不是寫壞。
-  {
+  if (seg.scenario('the convert submenu stays inside the viewport')) {
     const filler = Array.from({ length: 40 }, (_, i) => 'Filler ' + i + '.').join('\n\n');
     const ctx = await newPage('# Doc\n\n' + filler + '\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 700 });
@@ -7583,14 +7589,14 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F4：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the convert submenu stays inside the viewport — OK');
+  if (seg.also()) console.log('journey: the convert submenu stays inside the viewport — OK');
 
   // ── F5 (fix round 1, Ruling T9-5): H▾ 下拉在矮視窗下都必須可達 ──────────
   // 量測基礎：見 task-9-fix1.md 附的表 —— 修前 700px 是 0/6，200px 變成 1/6。
   // 這裡選 200px：低於此高度落進 .ed-toolbar-menu 的 max-height/overflow-y
   // 保底（F1 的 flex-shrink 先於捲動），off 不必是 0；200px 這一格是 shift-to-fit
   // 單獨就該打平的那一格。
-  {
+  if (seg.scenario('the H▾ dropdown stays inside the viewport')) {
     const ctx = await newPage('## Alpha heading\n\nbravo two\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 200 });
     await ctx.page.click('.ed-block[data-block-id="0"] .ed-wys-armed');
@@ -7628,7 +7634,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F5：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the H▾ dropdown stays inside the viewport — OK');
+  if (seg.also()) console.log('journey: the H▾ dropdown stays inside the viewport — OK');
 
   // ── F6 (fix round 1, Ruling T9-5): 列 grip 選單在矮視窗下都必須可達 ──────
   // 量測基礎：見 task-9-fix1.md —— row-edge 在 700/300/150px 都是 off 1/2，
@@ -7636,7 +7642,7 @@ async function main() {
   // （不開 burst）：既有的 V3 drop-indicator 場景已經證實 hover + 等 grip
   // 出現這個順序才是可靠的路徑，點進 cell 開 burst 會讓 burst 自己的
   // resolve/blur 生命週期在稍後把 grip 收掉。
-  {
+  if (seg.scenario('the row-edge menu stays inside the viewport')) {
     const teRows = Array.from({ length: 20 }, (_, i) => '| r' + i + 'a | r' + i + 'b |').join('\n');
     const ctx = await newPage('# Doc\n\n| A | B |\n| --- | --- |\n' + teRows + '\n');
     const H = 700;
@@ -7692,7 +7698,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F6：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the row-edge menu stays inside the viewport — OK');
+  if (seg.also()) console.log('journey: the row-edge menu stays inside the viewport — OK');
 
   // ── F2: 行內標記按鈕必須說出選取【已經】是什麼 ───────────────────────────
   //
@@ -7705,7 +7711,7 @@ async function main() {
   // 三支分支只有第三支被 trimRangeToText() 守住，前兩支照樣跑完，所以那一格
   // 的 B 必須是「按得下去而且已按下」，同一個選取的 I 才是 INERT。無條件畫
   // INERT 會停用一顆本來會動的按鈕。
-  {
+  if (seg.scenario('the inline mark buttons say what the selection already is')) {
     const ctx = await newPage('# Doc\n\nAlpha **bold text** and *ital* and plain words.\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -7883,14 +7889,14 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F2：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the inline mark buttons say what the selection already is — OK');
+  if (seg.also()) console.log('journey: the inline mark buttons say what the selection already is — OK');
 
   // ── F2d: 全空白選取落在 <strong> 內時，按 B 真的會 unwrap ────────────────
   //
   // 這是 F2 那格「不得無條件畫 INERT」背後的行為本身：INERT 的判別式只在
   // applyMarkToggle() 會走第三支時成立，而這個選取走的是第一支。不量這一列
   // 的話，「前兩支照樣跑完」就只是一句沒有量測的機制敘述。
-  {
+  if (seg.scenario('an all-whitespace selection inside a mark still unwraps it')) {
     const ctx = await newPage('# Doc\n\nAlpha **bold text** and plain words.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 250));
@@ -7926,7 +7932,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F2d：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: an all-whitespace selection inside a mark still unwraps it — OK');
+  if (seg.also()) console.log('journey: an all-whitespace selection inside a mark still unwraps it — OK');
 
   // ── F2e: .ed-seltb 自己那顆按下去之後也要改口 ──────────────────────────────
   //
@@ -7944,7 +7950,7 @@ async function main() {
   // reselectAndReposition() 的 removeAllRanges／addRange 拿掉（其餘不動）：
   // 這一列紅，而同一次跑動裡 F2 那格按主工具列的 after-press 仍然綠 —— 兩條
   // 重畫路徑真的是分開的。
-  {
+  if (seg.scenario('the floating bar changes its mind after its own button is pressed')) {
     const ctx = await newPage('# Doc\n\nAlpha **bold text** and plain words.\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -8011,7 +8017,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F2e：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the floating bar changes its mind after its own button is pressed — OK');
+  if (seg.also()) console.log('journey: the floating bar changes its mind after its own button is pressed — OK');
 
   // ── F2c: .ed-seltb 的 U 不在主工具列的 state 裡，不得被 sig 早退擋掉 ──────
   //
@@ -8019,7 +8025,7 @@ async function main() {
   // 只有主工具列那些按鈕。.ed-seltb 多一顆 U —— 選取在純文字與 <u> 之間移動
   // 時，主工具列那五顆的答案全都是 none，sig 逐位元組相同、早退成立，U 卻該
   // 從 false 變成 true。所以 paintSelToolbarMarks() 必須在早退之前跑。
-  {
+  if (seg.scenario('the floating bar repaints a button the fixed bar has no opinion about')) {
     const ctx = await newPage('# Doc\n\nplain <u>under</u> text here.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 250));
@@ -8063,7 +8069,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F2c：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the floating bar repaints a button the fixed bar has no opinion about — OK');
+  if (seg.also()) console.log('journey: the floating bar repaints a button the fixed bar has no opinion about — OK');
 
   // ── F2b: 量 mark 身分不得動到使用者的選取（trimRangeToText 的 cloneRange）─
   //
@@ -8073,7 +8079,7 @@ async function main() {
   // 的地方接續。這裡用真鍵盤把選取一格一格拉過 <strong>，兩種斷言：每一步
   // 派發 selectionchange 前後的邊界必須逐位元組相同（whole/overlapping/trim
   // 三支都不得寫入），而且選到的字串必須一次長一個字。
-  {
+  if (seg.scenario('measuring the marks leaves the selection alone')) {
     const ctx = await newPage('# Doc\n\nAlpha **bold text** and *ital* and plain words.\n');
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 250));
@@ -8113,7 +8119,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F2b：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: measuring the marks leaves the selection alone — OK');
+  if (seg.also()) console.log('journey: measuring the marks leaves the selection alone — OK');
 
 
   // ── F8: 有待提交的編輯時，第一次點進表格必須落在【被點的】那一格 ────────
@@ -8187,7 +8193,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 250));
   };
   const T13_TABLE = '| A | B |\n|---|---|\n| c1 | c2 |\n| c3 | c4 |\n';
-  for (const primed of [false, true]) {
+  if (seg.scenario('the first click into a table lands where you clicked')) for (const primed of [false, true]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\n' + T13_TABLE);
     if (primed) {                       // 先做一次無關的 commit，讓 lastParts 非 null
       await ctx.page.click('.ed-block[data-block-id="0"] .ed-wys-armed');
@@ -8215,7 +8221,7 @@ async function main() {
       'F8(primed=' + primed + ')：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: the first click into a table lands where you clicked — OK');
+  if (seg.also()) console.log('journey: the first click into a table lands where you clicked — OK');
 
   // ── F8 的復原錨點：兩個 handle 各有對方接不住的提交形狀 ──────────────────
   //
@@ -8226,7 +8232,7 @@ async function main() {
   //
   // 行數變、block 數不變：raw 把一行的段落換成三行的段落。表格的
   // data-block-id 沒動，startLine 往後位移。
-  {
+  if (seg.scenario('a table the commit renumbered or moved is still recognised')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\n' + T13_TABLE);
     await t13DirtyRaw(ctx, 'one\nmore\nlines');
     await t13LastCellClick(ctx.page);
@@ -8239,7 +8245,7 @@ async function main() {
   // block 數變、行數不變：raw 把兩行的段落換成兩行的兩個標題。表格的
   // startLine 沒動，data-block-id 從 2 變 3 —— blockmap 每次 render 都從 0
   // 重編號，這正是 ensureTableBurstOpen() 的 S1 註解寫下來的那件事。
-  {
+  if (seg.also()) {
     const ctx = await newPage('# Doc\n\nAlpha para one\ncontinued line.\n\n' + T13_TABLE);
     await t13DirtyRaw(ctx, '# One\n# Two');
     await t13LastCellClick(ctx.page);
@@ -8252,7 +8258,7 @@ async function main() {
   // 同一個位移形狀，但文件裡有【兩張】表：舊 id 現在指到的是隔壁那張表，而
   // (row, col) 座標在那張表裡也存在。tableIdentityOf() 是攔住這一發的東西；
   // 拿掉它，游標會落在使用者沒碰過的那張表的 c1。
-  {
+  if (seg.also()) {
     const ctx = await newPage('# Doc\n\nAlpha para one\ncontinued line.\n\n'
       + T13_TABLE + '\n| Q |\n|---|\n| q1 |\n');
     await t13DirtyRaw(ctx, '# One\n# Two');
@@ -8263,7 +8269,7 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'F8/兩張表：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  console.log('journey: a table the commit renumbered or moved is still recognised — OK');
+  if (seg.also()) console.log('journey: a table the commit renumbered or moved is still recognised — OK');
 
   // ── F7: ＋ 泡泡不得在使用者伸手過去的半路上自己消失 ─────────────────────
   //
@@ -8285,7 +8291,7 @@ async function main() {
   // 屬性：路上被藏起來過就算紅。停下來之後的可點性另外斷言，但它單獨看會
   // 受奇偶影響 —— 未修時 target 在泡泡與底下元素之間逐事件交替，停在哪一
   // 邊由落在泡泡上的事件數的奇偶決定。屬性觀察不受這件事影響。
-  {
+  if (seg.scenario('the ＋ bubble survives you reaching for it')) {
     // 走一趟「伸手過去」：先把指標放在 `from` 把泡泡叫起來，裝上盯著
     // hidden 的 MutationObserver，再用多步移動走到 `to`。
     const reachForBubble = async (page, sel, from, to, steps) => {
@@ -8420,7 +8426,7 @@ async function main() {
   // the GRIP fell through to hideTableGrips() and vanished, along with the
   // module-level refs (gripRowTableEl/gripRowEl) it needs to redraw itself
   // when the pointer leaves the bubble again.
-  {
+  if (seg.scenario('standing on the ＋ bubble no longer hides the row grip')) {
     const ctx = await newPage('# Doc\n\n| A | B |\n|---|---|\n| c1 | c2 |\n| c3 | c4 |\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     const headerCellPt = await ctx.page.evaluate(() => {
@@ -8490,7 +8496,7 @@ async function main() {
   // handler 照樣 preventDefault()，連瀏覽器自己的 Tab 巡覽都被吃掉。
   // v3.15.0 T8 (D20)：最後一格的 Tab 改成【新增一列】、游標落在新列第一格；
   // 往前離開表格改用最後一列的 ↓。落點仍要是下一個段落的內容起點。
-  {
+  if (seg.scenario('Tab walks the cells, selects each one, adds a row at the end, and ↓ leaves the table')) {
     const ctx = await newPage('# Doc\n\n| A | B |\n|---|---|\n| c1 | c2 |\n\nAfter paragraph.\n');
     await ctx.page.click('.ed-wys-table thead th');
     await new Promise((r) => setTimeout(r, 250));
@@ -8543,7 +8549,7 @@ async function main() {
 
   // 頭尾對稱：第一格的 Shift+Tab 要往回跨出去。這一列的表格是【乾淨的】，所以
   // 走的是「沒有提交、目標元素從頭到尾沒被換掉」那一支。
-  {
+  if (seg.scenario('Shift+Tab in the first cell leaves the table backwards')) {
     const ctx = await newPage('Before paragraph.\n\n| A | B |\n|---|---|\n| c1 | c2 |\n\nAfter paragraph.\n');
     await ctx.page.click('.ed-wys-table thead th');
     await new Promise((r) => setTimeout(r, 250));
@@ -8585,7 +8591,7 @@ async function main() {
   // table's first cell walks back over 'After paragraph.' and the heading to
   // 'Intro.' (each landing marked), then Tab ×2 walks forward over the heading
   // again. Both directions pass over the heading; neither may retitle it.
-  {
+  if (seg.scenario('T21 a Tab after the landing keeps walking, it does not retitle')) {
     const ctx = await newPage('Intro.\n\n### Build snippet\n\nAfter paragraph.\n\n| A | B |\n|---|---|\n| c1 | c2 |\n');
     await ctx.page.evaluate(() => { document.querySelectorAll('.ed-wys-cell')[0].focus(); });
     await new Promise((r) => setTimeout(r, 250));
@@ -8622,7 +8628,7 @@ async function main() {
     console.log('journey: T21 a Tab after the landing keeps walking, it does not retitle — OK');
   }
 
-  {
+  if (seg.scenario('T21 a Shift+Tab after the landing keeps walking backwards')) {
     const ctx = await newPage('- alpha\n  - epsilon\n\n| A | B |\n|---|---|\n| c1 | c2 |\n');
     await ctx.page.evaluate(() => { document.querySelectorAll('.ed-wys-cell')[0].focus(); });
     await new Promise((r) => setTimeout(r, 250));
@@ -8654,7 +8660,7 @@ async function main() {
   // landed on and Tab means heading depth again. (v3.15.0 T8: the landing is
   // a Shift+Tab out of the table's first cell — a Tab in its last cell adds a
   // row now.)
-  {
+  if (seg.scenario('T21 the landing mark is spent by typing and by pointing')) {
     const ctx = await newPage('Intro.\n\n### Build snippet\n\n| A | B |\n|---|---|\n| c1 | c2 |\n\nAfter paragraph.\n');
     await ctx.page.evaluate(() => { document.querySelectorAll('.ed-wys-cell')[0].focus(); });
     await new Promise((r) => setTimeout(r, 250));
@@ -8679,7 +8685,7 @@ async function main() {
 
   // ...and by pointing at it. A click that lands on the same surface does not
   // open a new burst, so nothing else would clear the mark.
-  {
+  if (seg.also()) {
     const ctx = await newPage('Intro.\n\n### Build snippet\n\n| A | B |\n|---|---|\n| c1 | c2 |\n\nAfter paragraph.\n');
     await ctx.page.evaluate(() => { document.querySelectorAll('.ed-wys-cell')[0].focus(); });
     await new Promise((r) => setTimeout(r, 250));
@@ -8710,7 +8716,7 @@ async function main() {
   // 的落點：第二個表格第一格 Shift+Tab 先往回跳過三個降級 block、落在
   // 'Landing.'（帶 landing 記號），再 Tab 往前跳過同樣三個、落在第二個表格
   // 的第一格。
-  {
+  if (seg.scenario('Tab skips degraded blocks and lands in the next table')) {
     const ctx = await newPage('| A | B |\n|---|---|\n| c1 | c2 |\n\nLanding.\n\n```js\nconst x = 1;\n```\n\n' +
       '> a quote\n\n---\n\n| P | Q |\n|---|---|\n| p1 | q1 |\n');
     await ctx.page.evaluate(() => {
@@ -8755,7 +8761,7 @@ async function main() {
   // 死鍵在螢幕上跟「找不到落點所以不動」長得一模一樣。它會紅的對象是一個把這
   // 個按鍵交還給瀏覽器的修法 —— 已用「Tab 分支不呼叫 preventDefault()」單獨
   // ablate 過，那一改就讓它紅。
-  {
+  if (seg.scenario('Tab with nowhere to go stays put and stays swallowed')) {
     const ctx = await newPage('```js\nconst x = 1;\n```\n\n| A | B |\n|---|---|\n| c1 | c2 |\n');
     await ctx.page.evaluate(() => {
       window.__tabPrevented = null;
@@ -8785,7 +8791,7 @@ async function main() {
 
   // T15-5：Tab 造出來的整格選取不得讓浮動的 .ed-seltb 每按一次就彈一次；
   // 使用者自己重新選一次同樣的範圍時它必須照樣出現。
-  {
+  if (seg.scenario('the Tab selection keeps .ed-seltb down, a hand-made one raises it')) {
     const ctx = await newPage(
       '# Doc\n\n| Alpha | Beta |\n|---|---|\n| c1 | GammaGammaGamma |\n\nAfter paragraph.\n');
     await ctx.page.click('.ed-wys-table thead th');
@@ -8854,7 +8860,7 @@ async function main() {
 
   // 同一個解除條件，改走鍵盤（沒有滑鼠、沒有瀏覽器的文字拖曳可以混淆）：
   // ArrowLeft 把選取塌成游標，Shift+End 再選回一模一樣的整格內容。
-  {
+  if (seg.scenario('collapsing then reselecting by keyboard raises .ed-seltb again')) {
     const ctx = await newPage(
       '# Doc\n\n| Alpha | Beta |\n|---|---|\n| c1 | GammaGammaGamma |\n\nAfter paragraph.\n');
     await ctx.page.click('.ed-wys-table thead th');
@@ -8894,7 +8900,7 @@ async function main() {
   // case below is driven through pressClick() (real press-hold-release,
   // §0's own "dirty burst + real press timing" class of defect) rather than
   // a synthetic .click(), since three of the six scenarios are dirty bursts.
-  {
+  if (seg.scenario('quote/code/line and undo/image over a dirty burst give the caret back')) {
     const sel = '.ed-block[data-block-type="paragraph"] .ed-wys-armed';
 
     // quote / code / line: a CLEAN burst (just a click, no typing) is enough
@@ -8984,7 +8990,7 @@ async function main() {
   // highlighted yet, Enter/Space still just toggle the H▾ button itself
   // (K6's exact pinned shape), so this row is deliberately layered on top of
   // K6 rather than replacing any of it.
-  {
+  if (seg.scenario('the H▾ dropdown items are keyboard-reachable')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     const enterKeynav = async () => {
       await ctx.page.keyboard.down('Alt');
@@ -9062,7 +9068,7 @@ async function main() {
   // `#doc-search-input` (lib/md2doc.js's reader-sidebar markup) — scoped to
   // the keyboard path only, so a mouse click on the same button still does
   // not steal focus from whatever burst the mouse user had open.
-  {
+  if (seg.scenario('opening the outline drawer by keyboard lands inside it')) {
     const ctx = await newPage(
       '# Doc\n\n## Section One\n\nAlpha paragraph.\n\n## Section Two\n\nBravo paragraph.\n');
     const enterKeynav = async () => {
@@ -9117,7 +9123,7 @@ async function main() {
   // Tab (review I3, below this row): Tab is asserted separately since it
   // exits keynav WITHOUT a banner (a legitimate ARIA-toolbar "leave"
   // gesture, not a stray key with nowhere to go).
-  {
+  if (seg.scenario('a stray key inside toolbar keynav says the cursor is going away')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     const enterKeynav = async () => {
       await ctx.page.keyboard.down('Alt');
@@ -9192,7 +9198,7 @@ async function main() {
   // standalone control (INPUT/TEXTAREA/SELECT) holds focus quietly ends
   // keynav first, with no banner (this is legitimate control use, not a
   // stray key with nowhere to go).
-  {
+  if (seg.scenario('a real control focused inside the drawer keeps its own keys')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     const enterKeynav = async () => {
       await ctx.page.keyboard.down('Alt');
@@ -9250,7 +9256,7 @@ async function main() {
   // legitimate "leave the toolbar" gesture per the ARIA toolbar pattern,
   // not a stray key with nowhere to go — no longer raises it at all (it
   // still exits keynav, unchanged).
-  {
+  if (seg.scenario('Escape dismisses the keynav banner, Tab never raises it')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     const enterKeynav = async () => {
       await ctx.page.keyboard.down('Alt');
@@ -9303,7 +9309,7 @@ async function main() {
   // toolbar instead of on top of it. Not a z-index change: the banner is
   // still the topmost thing on the page, it simply no longer shares the
   // toolbar's own band to be on top OF.
-  {
+  if (seg.scenario('the toolbar is still reachable under any banner')) {
     const ctx = await newPage('# H\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     const BUTTON_IDS = [
@@ -9379,7 +9385,7 @@ async function main() {
   // over. MEASURED (task-10-menu-collision-probe.js) with those four calls
   // temporarily removed: the dropdown stayed open (`.ed-toolbar-menu`
   // present) while the banner covered it — a real regression this row pins.
-  {
+  if (seg.scenario('a banner closes an open H▾ dropdown instead of painting over it')) {
     const ctx = await newPage('# H\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
 
@@ -9430,7 +9436,7 @@ async function main() {
   // BODY → TEXTAREA.ed-raw — philosophically consistent but never asked
   // for, and risking backlog #5's still-open Escape-discards-uncommitted-
   // edit gap right after a DESTRUCTIVE gesture.
-  {
+  if (seg.scenario('the raw-editor rescue stays scoped to the toolbar quote/code conversion')) {
     const clickGutterMenuItem = async (page, blockSel, label) => {
       await page.hover(blockSel);
       await pressClick(page, blockSel + ' .ed-handle', 80);
@@ -9504,7 +9510,7 @@ async function main() {
   // parameter threaded from activateToolbarCursor() (the one call path
   // that IS the keyboard route) through runToolbarAction() to
   // toggleOutlineSidebar().
-  {
+  if (seg.scenario('a mouse click on outline never steals focus, even with keynav still on')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await ctx.page.click('.ed-block[data-block-type="paragraph"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
@@ -9723,7 +9729,7 @@ async function main() {
     // Draw.io. `lastParts` was null until this tab's first commit, so the
     // re-bake was fetched, paid for and discarded while the server's baseline
     // advanced past it — the diagram stayed wrong for the whole session.
-    {
+    if (seg.scenario('drawio/F1 an untouched tab really does re-bake a changed .drawio')) {
       const ctx = await newPage(DRAWIO_MD, { 'd.drawio': SINGLE_V1 }, DRAWIO_SRV_OPTS);
       const before = await shownMark(ctx.page);
       assert.strictEqual(before, 'SINGLE_BOX',
@@ -9739,7 +9745,7 @@ async function main() {
 
     // (c) / F6 — the reader's open page survives a re-bake that REORDERED the
     // pages, and no banner is raised for an outcome that is not a loss.
-    {
+    if (seg.scenario('drawio/(c) a reordered re-bake keeps the reader on the same page')) {
       const ctx = await newPage(DRAWIO_MD, { 'd.drawio': ARCH_FLOW }, DRAWIO_SRV_OPTS);
       await pickPage(ctx.page, 2);
       const picked = await shownPage(ctx.page);
@@ -9767,7 +9773,7 @@ async function main() {
 
     // (c) / Ruling B2-P1 — the page really was deleted: fall back to the
     // first page AND say so visibly. Both outcomes must not be silent.
-    {
+    if (seg.scenario('drawio/(c) a deleted page falls back to page 1 with a visible banner')) {
       const ctx = await newPage(DRAWIO_MD, { 'd.drawio': ARCH_FLOW }, DRAWIO_SRV_OPTS);
       await pickPage(ctx.page, 2);
       assert.strictEqual(await shownPage(ctx.page), 'Flow', '前提失敗：必須先切到 Flow');
@@ -9790,7 +9796,7 @@ async function main() {
     }
 
     // A refresh arriving while the user is editing must not move the caret.
-    {
+    if (seg.scenario('drawio a background refresh never moves document.activeElement')) {
       const ctx = await newPage(DRAWIO_MD, { 'd.drawio': SINGLE_V1 }, DRAWIO_SRV_OPTS);
       await ctx.page.click('.ed-block[data-block-type="paragraph"]:last-child .ed-wys-armed');
       await new Promise((r) => setTimeout(r, 200));
@@ -9830,7 +9836,7 @@ async function main() {
     // /api/render after the signal is failed at the network layer (one of the
     // real bail paths, at client.js's `catch (e) { return; }`), and the
     // second heartbeat must still be told.
-    {
+    if (seg.scenario('drawio/F2 a bailed refresh is genuinely retried on the next heartbeat')) {
       const ctx = await newPage(DRAWIO_MD, { 'd.drawio': SINGLE_V1 }, DRAWIO_SRV_OPTS);
       await ctx.page.evaluate(() => {
         window.__renderCalls = 0;
@@ -9870,7 +9876,7 @@ async function main() {
     // showBanner()'s first statement removes whatever banner is up, and the
     // conflict banner is the user's only route to resolving a conflict on the
     // one data-safety-critical path this editor has (it carries Reload).
-    {
+    if (seg.scenario('drawio/F5 a background notice never clobbers the conflict banner')) {
       const ctx = await newPage(DRAWIO_MD, { 'd.drawio': ARCH_FLOW }, DRAWIO_SRV_OPTS);
       await pickPage(ctx.page, 2);
       assert.strictEqual(await shownPage(ctx.page), 'Flow', 'F5 前提失敗：必須先切到 Flow');
@@ -9938,7 +9944,7 @@ async function main() {
     // DOM, and the two disagreeing is what turned an editing surface parked in
     // that block into a full /api/render + headless-Chromium bake every 10
     // seconds forever, with the diagram never updating.
-    {
+    if (seg.scenario('drawio/G1 a block that merely quotes the markup is not a diagram block')) {
       const ctx = await newPage(FENCE_MD, { 'd.drawio': SINGLE_V1 }, DRAWIO_SRV_OPTS);
       const before = await shownMark(ctx.page);
       assert.strictEqual(before, 'SINGLE_BOX', 'G1 前提失敗：初始頁面必須已經烤好');
@@ -9990,7 +9996,7 @@ async function main() {
     // re-serialisation, so the cheap `parts[i] === lastParts[i]` equality
     // never fires on an unedited tab; without a bake-level comparison, a
     // change to a.drawio replaced the block holding b.drawio too.
-    {
+    if (seg.scenario('drawio/G4 one external write only re-swaps the diagram that changed')) {
       const ctx = await newPage(TWO_DIAGRAM_MD,
         { 'a.drawio': SINGLE_V1, 'b.drawio': ARCH_FLOW }, DRAWIO_SRV_OPTS);
       const marks = await ctx.page.evaluate(() =>
@@ -10029,7 +10035,7 @@ async function main() {
     // update the DOM never took. Silent, permanent, and F2's invariant broken
     // from the client side. Measured against both commits by the re-reviewer:
     // bd22ec6 updated B on the first beat, 945ca23 never did.
-    {
+    if (seg.scenario('drawio/H2 the second diagram in one block is not silently skipped')) {
       const ctx = await newPage(TWO_IN_ONE_MD,
         { 'a.drawio': SINGLE_V1, 'b.drawio': OTHER_V1 }, DRAWIO_SRV_OPTS);
       const before = await bothMarks(ctx.page);
@@ -10077,7 +10083,7 @@ async function main() {
     // `svg` — not anything about `<div>`. If that lands, this row goes red
     // and whoever changed it is pointed at the scoped resets in
     // refreshStaleDrawio() that go live with it.
-    {
+    if (seg.scenario('drawio/H1 a diagram in a table cell re-bakes, and that table never arms')) {
       const ctx = await newPage(TABLE_MD, { 'd.drawio': SINGLE_V1 }, DRAWIO_SRV_OPTS);
       const shape = await ctx.page.evaluate(() =>
         Array.from(document.querySelectorAll('.ed-block'))
@@ -10120,7 +10126,7 @@ async function main() {
     // H3 (fix round 3) — the reader's annotations are drawn INTO
     // `.drawio-page`. An UNRELATED write must leave them alone; the annotated
     // diagram's OWN change must still update AND say that the annotations went.
-    {
+    if (seg.scenario('drawio/H3 annotations survive an unrelated write and are announced when dropped')) {
       const ctx = await newPage(TWO_DIAGRAM_MD,
         { 'a.drawio': SINGLE_V1, 'b.drawio': OTHER_V1 }, DRAWIO_SRV_OPTS);
       await annotateSecondDiagram(ctx.page);
@@ -10166,7 +10172,7 @@ async function main() {
     // innerHTML swap, so a user who typed one character lost it for the rest
     // of the session — which made preserving the open page across a
     // background re-bake largely academic.
-    {
+    if (seg.scenario('drawio/F9 the page navigation survives an ordinary edit commit')) {
       const ctx = await newPage(DRAWIO_MD, { 'd.drawio': ARCH_FLOW }, DRAWIO_SRV_OPTS);
       const tabsBefore = await sheetTabs(ctx.page);
       assert.strictEqual(tabsBefore, 'Architecture|Flow',
@@ -10773,7 +10779,7 @@ async function main() {
 
     // T6a — it opens, it opens on document.body, and a painted cell reaches the
     // state the file is written from.
-    {
+    if (seg.scenario('wave/T6a the overlay opens on document.body and a painted cell reaches the state')) {
       const ctx = await newPage(WAVE_MD);
       // The editor's canvas is a SECOND engine render into a page that
       // already carries one (the document's own diagram). Every id the engine
@@ -10858,7 +10864,7 @@ async function main() {
     // two look the same — this batch has already shipped one comparison that
     // made two different insert positions indistinguishable — so this row
     // asserts the DIFFERENCE first and only then what each one does.
-    {
+    if (seg.scenario('wave/T6c a lane joins a group at its head and never at its tail, and says so first')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       // Wave redesign Task 12: 新增訊號 is an item of the toolbar's 訊號 ⌄
@@ -10926,7 +10932,7 @@ async function main() {
     // T6d — a block whose WaveJSON cannot be read still opens, and says what the
     // parser said and WHERE. A button that silently does nothing is the worst
     // outcome available here: the block looks editable and simply is not.
-    {
+    if (seg.scenario('wave/T6d an unreadable wavedrom block opens an editor that says why and where')) {
       const BROKEN_MD = [
         '# W', '',
         '```wavedrom',
@@ -10982,7 +10988,7 @@ async function main() {
     // T6e — a Backspace typed into a wave field must not delete the user's
     // blocks. Measured before the fix: 3 blocks became 2, the tail paragraph
     // was gone, and the keystroke never reached the input at all.
-    {
+    if (seg.scenario('wave/T6e a Backspace typed into a wave field never deletes the document')) {
       const ctx = await newPage(WAVE_MD);
       const tailLine = await ctx.page.evaluate(() => {
         const el = Array.from(document.querySelectorAll('.ed-block[data-block-type="paragraph"]'))
@@ -11037,7 +11043,7 @@ async function main() {
     // and not on any text surface」, and the reader's own search box is a text
     // surface outside `.content` that predates all of this. It was in the same
     // hole.
-    {
+    if (seg.scenario('wave/T6e2 the block-selection keys stay out of every text field, not just the ones in ....')) {
       const ctx = await newPage(WAVE_MD);
       const lineOf = await ctx.page.evaluate(() => {
         const el = Array.from(document.querySelectorAll('.ed-block[data-block-type="paragraph"]'))
@@ -11070,7 +11076,7 @@ async function main() {
 
     // T6f — Ctrl+Z inside the overlay is the WAVEFORM's undo. Before the fix it
     // rolled back the markdown document behind the modal.
-    {
+    if (seg.scenario('wave/T6f Ctrl+Z inside the overlay undoes the waveform, not the document')) {
       const ctx = await newPage(WAVE_MD);
       await ctx.page.click('.ed-block[data-block-type="paragraph"]:last-child .ed-wys-armed');
       await new Promise((r) => setTimeout(r, 200));
@@ -11128,7 +11134,7 @@ async function main() {
     // its own), and only the THIRD closes the editor. So the row presses all
     // three, and the release still arrives after the overlay came down: the
     // case the original fix was for.
-    {
+    if (seg.scenario('wave/T6g Escape mid-drag cancels the paint and leaves nothing behind')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       // v3.6.0 Task 6 fix round 2 (R20): `a` is used for the mousedown
@@ -11226,7 +11232,7 @@ async function main() {
     // drawing plus one ⠿ per row, so「where the keyboard goes back to」is that
     // row's ⠿ — the "focus is on the signal's name" state in which Del deletes
     // the signal (spec 4.3) — and each gesture below asserts the exact ⠿.
-    {
+    if (seg.scenario('wave/T6h a committed gesture hands the keyboard cursor back')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const n0 = await namePoint(ctx.page, 0);
@@ -11334,7 +11340,7 @@ async function main() {
     // per-lane metrics block pins that one directly, and
     // `test/wave-draw.test.js` pins the `period: 4` / `hscale: 2` ruler and
     // grid against the engine's own tick values.
-    {
+    if (seg.scenario('wave/T6i period/phase/hscale move the canvas geometry, and the notice no longer claims ...')) {
       const SCALED_MD = [
         '# W', '',
         '```wavedrom',
@@ -11458,7 +11464,7 @@ async function main() {
     // `.ed-wave-overlay` as `live`; this is the row that drives both. It lives
     // here rather than in the V3 section because it needs this block's fixture
     // and its opening gesture.
-    {
+    if (seg.scenario('wave/T6j the two fixed layers answer the scroll census, and a file dropped on the modal...')) {
       const WAVE_SCROLL_MD = WAVE_MD +
         Array.from({ length: 40 }, (_, i) => 'Filler line ' + i + '.').join('\n\n') + '\n';
       const ctx = await newPage(WAVE_SCROLL_MD);
@@ -11598,7 +11604,7 @@ async function main() {
     // the surrounding editor still owned every key, and its own「nothing
     // focused」branch then swallowed Tab so none of the dialog's controls could
     // be reached at all.
-    {
+    if (seg.scenario('wave/T6k the dialog takes the keyboard, keeps it, and lets the conflict banner through')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const opened = await ctx.page.evaluate(() => ({
@@ -11705,7 +11711,7 @@ async function main() {
     // returning early used to hand Ctrl+Z straight to the editor behind the
     // modal: measured, a committed paragraph edit rolled back with the panel
     // still on screen.
-    {
+    if (seg.scenario('wave/T6k2 the unreadable panel owns undo as well, so the document behind it stays put')) {
       const BROKEN_MD = [
         '# W', '',
         '```wavedrom',
@@ -11758,7 +11764,7 @@ async function main() {
     // `save()`, and the toolbar's save control sits under an `inset: 0` backdrop
     // and outside the focus trap. With Ctrl+S swallowed there was no route at
     // all by which a conflict arising mid-session could be announced.
-    {
+    if (seg.scenario('wave/T6l Ctrl+S still saves through the modal, and a conflict raised mid-session is ann...')) {
       const ctx = await newPage(WAVE_MD);
       const disk = () => fs.readFileSync(ctx.mdPath, 'utf8');
       // Deliberately NOT pressSaveAndLand(): this row's whole subject is
@@ -11876,7 +11882,7 @@ async function main() {
     // dialog claim every Escape unconditionally: measured, someone who
     // Tab-walked over to read the banner and pressed Escape to back out lost the
     // whole editing session while the banner they were looking at stayed up.
-    {
+    if (seg.scenario('wave/T6m Escape on the conflict banner is the banner\'s, not the dialog\'s')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       // Wave redesign Task 12: one painted cell first, so the dialog's own
@@ -11949,7 +11955,7 @@ async function main() {
     // The comment is the point of the whole codec layer, not decoration: a
     // write-back that re-serialised the block would take `// 主時脈` with it,
     // and the block would still parse, so nothing downstream would notice.
-    {
+    if (seg.scenario('wave/T7a one gesture is one commit, Ctrl+S is what reaches disk, and the lane comment s...')) {
       const ctx = await newPage(WAVE_MD);
       const before = fs.readFileSync(ctx.mdPath, 'utf8');
       await openWave(ctx.page);
@@ -12003,7 +12009,7 @@ async function main() {
     //
     // Proved against the DISK at the end, not only against the dirty flag: a
     // Ctrl+Y that only flipped the flag back would pass every state check.
-    {
+    if (seg.scenario('wave/T7b Escape closes and keeps, one Ctrl+Z takes the whole session back and one Ctrl+...')) {
       const ctx = await newPage(WAVE_MD);
       const before = fs.readFileSync(ctx.mdPath, 'utf8');
       await openWave(ctx.page);
@@ -12117,7 +12123,7 @@ async function main() {
       }).catch(() => {});
       await new Promise((r) => setTimeout(r, 1200));
     };
-    {
+    if (seg.scenario('wave/T7c the conflict banner\'s Reload cannot silently discard a drawn waveform')) {
       // 控制組：編輯器開著，但一筆都沒畫 —— 按 Reload 不得被攔。
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
@@ -12132,7 +12138,7 @@ async function main() {
         'T7c 控制組：什麼都沒畫就不得攔 Reload —— 那是一個關不掉的對話框');
       await ctx.page.close(); ctx.srv.close();
     }
-    {
+    if (seg.also()) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       await paintCell(ctx.page, 0, 2, '1');
@@ -12169,7 +12175,7 @@ async function main() {
     // 換不掉、整個換又會把註解重排掉。所以這一列的 fixture 把 dat 的 data
     // 寫成那個樣子，第一筆塗 clk（寫得回去），第二筆把 dat 那一段塗成 x
     // （data 少一個，寫不回去）。
-    {
+    if (seg.scenario('wave/T7d a refusal is raised by name, waits to be acknowledged, and never rewrites the ...')) {
       const REFUSE_MD = WAVE_MD.replace("data: ['D'] }",
         "data: [\n        'D',   // the one label\n    ] }");
       assert.notStrictEqual(REFUSE_MD, WAVE_MD, 'T7d 前提失敗：fixture 的 data 要真的改成跨行加註解');
@@ -12282,7 +12288,7 @@ async function main() {
     // marker is the whole-session Ctrl+Z after closing (Ruling R24) — the
     // same arithmetic hazard, reached by the new road: save, close, Ctrl+Z,
     // then one ordinary edit walking the depth back up.
-    {
+    if (seg.scenario('wave/T7e a save taken inside a wave session cannot make a later edit read clean')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       await paintCell(ctx.page, 0, 2, '1');
@@ -12355,7 +12361,7 @@ async function main() {
     // render，下一筆普通段落編輯就提交到收尾圍欄後面那一行空白上，分隔行被吃掉、
     // 段落被複製，完全沒有警告。這一列用 +2 行，因為那時候陳舊的 block map 指到
     // 的是【收尾圍欄本身】。
-    {
+    if (seg.scenario('wave/T7f a failed close render keeps the drawing and still leaves a block map the next ...')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       // v3.6.0 Task 14: two inserts at two DIFFERENT positions, each worth
@@ -12441,7 +12447,7 @@ async function main() {
     // T7f2 — F2 的第二個症狀：失敗的 render 之後再打開編輯器，拿到的必須是完整
     // 的 block body。MEASURED（舊版）：seam 回報 4..14，真正的 body 是 4..16，
     // store 被餵了一份被截斷的來源，`.ed-wave-canvas` 根本沒有建出來。
-    {
+    if (seg.scenario('wave/T7f2 re-opening after a failed close render reads the whole block body')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       // v3.6.0 Task 14: two inserts at two DIFFERENT positions, each worth
@@ -12517,7 +12523,7 @@ async function main() {
     // that has to hand the redo branch back. Closing a session that kept a
     // change is an ordinary edit and clears the branch as any edit does —
     // T7j pins the redo that THAT case offers instead.
-    {
+    if (seg.scenario('wave/T7g a wave session that comes back to its opening bytes hands back the redo branch...')) {
       const ctx = await newPage(WAVE_MD);
       await ctx.page.click('.ed-block[data-block-type="paragraph"]:last-child .ed-wys-armed');
       await new Promise((r) => setTimeout(r, 200));
@@ -12569,7 +12575,7 @@ async function main() {
     // MEASURED（舊版）：塗一格再按編輯器自己的「復原」，文件的位元組回到原狀，
     // 但 `ops` 從 1 變 2、`dirty` 一直是 true、● 在這個 session 剩下的時間裡再也
     // 沒有熄過。偏安全的方向，但那是在告訴使用者有一筆他沒有的未存檔改動。
-    {
+    if (seg.scenario('wave/T7h a session that comes back to the bytes it started from stops claiming to be dirty')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       await paintCell(ctx.page, 0, 2, '1');
@@ -12617,7 +12623,7 @@ async function main() {
     // blind, and reproduced F1's original outcome straight through the fixed
     // code. The predicate is now two POSITION comparisons against the session's
     // own baseline, which have no sign to get wrong.
-    {
+    if (seg.scenario('wave/T7i a session opened from a negative baseline still cannot make a later edit read ...')) {
       const ctx = await newPage(WAVE_MD);
       const tail = '.ed-block[data-block-type="paragraph"]:last-child .ed-wys-armed';
       await ctx.page.click(tail);
@@ -12720,7 +12726,7 @@ async function main() {
     // across the mid-session Ctrl+S. The user's earlier redo (EDITED) was
     // cleared by the session's first gesture like by any edit, and must not
     // be what Ctrl+Y brings back instead.
-    {
+    if (seg.scenario('wave/T7j the whole-session revert hands the session back as one Ctrl+Y, across a mid-se...')) {
       const ctx = await newPage(WAVE_MD);
       const tail = '.ed-block[data-block-type="paragraph"]:last-child .ed-wys-armed';
       await ctx.page.click(tail);
@@ -12794,7 +12800,7 @@ async function main() {
 
     // T8a — the drawing takes a keyboard cursor, and one keystroke paints where
     // that cursor is.
-    {
+    if (seg.scenario('wave/T8a the drawing takes a keyboard cursor and one keystroke paints where it is')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const at = () => ctx.page.evaluate(() => {
@@ -12896,7 +12902,7 @@ async function main() {
     }
     // T8b — Shift+←/→ selects a run along the lane, and ONE keystroke paints
     // all of it.
-    for (const extend of [true, false]) {
+    if (seg.scenario('wave/T8b Shift+arrow selects a run and one keystroke paints all of it')) for (const extend of [true, false]) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const cell = () => ctx.page.evaluate(() => {
@@ -12959,10 +12965,10 @@ async function main() {
       assert.strictEqual(ctx.errs.length, 0, 'T8b: 不得有 pageerror: ' + ctx.errs.join(' | '));
       await ctx.page.close(); ctx.srv.close();
     }
-    console.log('journey: wave/T8b Shift+arrow selects a run and one keystroke paints all of it — OK');
+    if (seg.also()) console.log('journey: wave/T8b Shift+arrow selects a run and one keystroke paints all of it — OK');
     // T8c — the cursor survives every repaint, is clamped by the document it
     // sits on, and is scrolled back into the clip when it walks off it.
-    {
+    if (seg.scenario('wave/T8c the cell cursor survives every repaint, and is clamped and scrolled into view')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const at = () => ctx.page.evaluate(() => {
@@ -13162,7 +13168,7 @@ async function main() {
     // scenario fails LOUD (`scrollLeft` stays 0) rather than silently
     // passing — re-derive the cycle count from a fresh measurement at that
     // point, do not just raise the number blind.
-    {
+    if (seg.scenario('wave/T8c-scroll a genuinely overflowing lane still scrolls the cursor into view')) {
       const WIDE_MD = [
         '# W', '',
         '```wavedrom',
@@ -13219,7 +13225,7 @@ async function main() {
     // group's title (spec section 4.4), opened with F2 from the group's ⠿,
     // which the keyboard reaches by Tab; and since Task 11 the last Escape
     // closes AND KEEPS (spec section 4.8), which this row now asserts too.
-    {
+    if (seg.scenario('wave/T8d Escape closes the rename field first and the editor second, which keeps the se...')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       await ctx.page.keyboard.press('ArrowRight');
@@ -13344,7 +13350,7 @@ async function main() {
     }
     // T8e — the editor opens from the keyboard, and leaving it hands the
     // keyboard back to the block it came from instead of stranding it on BODY.
-    {
+    if (seg.scenario('wave/T8e the editor opens from the keyboard and gives the keyboard back on the way out')) {
       const ctx = await newPage(WAVE_MD);
       await ctx.page.waitForSelector('.wavedrom-diagram');
       await new Promise((r) => setTimeout(r, 300));
@@ -13432,7 +13438,7 @@ async function main() {
     // on, so it may never say more than the drawing can honour. Getting there
     // must not create one (Tab is a traversal, not a choice), and an operation
     // that shortens the document must not leave one pointing off the end.
-    {
+    if (seg.scenario('wave/T8f arriving arms nothing, and a selection is clamped by the document it sits on')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       // Tab all the way onto the drawing. It is the LAST focusable in the
@@ -13474,7 +13480,7 @@ async function main() {
         'T8f: 沒有選取時 複製 必須照舊拒絕');
       await ctx.page.close(); ctx.srv.close();
     }
-    {
+    if (seg.also()) {
       // The other half, on its own page: a real keyboard selection, and then
       // an operation that makes the document too short to hold it.
       const ctx = await newPage(WAVE_MD);
@@ -13567,7 +13573,7 @@ async function main() {
     // regression was latent rather than live. Assistive technology moves focus
     // programmatically, and the document-surface follow-up this task hands on
     // is exactly what would make it reachable by hand.
-    {
+    if (seg.scenario('wave/T8g a block\'s own buttons keep their own Enter')) {
       const ctx = await newPage(WAVE_MD);
       await ctx.page.waitForSelector('.wavedrom-diagram');
       await new Promise((r) => setTimeout(r, 300));
@@ -13622,7 +13628,7 @@ async function main() {
     // the toolbar; with nothing selected it inserts at 0, the insert that
     // pushes group `bus` from `signal.1` to `signal.2` — which renumbers its
     // ⠿'s key (`group-grip-<path>`) out from under the field's hand-back.
-    {
+    if (seg.scenario('wave/T8h a toolbar press with the rename field open is not eaten, and its hand-back can...')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       assert.notStrictEqual(await tabTo(ctx.page, 'group-grip-signal.1'), -1,
@@ -13727,7 +13733,7 @@ async function main() {
     // The roster row two files over pins that this affordance is `position:
     // fixed` and is raised/hidden on scroll; neither of those can see STACKING,
     // which is the structural reason five review rounds walked past it.
-    {
+    if (seg.scenario('wave/T8i the entry affordance is hittable where the toolbar owns the top')) {
       const TALL_MD = [
         '# W', '',
       ].concat(Array.from({ length: 24 }, (_, i) => 'Filler paragraph ' + (i + 1) + '.\n'))
@@ -13834,7 +13840,7 @@ async function main() {
     // 「? 全部快捷鍵」, and a ✕ that says the changes are already in the
     // document. (b) moved from the rail's red line to the notice card under
     // the toolbar (spec section 4.9).
-    {
+    if (seg.scenario('wave/T8j the dialog says what to do next and that closing keeps, and a block with no ed...')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const head = await ctx.page.evaluate(() => {
@@ -13876,7 +13882,7 @@ async function main() {
         'T8j: 有 lane、沒有畫不出來的東西的文件不得出現提示卡。Got ' + JSON.stringify(head));
       await ctx.page.close(); ctx.srv.close();
     }
-    {
+    if (seg.also()) {
       // …and a block this editor genuinely cannot edit says so.
       const REG_MD = [
         '# W', '',
@@ -14054,7 +14060,7 @@ async function main() {
     // pointer (`clk` has no transition at cell 3). New anchors take the
     // uppercase-first letters (spec section 4.5: A, then B), and the label
     // field opens at once; an empty Enter leaves the edge unlabelled.
-    {
+    if (seg.scenario('wave/T9a drag from a transition dot across lanes, and the saved source parses back')) {
       const ctx = await newPage(EDGE_MD);
       await openWave(ctx.page);
 
@@ -14135,7 +14141,7 @@ async function main() {
     // Wave redesign Task 12 (spec section 4.5, Ruling R21): the keyboard's
     // way is A on the start cell, the arrows to the end, Enter — the armed
     // Enter/Enter pair is gone.
-    {
+    if (seg.also()) {
       const ctx = await newPage(EDGE_MD);
       await openWave(ctx.page);
 
@@ -14218,7 +14224,7 @@ async function main() {
     // end is then dragged by the ring the selection draws on it
     // (`edgeEndPoint`), onto `gap`'s cell-0 transition dot, where every dot
     // is on screen while an end is being dragged.
-    {
+    if (seg.scenario('wave/T9c re-pointing a shared end forks, and the sibling edge\'s entry is untouched')) {
       const ctx = await newPage(EDGE_FORK_MD);
       await openWave(ctx.page);
 
@@ -14286,7 +14292,7 @@ async function main() {
     // hand-measured `own.x - 27` offset this row used to need is gone with
     // the hand-drawn curves it was measured against), and every drag starts
     // on the `to` end ring the selection draws, re-resolved at each use.
-    {
+    if (seg.scenario('wave/T9d three refused endpoint drops each leave the undo depth untouched')) {
       const ctx = await newPage(EDGE_FORK_MD);
       await openWave(ctx.page);
 
@@ -14377,7 +14383,7 @@ async function main() {
     // finds that text's own on-screen centre and asserts the press there
     // lands on the layer — the editor answers it from the engine's measured
     // label box (Ruling R13), not from any element under the pointer.
-    {
+    if (seg.scenario('wave/T11a a press on the label TEXT opens the owning cell\'s field,')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
 
@@ -14560,7 +14566,7 @@ async function main() {
     // here would catch it; this row covers it on the SAME merged run T11a
     // just edited, so the two gestures (label click vs. box click) are
     // proven disjoint on one concrete diagram.
-    {
+    if (seg.scenario('wave/T11b a press on a bus cell\'s BOX — away from its label')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
 
@@ -14640,7 +14646,7 @@ async function main() {
     // T11c — select the UNLABELLED bus cell (a press with the `=` brush, which
     // paints nothing over a `=`) and press Enter: the field for the right
     // slot opens, and what is typed lands as that slot's label.
-    {
+    if (seg.scenario('wave/T11c an UNLABELLED bus cell is named with Enter on the selected cell,')) {
       const ctx = await newPage(WAVE11_EMPTY_MD);
       await openWave(ctx.page);
 
@@ -14701,7 +14707,7 @@ async function main() {
     // exactly as always. The regression this row guards: a label rule that
     // fired on ANY cell missing a label (rather than only a bus cell missing
     // one) would turn every plain level cell's press into a field.
-    {
+    if (seg.scenario('wave/T11d a non-bus cell has no label field and paints exactly as')) {
       const ctx = await newPage(WAVE11_EMPTY_MD);
       await openWave(ctx.page);
 
@@ -14765,7 +14771,7 @@ async function main() {
     // （幾何）回答「按到標籤了嗎」，而且排在 edge 分身之前：標籤按得到
     // 欄位、edge 不被連帶選到；edge 從它自己的線上（標籤以外的地方）仍然
     // 選得到。
-    {
+    if (seg.scenario('wave/finding4 一條 edge 穿過 bus 標籤時，標籤按得到、edge 也選得到')) {
       const BUSLABEL_EDGE_MD = [
         '# W', '',
         '```wavedrom',
@@ -14877,7 +14883,7 @@ async function main() {
     // self-loop a small ring at its anchor (`.ed-wave-edge-loop-hit`), painted
     // above the transition dots, so a press at the anchor selects it; and the
     // edge toolbar that comes up beside a selection is where 刪除 is.
-    {
+    if (seg.scenario('wave/re-review-item1 從沒被選過的 self-loop 第一次按下就選得到、也刪得掉')) {
       const SELFLOOP_MD = [
         '# W', '',
         '```wavedrom',
@@ -14956,7 +14962,7 @@ async function main() {
     // 下那顆圓點（圓點的圈就是 8px 的吸附範圍）。這一列量的是那三件事：
     // 圓點的顯示規則、吸附、以及拖出來的線真的頭尾接在兩顆錨點上（使用者原本
     // 抱怨「線應該頭尾相接」的直接證據）。
-    {
+    if (seg.scenario('轉態處的圓點常駐與吸附、拖出來的線頭尾接在錨點上')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const dots = () => ctx.page.evaluate(() =>
@@ -15074,7 +15080,7 @@ async function main() {
     // 互動層（`.ed-wave-layer`）與引擎畫的 svg 自己的
     // `getBoundingClientRect()`，斷言都跟按下前逐值相同：一個在拖曳中位移
     // 的畫布，放開的那一點就不是使用者瞄準的那一格。
-    {
+    if (seg.scenario('選取 edge 之後拖曳它的端點，畫布本身的矩形全程不變')) {
       const ctx = await newPage(EDGE_FORK_MD);
       await openWave(ctx.page);
 
@@ -15133,7 +15139,7 @@ async function main() {
     // 以及原始碼裡只剩一套選取。Wave redesign Task 12：rail 沒有了（spec
     // section 4.1/4.4，名稱改由引擎畫、每列一顆 ⠿），前兩件沒有對象，刪掉；
     // 第三件與 rail 無關，是原始碼的事實，保留 —— 它不需要瀏覽器。
-    {
+    if (seg.scenario('選取合一 —— lib/ 裡沒有第二套選取（laneMultiSelect）')) {
       // 選取只有一套。整棵 lib/ 原始碼 —— 生產者在 wave-panels.js、消費者
       // 在 wave-ui.js，只掃一邊會讓另一邊留著。
       //
@@ -15187,7 +15193,7 @@ async function main() {
     // 的選取算出來。這一列仍然走同一個最容易過期的手勢 —— 一次沒有改變任何
     // 東西的按壓 —— 而且把公告跟結果對起來：按下去的那一條真的落在公告的
     // 位置與容器裡。
-    {
+    if (seg.scenario('一次沒有改變任何東西的按壓之後，訊號 ⌄ 公告的落點仍然是真的')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       // A press on a cell, with no brush-button press in front of it: req's
@@ -15255,7 +15261,7 @@ async function main() {
     // 機制的單條版本：`carryMarks` 用 lane 的【身分】把選取帶過每一次 store
     // 移動，撤銷也一樣 —— 而一個作用在選取上的 structural op（從畫布按
     // Alt+↓，搬「選取的那一條」）不得在撤銷重新編號之後作用在別條 lane 上。
-    {
+    if (seg.scenario('撤銷重新編號之後選取仍跟著原來那條 lane，structural op 碰不到沒選過的 lane')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
 
@@ -15299,7 +15305,7 @@ async function main() {
     // ⠿ 的解散群組、刪除、建立副本、在下方新增空白列。多條選取一次刪掉一段
     // 已經沒有產生它的手勢，那一半刪掉；其餘每一個都在這裡真的按一次，
     // 斷言文件、寫回（R15：群組的寫回現在是局部 patch）與鍵盤的落點。
-    {
+    if (seg.scenario('名稱欄 ⠿ 選單上的組成群組、解散群組、刪除、建立副本與空白列')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const written = async (what) => {
@@ -15394,7 +15400,7 @@ async function main() {
     // below are unchanged in kind; what they are compared against is the
     // canvas's own engine drawing (its viewBox, in engine units) instead of
     // the retired preview.
-    {
+    if (seg.scenario('匯出 SVG/PNG 的 payload 本人與複製 WaveJSON')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
       const exportMenuOpen = async () => {
@@ -15734,7 +15740,7 @@ async function main() {
     // ⠿ 拿著鍵盤時 Alt+↑/↓ 搬「它」那一條，鍵盤跟著它走），畫布上的那一半照舊
     // 搬選取的那一條。跳躍那一半（Ruling R20）：不再有「武裝」—— Alt+←/→ 只在
     // 圓點顯示時有效：按 A 拉線選終點時，或工具列的「關聯線」讓圓點常駐時。
-    {
+    if (seg.scenario('Alt+↑↓ 搬 lane 與圓點常駐時的轉態間跳躍')) {
       const ctx = await newPage(WAVE_MD);
       await openWave(ctx.page);
 
@@ -16055,6 +16061,7 @@ async function main() {
     }
   }
 
+  await seg.done();
   await browser.close();
 }
 

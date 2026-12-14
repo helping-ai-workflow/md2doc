@@ -11,8 +11,11 @@
 //   MD2DOC_WORKERS=K   the parent forks K children of the same file, child i
 //                      with MD2DOC_SHARD=i/K, and prints their output in shard
 //                      order (shard 1 live, the others as soon as every shard
-//                      before them has finished). Unset: see defaultWorkers().
-//                      Ignored when MD2DOC_SHARD is set (a child, or a CI job).
+//                      before them has finished). Unset: see workerCount().
+//                      With MD2DOC_SHARD=i/N set as well (a CI job that runs
+//                      several workers on its runner), child s of K runs shard
+//                      (i + N*(s-1))/(N*K): the K children split exactly the
+//                      checks of shard i/N between them, round-robin again.
 //   MD2DOC_LIST=1      print one line per check that would run
 //                      (`<engine>\t<index>\t<name>`) and exit without starting a
 //                      browser. test/shard-partition.test.js uses it to prove
@@ -68,13 +71,25 @@ function listAndExit(checks, engines, only) {
 // never measured, so it is not the default; set MD2DOC_WORKERS to try it.
 function defaultWorkers() { return Math.max(1, Math.min(4, os.cpus().length)); }
 
-function workerCount() {
-  if (SHARD || LISTING) return 1;
+// `fallback` is the count when MD2DOC_WORKERS is unset and no MD2DOC_SHARD is
+// given: one per core for the click suites (defaultWorkers()), 1 for the long
+// puppeteer suites, which `npm test` and run-suites.js already run beside
+// other work.
+function workerCount(fallback) {
+  if (LISTING || CHILD) return 1;
   const v = process.env.MD2DOC_WORKERS;
-  if (v === undefined || v === '') return defaultWorkers();
+  if (v === undefined || v === '') return SHARD ? 1 : (fallback === undefined ? defaultWorkers() : fallback);
   const n = Number(v);
   if (!(Number.isInteger(n) && n >= 1)) throw new Error('MD2DOC_WORKERS must be a positive integer, got ' + JSON.stringify(v));
   return n;
+}
+
+// The shard child s (1-based) of k runs: s/k, or inside a shard i/N (this
+// process's own, or `parent`), the (i + N*(s-1))/(N*k) that splits shard i/N's
+// checks k ways.
+function childShard(s, k, parent) {
+  const p = parent === undefined ? SHARD : parent;
+  return p ? (p.index + p.total * (s - 1)) + '/' + (p.total * k) : s + '/' + k;
 }
 
 // The line a child prints last, read back by the parent.
@@ -84,14 +99,14 @@ function printTally(ran, failed) { console.log(TALLY + JSON.stringify({ shard: S
 // Runs `file` K times in parallel (K = workerCount()) and resolves to
 // { ran, failed, code } summed over the children; resolves to null when K is 1,
 // which tells the caller to run its checks itself.
-async function forkWorkers(file, label) {
-  const k = workerCount();
+async function forkWorkers(file, label, fallback) {
+  const k = workerCount(fallback);
   if (k <= 1) return null;
   const t0 = Date.now();
-  console.log(label + ': ' + k + ' workers (MD2DOC_WORKERS), round-robin shards');
+  console.log(label + ': ' + k + ' workers (MD2DOC_WORKERS), round-robin shards' + (SHARD ? ' of shard ' + SHARD.index + '/' + SHARD.total : ''));
   const kids = [];
   for (let s = 1; s <= k; s++) {
-    const env = Object.assign({}, process.env, { MD2DOC_SHARD: s + '/' + k, MD2DOC_SHARD_CHILD: '1' });
+    const env = Object.assign({}, process.env, { MD2DOC_SHARD: childShard(s, k), MD2DOC_SHARD_CHILD: '1' });
     delete env.MD2DOC_WORKERS;
     const child = spawn(process.execPath, [file].concat(process.argv.slice(2)), { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const kid = { s, text: '', out: 0, done: null, live: false };
@@ -117,16 +132,16 @@ async function forkWorkers(file, label) {
     flush(kid, true);
     const line = kid.text.split('\n').reverse().find((l) => l.startsWith(TALLY));
     if (!line) {
-      console.log('\nFAIL shard ' + kid.s + '/' + k + ' exited ' + c + ' without a tally (it crashed before its last check)');
+      console.log('\nFAIL shard ' + childShard(kid.s, k) + ' exited ' + c + ' without a tally (it crashed before its last check)');
       code = 1; continue;
     }
     const t = JSON.parse(line.slice(TALLY.length));
     ran += t.ran; failed += t.failed;
-    if (c !== 0 && !t.failed) { console.log('\nFAIL shard ' + kid.s + '/' + k + ' exited ' + c); code = 1; }
+    if (c !== 0 && !t.failed) { console.log('\nFAIL shard ' + childShard(kid.s, k) + ' exited ' + c); code = 1; }
   }
   if (failed) code = 1;
   console.log(label + ': ' + k + ' workers finished in ' + Math.round((Date.now() - t0) / 1000) + 's');
   return { ran, failed, code };
 }
 
-module.exports = { SHARD, LISTING, CHILD, parseShard, inShard, selected, listAndExit, forkWorkers, printTally, workerCount, defaultWorkers };
+module.exports = { SHARD, LISTING, CHILD, parseShard, inShard, selected, listAndExit, forkWorkers, printTally, workerCount, defaultWorkers, childShard };
