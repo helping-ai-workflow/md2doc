@@ -9,14 +9,19 @@
 //    in the path on purpose).
 // 2. Renders smoke.md to HTML with the folder's own runtime\node.exe and
 //    app\bin\md2doc.js, PUPPETEER_EXECUTABLE_PATH pointing at Edge as the
-//    launcher would, and checks every diagram kind is there and the draw.io
-//    file was baked (no drawio-failed).
+//    launcher would, and checks every diagram kind is there, the code is
+//    highlighted and the draw.io file was baked (no drawio-failed); then
+//    exports the same file to PDF through Edge. Since the node_modules are
+//    bundled (windows/bundle.js), this is the run that proves the bundles
+//    load on Windows: marked, katex, hljs, wavedrom, graphviz, puppeteer.
 // 3. Runs the launcher on smoke.md and on crlf.md with
 //    MD2DOC_LAUNCHER_NO_OPEN=1 and MD2DOC_LAUNCHER_NO_DIALOG=1 (no browser
 //    window, no dialog), reads the edit URL from the newest log, loads the
 //    edit page, saves one edited line through POST /api/save the way the
 //    editor page does, and checks the file on disk — crlf.md must still be
-//    CRLF afterwards.
+//    CRLF afterwards. On the first file it also fetches every engine the
+//    edit page loads (/api/lib/*) and a Graphviz preview, which runs in the
+//    editor's worker thread (lib/editor/dot-worker.js).
 // 4. Stops each editor session it started (the never-opened grace is
 //    minutes long; nobody waits for it).
 //
@@ -46,7 +51,31 @@ const HTML_MARKERS = [
     ['katex', 'class="katex'],
     ['image', 'src="data:image/png;base64,'],
     ['drawio', '<div class="drawio" data-drawio-pages='],
+    ['highlight', '<span class="hljs-keyword">'],
 ];
+
+// What the edit page loads from /api/lib/ (lib/editor/server.js diagramLibBody).
+const EDIT_LIBS = ['mermaid.js', 'wavedrom.js', 'katex.css', 'highlight.js'];
+
+// A folder census, for the log and for the file-count budget the bundling
+// exists for (3.21.3's folder was 14,917 files).
+const FOLDER_FILE_BUDGET = 200;
+function census(dir) {
+    let files = 0;
+    let dirs = 0;
+    let bytes = 0;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+            const c = census(p);
+            dirs += 1 + c.dirs; files += c.files; bytes += c.bytes;
+        } else {
+            files++;
+            bytes += fs.statSync(p).size;
+        }
+    }
+    return { files, dirs, bytes };
+}
 
 function htmlProblems(html) {
     const problems = HTML_MARKERS.filter(([, marker]) => !html.includes(marker)).map(([kind]) => kind);
@@ -109,7 +138,19 @@ function stopSession(port) {
     { stdio: 'inherit' });
 }
 
-async function launchAndSave(folder, file, expectEol) {
+async function checkEditLibs(url, fileId) {
+    for (const name of EDIT_LIBS) {
+        const r = await request('GET', new URL('/api/lib/' + name, url).href);
+        if (r.status !== 200 || r.body.length < 1000) fail(`GET /api/lib/${name} → ${r.status}, ${r.body.length} chars`);
+    }
+    const p = await request('POST', new URL('/api/preview', url).href,
+        { fileId, lang: 'dot', source: 'digraph G { a -> b }' });
+    if (p.status !== 200) fail(`POST /api/preview → ${p.status} ${p.body}`);
+    if (!/^<svg[\s\S]*<\/svg>$/.test(JSON.parse(p.body).svg)) fail('the Graphviz preview is not an svg');
+    process.stdout.write(`[smoke] edit page engines served (${EDIT_LIBS.join(', ')}) and a Graphviz preview drawn in the worker\n`);
+}
+
+async function launchAndSave(folder, file, expectEol, opts = {}) {
     const logsDir = path.join(folder, 'logs');
     const r = spawnSync(path.join(folder, 'md2doc.exe'), [file], {
         env: { ...process.env, MD2DOC_LAUNCHER_NO_OPEN: '1', MD2DOC_LAUNCHER_NO_DIALOG: '1' },
@@ -129,6 +170,7 @@ async function launchAndSave(folder, file, expectEol) {
         if (!ed) fail(`the edit page for ${file} has no window.__ED__`);
         const state = JSON.parse(ed[1].replace(/\\u003c/g, '<'));
         if (state.eol !== expectEol) fail(`${file}: page eol ${JSON.stringify(state.eol)}, expected ${JSON.stringify(expectEol)}`);
+        if (opts.libs) await checkEditLibs(url, state.fileId);
         const lines = state.lines.slice();
         lines[0] = lines[0] + ' (smoke edit)';
         const content = lines.join(state.eol);
@@ -153,6 +195,9 @@ async function main(argv) {
     for (const p of [node, script, path.join(folder, 'md2doc.exe')]) {
         if (!fs.existsSync(p)) fail('missing from the folder: ' + p);
     }
+    const c = census(folder);
+    process.stdout.write(`[smoke] folder: ${c.files} files, ${c.dirs} dirs, ${(c.bytes / 1e6).toFixed(1)} MB\n`);
+    if (c.files > FOLDER_FILE_BUDGET) fail(`the folder has ${c.files} files, budget ${FOLDER_FILE_BUDGET}: is app\\node_modules bundled?`);
 
     const work = path.join(os.tmpdir(), 'md2doc smoke 測試');
     fs.rmSync(work, { recursive: true, force: true });
@@ -176,7 +221,19 @@ async function main(argv) {
     if (problems.length) fail(`rendered HTML is missing or failed: ${problems.join(', ')}\n${r.stderr}`);
     process.stdout.write(`[smoke] rendered ${out} with every diagram kind (draw.io through ${edge})\n`);
 
-    await launchAndSave(folder, md, '\n');
+    const pdf = path.join(work, 'smoke.pdf');
+    const rp = spawnSync(node, [script, md, '--pdf', '--out', pdf], {
+        env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: edge },
+        encoding: 'utf8',
+        timeout: 180000,
+    });
+    if (rp.status !== 0) fail(`PDF export exited ${rp.status}\n${rp.stdout}${rp.stderr}`);
+    const head = fs.readFileSync(pdf).subarray(0, 5).toString('latin1');
+    const size = fs.statSync(pdf).size;
+    if (head !== '%PDF-' || size < 10000) fail(`smoke.pdf is not a PDF (${JSON.stringify(head)}, ${size} bytes)`);
+    process.stdout.write(`[smoke] exported ${pdf} (${size} bytes) through ${edge}\n`);
+
+    await launchAndSave(folder, md, '\n', { libs: true });
     const crlfAfter = await launchAndSave(folder, crlfFile, '\r\n');
     if (eolOf(crlfAfter) !== 'crlf') fail(`crlf.md is ${eolOf(crlfAfter)} after the save, expected crlf`);
     process.stdout.write('[smoke] OK\n');
@@ -189,4 +246,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { htmlProblems, newestLog, eolOf };
+module.exports = { htmlProblems, newestLog, eolOf, census, checkEditLibs };

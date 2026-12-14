@@ -81,7 +81,7 @@ assert.strictEqual(tarCommand('linux', { SystemRoot: 'C:\\Windows' }), 'tar');
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
-    for (const f of ['package.js', 'smoke.js']) {
+    for (const f of ['package.js', 'smoke.js', 'bundle.js']) {
         const code = fs.readFileSync(path.join(REPO, 'windows', f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
         assert.ok(!/\bcpSync\b/.test(code), `windows/${f} copies with copyTree, not fs.cpSync`);
     }
@@ -108,10 +108,10 @@ assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'ut
         '<div class="mermaid" data-processed="true" data-md2doc-baked="">', '<template data-md2doc-mermaid-dark="">',
         '<div class="graphviz"><svg>', '<div id="WaveDrom_Display_0"><svg>',
         '<span class="katex">', '<img src="data:image/png;base64,AAAA">',
-        '<div class="drawio" data-drawio-pages="x">',
+        '<div class="drawio" data-drawio-pages="x">', '<span class="hljs-keyword">module</span>',
     ].join('\n');
     assert.deepStrictEqual(htmlProblems(good), []);
-    assert.deepStrictEqual(htmlProblems(''), ['mermaid', 'mermaid-dark', 'graphviz', 'wavedrom', 'katex', 'image', 'drawio']);
+    assert.deepStrictEqual(htmlProblems(''), ['mermaid', 'mermaid-dark', 'graphviz', 'wavedrom', 'katex', 'image', 'drawio', 'highlight']);
     // a page that fell back to drawing in the reader (no baked svg) is a problem since v3.21.0
     const live = good.replace('<div id="WaveDrom_Display_0"><svg>', '<script type="WaveDrom">')
         .replace('<div class="mermaid" data-processed="true" data-md2doc-baked="">', '<div class="mermaid">')

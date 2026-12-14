@@ -84,6 +84,8 @@ md2doc --edit spec.md
 - **Unregister** 會移除 md2doc 寫入的機碼，並清空 `.md`／`.markdown` 的預設程式（不管原本指向哪個程式）：
   之後雙擊 `.md`，Windows 會問你要用哪個應用程式打開。其他程式留在「開啟檔案」清單裡的項目不受影響。
 - 更新：下載新版 zip，取代整個資料夾。移除：先按 **Unregister**，再刪掉資料夾。
+- 整個資料夾約 100 個檔案、解壓後約 110 MB（大部分是內附的 `node.exe`）。第三方套件打包成少數幾個檔案放在 `app\node_modules\`，
+  各套件的授權條款集中在 `app\node_modules\THIRD-PARTY-LICENSES.txt`。
 
 ---
 

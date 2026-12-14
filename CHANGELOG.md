@@ -3,6 +3,18 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.21.4 — 2026-12-14
+
+### Changed
+
+- **Windows 免安裝版的 zip 解壓快很多。** 資料夾從近 15,000 個檔案、近千個資料夾減到約 100 個檔案、29 個資料夾，
+  zip 從約 88 MB 變成約 39 MB，解開後從約 300 MB 變成約 110 MB（大部分是內附的 `node.exe`）。
+  檔案總管的解壓縮和 Defender 的掃描都跟檔案數成正比，以前光是解壓就要等很久。
+  md2doc 自己的程式（`app\bin\`、`app\lib\`、`app\vendor\`）跟 npm 套件一模一樣；只有 `app\node_modules\` 改成
+  用 esbuild 把每個用到的套件打包成一個檔案，再加上 md2doc 會直接讀的檔案（Mermaid、WaveDrom、KaTeX 樣式與字型、
+  highlight.js 等），其他一萬四千多個用不到的檔案不再放進 zip。轉出來的 HTML 與原本逐位元組相同。
+  各套件的授權條款集中在 `app\node_modules\THIRD-PARTY-LICENSES.txt`。npm 套件本身沒有任何改變。
+
 ## v3.21.3 — 2026-12-11
 
 ### Changed

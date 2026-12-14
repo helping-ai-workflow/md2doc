@@ -12,7 +12,11 @@
 //   <dir>/md2doc/runtime/LICENSE     Node's licence, shipped with its binary
 //   <dir>/md2doc/app/                `npm pack` of this repo + production
 //                                    node_modules (PUPPETEER_SKIP_DOWNLOAD=1:
-//                                    the launcher points puppeteer at Edge)
+//                                    the launcher points puppeteer at Edge),
+//                                    the node_modules then rebuilt by
+//                                    windows/bundle.js into ~50 files (one
+//                                    esbuild bundle per package md2doc
+//                                    requires, plus the files it reads)
 //   <dir>/md2doc-win-x64-v<version>.zip
 //
 // logs/ is not created here: the launcher creates it on first launch.
@@ -23,13 +27,16 @@
 //
 // Reproducibility: the repo tracks no lockfile, so the exact dependency set
 // is whatever `npm install` resolves at build time. npm writes it to
-// app/package-lock.json, which stays in the zip as the record of what shipped.
+// app/package-lock.json, which stays in the zip as the record of what shipped;
+// app/node_modules/THIRD-PARTY-LICENSES.txt names each package (and version)
+// that went into the bundles.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { bundle, countTree } = require('./bundle.js');
 
 const REPO = path.resolve(__dirname, '..');
 const IS_WIN = process.platform === 'win32';
@@ -160,7 +167,8 @@ function fetchNode(nodeVersion, cacheDir, runtimeDir) {
     fs.copyFileSync(path.join(extractDir, inner, 'LICENSE'), path.join(runtimeDir, 'LICENSE'));
 }
 
-function buildApp(cacheDir, appDir) {
+// `npm pack` of this repo, unpacked at appDir: exactly the files npm ships.
+function packApp(cacheDir, appDir) {
     const packDir = path.join(cacheDir, 'pack');
     fs.rmSync(packDir, { recursive: true, force: true });
     fs.mkdirSync(packDir, { recursive: true });
@@ -169,11 +177,32 @@ function buildApp(cacheDir, appDir) {
     const tarball = path.join(packDir, packed[0].filename);
     run(TAR, ['-xzf', tarball, '-C', packDir]);
     moveDir(path.join(packDir, 'package'), appDir);
+}
+
+// Swaps appDir/node_modules for the bundled one (windows/bundle.js).
+async function bundleNodeModules(cacheDir, appDir, resolveFrom = appDir) {
+    const before = fs.existsSync(path.join(appDir, 'node_modules')) ? countTree(path.join(appDir, 'node_modules')) : null;
+    const out = path.join(cacheDir, 'bundled-node_modules');
+    fs.rmSync(out, { recursive: true, force: true });
+    const r = await bundle({ appDir, resolveFrom, outDir: out });
+    for (const w of r.warnings) step(`[esbuild warning] ${w}`);
+    for (const x of r.externals) step(`left as a run-time require (not installed): ${x}`);
+    fs.rmSync(path.join(appDir, 'node_modules'), { recursive: true, force: true });
+    moveDir(out, path.join(appDir, 'node_modules'));
+    const after = countTree(path.join(appDir, 'node_modules'));
+    step(`node_modules bundled: ${before ? `${before.files} files → ` : ''}${after.files} files, ` +
+        `${r.items.filter((i) => i.kind === 'bundle').length} bundles, ${r.packages.length} packages`);
+    return r;
+}
+
+async function buildApp(cacheDir, appDir) {
+    packApp(cacheDir, appDir);
     step('npm install --omit=dev in app/ (PUPPETEER_SKIP_DOWNLOAD=1)');
     run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], {
         cwd: appDir,
         env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: '1' },
     });
+    await bundleNodeModules(cacheDir, appDir);
 }
 
 function makeZip(outDir, folderName, zipPath) {
@@ -184,7 +213,7 @@ function makeZip(outDir, folderName, zipPath) {
     else run('zip', ['-q', '-r', zipPath, folderName], { cwd: outDir });
 }
 
-function main(argv) {
+async function main(argv) {
     const args = parseArgs(argv);
     const version = require(path.join(REPO, 'package.json')).version;
     const nodeVersion = fs.readFileSync(path.join(__dirname, 'node-version.txt'), 'utf8').trim();
@@ -199,10 +228,13 @@ function main(argv) {
         fs.rmSync(root, { recursive: true, force: true });
         fs.mkdirSync(root, { recursive: true });
         fetchNode(nodeVersion, cacheDir, path.join(root, 'runtime'));
-        buildApp(cacheDir, path.join(root, 'app'));
+        await buildApp(cacheDir, path.join(root, 'app'));
         fs.copyFileSync(launcher, path.join(root, 'md2doc.exe'));
         const zipPath = path.join(outDir, zipName(version));
         makeZip(outDir, 'md2doc', zipPath);
+        const c = countTree(root);
+        step(`folder: ${c.files} files, ${c.dirs} dirs, ${(c.bytes / 1e6).toFixed(1)} MB; ` +
+            `zip ${(fs.statSync(zipPath).size / 1e6).toFixed(1)} MB`);
         step(`done: ${zipPath}`);
         return zipPath;
     } finally {
@@ -211,12 +243,10 @@ function main(argv) {
 }
 
 if (require.main === module) {
-    try {
-        main(process.argv.slice(2));
-    } catch (e) {
+    main(process.argv.slice(2)).catch((e) => {
         process.stderr.write(`[package] error: ${e.message}\n`);
         process.exit(1);
-    }
+    });
 }
 
-module.exports = { zipName, shaFromSums, tarCommand, moveDir, copyTree };
+module.exports = { zipName, shaFromSums, tarCommand, moveDir, copyTree, packApp, bundleNodeModules };
