@@ -96,9 +96,12 @@ async function setup() {
     '![a figure](block.png)', '',
   ].join('\n');
   fs.writeFileSync(mdPath, original, 'utf8');
-  // S2 Task 4: an EXPLICIT connection grace, because this one server is
-  // shared by 33 scenarios spread across the whole file while every scenario
-  // in between runs against its own short-lived server. v3.6.0 replaced
+  // S2 Task 4: an EXPLICIT connection grace, because this one server used to
+  // be shared by 33 scenarios spread across the whole file while every scenario
+  // in between runs against its own short-lived server. (Since the suite was
+  // split into shards, each of those scenarios calls sharedDoc() for a fresh
+  // copy of this document and server; the grace is kept, the reasoning below
+  // is the record of why it was added.) v3.6.0 replaced
   // createEditorServer()'s liveness mechanism: it used to be a 30s-of-no-
   // /api/ping idle timer (this override used to read `idleTimeoutMs`), and is
   // now a held-open `/api/alive` connection — the server closes itself a
@@ -1685,9 +1688,27 @@ async function gutterGeometry(page, sel) {
 }
 
 
+// Every scenario below sits behind a seg.scenario() gate, so the suite can run
+// split into shards (CI: one per job) — test/tools/segments.js. Unsharded, it
+// runs every scenario in order, as it always did.
+const seg = require('./tools/segments.js').create('editor-client-runtime');
+
 (async () => {
-  const { srv, url, mdPath } = await setup();
-  const browser = await puppeteer.launch({
+  await require('./tools/segments.js').forkOrRun(__filename, 'editor-client-runtime');
+  // setup()'s document, one fresh copy (own directory, own server) for each
+  // scenario that drives it: `const { url, mdPath } = await sharedDoc();` at
+  // the top of the scenario. It used to be ONE server and ONE file for all of
+  // them, so a scenario ran on whatever the scenarios before it had saved
+  // there; split into shards, "the scenarios before it" would differ from
+  // shard to shard. The fixture's own comments already gave each scenario its
+  // dedicated paragraphs, never another scenario's leftovers.
+  const sharedServers = [];
+  const sharedDoc = async () => {
+    const doc = await setup();
+    sharedServers.push(doc.srv);
+    return doc;
+  };
+  const browser = seg.listing ? null : await puppeteer.launch({
     headless: 'new',
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
@@ -1696,7 +1717,8 @@ async function gutterGeometry(page, sel) {
     // ── Finding 1: the block must stay click-to-edit-able after cancel AND
     //    no-op commit (the click-bar equivalent of "the gutter must not go
     //    dead") ────────────────────────────────────────────────────────────
-    {
+    if (seg.scenario('fix 1: block edit-bar revives after cancel / no-op commit')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
       const blockId = await page.evaluate(() =>
@@ -1743,7 +1765,8 @@ async function gutterGeometry(page, sel) {
     }
 
     // ── Finding 2: failed /api/render must not wipe .content ─────────────
-    {
+    if (seg.scenario('fix 2: render failure leaves DOM untouched + dismissible banner')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.setRequestInterception(true);
       page.on('request', (req) => {
@@ -1808,7 +1831,8 @@ async function gutterGeometry(page, sel) {
     }
 
     // ── Finding 3: save() failure outside 200/409 must not be silent ─────
-    {
+    if (seg.scenario('fix 3: save failure surfaces a banner and keeps dirty state')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.setRequestInterception(true);
       page.on('request', (req) => {
@@ -1878,7 +1902,8 @@ async function gutterGeometry(page, sel) {
     // A's new text must be committed (visible in the rendered page), B's
     // editor must open, and a Ctrl+Z after closing B must revert A's
     // just-committed change (it is the newest op on the undo stack).
-    {
+    if (seg.scenario('switch-commits: A auto-commits on switch to B, undo reverts A\'s edit')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -1939,7 +1964,8 @@ async function gutterGeometry(page, sel) {
 
     // ── switch-cancels: A open UNMODIFIED, click B: A closes silently,
     //    B opens ─────────────────────────────────────────────────────────
-    {
+    if (seg.scenario('switch-cancels: A closes silently (unmodified), B opens')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -1980,7 +2006,8 @@ async function gutterGeometry(page, sel) {
     // A must auto-commit first (the pre-check's switchAwayFrom call), then
     // the undo reverts A's just-committed edit — it is the newest op — and
     // there is no lockout: clicking C afterward must still open an editor.
-    {
+    if (seg.scenario('undo-with-modified-open-editor: A auto-commits then undo reverts it, no lockout')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -2041,7 +2068,8 @@ async function gutterGeometry(page, sel) {
     //    click B ──────────────────────────────────────────────────────────
     // Banner shows, A's editor stays open with its unsaved text, and B does
     // NOT open (state consistency over convenience).
-    {
+    if (seg.scenario('switch-commit-failure: commit failure keeps A open, blocks B from opening')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.setRequestInterception(true);
       page.on('request', (req) => {
@@ -2109,7 +2137,8 @@ async function gutterGeometry(page, sel) {
     //    other (silent save/DOM divergence). /api/render is held (not
     //    answered) so the race window is observable via the request count
     //    before either response is allowed to land.
-    {
+    if (seg.scenario('single-flight switchAwayFrom: concurrent triggers share one commit, no request race')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       const heldRenderRequests = [];
       let renderRequestCount = 0;
@@ -2192,7 +2221,8 @@ async function gutterGeometry(page, sel) {
     //    caret / focus-moves-between-blocks / lightbox-exempt / ⠿ handle
     //    opens a menu / MD escape hatch — same assertion intent as the
     //    retired click-select-then-bar flow, re-expressed as focus ─────────
-    {
+    if (seg.scenario('always-on: click = caret/focus, lightbox-exempt, ⠿ handle opens menu + MD escape hatch')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -2344,7 +2374,7 @@ async function gutterGeometry(page, sel) {
     //    "isolated doc + server" helper (it is byte-identical to
     //    setupListDoc()) so none of these scenarios can leak undo/save state
     //    into another.
-    {
+    if (seg.scenario('S2 ⠿ menu: vertical, four §3.7 items, 轉換成 submenu of twelve §3.2 targets')) {
       const { srv: s2srv, url: s2url } = await setupTableDoc(['# Heading', '', 'A paragraph.', '']);
       try {
         const page = await newPage(browser);
@@ -2417,7 +2447,7 @@ async function gutterGeometry(page, sel) {
     // v3.0.1: the 轉換成 submenu carried no icons, so its labels started at
     // the button's own padding while the parent menu's labels started past a
     // 16px icon — the two levels' text did not share a vertical line.
-    {
+    if (seg.scenario('gutter menu: both levels share one icon/text baseline')) {
       const { srv: t4Srv, url: t4Url } = await setupTableDoc(['A paragraph.', '']);
       try {
         const page = await newPage(browser);
@@ -2471,7 +2501,7 @@ async function gutterGeometry(page, sel) {
     // ── S2 Task 2: 轉換成 on a block that owns its own lines (paragraph ↔
     //    heading ↔ quote ↔ code). List sources and list targets land in
     //    Tasks 3-5 and refuse until then. ────────────────────────────────
-    {
+    if (seg.scenario('S2 轉換成 › 標題 2: a paragraph becomes an H2 and saves byte-exactly')) {
       const { srv: s2bSrv, url: s2bUrl, mdPath: s2bMdPath } =
         await setupTableDoc(['# Doc', '', 'A paragraph.', '']);
       try {
@@ -2495,7 +2525,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: 引用 / 程式碼 round-trip through 文字, byte-identical')) {
       const { srv: s2cSrv, url: s2cUrl, mdPath: s2cMdPath } =
         await setupTableDoc(['# Doc', '', 'A paragraph.', '']);
       try {
@@ -2517,7 +2547,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: one conversion is exactly one undo op')) {
       const { srv: s2dSrv, url: s2dUrl, mdPath: s2dMdPath } =
         await setupTableDoc(['# Doc', '', 'A paragraph.', '']);
       try {
@@ -2549,7 +2579,7 @@ async function gutterGeometry(page, sel) {
 
     // ── S2 Task 2: the two per-type visibility rules, re-applied on every
     //    open because the menu is a SINGLETON node moved between blocks ───
-    {
+    if (seg.scenario('S2 ⠿ menu: a table block offers no 轉換成 (spec 7)')) {
       const { srv: s2eSrv, url: s2eUrl } =
         await setupTableDoc(['# Doc', '', '| A | B |', '|---|---|', '| 1 | 2 |', '']);
       try {
@@ -2579,7 +2609,7 @@ async function gutterGeometry(page, sel) {
     //    block type did not, and NO banner was shown. 'hr' → 文字 was a byte
     //    no-op, equally silent. An item that appears to work and does nothing
     //    is worse than an item that is not offered, so neither type gets 轉換成.
-    {
+    if (seg.scenario('S2 ⠿ menu: hr and html blocks offer no 轉換成')) {
       const { srv: s2eeSrv, url: s2eeUrl } = await setupTableDoc(
         ['# Doc', '', '---', '', '<div>raw</div>', '', 'tail', '']);
       try {
@@ -2628,7 +2658,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 ⠿ menu: a list item now offers MD 原始碼 too (修正 4 supersedes RULING F-O)')) {
       const { srv: s2fSrv, url: s2fUrl } = await setupTableDoc(['# Doc', '', '- alpha', '- bravo', '']);
       try {
         const page = await newPage(browser);
@@ -2674,7 +2704,7 @@ async function gutterGeometry(page, sel) {
     //    interrupts a list on its own. §4.3 rule 1's blank line is about
     //    li → NON-list (Task 4), where lazy continuation really would swallow
     //    the converted line into the item above it. ──────────────────────────
-    {
+    if (seg.scenario('S2 轉換成 › 編號列表: one bullet becomes an ordinal, run splits')) {
       const { srv: s3aSrv, url: s3aUrl, mdPath: s3aMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '- bravo', '- charlie', '']);
       try {
@@ -2699,7 +2729,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成 › 待辦清單: a bullet gains a checkbox, stays a ul')) {
       const { srv: s3bSrv, url: s3bUrl, mdPath: s3bMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '- bravo', '']);
       try {
@@ -2727,7 +2757,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: 待辦清單 → 項目符號列表 drops the checkbox')) {
       const { srv: s3cSrv, url: s3cUrl, mdPath: s3cMdPath } =
         await setupTableDoc(['# Doc', '', '- [x] alpha', '- bravo', '']);
       try {
@@ -2753,7 +2783,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: a child re-indents to the new marker width, keeps its type')) {
       const { srv: s3dSrv, url: s3dUrl, mdPath: s3dMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '  - child', '- bravo', '']);
       try {
@@ -2785,7 +2815,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: a multi-line li converts both ways (v3.11; it used to refuse)')) {
       const { srv: s3eSrv, url: s3eUrl, mdPath: s3eMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '  continued', '- bravo', '']);
       try {
@@ -2820,7 +2850,7 @@ async function gutterGeometry(page, sel) {
         s3eSrv.close();
       }
     }
-    {
+    if (seg.scenario('S2 轉換成: a list-type change never re-escapes the item’s own content')) {
       const { srv: s3fSrv, url: s3fUrl, mdPath: s3fMdPath } =
         await setupTableDoc(['# Doc', '', '- gap is ~5px', '- bravo', '']);
       try {
@@ -2854,7 +2884,7 @@ async function gutterGeometry(page, sel) {
         s3fSrv.close();
       }
     }
-    {
+    if (seg.scenario('S2 轉換成: the §4.3 gate reaches a DEEPER degraded run (listRunOf scope)')) {
       // §4.3's open question, answered by MEASUREMENT rather than by reading
       // the spec: is listRunOf() — "outermost run PLUS every descendant" — a
       // superset of §3.4 rule 2's SCOPE, which is what §4.3 says the gate's
@@ -2929,7 +2959,7 @@ async function gutterGeometry(page, sel) {
     //
     //    ⚠ Every expected byte string below was MEASURED with marked.lexer
     //    before it was pinned. ─────────────────────────────────────────────
-    {
+    if (seg.scenario('S2 轉換成 › 文字: a middle item splits the list and renumbers')) {
       const { srv: s4aSrv, url: s4aUrl, mdPath: s4aMdPath } =
         await setupTableDoc(['# Doc', '', '1. alpha', '2. bravo', '3. charlie', '']);
       try {
@@ -2952,7 +2982,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成 › 標題 2: the FIRST item leaves, the rest stay one run')) {
       const { srv: s4bSrv, url: s4bUrl, mdPath: s4bMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '- bravo', '- charlie', '']);
       try {
@@ -2974,7 +3004,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: a converted parent re-anchors its orphaned subtree')) {
       const { srv: s4cSrv, url: s4cUrl, mdPath: s4cMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '  - child', '    - grandchild', '- bravo', '']);
       try {
@@ -2995,7 +3025,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: the §3.4 segment deltas survive the split commit')) {
       // §3.4 rule 3, and the ONE shape in which the clamp changes the emitted
       // bytes at all — see convertListItemAway()'s own note. `beta` and
       // `delta` are siblings at indent 1; `gamma` is beta's child and
@@ -3029,7 +3059,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成 › 程式碼 on an indented item breaks the list (§3.9)')) {
       const { srv: s4eSrv, url: s4eUrl, mdPath: s4eMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '  - beta', '  - charlie', '']);
       try {
@@ -3054,7 +3084,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: converting away from a list is exactly one undo op')) {
       const { srv: s4fSrv, url: s4fUrl, mdPath: s4fMdPath } =
         await setupTableDoc(['# Doc', '', '1. alpha', '2. bravo', '3. charlie', '']);
       try {
@@ -3095,7 +3125,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: a multi-line bystander is replayed, not refused')) {
       // A HARD-WRAPPED bystander in the same run. §4.1 refuses a multi-line li
       // as the TARGET of a conversion but keeps it a perfectly good bystander,
       // and listRunSupportsStructuralEdit() encodes exactly that asymmetry
@@ -3127,7 +3157,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: a run-boundary neighbour outside the clamp span is untouched')) {
       // ── carry 3, direction A: the SPAN handed to the clamp is NARROWER
       //    than §3.4 rule 2's scope would be if it were measured over the
       //    whole document. This is the plan's own worked example. `a` and `b`
@@ -3166,7 +3196,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: a block outside rule 2’s scope re-anchors via the width stack')) {
       // ── carry 3, direction B: a block INSIDE the clamp span but OUTSIDE
       //    §3.4 rule 2's scope. `d` is at indent 1, the operated block `c` is
       //    at indent 2, so rule 2's scope ("stop at the first li whose indent
@@ -3211,7 +3241,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: §4.3 rule 1 inserts the blanks at the run’s own edges')) {
       // ── §4.3 rule 1 at the RUN's own edges, which is where it actually
       //    bites. `bravo` is an ol between two ul's, so §3.8 rule (b) makes it
       //    a run of ONE: `before` and `after` are both empty and the '\n\n'
@@ -3261,7 +3291,7 @@ async function gutterGeometry(page, sel) {
     //
     //    ⚠ Every expected byte string below was MEASURED with marked.lexer
     //    before it was pinned. ─────────────────────────────────────────────
-    {
+    if (seg.scenario('S2 轉換成 › 項目符號列表: a paragraph joins the run TIGHTLY')) {
       const { srv: s5aSrv, url: s5aUrl, mdPath: s5aMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '', 'bravo', '', '- charlie', '']);
       try {
@@ -3297,7 +3327,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成 › 項目符號列表: no adjacent list, blank lines survive')) {
       const { srv: s5bSrv, url: s5bUrl, mdPath: s5bMdPath } =
         await setupTableDoc(['# Doc', '', 'bravo', '', '## Tail', '']);
       try {
@@ -3316,7 +3346,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成 › 項目符號列表: only the matching side is merged')) {
       const { srv: s5cSrv, url: s5cUrl, mdPath: s5cMdPath } =
         await setupTableDoc(['# Doc', '', '- alpha', '', 'bravo', '', '1. charlie', '']);
       try {
@@ -3338,7 +3368,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: convert out and back in is a byte-identical round trip')) {
       // ⚠ The load-bearing one. §4.3 rule 1 (Task 4) and rule 2 (this task)
       //   are the two ends of ONE path; this is the test that fails if they
       //   disagree. The intermediate assertion is not decoration: without it
@@ -3371,7 +3401,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成 › 編號列表: a different type does NOT eat the separators')) {
       // The composition the plan does NOT test, flagged by Task 4's
       // implementer: coming back as a DIFFERENT list type than the
       // neighbours. Rule 2 must NOT fire — measured,
@@ -3404,7 +3434,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成 › 編號列表 on a heading: numbered 1, nothing re-anchored')) {
       const { srv: s5fSrv, url: s5fUrl, mdPath: s5fMdPath } =
         await setupTableDoc(['# Doc', '', '## Sub', '', '- alpha', '']);
       try {
@@ -3431,7 +3461,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: li → li does not freeze the merged run (the S2 T3 defect)')) {
       // ── The li → li defect, measured in the live editor by Task 3's
       //    implementer and NOT covered by the plan's Task 5 (which only
       //    implements 非清單 → 清單). §4.3 rule 2's 2026-08-30 revision is
@@ -3480,7 +3510,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: merging into a DEGRADED run is refused, not performed')) {
       // ── §4.3 rule 2's second half: the gate must hold for BOTH runs before
       //    merging. v3.11: a loose list is editable now, so the degraded run
       //    is one whose item `a` holds a SECOND paragraph — serializeBlocks()
@@ -3540,7 +3570,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 轉換成: rule 2 asks the neighbour’s RUN, not the neighbour block')) {
       // ── MEASURED, and it contradicts the plan's Task 5 sketch, which asks
       //    the IMMEDIATELY PREVIOUS block whether it is a li at indent 0.
       //    Here it is `beta` at indent 1, so that predicate says "no merge" —
@@ -3596,7 +3626,7 @@ async function gutterGeometry(page, sel) {
     //      no blank at all and renumbers the run per §3.8 on the way. Every
     //      li scenario below asserts `loose === false` directly, because the
     //      bytes and the token types look identical either way.
-    {
+    if (seg.scenario('S2 建立副本: a paragraph gets a copy directly below it')) {
       const { srv: s6aSrv, url: s6aUrl, mdPath: s6aMdPath } =
         await setupTableDoc(['# Doc', '', 'alpha', '']);
       try {
@@ -3621,7 +3651,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 建立副本: the copy goes after the whole subtree')) {
       // §4.3, and the spec records the MEASUREMENT that forces it: the copy
       // goes after the block's whole SUBTREE, not after its own line.
       //   after the subtree: '- a\n  - a1\n- a\n- b\n'
@@ -3664,7 +3694,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 建立副本: type, indent and checked state are preserved')) {
       const { srv: s6cSrv, url: s6cUrl, mdPath: s6cMdPath } =
         await setupTableDoc(['# Doc', '', '- [x] done', '- [ ] todo', '']);
       try {
@@ -3692,7 +3722,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 建立副本: an ordered item’s copy renumbers the run')) {
       // §3.8: the run is re-serialized and renumbered 1..n. A pure line
       // insertion would leave '1. alpha\n1. alpha\n2. bravo\n' — which lexes
       // to the same three items and renders 1,2,3 in both modes, so nothing
@@ -3720,7 +3750,7 @@ async function gutterGeometry(page, sel) {
         s6dSrv.close();
       }
     }
-    {
+    if (seg.scenario('S2 建立副本: the copy is not re-escaped, and neither is the original')) {
       // The copy's CONTENT is never re-serialized. bystanderCarryOver(span)
       // is called with NO `mutatedEl` — naming a block EXCLUDES it from the
       // replay map, which is what sends its content back through
@@ -3753,7 +3783,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 建立副本: one duplicate is exactly one undo op, on both paths')) {
       // §4.3: 建立副本與刪除均為單一 undo. Both commit paths are asserted, because
       // they are different functions — the paragraph's commitBlockInsertion()
       // and the li's commitListStructure() — and only one of them can be
@@ -3812,7 +3842,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('S2 建立副本: a multi-line li duplicates byte for byte (v3.11; it used to refuse)')) {
       // v3.11: a duplicate of a multi-line li replays its source lines for
       // the copy (it carries the original's id into bystanderCarryOver()), so
       // it no longer refuses — §4.1 修訂 2's refusal is gone.
@@ -3858,7 +3888,7 @@ async function gutterGeometry(page, sel) {
     //    The press is a REAL human-speed one (mousedown, gap, mouseup), the
     //    same shape the Finding 5 scenario above uses — that gap is what makes
     //    the pre-fix behaviour deterministic instead of racy.
-    {
+    if (seg.scenario('S2 建立副本: works with a dirty burst open on its own block')) {
       async function pressHandleWithDirtyBurst(page, sel, typed) {
         const editEl = sel + ' > *';
         await openWysiwyg(page, sel);
@@ -3965,7 +3995,7 @@ async function gutterGeometry(page, sel) {
     // preconditions it names now met: §4.3's blank-line rules (Tasks 4–5), the
     // run-wide gate (S1), and an insertion point that inherits the anchor's
     // indent (this task).
-    {
+    if (seg.scenario('S2 Task 7: a list item has a ＋, aligned with its ⠿')) {
       const bannerNow = (page) => page.evaluate(() => {
         const b = document.querySelector('.ed-conflict');
         return b ? b.querySelector('.ed-msg-text').textContent : null;
@@ -4378,7 +4408,7 @@ async function gutterGeometry(page, sel) {
     // structurally editable (an `unsupported` run refuses all twelve and the
     // whole row would be green for the wrong reason), and the submenu really
     // offers all twelve labels.
-    {
+    if (seg.scenario('S2 T8: the conversion matrix is swept,')) {
       const convertMdMod = require('../lib/editor/convert-md.js');
       const TARGETS = convertMdMod.CONVERT_TARGETS;
       assert.strictEqual(TARGETS.length, 12,
@@ -4802,7 +4832,8 @@ async function gutterGeometry(page, sel) {
     //    type + Enter commits; file line updated on save ──────────────────
     // v3.14.0 T2: Enter at the end still commits the edit, and now also opens
     // a transient empty paragraph below, focused, which writes nothing.
-    {
+    if (seg.scenario('wysiwyg: Enter at the end of an edited paragraph commits it and opens an empty paragrap...')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       const fileBefore = fs.readFileSync(mdPath, 'utf8');
       await page.goto(url, { waitUntil: 'networkidle2' });
@@ -4862,7 +4893,8 @@ async function gutterGeometry(page, sel) {
 
     // ── Task 3 WYSIWYG: **bold** shows <strong> while editing (no literal
     //    ** visible in the edit root's text); Esc reverts exactly ─────────
-    {
+    if (seg.scenario('wysiwyg: bold shows <strong> while editing, Esc reverts exactly')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -4916,7 +4948,8 @@ async function gutterGeometry(page, sel) {
     //    is a DEGRADED block — clicking it opens the raw-edit textarea
     //    IMMEDIATELY, no ⠿ menu / MD step needed at all (brief: "click
     //    swaps in the in-place monospace textarea immediately") ───────────
-    {
+    if (seg.scenario('degrade block click->textarea: image paragraph opens raw-edit immediately on click')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -4959,7 +4992,8 @@ async function gutterGeometry(page, sel) {
     //    excluded, §7), the menu closes without a ✕ button, and the source's
     //    '#' count really does change after commit. The expected file bytes
     //    are unchanged from the ± version: '# Heading' -> '## Heading'. ────
-    {
+    if (seg.scenario('⠿ menu 轉換成: offered on heading and paragraph, Esc/outside-click close it,')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5024,7 +5058,8 @@ async function gutterGeometry(page, sel) {
 
     // ── Task 3: Shift+Enter inserts <br> instead of committing; a later
     //    plain Enter commits it and it round-trips to the saved source ────
-    {
+    if (seg.scenario('wysiwyg: Shift+Enter inserts <br>, later Enter commits it')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5101,7 +5136,8 @@ async function gutterGeometry(page, sel) {
     //
     //    The plain-text-verbatim behaviour is NOT lost — it moved to
     //    Ctrl+Shift+V, and has its own sibling scenario immediately below.
-    {
+    if (seg.scenario('wysiwyg: a rich paste converts to markdown source, no live markup enters the DOM')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5189,7 +5225,8 @@ async function gutterGeometry(page, sel) {
     //    not disappear with 追加 2 — it moved to the explicit gesture, and it
     //    is pinned here rather than left uncovered. Same clipboard, both
     //    flavours present; the only difference is the keystroke.
-    {
+    if (seg.scenario('wysiwyg: Ctrl+Shift+V pastes text/plain verbatim, ignoring text/html')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5259,7 +5296,8 @@ async function gutterGeometry(page, sel) {
     //    path other than our own plain-text paste handler) must degrade to
     //    raw-edit prefilled with the ORIGINAL source on commit, never
     //    corrupt it — degrade-never-lose ─────────────────────────────────
-    {
+    if (seg.scenario('wysiwyg: unsupported mid-session content degrades to raw-edit with original source')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5315,7 +5353,8 @@ async function gutterGeometry(page, sel) {
     //    test proves — repeated focus/Esc cycles on the same block never
     //    cause a later real commit to fire more than one /api/render — is
     //    still exactly the right thing to keep verifying.
-    {
+    if (seg.scenario('wysiwyg: listener-leak regression — 3x open/Esc then commit fires exactly one render')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       let renderRequestCount = 0;
       await page.setRequestInterception(true);
@@ -5391,7 +5430,8 @@ async function gutterGeometry(page, sel) {
     //    A's degrade is byte-for-byte correct (original source, never the
     //    corrupted DOM) regardless of C's focus racing it, and C's own burst
     //    starts cleanly and independently — neither leaks into the other.
-    {
+    if (seg.scenario('wysiwyg: unsupported-degrade on A and C\'s independent burst coexist cleanly (no shared-...')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5451,7 +5491,8 @@ async function gutterGeometry(page, sel) {
     //    lib/editor/history.js's createBurstHistory() driving the whole
     //    thing, not the browser's native contenteditable undo (Ctrl+Z is
     //    intercepted with preventDefault() before either branch runs) ─────
-    {
+    if (seg.scenario('burst undo: Ctrl+Z mid-burst reverts typing; a second Ctrl+Z cascades to the previous c...')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5570,7 +5611,8 @@ async function gutterGeometry(page, sel) {
     //    it via OUR history, never committing to the server (no /api/render
     //    at all) — proof this isn't the browser's own native contenteditable
     //    undo doing the work (which this file's preventDefault() blocks) ──
-    {
+    if (seg.scenario('burst undo: bold via toolbar then Ctrl+Z reverts it locally, no server round trip')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       let renderRequestCount = 0;
       await page.setRequestInterception(true);
@@ -5626,7 +5668,8 @@ async function gutterGeometry(page, sel) {
     //    paragraph, type, and click a DIFFERENT block (a real blur, not a
     //    keyboard commit) — the burst must commit and the edit must persist
     //    to the file on save ──────────────────────────────────────────────
-    {
+    if (seg.scenario('always-on: focus + type + blur (no Enter) commits and persists to disk')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5666,7 +5709,8 @@ async function gutterGeometry(page, sel) {
     //    always had — a failed /api/render leaves the burst OPEN (DOM/typed
     //    text untouched, focus returned to it) with a dismissible banner,
     //    never silently discarding what was typed ─────────────────────────
-    {
+    if (seg.scenario('burst commit-failure: stays open with typed text intact, banner dismissible')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.setRequestInterception(true);
       page.on('request', (req) => {
@@ -5711,7 +5755,8 @@ async function gutterGeometry(page, sel) {
     //    (unchanged)" — the raw-edit textarea a degraded block opens
     //    immediately on click now ALSO commits/restores on blur, not just
     //    via Ctrl+Enter/Esc/✓/✕ (which keep working unchanged) ────────────
-    {
+    if (seg.scenario('degrade block: blur restores when unchanged, commits when changed')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5763,7 +5808,8 @@ async function gutterGeometry(page, sel) {
     // ── Task 4: floating selection toolbar appears over a non-collapsed
     //    selection inside an active WYSIWYG session; hidden while the
     //    selection is collapsed; hidden once the session ends (Esc) ───────
-    {
+    if (seg.scenario('sel-toolbar: shows on selection, hides on collapse and on session end')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5830,7 +5876,8 @@ async function gutterGeometry(page, sel) {
     //    Bold AGAIN on the (now re-selected) same content unwraps it — the
     //    toggle policy's "whole selection inside one mark of that type ->
     //    unwrap" branch ───────────────────────────────────────────────────
-    {
+    if (seg.scenario('sel-toolbar: Bold toggles ON then OFF on the same selection')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5868,7 +5915,8 @@ async function gutterGeometry(page, sel) {
 
     // ── Task 4: Bold applied once, Enter to commit -> the source line
     //    gains **word**, and the re-rendered page shows <strong> ─────────
-    {
+    if (seg.scenario('sel-toolbar: Bold + leaving the paragraph commits **word** to source and <strong> to re...')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5926,7 +5974,8 @@ async function gutterGeometry(page, sel) {
     //    unwraps it — same toggle-policy branch the Bold scenario above
     //    exercises, applied to applyMarkToggle('DEL') via closestMarkAncestor
     //    ─────────────────────────────────────────────────────────────────
-    {
+    if (seg.scenario('sel-toolbar: S (strikethrough) toggles ON then OFF on the same selection')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -5964,7 +6013,8 @@ async function gutterGeometry(page, sel) {
 
     // ── FIX 2: S applied once, Enter to commit -> the source line gains
     //    ~~word~~, and the re-rendered page shows <del> ──────────────────
-    {
+    if (seg.scenario('sel-toolbar: S + leaving the paragraph commits ~~word~~ to source and <del> to render')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -6005,7 +6055,8 @@ async function gutterGeometry(page, sel) {
     // ── FIX 2: U applied once, Enter to commit -> the source line gains the
     //    literal <u>word</u>, and the re-rendered page shows an underline
     //    (marked passes raw inline <u> through untouched, by design) ─────
-    {
+    if (seg.scenario('sel-toolbar: U + leaving the paragraph commits <u>word</u> to source and renders underl...')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -6048,7 +6099,8 @@ async function gutterGeometry(page, sel) {
     //    double-backtick fence form the serializer uses whenever the
     //    content itself contains a backtick (see inline-md.js's
     //    serializeCode()) ───────────────────────────────────────────────
-    {
+    if (seg.scenario('sel-toolbar: code button on backtick-containing text emits the double-backtick fence')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -6096,7 +6148,8 @@ async function gutterGeometry(page, sel) {
     //    in <a href>; Enter commits it to `[text](url)` in the source.
     //    v3.15.0 T5: the native prompt is gone — the answer is typed into the
     //    in-place `.ed-linkbar` field and applied with Enter ─────────────
-    {
+    if (seg.scenario('sel-toolbar: link button wraps selection in <a href>, commits to [text](url)')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -6138,7 +6191,8 @@ async function gutterGeometry(page, sel) {
     //    again with an empty URL — clears (unwraps) it. Matches the brief:
     //    "if the selection is inside an existing link, the button
     //    edits/clears it" ──────────────────────────────────────────────
-    {
+    if (seg.scenario('sel-toolbar: link button on an existing link edits then clears it')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -6205,7 +6259,8 @@ async function gutterGeometry(page, sel) {
     //    space — to the surface. Also asserts the URL field is never even
     //    opened (the guard runs before it) and that the
     //    file on disk is untouched (no commit ever ran) ─────────────────
-    {
+    if (seg.scenario('sel-toolbar: a whitespace-only selection refuses the link button')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -6238,7 +6293,8 @@ async function gutterGeometry(page, sel) {
     //    whitespace), so a selection with leading/trailing whitespace
     //    around real text must still create a link — just around the text,
     //    with the surrounding whitespace left outside the <a> ───────────
-    {
+    if (seg.scenario('sel-toolbar: a mixed whitespace+text selection trims to the text before linking')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
 
@@ -6282,7 +6338,8 @@ async function gutterGeometry(page, sel) {
     //    never 2 — once a NEW session opens afterward (proving no stale
     //    listener survived to stack a duplicate); (b) no .ed-seltb node is
     //    visible immediately after the swap ─────────────────────────────
-    {
+    if (seg.scenario('sel-toolbar regression: rerenderAll() resets toolbar state, no leaked listener')) {
+      const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       // Instrument document.addEventListener/removeEventListener for the
       // 'selectionchange' type specifically — installed via
@@ -6407,7 +6464,7 @@ async function gutterGeometry(page, sel) {
     // line-range replacement: both edits land in minimal form, and a
     // SECOND, untouched table in the same doc stays byte-identical (no
     // burst touched it -> no rewrite).
-    {
+    if (seg.scenario('table WYSIWYG: click cell -> type -> Tab -> type -> blur commits minimal form as ONE bu...')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '# Tables', '',
         '| Name | Note |',
@@ -6515,7 +6572,7 @@ async function gutterGeometry(page, sel) {
     // selector — Task 5 arms EVERY cell of an eligible table permanently, so
     // a bare class selector would just find whichever cell happens to be
     // first in document order, not the one under edit.
-    {
+    if (seg.scenario('table WYSIWYG: Enter in a cell emits literal <br> in the saved source')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| Col |',
         '|---|',
@@ -6577,7 +6634,7 @@ async function gutterGeometry(page, sel) {
     // and inserts a real <br> between segments — same mechanism as the
     // "Enter inside a cell" scenario just above, just reached via paste
     // instead of a keypress.
-    {
+    if (seg.scenario('table WYSIWYG: pasting multi-line text into a cell commits as ONE row with <br>')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| Col |',
         '|---|',
@@ -6642,7 +6699,7 @@ async function gutterGeometry(page, sel) {
     // 5 arms them once at load, not per-burst), so "the burst ended" is
     // checked via focus (no cell left FOCUSED), not via the 'ed-wys-cell'
     // class itself — see revertTableBurstAndEnd()'s comment in client.js.
-    {
+    if (seg.scenario('table WYSIWYG: Esc mid-burst reverts the whole burst (cells stay armed); file unchanged...')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| A | B |',
         '|---|---|',
@@ -6702,7 +6759,7 @@ async function gutterGeometry(page, sel) {
     // source editor" path every other degraded block already has — no bar,
     // no extra step (this migrates the old ✎-button scenario, since ✎/the
     // bar no longer exist).
-    {
+    if (seg.scenario('table WYSIWYG: any unsupported cell degrades the whole table to raw-edit on click, no b...')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| Col |',
         '|---|',
@@ -6750,7 +6807,7 @@ async function gutterGeometry(page, sel) {
     // A degraded (unsupported-cell) table gets NO hover-insert affordance at
     // all — armEditables() never adds 'ed-wys-table' to it, and
     // updateTableInsertBubbles() gates on exactly that class.
-    {
+    if (seg.scenario('table hover-insert: an unsupported table shows no insert bubble')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| Col |', '|---|', '| ![img](https://example.com/x.png) |', '',
       ]);
@@ -6782,7 +6839,7 @@ async function gutterGeometry(page, sel) {
     // ＋: hovering a column boundary's top edge reveals the bubble; clicking
     // it inserts an empty column directly after that boundary's column, in
     // the header AND every body row — committed once focus leaves the TABLE.
-    {
+    if (seg.scenario('table hover-insert: ＋ column bubble inserts an empty column after the hovered boundary')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A | B | C |', '|---|---|---|', '| 1 | 2 | 3 |', '',
       ]);
@@ -6820,7 +6877,7 @@ async function gutterGeometry(page, sel) {
     // inserts an empty row directly after that boundary's row (the header's
     // OWN bottom edge is boundary -1, per insertRow()'s "header counts as
     // the first boundary" contract).
-    {
+    if (seg.scenario('table hover-insert: ＋ row bubble inserts an empty row after the hovered boundary')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -6854,7 +6911,7 @@ async function gutterGeometry(page, sel) {
     // afterward, and Ctrl+Z on the still-focused cell reverts the insert
     // IN-BURST (client-side undo, no commit/rerender) rather than cascading
     // out to the document-level undo stack.
-    {
+    if (seg.scenario('table hover-insert: bubble click auto-starts a burst; Ctrl+Z reverts the insert in-burst')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -6918,7 +6975,7 @@ async function gutterGeometry(page, sel) {
     // (aria-pressed follows), 刪除欄 removes the column and closes the menu,
     // and deleting the LAST remaining column is refused with a banner (column
     // untouched).
-    {
+    if (seg.scenario('table edge menus: column menu highlights/aligns/deletes; last column refuses')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '',
       ]);
@@ -7030,7 +7087,7 @@ async function gutterGeometry(page, sel) {
     // deleting a body row removes it. v3.11: the LAST body row deletes too,
     // leaving a header-only table (valid GFM) — it used to refuse. The header
     // row's own menu is covered separately below.
-    {
+    if (seg.scenario('table edge menus: row menu highlights/deletes, the last body row included')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -7095,7 +7152,7 @@ async function gutterGeometry(page, sel) {
     // Grip handles: hovering a body row/column reveals an adequately-sized
     // (>=18x24px) grip; the header row (never deletable/draggable) never
     // gets a row grip at all, even while hovered.
-    {
+    if (seg.scenario('table grip handles: adequately sized (>=18x24px); one position for every row, straddlin...')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -7252,7 +7309,7 @@ async function gutterGeometry(page, sel) {
     // regression (the column grip still straddles the top border, so the two
     // axes disagreed). Moving the gutter pair left restores the straddle AND
     // keeps the two apart.
-    {
+    if (seg.scenario('table grips: the row grip straddles the border and clears the ⠿')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '# Table doc', '',
         '| Name  | Age |',
@@ -7358,7 +7415,7 @@ async function gutterGeometry(page, sel) {
     // body row 0. Both the table's OWN block and the paragraph above it are
     // probed — the paragraph is the control, since its ⠿ never shared a Y
     // band with any grip and answered ed-handle throughout even on main.
-    {
+    if (seg.scenario('spec §4.2 conflict 2: every pixel of a block ⠿ answers the ⠿, row grip showing or not')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         'Alpha paragraph.', '',
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
@@ -7514,7 +7571,7 @@ async function gutterGeometry(page, sel) {
     // The assertion below is unchanged and is still the guard against a
     // regression — if the straddle math drifts, this goes red rather than
     // the defect shipping.
-    {
+    if (seg.scenario('table row grip: right edge stays clear of the first cell\'s text')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -7550,7 +7607,7 @@ async function gutterGeometry(page, sel) {
     // DOES offer a row grip — its menu's 刪除列 removes the table — but a drag
     // of its only row must still move nothing (performRowDrop() refuses), or
     // the thead would empty and serializeTable() would degrade the table.
-    {
+    if (seg.scenario('table header grip: a header-only table has a grip, and its only row cannot be dragged away')) {
       const { srv: tsrv, url: turl } = await setupTableDoc(['| A | B |', '|---|---|', '']);
       try {
         const page = await newPage(browser);
@@ -7580,7 +7637,7 @@ async function gutterGeometry(page, sel) {
     // clicking elsewhere must clear that highlight (the dismiss condition at
     // the pointerdown handler once gated on teMenuKind and let a header-only
     // highlight survive until resolveBurst()).
-    {
+    if (seg.scenario('table header grip: click opens the row menu with the header highlighted, and the highli...')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| Name | Note |', '|---|---|', '| Alice | a |', '',
       ]);
@@ -7632,7 +7689,7 @@ async function gutterGeometry(page, sel) {
     // scenario above (its middle "Note" column is col-default) so a
     // canonical rewrite of ANY column's serialization — not just the row
     // itself — would show up as a visible byte diff too.
-    {
+    if (seg.scenario('table header grip: highlight/un-highlight on a col-default table leaves the file byte-i...')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| Name   | Note        | Detail              |',
         '|-------:|:-----------:|---------------------|',
@@ -7722,7 +7779,7 @@ async function gutterGeometry(page, sel) {
     // left reading `teMenuKind` alone. With a BODY row's menu open the same
     // keypress merely closes the menu — so the header row was the one place
     // where Esc silently destroyed unsaved text.
-    {
+    if (seg.scenario('table header grip: Esc clears the highlight without reverting the burst')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -7795,7 +7852,7 @@ async function gutterGeometry(page, sel) {
     // coordinates as before), but now asserts the invariant via the browser's
     // own stacking order rather than a rect-separation check, which is
     // strictly stronger evidence. The console.log reflects the new mechanism.
-    {
+    if (seg.scenario('table grip/bubble click priority: bubble wins hit-test at the overlap corner (z-index o...')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -7962,7 +8019,7 @@ async function gutterGeometry(page, sel) {
     // The row half below drives a genuine (non-teleporting) multi-step path
     // from a real cell to the grip's own centre, starting well clear of the
     // grip's own box so the path isn't already ON the grip at step 0.
-    {
+    if (seg.scenario('table grips: survive a REAL pointer travelling across the hover corridor')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -8047,7 +8104,7 @@ async function gutterGeometry(page, sel) {
     // anchor row/column extent — this is that repro turned into a permanent
     // regression test: a genuine exit (same corridor x, unrelated row's
     // height) must still hide the grip.
-    {
+    if (seg.scenario('table grips: the row grip straddles the table\'s left border again; the keep-zone tracks...')) {
       const rows10 = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| A |', '|---|', ...rows10.map((n) => '| ' + n + ' |'), '',
@@ -8139,7 +8196,7 @@ async function gutterGeometry(page, sel) {
     // Row drag-reorder: press-and-drag from the LAST body row's left edge to
     // ABOVE the first body row -> a drop indicator tracks the pointer, and
     // dropping reorders the actual <tr> (never a clone) once committed.
-    {
+    if (seg.scenario('table row drag: drop reorders the row; Ctrl+Z reverts it in-burst')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| A |', '|---|', '| 1 |', '| 2 |', '| 3 |', '',
       ]);
@@ -8192,7 +8249,7 @@ async function gutterGeometry(page, sel) {
     // and Esc DURING a drag cancels it with NO mutation at all — distinct
     // from Esc-reverts-burst (which this must NOT trigger: the previously-
     // focused surface, if any, is untouched, and the row never moves).
-    {
+    if (seg.scenario('table row drag: Esc mid-drag cancels with no mutation')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| A |', '|---|', '| 1 |', '| 2 |', '| 3 |', '',
       ]);
@@ -8241,7 +8298,7 @@ async function gutterGeometry(page, sel) {
     // Each probe ends with Escape (the existing drag-cancel path, same one
     // the "Esc mid-drag cancels" scenario above exercises), so no mutation
     // ever lands — verified at the end via a save/read round-trip.
-    {
+    if (seg.scenario('table drop target: header-midline threshold splits above-header / before-row')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| Name | Note |', '|---|---|', '| Alice | a |', '| Bob | b |', '',
       ]);
@@ -8311,7 +8368,7 @@ async function gutterGeometry(page, sel) {
     // other row's relative order untouched. Alignment is a COLUMN property
     // (the separator row is synthesized from the HEADER cells' styles
     // alone), so it must survive the header changing identity.
-    {
+    if (seg.scenario('table row drag: pure move promotes the dropped row to header, alignment survives')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| Name | Note |', '|---|:---:|', '| Alice | a |', '| Bob | b |', '| Carol | c |', '',
       ]);
@@ -8356,7 +8413,7 @@ async function gutterGeometry(page, sel) {
     // zero-edit guard (`burst.editEl.innerHTML === burst.original`) think
     // the user edited the table, and the whole table gets rewritten into
     // canonical form (here: the padded column widths collapse).
-    {
+    if (seg.scenario('table row drag: drop-in-place is byte-identical (no canonical rewrite)')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| Name   | Note |', '|--------|------|', '| Alice  | a    |', '| Bob    | b    |', '',
       ]);
@@ -8390,7 +8447,7 @@ async function gutterGeometry(page, sel) {
     // (`burst.editEl.innerHTML === burst.original`) then sees a diff that
     // no user edit produced — canonicalizing a hand-padded table on a
     // gesture that changed nothing.
-    {
+    if (seg.scenario('table row drag: drop-in-place with a pre-existing burst is byte-identical')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| Name   | Note |', '|--------|------|', '| Alice  | a    |', '| Bob    | b    |', '',
       ]);
@@ -8428,7 +8485,7 @@ async function gutterGeometry(page, sel) {
     // BYTES, and the zero-edit guard canonicalizes the whole table. The
     // fixture is deliberately hand-padded AND has an aligned column, so
     // both a canonical rewrite and a lost alignment show up as a diff.
-    {
+    if (seg.scenario('table row drag: promote-then-demote round trip is byte-identical')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| Name   | Note  |', '|--------|:-----:|', '| Alice  | a     |', '| Bob    | b     |', '',
       ]);
@@ -8492,7 +8549,7 @@ async function gutterGeometry(page, sel) {
     // the hole; col 3 contains ". " so it is col-prose, unaligned. Only a
     // verbatim, order-preserving attribute copy satisfies all three at once.
     // Hand-padded so any canonical rewrite is a visible byte diff.
-    {
+    if (seg.scenario('table row drag: round trip is byte-identical across mixed column grades (col-default in...')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '| Name   | Note        | Detail              |',
         '|-------:|:-----------:|---------------------|',
@@ -8558,7 +8615,7 @@ async function gutterGeometry(page, sel) {
     // aligns read off the OLD header; (b) the release point here is ABOVE
     // the table's top edge — the coordinate variant the midline test can't
     // reach (there is no row under the pointer at all).
-    {
+    if (seg.scenario('table row drag: released above the table edge; alignment survives a style-less new header')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A | B |', '|:---:|---:|', '| 1 | 2 |', '',
       ]);
@@ -8594,7 +8651,7 @@ async function gutterGeometry(page, sel) {
     // drag gate (see the mousemove listener's `tePointer.dragging` branch
     // near the bottom of client.js) this reliably reproduces on any real
     // drag from the row grip.
-    {
+    if (seg.scenario('table row drag: hover-insert bubbles + grips hide/switch correctly during an active drag')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A |', '|---|', '| 1 |', '| 2 |', '| 3 |', '',
       ]);
@@ -8670,7 +8727,7 @@ async function gutterGeometry(page, sel) {
     // `tePointer` latched forever — the dragged row stuck dimmed, the
     // indicator frozen, and the NEXT pointerdown overwriting `tePointer`
     // without ever cleaning up the old row/indicator.
-    {
+    if (seg.scenario('table row drag: pointercancel mid-drag cleans up fully; the next drag still works')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| A |', '|---|', '| 1 |', '| 2 |', '| 3 |', '',
       ]);
@@ -8763,7 +8820,7 @@ async function gutterGeometry(page, sel) {
     //   - "Detail" ("It is fine. Really."/"Also fine. Truly."): contains
     //     ". " -> hasSentence -> col-prose -> <col class="col-prose">,
     //     regardless of its avgCellLen.
-    {
+    if (seg.scenario('table column drag: column moves with its alignment and the <col> class sequence (mixed ...')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| Name   | Note        | Detail              |',
         '|-------:|:-----------:|---------------------|',
@@ -8835,7 +8892,7 @@ async function gutterGeometry(page, sel) {
     // new <col> and new cell both get col-narrow/cell-narrow rather than
     // any value this editor would have to compute. The next full re-render
     // re-derives the real grade from the committed content.
-    {
+    if (seg.scenario('table insert column: colgroup and cell classes stay in sync')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '',
       ]);
@@ -8875,7 +8932,7 @@ async function gutterGeometry(page, sel) {
     // (Note) must drop exactly that one <col>, leaving the other two
     // (col-narrow, col-prose) in their original relative order, not merely
     // shrink the count from 3 to 2.
-    {
+    if (seg.scenario('table delete column: colgroup loses exactly the deleted <col>, order preserved')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath } = await setupTableDoc([
         '| Name   | Note        | Detail              |',
         '|-------:|:-----------:|---------------------|',
@@ -8943,7 +9000,7 @@ async function gutterGeometry(page, sel) {
     //    reconstructed full-string comparison actually proves that). Own
     //    isolated doc (setupTableDoc() is generic — not table-only despite
     //    its name), same reasoning as every other table scenario above.
-    {
+    if (seg.scenario('e2e: type paragraph + bold via toolbar + edit table cell + Ctrl+S')) {
       const { srv: tsrv, url: turl, mdPath: tmdPath, original: torig } = await setupTableDoc([
         '# E2E Doc', '',
         'Type target paragraph text here.', '',
@@ -9048,7 +9105,7 @@ async function gutterGeometry(page, sel) {
     // only the edited item's line — every other line (including the second,
     // untouched list block) stays byte-identical. Per-li burst: opens on the
     // FIRST li of list 0, types ' EDIT', blurs, verifies file.
-    {
+    if (seg.scenario('list WYSIWYG: type in item -> blur -> only that line changes, sibling list untouched')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9093,7 +9150,7 @@ async function gutterGeometry(page, sel) {
 
     // Caret hop li→li with no edit commits nothing (no-op guard): the
     // unchanged-innerHTML check fires and no commit reaches the file.
-    {
+    if (seg.scenario('list WYSIWYG: caret hop li→li with no edit commits nothing (no-op guard)')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc(['# List doc', '', '- Alpha item', '- Bravo item', '']);
       try {
@@ -9124,7 +9181,7 @@ async function gutterGeometry(page, sel) {
 
     // ── Task 8: Notion key semantics (spec §4 / §11 rows 1, 3, 5, 6, 7, 8) ──
     // Row 1: Enter splits the current item into a new sibling at the caret.
-    {
+    if (seg.scenario('list WYSIWYG: Enter splits item into a new sibling at the caret')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9193,7 +9250,7 @@ async function gutterGeometry(page, sel) {
     // Tab indents the item as a child of its previous sibling — the
     // indent is the ACCUMULATED width of the parent's own marker ("- " is 2
     // columns), matching list-md.js's documented indent ruling.
-    {
+    if (seg.scenario('list WYSIWYG: Tab indents item as child of previous sibling (2-space)')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9260,7 +9317,7 @@ async function gutterGeometry(page, sel) {
     // indent 0, where it becomes the first item of a NEW list token (a ul
     // following an ol), and indentListItem()'s `if (self.listStart) return
     // false` refused every Tab from then on.
-    {
+    if (seg.scenario('list WYSIWYG: Tab works again after Shift+Tab on a bullet under an ordered item')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9359,7 +9416,7 @@ async function gutterGeometry(page, sel) {
     // BLANK LINE must stay separate. Indenting the second one would make
     // listRunOf() span both, and re-serializing that span swallows the blank
     // line between them — a rewrite of lines the user never touched.
-    {
+    if (seg.scenario('list WYSIWYG: Tab refuses to merge two lists across a blank line')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9417,7 +9474,7 @@ async function gutterGeometry(page, sel) {
     // trivially (every member is, tautologically, inside its own run) — so
     // this is the narrowest fixture that reaches the fixed function without
     // also exercising the unrelated multirun gate.
-    {
+    if (seg.scenario('list WYSIWYG: batch Tab moves a listStart bullet directly below a contiguous ordered item')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9472,7 +9529,7 @@ async function gutterGeometry(page, sel) {
     }
 
     // Row 7: Tab with NO previous sibling is a no-op (first item can't indent).
-    {
+    if (seg.scenario('list WYSIWYG: Tab on first item (no previous sibling) is a no-op')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9518,7 +9575,7 @@ async function gutterGeometry(page, sel) {
     // (Task 8): this fixture's nested item has NO following same-level
     // sibling, so the Notion adoption rule (row 6) is not exercised here —
     // see the dedicated "Shift+Tab adoption" scenario further below for it.
-    {
+    if (seg.scenario('list WYSIWYG: Shift+Tab outdents nested item after its parent')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9586,7 +9643,7 @@ async function gutterGeometry(page, sel) {
     }
 
     // Row 8: Shift+Tab at TOP LEVEL is a no-op.
-    {
+    if (seg.scenario('list WYSIWYG: Shift+Tab at top level is a no-op')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9637,7 +9694,7 @@ async function gutterGeometry(page, sel) {
     // asserts. See the dedicated row-3 scenario
     // below for the two-press outdent-then-paragraph flow and its undo
     // granularity.
-    {
+    if (seg.scenario('list WYSIWYG: Enter on empty item removes it and commits (ends burst)')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9701,7 +9758,7 @@ async function gutterGeometry(page, sel) {
     // how it was" — is preserved and in fact strengthened: the file is now
     // asserted byte-identical after the undo, which the old in-burst version
     // could not check at all (nothing had reached `lines`).
-    {
+    if (seg.scenario('list WYSIWYG: ONE Ctrl+Z reverts a Tab-indent completely (single undo op)')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9793,7 +9850,7 @@ async function gutterGeometry(page, sel) {
     // Row 1: '- ab' with the caret between 'a' and 'b' -> ['- a', '- b'],
     // focus on the NEW block (run startLine + 1) with the caret at its start;
     // ONE Ctrl+Z restores the pre-key line.
-    {
+    if (seg.scenario('list WYSIWYG (row 1): Enter splits at the caret, focus+caret on the new block,')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc(['# List doc', '', '- ab', '']);
       try {
@@ -9875,7 +9932,7 @@ async function gutterGeometry(page, sel) {
     // '- a\n  - b\n    - b1\n    - b2\n- c' — v2.10.0's subtree-follows
     // behaviour, which was an artifact of Tab re-parenting the <li> rather than
     // a decision. The user picked "children do not follow" after seeing both.
-    {
+    if (seg.scenario('list WYSIWYG (§3.5): Tab moves ONLY the caret item, one undo op')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -9947,7 +10004,7 @@ async function gutterGeometry(page, sel) {
     // look right). This is the case the migrated Shift+Tab body above cannot
     // express (its nested item has no following sibling), and the one that
     // replaces the old "siblings stay" rule.
-    {
+    if (seg.scenario('list WYSIWYG (row 6): Shift+Tab raises the item and adopts its former following')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -10017,7 +10074,7 @@ async function gutterGeometry(page, sel) {
     // persist an empty paragraph, so the top-level press leaves a focused
     // TRANSIENT paragraph (v3.14.0) in the item's place: it writes nothing
     // until typed into, and becomes a real paragraph when its text commits.
-    {
+    if (seg.scenario('list WYSIWYG (row 3): empty-li Enter outdents per press, then converts to a')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# List doc', '', '- alpha', '  - nested item', '']);
       try {
@@ -10105,7 +10162,7 @@ async function gutterGeometry(page, sel) {
     // touches no op (it is not the undo of anything written); Ctrl+Z #2 is
     // the first one that pops the stack, and it reverts the li removal. Two
     // presses to get back to the pre-key lines, of which only one is an op.
-    {
+    if (seg.scenario('list WYSIWYG (row 3 / F-J): top-level empty-Enter granularity = ONE op (the removal)')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc(['# List doc', '', '- alpha', '- beta', '']);
       try {
@@ -10180,7 +10237,7 @@ async function gutterGeometry(page, sel) {
     // TOP-LEVEL press is exempt): ONE Ctrl+Z must restore the pre-key lines.
     // The emptying itself was an uncommitted burst edit, so "pre-key lines" is
     // the original file.
-    {
+    if (seg.scenario('list WYSIWYG (row 3 / F-J): the OUTDENT press is a single undo op')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc(['# List doc', '', '- alpha', '  - nested item', '']);
       try {
@@ -10243,7 +10300,7 @@ async function gutterGeometry(page, sel) {
     // items with the subtree re-parented under the second.) The top-level →
     // paragraph step is the one case that still refuses, because a paragraph
     // cannot own list children.
-    {
+    if (seg.scenario('list WYSIWYG (row 3 / F-Q): empty item owning a sublist outdents; at top level')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# List doc', '', '- a', '  - b', '    - x', '']);
       try {
@@ -10309,7 +10366,7 @@ async function gutterGeometry(page, sel) {
     // emit it as '2. b2' — a marker change to an item the user never touched.
     // The adopted followers go into a type-MATCHED sublist (created if b1 has
     // none), which list-md.js emits as a second nested list of that item.
-    {
+    if (seg.scenario('list WYSIWYG (row 6): adopted followers keep their own list type across a')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -10400,7 +10457,7 @@ async function gutterGeometry(page, sel) {
     // the suppression in place there is exactly ONE op, whose `before` is the
     // pre-typing file; without it, one Ctrl+Z leaves the typed character behind
     // in a still-flat list.
-    {
+    if (seg.scenario('list WYSIWYG: type-then-Tab is ONE undo op (mid-mutation focusout suppressed)')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc(['# List doc', '', '- Alpha item', '- Bravo item', '']);
       try {
@@ -10465,7 +10522,7 @@ async function gutterGeometry(page, sel) {
     // indent rewrites other lines' indent prefixes and ordinals) and
     // re-serializing a run that holds an unsupported li strips that li's
     // content. Spec §8's per-li narrowing applies to TYPING, not to this.
-    {
+    if (seg.scenario('list WYSIWYG (F-R): a structural key inside a run holding an unsupported li is')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -10517,7 +10574,7 @@ async function gutterGeometry(page, sel) {
     // sublist of the SAME type as the list b is LEAVING (created here, since a
     // has no unordered sublist). Same root cause as row 6's adoption target, and
     // runShapeOf() cannot see it — the file bytes are the assertion.
-    {
+    if (seg.scenario('list WYSIWYG (row 5 / F-T): Tab keeps the moved item\'s own list type across a')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -10595,7 +10652,7 @@ async function gutterGeometry(page, sel) {
     // textContent === '' — so that item committed as '- ' + a stray NBSP instead
     // of a bare '-'. A real user reaches this state by emptying an item and then
     // pressing Space: Chromium stores the space as &nbsp; in a contenteditable.
-    {
+    if (seg.scenario('list WYSIWYG (row 3 / F-U): an NBSP-only item outdents to a bare "-"')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# List doc', '', '- a', '  - b', '']);
       try {
@@ -10642,7 +10699,7 @@ async function gutterGeometry(page, sel) {
     // by serializeList() directly and produces no `unsupported` entries.
     // Assert that all lis in a checkbox list are armed and that editing a
     // normal item in the same list commits correctly.
-    {
+    if (seg.scenario('per-li WYSIWYG: checkbox lis individually armed, normal-item edit commits')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc([
           '# List doc', '',
@@ -10691,7 +10748,7 @@ async function gutterGeometry(page, sel) {
     // is left byte-identical. This sub-block gives the only test coverage for
     // that path (commitMd = edited li's slice of runMd, commitStart/End = edited
     // li's own startLine/endLine).
-    {
+    if (seg.scenario('per-li WYSIWYG: §8 degrade — unarmed li stays intact, armed sibling commits correctly')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -10760,7 +10817,7 @@ async function gutterGeometry(page, sel) {
     // loose blank line collapsed, so committing it DELETED the blank and
     // silently flattened the loose sublist. Fix: gate on `unsupported.length`
     // (the superset). This case edits the li BEFORE the loose blank.
-    {
+    if (seg.scenario('per-li WYSIWYG: F-W — loose run, edit li BEFORE the blank, blank survives')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc([
           '# List doc', '',
@@ -10814,7 +10871,7 @@ async function gutterGeometry(page, sel) {
     //     - b
     // gives li blocks a[l3] x[l4] y[l6] b[l7]; naive offset for b = 7-3 = 4
     // into a 4-line (idx 0-3) tight runMd → slice(4,5) === '' → deletes `b`.
-    {
+    if (seg.scenario('per-li WYSIWYG: F-W — loose run, edit li AFTER the blank (offset trap), b committed, bl...')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc([
           '# List doc', '',
@@ -10869,7 +10926,7 @@ async function gutterGeometry(page, sel) {
     // boundary rather than in each of the commit helpers: a block with no own
     // line has nothing to edit, so it is never armed and the path is
     // unreachable — one rule instead of an audit of every consumer.
-    {
+    if (seg.scenario('per-li WYSIWYG (round 4): an item with no own line is never armed, so its')) {
       const cases = [
         { n: 'loose run (per-li degrade path)', rows: ['# D', '', '- a', '', '- - b', ''] },
         { n: 'tight run (whole-run path)', rows: ['# D', '', '- x', '- - b', ''] },
@@ -10926,7 +10983,7 @@ async function gutterGeometry(page, sel) {
 
     // ...and the rule holds for EVERY same-line-nesting combination, checked
     // against blockmap's own answer rather than against a hand-listed set.
-    {
+    if (seg.scenario('per-li WYSIWYG (round 4): no zero-line block is armed across all 25')) {
       const MARKERS = ['-', '*', '+', '1.', '1)'];
       const rows = ['# D', ''];
       MARKERS.forEach((o) => MARKERS.forEach((i) => {
@@ -10990,7 +11047,7 @@ async function gutterGeometry(page, sel) {
     // no line has nowhere else to put its marker. `marked.parse` of the result
     // is byte-identical to that of the untouched source with the same keystroke
     // applied in place, which is the real invariant: the nesting is unchanged.
-    {
+    if (seg.scenario('per-li WYSIWYG (round 5): editing the child of a same-line nest keeps')) {
       const cases = [
         {
           n: 'R5 loose same-line nest',
@@ -11125,7 +11182,7 @@ async function gutterGeometry(page, sel) {
     // path and the loose one through the per-li degrade path.
     //
     // Ancestors decide independently, so a mixed chain interleaves both forms.
-    {
+    if (seg.scenario('per-li WYSIWYG (round 6): a task ancestor of a same-line nest keeps its')) {
       const cases = [
         {
           n: 'R6 task outer, loose run (per-li degrade path)',
@@ -11247,7 +11304,7 @@ async function gutterGeometry(page, sel) {
     // child is plain, supported and armed, so it is live: typing into the real
     // nested item then landed inside the fence, or destroyed the indented code
     // block. Offsets are now COMPUTED from marked's own token order.
-    {
+    if (seg.scenario('per-li WYSIWYG (B2): a nested item next to lookalike code text edits its')) {
       const cases = [
         {
           rows: ['# List doc', '', '- a', '', '  ```', '  - b', '  ```', '', '  - b', ''],
@@ -11296,7 +11353,7 @@ async function gutterGeometry(page, sel) {
     // list on the parent's own first line ('- - a') was skipped by blockmap, so
     // the render walk ran off the end of blocks[] and the document answered
     // HTTP 500 — every one of the 25 marker x marker combinations.
-    {
+    if (seg.scenario('per-li WYSIWYG (B1): same-line nesting opens and edits')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# List doc', '', '- - a', '']);
       try {
@@ -11341,7 +11398,7 @@ async function gutterGeometry(page, sel) {
 
     // (1) The item is ARMED, and a plain text edit of it round-trips: the
     //     continuation keeps its indent and the untouched sibling is byte-exact.
-    {
+    if (seg.scenario('per-li WYSIWYG (round 2): a hard-wrapped item is armed and text-editable')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# List doc', '', '- alpha', '  cont', '- bravo', '']);
       try {
@@ -11393,7 +11450,7 @@ async function gutterGeometry(page, sel) {
     //     serializer used to emit two physical lines against one lineMeta entry,
     //     so the degrade path's line index pointed at the continuation and
     //     '  - a2' was overwritten by 'cont'.
-    {
+    if (seg.scenario('per-li WYSIWYG (round 2): a sibling edit leaves a hard-wrapped item')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc([
           '# List doc', '',
@@ -11441,7 +11498,7 @@ async function gutterGeometry(page, sel) {
     // run. Spec §4.1 splits the roles (target refuses / bystander is carried
     // through), and the run-wide reading is what made Tab refuse on 100% of
     // this repo's own CHANGELOG.md items. Both halves are now asserted here.
-    {
+    if (seg.scenario('per-li WYSIWYG (§4.1): a hard-wrapped item refuses a content-rewriting')) {
       const rows = ['# List doc', '', '- alpha', '  cont', '- bravo', ''];
       const { srv: lsrv, url: lurl, mdPath: lmdPath } = await setupListDoc(rows);
       const lorig = rows.join('\n');
@@ -11491,7 +11548,7 @@ async function gutterGeometry(page, sel) {
     //      lands on its single-line sibling. The operation must go through,
     //      and the bystander's own lines must come out byte-identical (spec
     //      §3.4: replayed with the column delta, never re-serialized).
-    {
+    if (seg.scenario('per-li WYSIWYG (§3.4): a hard-wrapped BYSTANDER is carried through a')) {
       const rows = ['# List doc', '', '- alpha', '  cont', '- bravo', ''];
       const { srv: lsrv, url: lurl, mdPath: lmdPath } = await setupListDoc(rows);
       try {
@@ -11532,7 +11589,7 @@ async function gutterGeometry(page, sel) {
     //      two columns — moving only the marker line would leave the
     //      continuation four columns deep after a top-level bullet, i.e.
     //      re-lexed as an indented code block.
-    {
+    if (seg.scenario('per-li WYSIWYG (§3.4): Shift+Tab on a hard-wrapped item moves its whole')) {
       const rows = ['# List doc', '', '- alpha', '  - bravo', '    cont', ''];
       const { srv: lsrv, url: lurl, mdPath: lmdPath } = await setupListDoc(rows);
       try {
@@ -11571,7 +11628,7 @@ async function gutterGeometry(page, sel) {
     // Paragraph: Tab is a TRUE no-op — consumed, not "unhandled". Letting it
     // fall through is not neutral: the browser's own focus traversal walks the
     // caret out of the block, which fires focusout and resolves the burst.
-    {
+    if (seg.scenario('§3.5: Tab re-levels a heading (clamped H1..H6) and is a no-op on a')) {
       const rows = ['## Heading two', '', 'A paragraph.', ''];
       const { srv: hsrv, url: hurl, mdPath: hmdPath } = await setupListDoc(rows);
       const headingSel = '.ed-block[data-block-type="heading"]';
@@ -11658,7 +11715,7 @@ async function gutterGeometry(page, sel) {
     // Asserted against the real file, not a fixture: the accept rate, the key
     // actually landing, and — the property the replay exists for — that no
     // byte outside the target item's own line range moves.
-    {
+    if (seg.scenario('§3.4/§3.5 acceptance: Tab works on this repo\'s real CHANGELOG.md')) {
       const changelog = fs.readFileSync(path.join(REPO, 'CHANGELOG.md'), 'utf8');
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-editor-changelog-'));
       const cmdPath = path.join(dir, 'CHANGELOG.md');
@@ -11775,7 +11832,7 @@ async function gutterGeometry(page, sel) {
     // range as '1.' / '-'. It now writes each run in the style its own source
     // lines use, so the second token keeps its ')' AND restarts at 1; the
     // ordinal is still what these pin, and now the delimiter too.
-    {
+    if (seg.scenario('per-li WYSIWYG (I2): adjacent NESTED list tokens are separate runs')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# List doc', '', '- a', '  1. x', '  1) y', '- d', '']);
       try {
@@ -11807,7 +11864,7 @@ async function gutterGeometry(page, sel) {
     //     ancestor marker widths recorded, so serializeBlocks() emits its first
     //     line with NO indent and the sublist DE-NESTS on commit
     //     (observed without the scoping: '    1. pZ' committed as '1. pZ').
-    {
+    if (seg.scenario('per-li WYSIWYG (I2): rule (d) is depth-scoped — deep tokens neither cut the')) {
       const rows = ['# List doc', '', '- a', '  - b', '    1. p', '    1) q', '  - c', '- d', ''];
       // (i) edit the OUTERMOST item: the whole tree must survive the run commit.
       {
@@ -11861,7 +11918,7 @@ async function gutterGeometry(page, sel) {
     // change (unsupportedByLi → unsupported) must not misroute a clean run to
     // the partial path. Editing one item leaves its siblings byte-identical
     // and introduces NO blank line.
-    {
+    if (seg.scenario('per-li WYSIWYG: F-W no-regression — fully-supported tight run whole-run commits')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc([
           '# List doc', '',
@@ -11898,7 +11955,7 @@ async function gutterGeometry(page, sel) {
     // NOT silently delete the spanned content on Enter — reviewer's exact
     // probe (select mid-"Alpha item" through mid-"Bravo item", Enter) must
     // be a complete no-op: no mutation, no banner, no history snap.
-    {
+    if (seg.scenario('list WYSIWYG: Enter with a selection spanning multiple <li>s is a no-op (no data loss)')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
@@ -11966,7 +12023,7 @@ async function gutterGeometry(page, sel) {
     // Task 8: the provisional paragraph the top-level press leaves is a
     // transient (v3.14.0) that is never typed into here, so it writes no byte;
     // the click into Trailer below removes it — see the row-3 scenario below.
-    {
+    if (seg.scenario('list WYSIWYG: empty-Enter on the only item deletes the whole block cleanly,')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# Doc', '', '- Only item', '', 'Trailer']);
       try {
@@ -12058,7 +12115,7 @@ async function gutterGeometry(page, sel) {
     // committed BEFORE the column-insert entry, so the single cascaded undo
     // never reaches it) — exactly "reverting the drag then cascading to the
     // previous commit".
-    {
+    if (seg.scenario('e2e (Phase 3): paragraph + heading± + list Tab-indent + table cell + col-insert +')) {
       const { srv: msrv, url: murl, mdPath: mmdPath, original: morig } = await setupTableDoc([
         '# Heading One', '',
         'Paragraph text here for editing.', '',
@@ -12269,7 +12326,7 @@ async function gutterGeometry(page, sel) {
     //    FIRST (via switchAwayFrom()) so `lines` reflects the just-typed
     //    edit before save() reads it — never save stale content and clear
     //    the dirty dot on top of it ─────────────────────────────────────────
-    {
+    if (seg.scenario('Finding 1: Ctrl+S mid-burst resolves the open burst before saving')) {
       const { srv: f1srv, url: f1url, mdPath: f1mdPath } = await setupTableDoc([
         'Mid-burst save target text here.', '',
       ]);
@@ -12311,7 +12368,7 @@ async function gutterGeometry(page, sel) {
     // ── Finding 2 (Critical): a zero-edit burst must not canonicalize
     //    non-canonical (hand-padded) source — resolveBurst()'s DOM-unchanged
     //    fast path skips the serializer entirely when nothing was typed ────
-    {
+    if (seg.scenario('Finding 2: zero-edit burst never canonicalizes non-canonical source')) {
       const { srv: f2srv, url: f2url, mdPath: f2mdPath, original: f2orig } = await setupTableDoc([
         '| Name     | Note |',
         '|----------|------|',
@@ -12361,7 +12418,7 @@ async function gutterGeometry(page, sel) {
     //    snapBurstIfActive() now matches when `currentBurst.editEl` (the
     //    whole <table>) CONTAINS `root` (the individual cell), not only when
     //    strictly equal ───────────────────────────────────────────────────
-    {
+    if (seg.scenario('Finding 3: sel-toolbar Bold inside a table cell snaps the table burst\'s local history')) {
       const { srv: f3srv, url: f3url } = await setupTableDoc([
         '| A | B |',
         '|---|---|',
@@ -12446,7 +12503,7 @@ async function gutterGeometry(page, sel) {
     //    un-committed typing survives inside the detached-but-still-
     //    referenced DOM and resurrects itself the next time that block is
     //    focused/blurred ───────────────────────────────────────────────────
-    {
+    if (seg.scenario('Finding 4: MD 原始碼 escape hatch discards the burst\'s DOM before opening the raw editor')) {
       const { srv: f4srv, url: f4url, mdPath: f4mdPath, original: f4orig } = await setupTableDoc([
         'Discard resurrection target text here.', '',
       ]);
@@ -12521,7 +12578,7 @@ async function gutterGeometry(page, sel) {
     //    rerenderAll(); it has no independently observable black-box
     //    symptom through the paths this file exposes, so it isn't asserted
     //    by a dedicated scenario here — see the final report.) ────────────
-    {
+    if (seg.scenario('Finding 5: dirty-heading ⠿->+ works end to end (first-click menu, live blockEl re-query)')) {
       const { srv: f5srv, url: f5url, mdPath: f5mdPath } = await setupTableDoc([
         '# Heading depth target text', '',
       ]);
@@ -12634,7 +12691,7 @@ async function gutterGeometry(page, sel) {
     //    by block id (mirroring the focusin listener's own stale-node
     //    recovery) instead of bailing out on a `tableEl` reference the
     //    OTHER block's commit just detached ───────────────────────────────
-    {
+    if (seg.scenario('Finding 6a: table ＋ column insert with a dirty burst open elsewhere commits BOTH')) {
       const { srv: f6aSrv, url: f6aUrl, mdPath: f6aMdPath } = await setupTableDoc([
         'Dirty paragraph target text here.', '',
         '| A | B |',
@@ -12703,7 +12760,7 @@ async function gutterGeometry(page, sel) {
         f6aSrv.close();
       }
     }
-    {
+    if (seg.scenario('Finding 6b: table row drop with a dirty burst open elsewhere commits BOTH')) {
       const { srv: f6bSrv, url: f6bUrl, mdPath: f6bMdPath } = await setupTableDoc([
         'Dirty paragraph target text here.', '',
         '| Name | Note |',
@@ -12809,7 +12866,7 @@ async function gutterGeometry(page, sel) {
     //    prove ensureTableBurstOpen()'s OTHER-block-commit path is
     //    otherwise untouched by this fix — same "byte-identical wire
     //    assertion" spirit as the file's other Finding-6-style scenarios.
-    {
+    if (seg.scenario('v3.4.0 backlog #2: a stale row-insert afterRowIndex drops the gesture instead of guessing')) {
       const { srv: f7Srv, url: f7Url, mdPath: f7MdPath } = await setupTableDoc([
         'Dirty paragraph target text here.', '',
         '| Name | Note |',
@@ -12927,7 +12984,7 @@ async function gutterGeometry(page, sel) {
     //    scenario's injection step is ever replaced with a real gesture that
     //    STILL reaches the assertions below, one of those two guard
     //    mechanisms broke; go look there, not at this fix.
-    {
+    if (seg.scenario('v3.4.0 backlog #2 (sister): a stale col-insert colIndex drops the gesture instead of gu...')) {
       const { srv: f8Srv, url: f8Url, mdPath: f8MdPath } = await setupTableDoc([
         'Dirty paragraph target text here.', '',
         '| ColA | ColB | ColC |',
@@ -13024,7 +13081,7 @@ async function gutterGeometry(page, sel) {
     // ── §10-gap fix: block-level INSERT (＋) and DELETE (⠿ menu) ───────────
 
     // ── ＋ opens the "/" menu (v3.15.0 T2: was the five-item pill menu) ────
-    {
+    if (seg.scenario('§10: ＋ opens the "/" menu with 16 items')) {
       const { srv: biSrv, url: biUrl } = await setupBlockOpsDoc(
         ['# Doc', '', 'Para one.', '', 'Para two.']);
       try {
@@ -13059,7 +13116,7 @@ async function gutterGeometry(page, sel) {
     }
 
     // ── insert paragraph → type → saved file exact ──────────────────────────
-    {
+    if (seg.scenario('§10: insert paragraph -> type -> saved file exact')) {
       const { srv: biSrv, url: biUrl, mdPath: biMdPath } = await setupBlockOpsDoc(
         ['# Doc', '', 'Para one.', '', 'Para two.']);
       try {
@@ -13102,7 +13159,7 @@ async function gutterGeometry(page, sel) {
     //    now auto-removes itself on save/blur, see the dedicated abandon
     //    scenario below, so this table's skeleton only survives to disk
     //    once genuinely edited, same contract as every other kind) ────────
-    {
+    if (seg.scenario('§10: insert table -> skeleton in file, caret in first cell, typed content lands')) {
       const { srv: biSrv, url: biUrl, mdPath: biMdPath } = await setupBlockOpsDoc(
         ['# Doc', '', 'Para one.', '', 'Para two.']);
       try {
@@ -13133,7 +13190,7 @@ async function gutterGeometry(page, sel) {
     }
 
     // ── delete block via ⠿ → file exact (blank line absorbed) ──────────────
-    {
+    if (seg.scenario('§10: delete block via ⠿ -> file exact (blank absorbed)')) {
       const { srv: biSrv, url: biUrl, mdPath: biMdPath } = await setupBlockOpsDoc(
         ['# Doc', '', 'ParaA.', '', 'ParaB.', '', 'ParaC.']);
       try {
@@ -13156,7 +13213,7 @@ async function gutterGeometry(page, sel) {
     }
 
     // ── Ctrl+Z restores delete ───────────────────────────────────────────────
-    {
+    if (seg.scenario('§10: Ctrl+Z restores delete')) {
       const { srv: biSrv, url: biUrl, mdPath: biMdPath, original } = await setupBlockOpsDoc(
         ['# Doc', '', 'ParaA.', '', 'ParaB.', '', 'ParaC.']);
       try {
@@ -13186,7 +13243,7 @@ async function gutterGeometry(page, sel) {
     }
 
     // ── Ctrl+Z removes insert ────────────────────────────────────────────────
-    {
+    if (seg.scenario('§10: Ctrl+Z removes insert')) {
       const { srv: biSrv, url: biUrl, mdPath: biMdPath, original } = await setupBlockOpsDoc(
         ['# Doc', '', 'Para one.', '', 'Para two.']);
       try {
@@ -13246,7 +13303,7 @@ async function gutterGeometry(page, sel) {
 
     // ── insert with a dirty burst open elsewhere → burst committed AND
     //    insert lands ────────────────────────────────────────────────────────
-    {
+    if (seg.scenario('§10: insert with a dirty burst open elsewhere commits BOTH')) {
       const { srv: biSrv, url: biUrl, mdPath: biMdPath } = await setupBlockOpsDoc([
         '# Doc', '', 'Dirty target text here.', '', 'Insert target text here.', '', 'Trailer text here.',
       ]);
@@ -13318,7 +13375,7 @@ async function gutterGeometry(page, sel) {
     //    switchAwayFrom() (structural ops resolve whatever's open first —
     //    same requirement as the dirty-burst-elsewhere scenario above), the
     //    last one (the code fence) committed by the final Ctrl+S. ──────────
-    {
+    if (seg.scenario('§10: 標題/清單/程式碼 inserts all land correctly')) {
       // No pre-existing heading block in this fixture (unlike the other
       // scenarios' '# Doc' title) — the single '.ed-block[data-block-type=
       // "heading"]' this doc will ever contain is the one inserted below,
@@ -13412,7 +13469,7 @@ async function gutterGeometry(page, sel) {
     //    to the pre-insert original. All five reuse the SAME original
     //    doc/page sequentially — each abandon must leave the doc back at
     //    the exact same baseline for the next one to start from. ─────────
-    {
+    if (seg.scenario('§10 review fix: abandoned inserts (all 5 kinds) auto-remove, zero net undo ops, byte-id...')) {
       const rows = [
         'Away target.', '', 'Paragraph anchor.', '', 'Heading anchor.', '',
         'List anchor.', '', 'Table anchor.', '', 'Code anchor.',
@@ -13481,7 +13538,7 @@ async function gutterGeometry(page, sel) {
     //    v3.14.0 T1: the 段落 insert is now a transient, so the step is
     //    "Ctrl+Z in the empty transient removes only the transient; the
     //    earlier edit survives". ──────────────────────────────────────────
-    {
+    if (seg.scenario('§10 review fix: Ctrl+Z on a pristine insert removes ONLY the insert (no double-cascade;')) {
       const { srv: biSrv, url: biUrl, mdPath: biMdPath, original } = await setupBlockOpsDoc(
         ['# Doc', '', 'Earlier edit target.', '', 'Insert anchor.']);
       try {
@@ -13557,7 +13614,7 @@ async function gutterGeometry(page, sel) {
     // '- [ ] todo' → click .ed-li-check → file: '- [x] todo';
     // click again → '- [ ] todo'; Ctrl+Z steps back one toggle.
     // Asserts FILE BYTES (not just DOM attribute) at each step.
-    {
+    if (seg.scenario('Task 9: checkbox toggle (unordered) — unchecked→checked→unchecked, Ctrl+Z reverts')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# Task doc', '', '- [ ] todo', '']);
       try {
@@ -13618,7 +13675,7 @@ async function gutterGeometry(page, sel) {
 
     // T9-2: ordered task list — '1. [ ] todo' → toggle → '1. [x] todo'.
     // The ordered bullet must survive the toggle (marker stays '1. ').
-    {
+    if (seg.scenario('Task 9: checkbox toggle (ordered list) — marker kept, state flipped')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath } =
         await setupListDoc(['# Task doc', '', '1. [ ] todo', '']);
       try {
@@ -13651,7 +13708,7 @@ async function gutterGeometry(page, sel) {
     // T9-3: structural gate — a run containing an unsupported li (with <video>)
     // must refuse the toggle: banner appears, DOM shape unchanged (the checkbox
     // data-checked attribute stays the same), file bytes unchanged.
-    {
+    if (seg.scenario('Task 9: checkbox toggle refused on run with unsupported li — banner shown, DOM and file...')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# Task doc', '',
@@ -13723,7 +13780,7 @@ async function gutterGeometry(page, sel) {
     //    single burst's undo history as exactly two snap()s. This is the
     //    guard for that gap — CRLF file, column drag, row drag (promotes a
     //    data row to header), save, then Ctrl+Z twice back to the original.
-    {
+    if (seg.scenario('S0 e2e: CRLF + column move + header promotion + save')) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-s0-e2e-'));
       const mdPath = path.join(dir, 'doc.md');
       const original = ['| A | B |', '|:---:|---:|', '| 1 | 2 |', '| 3 | 4 |', ''].join('\r\n');
@@ -13788,7 +13845,7 @@ async function gutterGeometry(page, sel) {
     // This also closes two coverage gaps the ledger had recorded as closed:
     // Ctrl+Z after a header-PROMOTING row move (undo #1 below), and an
     // in-burst Ctrl+Z after a COLUMN drag (undo #2 below).
-    {
+    if (seg.scenario('S0 e2e: in-burst Ctrl+Z after a column drag and a header-promoting row drag')) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-s0-e2e-undo-'));
       const mdPath = path.join(dir, 'doc.md');
       const original = ['| A | B |', '|:---:|---:|', '| 1 | 2 |', '| 3 | 4 |', ''].join('\r\n');
@@ -13901,7 +13958,7 @@ async function gutterGeometry(page, sel) {
     // exactly as the bug requires. Pre-fix, the FIRST table came back from
     // disk with its columns swapped (and canonically re-serialised, losing
     // its hand padding) although the user never touched it.
-    {
+    if (seg.scenario('S1: a table gesture never rewrites a DIFFERENT table (block ids renumber;')) {
       const s1Rows = [
         'Para one.', '',
         '| Alpha  | Beta |',
@@ -14008,7 +14065,7 @@ async function gutterGeometry(page, sel) {
     // v3.11: deleting the only body row is accepted now, so the refusal is
     // the one table delete that remains — the LAST COLUMN — on a one-column
     // table that still carries hand padding and a hand-written alignment.
-    {
+    if (seg.scenario('S2: a refused delete leaves an untouched table byte-identical')) {
       const s2Rows = [
         '| Name   |',
         '|:------:|',
@@ -14062,7 +14119,7 @@ async function gutterGeometry(page, sel) {
     // counted it as an open selection and ate the user's next Escape.
     // Asserted on the COMPUTED BACKGROUND, never on the class this test
     // would otherwise just be checking it had written itself.
-    {
+    if (seg.scenario('S3: the row highlight paints on the CELLS (header th and sticky first td)')) {
       const { srv: s3Srv, url: s3Url } = await setupTableDoc([
         '| A | B |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -14120,7 +14177,7 @@ async function gutterGeometry(page, sel) {
     // re-applied alignment `style`. Deliberately NOT asserted: the
     // `cell-narrow` / `cell-prose` width classes, which classifyColumns()
     // legitimately re-derives per render.
-    {
+    if (seg.scenario('S4: row promotion retags cells TH↔TD and preserves their arm-time attributes')) {
       const { srv: s4Srv, url: s4Url } = await setupTableDoc([
         '| A | B |', '|:---:|---|', '| 1 | 2 |', '| 3 | 4 |', '',
       ]);
@@ -14212,7 +14269,7 @@ async function gutterGeometry(page, sel) {
     // which on a parent item orphans its children). 'MD 原始碼' used to be
     // hidden for li permanently under RULING F-O; v3.1.0's 修正 4 supersedes
     // that — see the migrated assertion further down.
-    {
+    if (seg.scenario('S1: every list item gets a ⠿ handle, serializer unaffected')) {
       const { srv: lsrv, url: lurl } = await setupListDoc(['# List doc', '', '- Alpha', '  - Bravo', '- Charlie', '']);
       try {
         const page = await newPage(browser);
@@ -14334,7 +14391,7 @@ async function gutterGeometry(page, sel) {
     // refusal banner rather than dying silently. The handle itself stays —
     // every block gets one (Task 4's requirement); it is the ACTIONS that are
     // gated.
-    {
+    if (seg.scenario('S1 fix: a li that owns no source line refuses 刪除 and raw-edit, file untouched')) {
       const { srv: zsrv, url: zurl, mdPath: zmdPath, original: zorig } =
         await setupListDoc(['# Doc', '', '- a', '', '- - b', '']);
       try {
@@ -14441,7 +14498,7 @@ async function gutterGeometry(page, sel) {
     // neither neighbour is blank and commitRangeRemoval()'s one-adjacent-blank
     // absorption stays out of the picture — this is purely "did the guard
     // accidentally refuse a supported block?".
-    {
+    if (seg.scenario('S1 fix: a normal list item\'s 刪除 still deletes exactly its own item')) {
       const { srv: nsrv, url: nurl, mdPath: nmdPath } =
         await setupListDoc(['# Doc', '', '- alpha', '- bravo', '- charlie', '']);
       try {
@@ -14480,7 +14537,7 @@ async function gutterGeometry(page, sel) {
     // failure mode this guards (per-item padding on the BOX, which drags the
     // absolutely-positioned ⠿ origin along with it) is invisible until
     // something is laid out.
-    {
+    if (seg.scenario('S1: all blocks equal width, gutter icons on one axis, indent on the text')) {
       const { srv: gsrv, url: gurl } = await setupListDoc([
         '# Heading', '', 'A paragraph.', '', '- Alpha', '  - Bravo', '    - Charlie', '', '> quote', '',
       ]);
@@ -14543,7 +14600,7 @@ async function gutterGeometry(page, sel) {
     // `content`. So assert the counter WIRING instead — which is exactly the
     // property that separates the correct per-depth design from the broken
     // shared one.
-    {
+    if (seg.scenario('S1: ordered ordinals use one counter per depth, reset at run starts')) {
       const { srv: csrv, url: curl } = await setupListDoc([
         '1. one', '   1. sub a', '   1. sub b', '1. two', '',
       ]);
@@ -14627,7 +14684,7 @@ async function gutterGeometry(page, sel) {
     // question rather than tuned to one font — and the canvas measurement
     // below asserts that it really is past it on whatever font this machine
     // ends up using.
-    {
+    if (seg.scenario('S1: wide ordinals overflow LEFT into the gutter and keep every item\'s')) {
       const { srv: wsrv, url: wurl } = await setupListDoc(
         Array.from({ length: 120 }, (_, i) => (i + 1) + '. item ' + (i + 1))
           .concat(['', '- bullet', '- [ ] task', '']));
@@ -14708,7 +14765,7 @@ async function gutterGeometry(page, sel) {
       }
     }
 
-    {
+    if (seg.scenario('D6: ＋ sits immediately left of ⠿ on every non-li block')) {
       // D6: ＋ immediately left of ⠿, same row, no gap — for EVERY block type
       // that owns a ＋, not just a paragraph. The `:not(li)` scoping is a
       // leftover from S1, when a li carried no ＋ at all; S2 Task 7 gives it
@@ -14785,7 +14842,7 @@ async function gutterGeometry(page, sel) {
     // Three assertions, in increasing strength: no geometric overlap at all;
     // §4.2's own elementFromPoint(splitter.right - 2, y) probe over every
     // block row AND every ＋'s own band; and the gesture itself.
-    {
+    if (seg.scenario('§4.2 conflict 1: the gutter never covers the sidebar splitter')) {
       const { srv: ssrv, url: surl } = await setupListDoc([
         '# Head one', '', 'Para one.', '', '## Head two', '',
         '- alpha', '- bravo', '', 'Para two.', '',
@@ -14885,7 +14942,7 @@ async function gutterGeometry(page, sel) {
     // gesture never touched. A single-line bystander was rewritten too — a
     // bare '~' comes back '\~' from escapeText(), which marked never treats
     // as markup.
-    {
+    if (seg.scenario('T7: Tab leaves every bystander byte-identical — hard break kept,')) {
       const bystanderRows = [
         '# List doc', '',
         '- hard wrapped one  ',
@@ -14934,7 +14991,7 @@ async function gutterGeometry(page, sel) {
     // 構"), while the HARD-BREAK one was not even detected and so was
     // accepted and rewritten — '- [x] task<br>continued \~tilde', two source
     // lines collapsed into one.
-    {
+    if (seg.scenario('T7: a multi-line task item\'s checkbox toggles (hard break AND lazy')) {
       const taskRows = [
         '# Task doc', '',
         '- [ ] hard break  ',
@@ -14995,7 +15052,7 @@ async function gutterGeometry(page, sel) {
     // "multi-line" from a '\n' in the surface text, which a hard break does
     // not produce — so Enter was accepted on one and re-serialized its two
     // source lines into a single line bearing the literal text '<br>'.
-    {
+    if (seg.scenario('T7: Enter refuses a HARD-BREAK item, exactly as it does a lazy one')) {
       const rows = ['# L', '', '- hard wrapped one  ', '  second line ~tilde', '- other', ''];
       const { srv: esrv, url: eurl, mdPath: emdPath, original: eOriginal } =
         await setupListDoc(rows);
@@ -15039,7 +15096,7 @@ async function gutterGeometry(page, sel) {
     // changing the LINE COUNT — a fenced code block raw-edited into two
     // paragraphs — shifts every later id by one while every later startLine
     // stays put, so the captured id names the target's neighbour exactly.
-    {
+    if (seg.scenario('T7: ⠿ delete re-resolves its block by startLine across an id renumber')) {
       const fenceRows = ['# Doc', '', '```', 'x', '```', '', 'Bravo', '', 'Charlie', ''];
       const { srv: dsrv, url: durl, mdPath: dmdPath } = await setupBlockOpsDoc(fenceRows);
       try {
@@ -15071,7 +15128,7 @@ async function gutterGeometry(page, sel) {
         console.log('T7: ⠿ delete re-resolves its block by startLine across an id renumber — OK');
       } finally { dsrv.close(); }
     }
-    {
+    if (seg.scenario('T7: ＋ insert re-resolves its block by startLine across an id renumber')) {
       const fenceRows = ['# Doc', '', '```', 'x', '```', '', 'Bravo', '', 'Charlie', ''];
       const { srv: isrv, url: iurl, mdPath: imdPath } = await setupBlockOpsDoc(fenceRows);
       try {
@@ -15125,7 +15182,7 @@ async function gutterGeometry(page, sel) {
     // new behaviour (below) and the dropped-with-banner assertions run on an
     // identical twin, the one case a re-find still refuses. Same assertions
     // (banner asks for a retry; nothing deleted), different premise.
-    for (const twin of [true, false]) {
+    if (seg.scenario('T8: Enter on an emptied item after a same-line nest lands its transient')) for (const twin of [true, false]) {
       const rows = twin ? ['# Doc', '', 'Alpha', '', 'Bravo', '', 'Charlie', '', 'Charlie', '']
         : ['# Doc', '', 'Alpha', '', 'Bravo', '', 'Charlie', ''];
       const { srv: nsrv, url: nurl, mdPath: nmdPath } = await setupBlockOpsDoc(rows);
@@ -15197,7 +15254,7 @@ async function gutterGeometry(page, sel) {
     // conversion now does what spec §4 asks for. The defect this scenario
     // exists for (a paragraph ABOVE the list, a ghost block, a doubled blank)
     // is pinned below by the DOM order and the exact bytes, with no banner.
-    {
+    if (seg.also()) {
       const rows = ['# D', '', '- - b', '', '1. x', ''];
       const { srv: gsrv, url: gurl, mdPath: gmdPath } = await setupListDoc(rows);
       try {
@@ -15301,7 +15358,7 @@ async function gutterGeometry(page, sel) {
     //     the ordinals, the nesting indents, the trailing-space line, the
     //     missing EOF newline — comes back untouched. Pass 1 alone cannot see
     //     a serializer defect, because it never reaches the serializer.
-    {
+    if (seg.scenario('T8-A: serializer byte-stability over the per-li matrix — 17 armable items')) {
       const fixture = fs.readFileSync(
         path.join(__dirname, 'fixtures', 'roundtrip-lists.md'), 'utf8');
       const liBlocks = buildBlockMap(fixture).blocks.filter((b) => b.type === 'li');
@@ -15405,7 +15462,7 @@ async function gutterGeometry(page, sel) {
     // marked's acceptance window. That last rule is the one that survived
     // three reviews of a test file that only ever asserted strings, so it is
     // measured here in bytes on a real document instead.
-    {
+    if (seg.scenario('T8-B: all four parent marker widths (2 / 3 / 4 / 2-for-task) survive an')) {
       const rows = [
         '# Marker widths', '',
         '- p bullet',
@@ -15487,7 +15544,7 @@ async function gutterGeometry(page, sel) {
     // TEXT commit down the per-li partial path (one line rewritten, no
     // renumber). Tab is column-only, so it takes the whole-run path where the
     // renumber actually happens.
-    {
+    if (seg.scenario('T8-C: a renumber that widens a marker carries the multi-line item\'s')) {
       const rows = [
         '# Renumber', '',
         '1. one', '1. two', '1. three', '1. four', '1. five', '1. six',
@@ -15536,7 +15593,7 @@ async function gutterGeometry(page, sel) {
     // toggle that wrote a marker the renderer does not read back the same way
     // (checked/unchecked swapped, or the checkbox degraded to literal text)
     // would pass both. The reload is the closing half of that trip.
-    {
+    if (seg.scenario('T8-D: checkbox toggle round-trips through save and reload')) {
       const rows = ['# Tasks', '', '- [ ] alpha', '- [x] bravo', '- [ ] charlie', ''];
       const { srv: csrv, url: curl, mdPath: cmdPath } = await setupListDoc(rows);
       try {
@@ -15585,7 +15642,7 @@ async function gutterGeometry(page, sel) {
     // rewritten range comes back as CRLF, and every byte outside it is
     // unchanged, which together are what "the editor did not convert my file"
     // means.
-    {
+    if (seg.scenario('T8-E: a list Tab on a CRLF file keeps CRLF inside the rewritten range')) {
       const rows = ['# CRLF doc', '', 'Intro paragraph.', '', '- alpha', '- bravo',
         '- charlie', '', 'Tail paragraph.', ''];
       const original = rows.join('\r\n');
@@ -15646,7 +15703,7 @@ async function gutterGeometry(page, sel) {
     // The '\~' in the expectations is NOT part of this fix. escapeText() has
     // always escaped a tilde in a re-serialized block, hard break or not; it is
     // written out so nobody reads it as a new regression.
-    {
+    if (seg.scenario('T8-F (§3.12): a hard break survives an edit of its own block, in a list')) {
       const cases = [
         {
           name: 'list item',
@@ -15708,7 +15765,7 @@ async function gutterGeometry(page, sel) {
     // must round-trip unchanged through a re-serialization. The runtime
     // Shift+Enter scenario earlier in this file pins the gesture end to end;
     // this pins the source-form half, which that scenario never re-reads.
-    {
+    if (seg.scenario('T8-F2 (§3.12): a literal <br> stays literal — the Shift+Enter')) {
       const rows = ['# Mixed', '', 'literal<br>break here', '', 'hard  ', 'break here', ''];
       const { srv: msrv, url: murl, mdPath: mmdPath } = await setupListDoc(rows);
       try {
@@ -15767,7 +15824,7 @@ async function gutterGeometry(page, sel) {
     // bystander carry-over), so the assertions below are stated as exact file
     // bytes: the marker line is always re-stated by the serializer, which is
     // what closes S7 as a side effect of closing S1.
-    {
+    if (seg.scenario('B1:')) {
       // Prefix match rather than liBlockSelByText()'s exact/first-line match:
       // a hard-wrapped item's surface holds a <br>, whose textContent is '',
       // so its "first line" is the two source lines run together.
@@ -15898,7 +15955,7 @@ async function gutterGeometry(page, sel) {
     // '1. gamma / 1. delta' at the same three columns the screen renders as
     // 1, 2. That is S7's file-vs-screen split exactly, and it is what this
     // assertion catches.
-    {
+    if (seg.scenario('B1 follow-up: the §3.4 `removed` deltas survive the delete commit')) {
       const { srv: b1rSrv, url: b1rUrl, mdPath: b1rMd } =
         await setupListDoc(['# Doc', '', '1. alpha', '   1. beta', '      1. gamma',
           '   2. delta', '      1. epsilon', '2. zeta', '']);
@@ -16007,7 +16064,7 @@ async function gutterGeometry(page, sel) {
     // has been a second implementation of the serializer marking its own
     // homework. It is stated here so nobody reads 'sweep green' as
     // 'round-trip proven'.
-    {
+    if (seg.scenario('T7 sweep: no gesture on any item rewrites a line outside its own range')) {
       // TWO RUNS, and the split is load-bearing. resolveBurst()'s li branch
       // takes the WHOLE-RUN commit only when `unsupported` is empty; a LAZY
       // continuation anywhere in the run pushes 'MULTILINE' and diverts every
@@ -16256,7 +16313,7 @@ async function gutterGeometry(page, sel) {
       } finally { ssrv.close(); }
     };
 
-    await s3Scenario('a selected block is tinted, and the tint is semi-transparent',
+    if (seg.scenario('S3 a selected block is tinted, and the tint is semi-transparent')) await s3Scenario('a selected block is tinted, and the tint is semi-transparent',
       '# Doc\n\nalpha\n\nbravo\n', async (page) => {
         await page.evaluate(() => window.__edTestSetSelection(3, 5));
         const got = await page.evaluate(() => {
@@ -16281,7 +16338,7 @@ async function gutterGeometry(page, sel) {
           'an UNSELECTED block must carry no tint, got ' + got[0].bg);
       });
 
-    await s3Scenario('the selection survives inside a table and over a code block',
+    if (seg.scenario('S3 the selection survives inside a table and over a code block')) await s3Scenario('the selection survives inside a table and over a code block',
       // Two BODY rows, not one: with a single body row there is no
       // `tr:nth-child(even)` anywhere in the document, the zebra-stripe probe
       // below `continue`s past a null element and the whole check is vacuous.
@@ -16323,7 +16380,7 @@ async function gutterGeometry(page, sel) {
           unreadable);
       });
 
-    await s3Scenario('the selection has a real focus holder, not document.body',
+    if (seg.scenario('S3 the selection has a real focus holder, not document.body')) await s3Scenario('the selection has a real focus holder, not document.body',
       '# Doc\n\nalpha\n\nbravo\n', async (page) => {
         await page.evaluate(() => window.__edTestSetSelection(3, 5));
         const focus = await page.evaluate(() => ({
@@ -16352,7 +16409,7 @@ async function gutterGeometry(page, sel) {
         assert.strictEqual(focus.selected, true, 'the focus holder is itself in the set');
       });
 
-    await s3Scenario('clearing the selection removes every trace',
+    if (seg.scenario('S3 clearing the selection removes every trace')) await s3Scenario('clearing the selection removes every trace',
       '# Doc\n\nalpha\n\nbravo\n', async (page) => {
         await page.evaluate(() => window.__edTestSetSelection(3, 5));
         await page.evaluate(() => window.__edTestClearSelection());
@@ -16370,7 +16427,7 @@ async function gutterGeometry(page, sel) {
     // Shift+arrow (Task 4), which would flicker the handle across the
     // document. The tint is the selection's affordance; the handle stays a
     // hover/handle-focus affordance.
-    await s3Scenario('the roving focus does not reveal the block handle',
+    if (seg.scenario('S3 the roving focus does not reveal the block handle')) await s3Scenario('the roving focus does not reveal the block handle',
       '# Doc\n\nalpha\n\nbravo\n', async (page) => {
         await page.evaluate(() => window.__edTestSetSelection(3, 5));
         const got = await page.evaluate(() => {
@@ -16405,7 +16462,7 @@ async function gutterGeometry(page, sel) {
     // on 2026-08-30, the paragraph went from "alpha EDITED" back to "alpha"
     // AND the menu stayed on screen. The user's uncommitted edit was destroyed
     // by the keystroke they pressed to dismiss a menu.
-    await s3Scenario('Escape with the ⠿ menu open closes the menu and KEEPS the edit',
+    if (seg.scenario('S3 Escape with the ⠿ menu open closes the menu and KEEPS the edit')) await s3Scenario('Escape with the ⠿ menu open closes the menu and KEEPS the edit',
       '# Doc\n\nalpha\n', async (page) => {
         const psel = await blockSelByType(page, 'paragraph');
         await openWysiwyg(page, psel);
@@ -16449,7 +16506,7 @@ async function gutterGeometry(page, sel) {
 
     // Escape's `selection` rung. No gesture creates a selection until Task 4,
     // so the state is driven through client.js's own test-only hook.
-    await s3Scenario('Escape with a selection clears the selection, not the burst',
+    if (seg.scenario('S3 Escape with a selection clears the selection, not the burst')) await s3Scenario('Escape with a selection clears the selection, not the burst',
       '# Doc\n\nalpha\n\nbravo\n', async (page) => {
         await page.evaluate(() => window.__edTestSetSelection(3, 5));
         // Anti-vacuity: "zero tinted blocks after Escape" is trivially true if
@@ -16481,7 +16538,7 @@ async function gutterGeometry(page, sel) {
     // trap. The next Ctrl+Z then matched the short-circuit, reached
     // handleBurstKeydown()/handleTableCellKeydown(), and was swallowed by their
     // `!currentBurst` bail on the very first line: a silent no-op.
-    await s3Scenario('Ctrl+S then Ctrl+Z undoes the save, for every block type',
+    if (seg.scenario('S3 Ctrl+S then Ctrl+Z undoes the save, for every block type')) await s3Scenario('Ctrl+S then Ctrl+Z undoes the save, for every block type',
       '# Doc\n\nalpha\n\n- item\n\n| A |\n| --- |\n| one |\n', async (page, mdPath) => {
         // Blurs whatever holds focus, then re-opens a burst on the FIRST block
         // of `type` through the same surface a user would click. Re-resolved
@@ -16629,7 +16686,7 @@ async function gutterGeometry(page, sel) {
     // Entry (a). The drag's own threshold is CROSSING THE BLOCK BOUNDARY, not
     // a pixel distance — dragging inside one block is text selection and must
     // stay text selection (the scenario right after this one).
-    await s3Scenario('a drag across a block boundary enters block multi-select',
+    if (seg.scenario('S3 a drag across a block boundary enters block multi-select')) await s3Scenario('a drag across a block boundary enters block multi-select',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         assert.deepStrictEqual(g.map((b) => b.type),
@@ -16667,7 +16724,7 @@ async function gutterGeometry(page, sel) {
     // above proves this exact helper DOES enter a selection once the boundary
     // is crossed, so "no selection here" is a statement about the boundary
     // rule, not about a drag that silently never happened.
-    await s3Scenario('a drag that stays inside one block keeps native text selection',
+    if (seg.scenario('S3 a drag that stays inside one block keeps native text selection')) await s3Scenario('a drag that stays inside one block keeps native text selection',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         const from = { x: g[1].left + 2, y: g[1].y };
@@ -16689,7 +16746,7 @@ async function gutterGeometry(page, sel) {
       }, 'T4');
 
     // Entry (b).
-    await s3Scenario('Shift+Click extends from the block that holds the caret',
+    if (seg.scenario('S3 Shift+Click extends from the block that holds the caret')) await s3Scenario('Shift+Click extends from the block that holds the caret',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await openWysiwyg(page, '.ed-block[data-block-id="' + g[1].id + '"]');
@@ -16715,7 +16772,7 @@ async function gutterGeometry(page, sel) {
     // Shift+Click INSIDE the block that already holds the caret is the one
     // Shift+Click that must stay native: it is how a user extends a text
     // selection to a point, and there is no second block to select.
-    await s3Scenario('Shift+Click inside the caret\'s own block stays native text selection',
+    if (seg.scenario('S3 Shift+Click inside the caret\'s own block stays native text selection')) await s3Scenario('Shift+Click inside the caret\'s own block stays native text selection',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await openWysiwyg(page, '.ed-block[data-block-id="' + g[1].id + '"]');
@@ -16733,7 +16790,7 @@ async function gutterGeometry(page, sel) {
     // ends. Task 1 carry 3: stepFocus() skips blocks that own no source line,
     // so every step must MOVE — "the first Shift+↓ does nothing, the second
     // one moves" is the failure this pins.
-    await s3Scenario('Shift+↓ and Shift+↑ move the focus endpoint one block at a time',
+    if (seg.scenario('S3 Shift+↓ and Shift+↑ move the focus endpoint one block at a time')) await s3Scenario('Shift+↓ and Shift+↑ move the focus endpoint one block at a time',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await dragAcross(page, g[1], g[2]);
@@ -16771,7 +16828,7 @@ async function gutterGeometry(page, sel) {
     // cleared selection ended on. Both halves are asserted below so a future
     // change that restores a DOM focus holder cannot silently make this
     // scenario stop testing the memory path.
-    await s3Scenario('Shift+↓ with nothing selected enters from where the last selection ended',
+    if (seg.scenario('S3 Shift+↓ with nothing selected enters from where the last selection ended')) await s3Scenario('Shift+↓ with nothing selected enters from where the last selection ended',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await dragAcross(page, g[1], g[2]);
@@ -16797,7 +16854,7 @@ async function gutterGeometry(page, sel) {
       }, 'T4');
 
     // Exit: a click inside any block without Shift.
-    await s3Scenario('a click inside a block without Shift clears the selection',
+    if (seg.scenario('S3 a click inside a block without Shift clears the selection')) await s3Scenario('a click inside a block without Shift clears the selection',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await dragAcross(page, g[1], g[2]);
@@ -16823,7 +16880,7 @@ async function gutterGeometry(page, sel) {
 
     // Escape as an exit for a selection a real GESTURE built (Task 3 pinned the
     // same rung against a selection built by the test hook).
-    await s3Scenario('Escape clears a selection a drag built',
+    if (seg.scenario('S3 Escape clears a selection a drag built')) await s3Scenario('Escape clears a selection a drag built',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await dragAcross(page, g[1], g[2]);
@@ -16836,7 +16893,7 @@ async function gutterGeometry(page, sel) {
       }, 'T4');
 
     // Spec §4.4: "捲動與視窗失焦不清除".
-    await s3Scenario('scrolling and window blur do not clear the selection',
+    if (seg.scenario('S3 scrolling and window blur do not clear the selection')) await s3Scenario('scrolling and window blur do not clear the selection',
       '# Doc\n\nalpha\n\nbravo\n\n' + 'pad\n\n'.repeat(60), async (page) => {
         const g = await blockGeom(page);
         await dragAcross(page, g[1], g[2]);
@@ -16869,7 +16926,7 @@ async function gutterGeometry(page, sel) {
     // `pointercancel` or a window `blur`. Either must END THE DRAG without
     // half-building the selection — and, crucially, without leaving the drag
     // live so the next stray pointer move keeps extending it.
-    await s3Scenario('a drag aborted by pointercancel leaves a complete selection, not a live drag',
+    if (seg.scenario('S3 a drag aborted by pointercancel leaves a complete selection, not a live drag')) await s3Scenario('a drag aborted by pointercancel leaves a complete selection, not a live drag',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await dragAcross(page, g[1], g[2], { hold: true });
@@ -16890,7 +16947,7 @@ async function gutterGeometry(page, sel) {
       }, 'T4');
 
     // Same hazard through the window `blur` path.
-    await s3Scenario('a drag the window loses focus mid-gesture is torn down, selection intact',
+    if (seg.scenario('S3 a drag the window loses focus mid-gesture is torn down, selection intact')) await s3Scenario('a drag the window loses focus mid-gesture is torn down, selection intact',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         await dragAcross(page, g[1], g[2], { hold: true });
@@ -16912,7 +16969,7 @@ async function gutterGeometry(page, sel) {
     // click INSIDE one. A drag's own release fires a click on the common
     // ancestor of press and release, so both branches are reachable by the very
     // gesture that just built the selection — it must be excluded explicitly.
-    await s3Scenario('a drag released on the page margin keeps its selection',
+    if (seg.scenario('S3 a drag released on the page margin keeps its selection')) await s3Scenario('a drag released on the page margin keeps its selection',
       DOC3, async (page) => {
         const g = await blockGeom(page);
         const margin = { x: 2, y: g[2].y };
@@ -16942,7 +16999,7 @@ async function gutterGeometry(page, sel) {
     // '# Doc'{1,1} | table{3,6} | 'after'{8,8}
     const DOCTABLE = '# Doc\n\n| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nafter\n';
 
-    await s3Scenario('a drag inside one table stays native text selection',
+    if (seg.scenario('S3 a drag inside one table stays native text selection')) await s3Scenario('a drag inside one table stays native text selection',
       DOCTABLE, async (page) => {
         const g = await blockGeom(page);
         assert.deepStrictEqual(g.map((b) => b.type), ['heading', 'table', 'paragraph'],
@@ -16974,7 +17031,7 @@ async function gutterGeometry(page, sel) {
           'and the native selection must still be inside the table (not blown away)');
       }, 'T4');
 
-    await s3Scenario('a drag out of a table takes the whole table block as one unit',
+    if (seg.scenario('S3 a drag out of a table takes the whole table block as one unit')) await s3Scenario('a drag out of a table takes the whole table block as one unit',
       DOCTABLE, async (page) => {
         const g = await blockGeom(page);
         const cell = await page.evaluate(() => {
@@ -17006,7 +17063,7 @@ async function gutterGeometry(page, sel) {
     // Recon hazard 1: `pointerdown` fires on every left click and the table
     // grip gesture is the incumbent. A grip press must still win — the
     // selection drag is armed only where hitTestGrip() returned nothing.
-    await s3Scenario('a row-grip drag still drags the row and builds no selection',
+    if (seg.scenario('S3 a row-grip drag still drags the row and builds no selection')) await s3Scenario('a row-grip drag still drags the row and builds no selection',
       DOCTABLE, async (page, mdPath) => {
         const tsel = await blockSelByType(page, 'table');
         const before = fs.readFileSync(mdPath, 'utf8');
@@ -17084,7 +17141,7 @@ async function gutterGeometry(page, sel) {
       page.evaluate(() => document.querySelectorAll('.ed-block[tabindex]').length);
     const T5LIST = '# Doc\n\n- a\n- b\n- c\n'; // heading{1,1} li{3,3} li{4,4} li{5,5}
 
-    await s3Scenario('a selection survives the rerender that a batch operation causes',
+    if (seg.scenario('S3 a selection survives the rerender that a batch operation causes')) await s3Scenario('a selection survives the rerender that a batch operation causes',
       T5LIST, async (page) => {
         assert.deepStrictEqual((await t5Blocks(page)).map((b) => [b.type, b.text]),
           [['heading', 'Doc'], ['li', 'a'], ['li', 'b'], ['li', 'c']],
@@ -17124,7 +17181,7 @@ async function gutterGeometry(page, sel) {
           'exactly one block is focusable at a time — the tabindex is roving');
       }, 'T5');
 
-    await s3Scenario('a selection whose lines no longer parse is cleared, not left dangling',
+    if (seg.scenario('S3 a selection whose lines no longer parse is cleared, not left dangling')) await s3Scenario('a selection whose lines no longer parse is cleared, not left dangling',
       T5LIST, async (page) => {
         await page.evaluate(() => window.__edTestSetSelection(4, 5));
         const before = await t5Sel(page);
@@ -17166,7 +17223,7 @@ async function gutterGeometry(page, sel) {
     // before the implementation (nothing cleared it either), so it is proved
     // to BITE by mutation instead — see the transcript in the task report:
     // adding clearBlockSelection() to the malformed-response exit turns it RED.
-    await s3Scenario('a render that FAILS leaves the selection exactly as it was',
+    if (seg.scenario('S3 a render that FAILS leaves the selection exactly as it was')) await s3Scenario('a render that FAILS leaves the selection exactly as it was',
       T5LIST, async (page) => {
         await page.evaluate(() => window.__edTestSetSelection(3, 4));
         const before = await t5Sel(page);
@@ -17209,7 +17266,7 @@ async function gutterGeometry(page, sel) {
     // rather than on its startLine. Task 2 carry 5: selectionFocusBlockEl()
     // answers null for such a line, which is a selection with no focus holder
     // at all and a dead keyboard.
-    await s3Scenario('a focus endpoint that is not a startLine gets a real holder anyway',
+    if (seg.scenario('S3 a focus endpoint that is not a startLine gets a real holder anyway')) await s3Scenario('a focus endpoint that is not a startLine gets a real holder anyway',
       '# Doc\n\nalpha\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n', async (page) => {
         assert.deepStrictEqual((await t5Blocks(page)).map((b) => b.type),
           ['heading', 'paragraph', 'table'],
@@ -17250,7 +17307,7 @@ async function gutterGeometry(page, sel) {
     // there is nothing to restore a set to. Without an explicit declaration
     // the rebuild above would keep the old line range standing over a document
     // that just changed underneath it.
-    await s3Scenario('undo clears the selection instead of standing it over a changed doc',
+    if (seg.scenario('S3 undo clears the selection instead of standing it over a changed doc')) await s3Scenario('undo clears the selection instead of standing it over a changed doc',
       '# Doc\n\nalpha\n\nbravo\n', async (page, mdPath) => {
         const original = fs.readFileSync(mdPath, 'utf8');
         const pid = await page.evaluate(() =>
@@ -17306,7 +17363,7 @@ async function gutterGeometry(page, sel) {
     // Every assertion below states where focus was BEFORE the key. A Tab test
     // that only looks at the after-state is green on a broken build whenever
     // the "after" element happens to be where focus already was.
-    {
+    if (seg.scenario('S3 every ⠿ menu item leads with one 16px icon that inherits the menu colour')) {
       const { srv: tabSrv, url: tabUrl, mdPath: tabMdPath } =
         await setupListDoc(['# Doc', '', '- alpha', '- beta', '', '> quoted', '']);
       try {
@@ -17462,7 +17519,7 @@ async function gutterGeometry(page, sel) {
     }
 
     // ── v2.11.1 item 1, the paths that ALREADY worked and must not regress ──
-    {
+    if (seg.also()) {
       const { srv: tnrSrv, url: tnrUrl, mdPath: tnrMdPath, original: tnrOriginal } =
         await setupListDoc(['# Doc', '', '- one', '- alpha', '  continued', '- bravo', '']);
       // Each sub-scenario below COMMITS, so every one of them starts by putting
@@ -17619,7 +17676,7 @@ async function gutterGeometry(page, sel) {
     // 20px tall at top:0 while an li row is 24.75px (so the bottom ~4.75px of
     // every row is an empty gutter), and a 61.5px heading's vertical centre
     // has no button anywhere in the gutter at all.
-    {
+    if (seg.also()) {
       const { srv: hovSrv, url: hovUrl } =
         await setupListDoc(['# A heading here', '', '- alpha', '- beta', '', 'A paragraph.', '']);
       try {
@@ -17747,7 +17804,7 @@ async function gutterGeometry(page, sel) {
     // ── v2.11.1 item 2, second half: the hover zone changes the band's
     //    hit-test target, and wireBlockSelection()'s click delegator must not
     //    change meaning because of it ─────────────────────────────────────
-    {
+    if (seg.also()) {
       const { srv: bandSrv, url: bandUrl } =
         await setupListDoc(['# Doc', '', 'A paragraph.', '', '> quoted block', '']);
       try {
@@ -17798,7 +17855,7 @@ async function gutterGeometry(page, sel) {
     // the parent's own content column is a SETEXT H2 UNDERLINE. So `beta`
     // became an <h2> and the new item ceased to exist: two ordinary keystrokes
     // destroying content.
-    {
+    if (seg.also()) {
       const { srv: setSrv, url: setUrl, mdPath: setMdPath } =
         await setupListDoc(['# Doc', '', '- alpha', '- beta', '']);
       try {
@@ -17870,7 +17927,7 @@ async function gutterGeometry(page, sel) {
     //    straight to the submenu's centre fires one mouseover on the target
     //    and proves nothing about the band the pointer had to cross — which
     //    is the whole defect this half exists to prevent.
-    {
+    if (seg.also()) {
       // Rects for the open menu, its visible items, and the submenu if one is
       // up. `cx`/`cy` are viewport centres, ready for page.mouse.move().
       const menuGeo = (page) => page.evaluate(() => {
@@ -18288,7 +18345,7 @@ async function gutterGeometry(page, sel) {
     // claims, and — for a refusal — that the fixture really is in the state
     // that triggers the refusal. A refusal test whose fixture cannot express
     // the shape under test is green on a build that refuses everything.
-    {
+    if (seg.scenario('S3 a batch convert rewrites every member, in one undo op')) {
       const t6Sel = (page) => page.evaluate(() => window.__edTestGetSelection());
       const t6Banner = (page) => page.evaluate(() => {
         const b = document.querySelector('.ed-conflict');
@@ -18669,7 +18726,7 @@ async function gutterGeometry(page, sel) {
     // single-item Tab / Shift+Tab and the shipped ⠿ 刪除 before it was written
     // down (this plan's Global Constraint: never author expected markdown from
     // reasoning alone).
-    {
+    if (seg.scenario('S3 a batch Tab moves the set by ONE delta, so selected siblings stay siblings')) {
       const t7Sel = (page) => page.evaluate(() => window.__edTestGetSelection());
       const t7Banner = (page) => page.evaluate(() => {
         const b = document.querySelector('.ed-conflict');
@@ -19319,7 +19376,7 @@ async function gutterGeometry(page, sel) {
     //      reads the original — five write scenarios "failed" that way once).
     //      lexLooseDeep(), not lexLoose(): the shallow one cannot see a
     //      NESTED list going loose and that has already caused a false green.
-    {
+    if (seg.scenario('S3 T8 sweep:')) {
       // The thirteen shapes. `md` is the fixture, `anchor`/`focus` the selection
       // (a LINE range — the selection's identity is lines, never ids), and
       // `members` what membersOf() must answer for it. Measured with
@@ -20215,7 +20272,7 @@ async function gutterGeometry(page, sel) {
     // a set of two containing the grip, a set of exactly one, and a set
     // standing elsewhere — so any future re-narrowing on `blockSelection`
     // turns one of them red.
-    {
+    if (seg.scenario('S3 §3.7 (v3.1.0 修正 4): the ⠿ menu offers MD 原始碼 in every')) {
       const T9_MENU = '# Doc\n\nalpha\n\nbravo\n\ncharlie\n';
       // The items of the OPEN menu belonging to `sel`, each with its own hidden
       // flag. `null` = no menu is open on that block at all, which every phase
@@ -20353,7 +20410,7 @@ async function gutterGeometry(page, sel) {
     // Every expected byte string below was MEASURED (on the pre-fix build for
     // the moving halves, whose answer the ruling does not change, and against
     // the fixture itself for the no-op halves) before it was written down.
-    {
+    if (seg.scenario('S3 D1: a batch Tab whose first member is at its ceiling moves NOTHING')) {
       const tXSel = (page) => page.evaluate(() => window.__edTestGetSelection());
       const tXBanner = (page) => page.evaluate(() => {
         const b = document.querySelector('.ed-conflict');
@@ -20708,7 +20765,7 @@ async function gutterGeometry(page, sel) {
       () => !!document.querySelector('.ed-handle-menu'));
 
     // ── the threshold: a press is a click, a drag is a drag ──────────────
-    await s4Scenario('a sub-threshold press on ⠿ still opens the menu; a press that '
+    if (seg.scenario('S4 a sub-threshold press on ⠿ still opens the menu; a press that')) await s4Scenario('a sub-threshold press on ⠿ still opens the menu; a press that '
       + 'crosses the threshold does not', S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
       assert.strictEqual(g.length, 5,
@@ -20803,7 +20860,7 @@ async function gutterGeometry(page, sel) {
     // indicator's on-screen box back. `before-block i` puts the line on block
     // i's TOP; `append` puts it on the LAST block's BOTTOM, which is a
     // position no `before-block` target can produce.
-    await s4Scenario('the drop indicator appears on threshold and tracks the pointer '
+    if (seg.scenario('S4 the drop indicator appears on threshold and tracks the pointer')) await s4Scenario('the drop indicator appears on threshold and tracks the pointer '
       + 'across the before-block / append union', S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
       const src = g[1];
@@ -20876,7 +20933,7 @@ async function gutterGeometry(page, sel) {
     });
 
     // ── the three abort paths ────────────────────────────────────────────
-    await s4Scenario('Escape, pointercancel and window blur each cancel a block drag '
+    if (seg.scenario('S4 Escape, pointercancel and window blur each cancel a block drag')) await s4Scenario('Escape, pointercancel and window blur each cancel a block drag '
       + 'with no DOM change and no bytes', S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
       const src = g[1];
@@ -20921,7 +20978,7 @@ async function gutterGeometry(page, sel) {
     });
 
     // ── released where it started ────────────────────────────────────────
-    await s4Scenario('a block drag released where it started is a byte no-op',
+    if (seg.scenario('S4 a block drag released where it started is a byte no-op')) await s4Scenario('a block drag released where it started is a byte no-op',
       S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
       const src = g[1];
@@ -20980,7 +21037,7 @@ async function gutterGeometry(page, sel) {
     // here in the one place that can see all three at once: the ⠿ arm runs
     // FIRST, so the failure mode is that it swallows presses that belong to
     // one of the others.
-    await s4Scenario('the S3 selection drag still builds a set, and never raises the '
+    if (seg.scenario('S4 the S3 selection drag still builds a set, and never raises the')) await s4Scenario('the S3 selection drag still builds a set, and never raises the '
       + 'block drop indicator', '# Doc\n\nalpha\n\nbravo\n\ncharlie\n', async (page) => {
       const g = await s4Geometry(page);
       assert.strictEqual(g.length, 4,
@@ -21015,7 +21072,7 @@ async function gutterGeometry(page, sel) {
         + 'too-wide arm swallows this gesture. Got ' + JSON.stringify(sel));
     });
 
-    await s4Scenario('the table row drag still reorders, and the two drop indicators '
+    if (seg.scenario('S4 the table row drag still reorders, and the two drop indicators')) await s4Scenario('the table row drag still reorders, and the two drop indicators '
       + 'never raise each other', '# Doc\n\n| A |\n|---|\n| 1 |\n| 2 |\n| 3 |\n',
       async (page, mdPath) => {
       const table0 = await tableBlockSel(page, 0);
@@ -21114,7 +21171,7 @@ async function gutterGeometry(page, sel) {
       };
     });
 
-    await s4Scenario('a live ⠿ drag puts the drag cursor on <html>, and each of '
+    if (seg.scenario('S4 a live ⠿ drag puts the drag cursor on <html>, and each of')) await s4Scenario('a live ⠿ drag puts the drag cursor on <html>, and each of '
       + 'pointerup / Escape / pointercancel / window blur takes it off again',
       S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
@@ -21346,7 +21403,7 @@ async function gutterGeometry(page, sel) {
 
     // ── 1. a paragraph moved DOWN past two blocks (and, first, the drop that
     //       lands where it already is) ──────────────────────────────────────
-    await s4Scenario('a paragraph dragged down past two blocks lands between them, in '
+    if (seg.scenario('S4 a paragraph dragged down past two blocks lands between them, in')) await s4Scenario('a paragraph dragged down past two blocks lands between them, in '
       + 'exactly one undo op — and a drop just below itself writes nothing',
       S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
@@ -21439,7 +21496,7 @@ async function gutterGeometry(page, sel) {
     }, 'T3');
 
     // ── 2. a paragraph moved UP to the very top ──────────────────────────
-    await s4Scenario('a paragraph dragged above the first block becomes the first block, '
+    if (seg.scenario('S4 a paragraph dragged above the first block becomes the first block,')) await s4Scenario('a paragraph dragged above the first block becomes the first block, '
       + 'in exactly one undo op', S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
       const src = g[3];
@@ -21463,7 +21520,7 @@ async function gutterGeometry(page, sel) {
     }, 'T3');
 
     // ── 3. a HEADING ─────────────────────────────────────────────────────
-    await s4Scenario('a heading dragged down moves as one block, in exactly one undo op',
+    if (seg.scenario('S4 a heading dragged down moves as one block, in exactly one undo op')) await s4Scenario('a heading dragged down moves as one block, in exactly one undo op',
       '# Doc\n\nalpha\n\n## Section two\n\nbravo\n\ncharlie\n', async (page, mdPath) => {
       const original = '# Doc\n\nalpha\n\n## Section two\n\nbravo\n\ncharlie\n';
       const g = await s4Geometry(page);
@@ -21491,7 +21548,7 @@ async function gutterGeometry(page, sel) {
     // The fence contains its OWN blank line. A rule that scanned for blanks
     // without respecting the block's line range would absorb it and split the
     // fence; the block map's range is what makes that impossible.
-    await s4Scenario('a multi-line fenced code block moves whole, blank line inside the '
+    if (seg.scenario('S4 a multi-line fenced code block moves whole, blank line inside the')) await s4Scenario('a multi-line fenced code block moves whole, blank line inside the '
       + 'fence included, in exactly one undo op',
       '# Doc\n\nalpha\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\nbravo\n',
       async (page, mdPath) => {
@@ -21521,7 +21578,7 @@ async function gutterGeometry(page, sel) {
     }, 'T3');
 
     // ── 5. a TABLE, to the append target ─────────────────────────────────
-    await s4Scenario('a table dragged below every block appends, in exactly one undo op',
+    if (seg.scenario('S4 a table dragged below every block appends, in exactly one undo op')) await s4Scenario('a table dragged below every block appends, in exactly one undo op',
       '# Doc\n\nalpha\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nbravo\n', async (page, mdPath) => {
       const original = '# Doc\n\nalpha\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nbravo\n';
       const g = await s4Geometry(page);
@@ -21566,7 +21623,7 @@ async function gutterGeometry(page, sel) {
     // implementation that refuses every move on this page.
     // v3.11: the drop between two items no longer refuses — the list splits
     // around the paragraph (Notion's behaviour). It used to be REFUSED.
-    await s4Scenario('a paragraph dropped between two items of ONE list run splits the '
+    if (seg.scenario('S4 a paragraph dropped between two items of ONE list run splits the')) await s4Scenario('a paragraph dropped between two items of ONE list run splits the '
       + 'list around it, in one undo op — and an ordinary move on the same page is '
       + 'accepted', '# Doc\n\npara\n\n- a\n- b\n\ntail\n',
       async (page, mdPath) => {
@@ -21647,7 +21704,7 @@ async function gutterGeometry(page, sel) {
     //       is SILENT rather than refused. That combination is now driven
     //       here, in the middle of this scenario, on the one fixture where
     //       the gate is provably armed.
-    await s4Scenario('a paragraph lifted from between two list items lets them join as ONE '
+    if (seg.scenario('S4 a paragraph lifted from between two list items lets them join as ONE')) await s4Scenario('a paragraph lifted from between two list items lets them join as ONE '
       + 'tight list — while a put-it-back gesture on the same block is SILENT, and an '
       + 'ordinary move on the same page is accepted',
       '# Doc\n\n- a\n\npara\n\n- b\n', async (page, mdPath) => {
@@ -21746,7 +21803,7 @@ async function gutterGeometry(page, sel) {
     // paraA appended and no blank emitted produces '# H\n\nparaB\nparaA\n',
     // which marked.lexer answers as ONE paragraph. The exception is pinned
     // here rather than left as folklore.
-    await s4Scenario('a move into a seam that has no blank line emits the one it needs',
+    if (seg.scenario('S4 a move into a seam that has no blank line emits the one it needs')) await s4Scenario('a move into a seam that has no blank line emits the one it needs',
       '# A\n# B\n# C\n', async (page, mdPath) => {
       const g = await s4Geometry(page);
       assert.deepStrictEqual(g.map((b) => b.text), ['A', 'B', 'C'],
@@ -21849,7 +21906,7 @@ async function gutterGeometry(page, sel) {
     };
 
     // ── 1. two items of a BULLET run swapped — plus both home positions ───
-    await s4Scenario('a list item dragged above its neighbour swaps them, in exactly one '
+    if (seg.scenario('S4 a list item dragged above its neighbour swaps them, in exactly one')) await s4Scenario('a list item dragged above its neighbour swaps them, in exactly one '
       + 'undo op — and a drop where it already is writes nothing', T4_BULLET,
       async (page, mdPath) => {
       const g = await t4Fixture(page,
@@ -21931,7 +21988,7 @@ async function gutterGeometry(page, sel) {
     // there — '1. charlie\n1. alpha\n2. bravo'. A bullet fixture cannot see
     // that at all (every marker is '- '), which is why the renumbering claim
     // lives on an ordered one.
-    await s4Scenario('an item dragged to the head of an ORDERED run renumbers the whole '
+    if (seg.scenario('S4 an item dragged to the head of an ORDERED run renumbers the whole')) await s4Scenario('an item dragged to the head of an ORDERED run renumbers the whole '
       + 'run, in exactly one undo op', T4_OL, async (page, mdPath) => {
       const g = await t4Fixture(page,
         ['heading', 'li', 'li', 'li', 'paragraph'], [null, '0', '0', '0', null], 'ordered');
@@ -21965,7 +22022,7 @@ async function gutterGeometry(page, sel) {
     // BE there first — its index, its data-indent and its own source line —
     // because "it did not move" is satisfied by a child that was never in the
     // fixture, and by a gesture that did nothing at all.
-    await s4Scenario('an item dragged out from above its own child leaves the child where '
+    if (seg.scenario('S4 an item dragged out from above its own child leaves the child where')) await s4Scenario('an item dragged out from above its own child leaves the child where '
       + 'it stands', T4_KIDS, async (page, mdPath) => {
       const g = await t4Fixture(page, ['heading', 'li', 'li', 'li', 'li', 'paragraph'],
         [null, '0', '0', '1', '0', null], 'kids');
@@ -22002,7 +22059,7 @@ async function gutterGeometry(page, sel) {
     // The destination is the paragraph AFTER the run — a block the run does
     // not contain. It is the only way to name "the end of the run" when
     // something follows it, and it must NOT be read as a boundary crossing.
-    await s4Scenario('an item dragged past the last item of its run becomes the last item',
+    if (seg.scenario('S4 an item dragged past the last item of its run becomes the last item')) await s4Scenario('an item dragged past the last item of its run becomes the last item',
       T4_BULLET, async (page, mdPath) => {
       const g = await t4Fixture(page,
         ['heading', 'li', 'li', 'li', 'paragraph'], [null, '0', '0', '0', null], 'last');
@@ -22031,7 +22088,7 @@ async function gutterGeometry(page, sel) {
     // come back unchecked. The fixture checks the item that MOVES, and the
     // two that do not are unchecked, so "[x] survived" cannot be satisfied by
     // a serializer that checks everything.
-    await s4Scenario('a checked task item keeps its checkbox across a reorder', T4_TASK,
+    if (seg.scenario('S4 a checked task item keeps its checkbox across a reorder')) await s4Scenario('a checked task item keeps its checkbox across a reorder', T4_TASK,
       async (page, mdPath) => {
       const g = await t4Fixture(page,
         ['heading', 'li', 'li', 'li', 'paragraph'], [null, '0', '0', '0', null], 'task');
@@ -22072,7 +22129,7 @@ async function gutterGeometry(page, sel) {
     // drag would have passed.
     // v3.11: leaving the run is accepted too — the item becomes a list of its
     // own where it lands (it used to be REFUSED with the out-of-run banner).
-    await s4Scenario('a list item dragged out of its own run becomes a list of its own '
+    if (seg.scenario('S4 a list item dragged out of its own run becomes a list of its own')) await s4Scenario('a list item dragged out of its own run becomes a list of its own '
       + 'where it lands — and a move inside the run is accepted on the same page',
       T4_BULLET, async (page, mdPath) => {
       const g = await t4Fixture(page,
@@ -22116,7 +22173,7 @@ async function gutterGeometry(page, sel) {
     // what it cannot represent — committing such a run deletes the user's
     // text. There is no shared helper for the gate; the four existing call
     // sites each make the call themselves and so does this one.
-    await s4Scenario('a drag inside a DEGRADED list run is refused by §4.3\'s run-wide '
+    if (seg.scenario('S4 a drag inside a DEGRADED list run is refused by §4.3\'s run-wide')) await s4Scenario('a drag inside a DEGRADED list run is refused by §4.3\'s run-wide '
       + 'gate, and writes nothing', T4_LOOSE, async (page, mdPath) => {
       const g = await t4Fixture(page,
         ['heading', 'li', 'li', 'li', 'paragraph'], [null, '0', '0', '0', null], 'loose');
@@ -22160,7 +22217,7 @@ async function gutterGeometry(page, sel) {
     // the reorder. No contract change, no new mode, no §3.4 amendment. So
     // this scenario is now the ACCEPTANCE it was always going to become, and
     // the exact bytes below are what the clamp answers.
-    await s4Scenario('a move that leaves a child behind RE-ANCHORS it, at the column '
+    if (seg.scenario('S4 a move that leaves a child behind RE-ANCHORS it, at the column')) await s4Scenario('a move that leaves a child behind RE-ANCHORS it, at the column '
       + 'the clamp computes', T4_ORPHAN, async (page, mdPath) => {
       const g = await t4Fixture(page, ['heading', 'li', 'li', 'li', 'paragraph'],
         [null, '0', '1', '0', null], 'orphan');
@@ -22230,7 +22287,7 @@ async function gutterGeometry(page, sel) {
     // are hard-wrapped. The `~5px` belongs to a BYSTANDER the gesture never
     // touched: carryOver replays its bytes, and the round trip through
     // escapeText() that would otherwise return '\\~5px' is what this pins.
-    await s4Scenario('a hard-wrapped item moves whole, and an untouched item\'s bytes '
+    if (seg.scenario('S4 a hard-wrapped item moves whole, and an untouched item\'s bytes')) await s4Scenario('a hard-wrapped item moves whole, and an untouched item\'s bytes '
       + 'are replayed rather than re-serialized',
       '# Doc\n\n- alpha ~5px\n- bravo has a\n  lazy continuation\n- charlie\n\ntail\n',
       async (page, mdPath) => {
@@ -22351,7 +22408,7 @@ async function gutterGeometry(page, sel) {
     // corrupting a list in the meantime cannot be narrowed afterwards."
     // This is the repayment, and it is the only behaviour change Task 5 makes
     // that lets a gesture write bytes it could not write before.
-    await s4Scenario('a paragraph dropped between two lists that are ALREADY separate '
+    if (seg.scenario('S4 a paragraph dropped between two lists that are ALREADY separate')) await s4Scenario('a paragraph dropped between two lists that are ALREADY separate '
       + 'is accepted — an insertion cannot merge what is not one run',
       '# Doc\n\npara\n\n- a\n\n1. b\n\ntail\n', async (page, mdPath) => {
       const original = '# Doc\n\npara\n\n- a\n\n1. b\n\ntail\n';
@@ -22404,7 +22461,7 @@ async function gutterGeometry(page, sel) {
     // subtree — and both are refused with the same, accurate message.
     // v3.11: entering another run is accepted — a bullet dropped between two
     // ordered items splits that list around it (it used to be REFUSED).
-    await s4Scenario('a list item dragged into the middle of ANOTHER run lands there, '
+    if (seg.scenario('S4 a list item dragged into the middle of ANOTHER run lands there,')) await s4Scenario('a list item dragged into the middle of ANOTHER run lands there, '
       + 'splitting it — and a move to the end of its own run is accepted on the same page',
       '# Doc\n\n- a\n- b\n\n1. c\n1. d\n\ntail\n', async (page, mdPath) => {
       const original = '# Doc\n\n- a\n- b\n\n1. c\n1. d\n\ntail\n';
@@ -22470,7 +22527,7 @@ async function gutterGeometry(page, sel) {
     // coverage at all — the other three cases all arrive with a real element.
     // v3.11: accepted either way now — the item leaves its list and becomes a
     // list of its own below the paragraph (it used to be REFUSED).
-    await s4Scenario('a list item dragged below every block lands there even when its run '
+    if (seg.scenario('S4 a list item dragged below every block lands there even when its run')) await s4Scenario('a list item dragged below every block lands there even when its run '
       + 'does not end the document',
       T4_BULLET, async (page, mdPath) => {
       const g = await t4Fixture(page,
@@ -22501,7 +22558,7 @@ async function gutterGeometry(page, sel) {
     // Same gesture, same branch, opposite answer. Split into its own scenario
     // because #3 leaves a banner standing and a second refusal-or-acceptance
     // on the same page could not be told from the first.
-    await s4Scenario('a list item dragged below every block IS accepted when its own run '
+    if (seg.scenario('S4 a list item dragged below every block IS accepted when its own run')) await s4Scenario('a list item dragged below every block IS accepted when its own run '
       + 'ends the document', '# Doc\n\n- alpha\n- bravo\n- charlie\n',
       async (page, mdPath) => {
       const original = '# Doc\n\n- alpha\n- bravo\n- charlie\n';
@@ -22609,7 +22666,7 @@ async function gutterGeometry(page, sel) {
     };
 
     // ── 1. a set of THREE moved down, in one undo op, selection following ──
-    await s4Scenario('a standing set of three blocks moves as one, the selection follows '
+    if (seg.scenario('S4 a standing set of three blocks moves as one, the selection follows')) await s4Scenario('a standing set of three blocks moves as one, the selection follows '
       + 'to the NEW position, and one Ctrl+Z restores everything', S4_DOC,
       async (page, mdPath) => {
       const original = S4_DOC;
@@ -22662,7 +22719,7 @@ async function gutterGeometry(page, sel) {
     }, 'T6');
 
     // ── 2. the grip pressed on a block OUTSIDE the set ────────────────────
-    await s4Scenario('a ⠿ pressed OUTSIDE the standing set moves only that block, and '
+    if (seg.scenario('S4 a ⠿ pressed OUTSIDE the standing set moves only that block, and')) await s4Scenario('a ⠿ pressed OUTSIDE the standing set moves only that block, and '
       + 'the set collapses onto it first (§3.3)', S4_DOC, async (page, mdPath) => {
       const g = await s4Geometry(page);
       await page.evaluate(() => window.__edTestSetSelection(3, 5));
@@ -22719,7 +22776,7 @@ async function gutterGeometry(page, sel) {
     // a no-line PHANTOM block sitting between two real members: `- - b`
     // yields li{7,7} | phantom{8,7} | li{8,8}, so lines 7–8 (an entirely
     // natural selection) land on block indices 3 and 5.
-    await s4Scenario('a set with a no-line phantom between its members refuses the drag '
+    if (seg.scenario('S4 a set with a no-line phantom between its members refuses the drag')) await s4Scenario('a set with a no-line phantom between its members refuses the drag '
       + 'with the gap banner, and a contiguous set on the same document still moves',
       '# Doc\n\nalpha\n\nbravo\n\n- a\n- - b\n- c\n\ntail\n', async (page, mdPath) => {
       const original = '# Doc\n\nalpha\n\nbravo\n\n- a\n- - b\n- c\n\ntail\n';
@@ -22769,7 +22826,7 @@ async function gutterGeometry(page, sel) {
     // moveSpanAcrossLists() supplies the blank-line rule at the run/non-run
     // seam it said was missing: list items in a row are one tight list, any
     // other new neighbours get one blank line, old neighbours keep theirs.
-    await s4Scenario('a set holding a paragraph AND a list item moves together, and an '
+    if (seg.scenario('S4 a set holding a paragraph AND a list item moves together, and an')) await s4Scenario('a set holding a paragraph AND a list item moves together, and an '
       + 'all-li set on the same list still moves',
       '# Doc\n\npara\n\n- a\n- b\n- c\n\ntail\n', async (page, mdPath) => {
       const original = '# Doc\n\npara\n\n- a\n- b\n- c\n\ntail\n';
@@ -22825,7 +22882,7 @@ async function gutterGeometry(page, sel) {
     // not need narrowing — moveSpanAcrossLists() re-serializes the two lists
     // the set stood between as ONE tight list, so the move is accepted (it
     // used to refuse at the source seam, exactly as a single move did).
-    await s4Scenario('a SET lifted from between two lists lets them join as one tight '
+    if (seg.scenario('S4 a SET lifted from between two lists lets them join as one tight')) await s4Scenario('a SET lifted from between two lists lets them join as one tight '
       + 'list, and another set on the same document still moves',
       '# Doc\n\nx1\n\nx2\n\n- a\n\npara1\n\npara2\n\n- b\n\ntail\n',
       async (page, mdPath) => {
@@ -22889,7 +22946,7 @@ async function gutterGeometry(page, sel) {
     // AIM differs.
     // v3.11: the destination seam no longer refuses — the run splits around
     // the set (it used to be refused there).
-    await s4Scenario('a SET dropped between two items of ONE run splits it around the set, '
+    if (seg.scenario('S4 a SET dropped between two items of ONE run splits it around the set,')) await s4Scenario('a SET dropped between two items of ONE run splits it around the set, '
       + 'and the SAME set aimed past the list is accepted',
       '# Doc\n\nx1\n\nx2\n\n- a\n- b\n\ntail\n', async (page, mdPath) => {
       const original = '# Doc\n\nx1\n\nx2\n\n- a\n- b\n\ntail\n';
@@ -22944,7 +23001,7 @@ async function gutterGeometry(page, sel) {
     // objection; and planBlockMove() answers a REAL plan for it, so it is not
     // a home position. The drag therefore did nothing, wrote nothing and said
     // nothing. §3.6: 靜默不動作是缺陷.
-    await s4Scenario('a block dropped on a no-line PHANTOM list item is refused with the '
+    if (seg.scenario('S4 a block dropped on a no-line PHANTOM list item is refused with the')) await s4Scenario('a block dropped on a no-line PHANTOM list item is refused with the '
       + 'destination banner rather than silently ignored, and the same block aimed one '
       + 'block higher on the same fixture is accepted',
       '# Doc\n\npara\n\n- - b\n- c\n\ntail\n', async (page, mdPath) => {
@@ -23059,7 +23116,7 @@ async function gutterGeometry(page, sel) {
     // clamp leaves a2 at 1, i.e. adopted by a1a, which is a restructure of
     // content the user never touched (rule 3's own worked failure).
     const T7_TWOSEG = '# Doc\n\n- alpha\n  - a1\n    - a1a\n  - a2\n- bravo\n  - b1\n\ntail\n';
-    await s4Scenario('a move whose scope holds TWO segments shifts each by its own delta',
+    if (seg.scenario('S4 a move whose scope holds TWO segments shifts each by its own delta')) await s4Scenario('a move whose scope holds TWO segments shifts each by its own delta',
       T7_TWOSEG, async (page, mdPath) => {
       const g = await t4Fixture(page,
         ['heading', 'li', 'li', 'li', 'li', 'li', 'li', 'paragraph'],
@@ -23109,7 +23166,7 @@ async function gutterGeometry(page, sel) {
     // that shifts unconditionally fails the second; a clamp that never runs
     // fails the first.
     const T7_LEGAL = '# Doc\n\n- alpha\n  - a1\n- zulu\n- bravo\n  - b1\n\ntail\n';
-    await s4Scenario('an orphan whose indent is still legal is NOT shifted, and the same '
+    if (seg.scenario('S4 an orphan whose indent is still legal is NOT shifted, and the same')) await s4Scenario('an orphan whose indent is still legal is NOT shifted, and the same '
       + 'gesture on the same run DOES shift one that is not', T7_LEGAL,
       async (page, mdPath) => {
       const g = await t4Fixture(page,
@@ -23173,7 +23230,7 @@ async function gutterGeometry(page, sel) {
     // and the clamp is paid: the item lands at the level of the item it is
     // dropped in front of (depth 0 here), keeping its own subtree's shape.
     const T7_DEEP = '# Doc\n\n- alpha\n  - a1\n    - a1a\n    - a1b\n- bravo\n\ntail\n';
-    await s4Scenario('a depth-2 item aimed at a depth-0 seam lands there clamped to depth '
+    if (seg.scenario('S4 a depth-2 item aimed at a depth-0 seam lands there clamped to depth')) await s4Scenario('a depth-2 item aimed at a depth-0 seam lands there clamped to depth '
       + '0 — and among its own siblings it keeps its depth',
       T7_DEEP, async (page, mdPath) => {
       const g = await t4Fixture(page,
@@ -23235,7 +23292,7 @@ async function gutterGeometry(page, sel) {
     // refusal is kept, narrowed to exactly this family and re-worded from
     // Task 4's 「搬移後子項目會失去上層項目，暫時無法搬移到這裡」: the remedy
     // here is to aim somewhere else, which is what the new wording says.
-    await s4Scenario('a batch whose last member is shallower than its destination lands '
+    if (seg.scenario('S4 a batch whose last member is shallower than its destination lands')) await s4Scenario('a batch whose last member is shallower than its destination lands '
       + 'there re-anchored, and the same destination accepts the same grip alone', T7_DEEP,
       async (page, mdPath) => {
       const g = await t4Fixture(page,
@@ -23321,7 +23378,7 @@ async function gutterGeometry(page, sel) {
     // reresolveBlockElAfterSelfCommit() for exactly this since S2 (gated on
     // ownsOpenSession, so no other caller loses the fingerprint); the
     // destination side had no counterpart at all.
-    await s4Scenario('a drop onto a block with an OPEN DIRTY burst of its own completes '
+    if (seg.scenario('S4 a drop onto a block with an OPEN DIRTY burst of its own completes')) await s4Scenario('a drop onto a block with an OPEN DIRTY burst of its own completes '
       + 'the move — the destination gets the same self-commit re-resolve the source has '
       + 'had since S2', '# Doc\n\nalpha\n\nbravo\n\ncharlie\n', async (page, mdPath) => {
       const g0 = await s4Geometry(page);
@@ -23372,7 +23429,7 @@ async function gutterGeometry(page, sel) {
     // attached and no re-resolve is attempted at all. Without this partner
     // "the move landed" above is satisfied by an implementation that stopped
     // re-resolving the destination altogether.
-    await s4Scenario('a drop onto a block with a CLEAN burst open on it was never broken '
+    if (seg.scenario('S4 a drop onto a block with a CLEAN burst open on it was never broken')) await s4Scenario('a drop onto a block with a CLEAN burst open on it was never broken '
       + '— the partner that proves RV1 is about the COMMIT, not about the burst',
       '# Doc\n\nalpha\n\nbravo\n\ncharlie\n', async (page, mdPath) => {
       const g0 = await s4Geometry(page);
@@ -23400,7 +23457,7 @@ async function gutterGeometry(page, sel) {
     // The asymmetry cuts one way only, and this is the half that already
     // worked. Kept so a fix that "unified" the two re-resolves and lost the
     // source's own gate fails here rather than in review.
-    await s4Scenario('a drop whose SOURCE owns the dirty burst still completes — the '
+    if (seg.scenario('S4 a drop whose SOURCE owns the dirty burst still completes — the')) await s4Scenario('a drop whose SOURCE owns the dirty burst still completes — the '
       + 'S2 half of the asymmetry, pinned', '# Doc\n\nalpha\n\nbravo\n\ncharlie\n',
       async (page, mdPath) => {
       const g0 = await s4Geometry(page);
@@ -23447,7 +23504,7 @@ async function gutterGeometry(page, sel) {
     //                   without the write it is ADOPTED BY x0, an item the
     //                   user never touched. That is rule 3's own worked
     //                   failure, produced by dropping the write.
-    await s4Scenario('a BATCH li move writes the clamped indents of the orphans it leaves '
+    if (seg.scenario('S4 a BATCH li move writes the clamped indents of the orphans it leaves')) await s4Scenario('a BATCH li move writes the clamped indents of the orphans it leaves '
       + 'behind — the shape that discriminates the WRITE from the computation',
       '# Doc\n\n- x0\n- x1\n  - x2\n    - x3\n  - x4\n', async (page, mdPath) => {
       const original = '# Doc\n\n- x0\n- x1\n  - x2\n    - x3\n  - x4\n';
@@ -23499,7 +23556,7 @@ async function gutterGeometry(page, sel) {
     // CREATES one ({anchorLine:7, focusLine:7} on the non-li path), tinting a
     // block and pulling the roving focus onto it. One assertion closes both
     // paths: the selection is still null after a single-block drag.
-    await s4Scenario('a single PARAGRAPH drag with no selection standing leaves no '
+    if (seg.scenario('S4 a single PARAGRAPH drag with no selection standing leaves no')) await s4Scenario('a single PARAGRAPH drag with no selection standing leaves no '
       + 'selection behind — declareCollapse()\'s guard, pinned', S4_DOC,
       async (page, mdPath) => {
       const g = await s4Geometry(page);
@@ -23523,7 +23580,7 @@ async function gutterGeometry(page, sel) {
         'and nothing is tinted on screen either');
     }, 'RV');
 
-    await s4Scenario('a single LIST ITEM drag with no selection standing leaves no '
+    if (seg.scenario('S4 a single LIST ITEM drag with no selection standing leaves no')) await s4Scenario('a single LIST ITEM drag with no selection standing leaves no '
       + 'selection behind — the li path\'s own half of the same guard',
       '# Doc\n\n- a\n- b\n- c\n', async (page, mdPath) => {
       const g = await s4Geometry(page);
@@ -23551,7 +23608,7 @@ async function gutterGeometry(page, sel) {
     // consequence: a three-member set dropped on its own SECOND member raises
     // '文件已更新，請重試這個操作' — the destination is not in the source-less
     // array, so its index is -1 — for a gesture in which nothing went wrong.
-    await s4Scenario('a set dropped on a NON-FIRST member of itself is a silent byte '
+    if (seg.scenario('S4 a set dropped on a NON-FIRST member of itself is a silent byte')) await s4Scenario('a set dropped on a NON-FIRST member of itself is a silent byte '
       + 'no-op, not a dropped gesture', S4_DOC, async (page, mdPath) => {
       const original = S4_DOC;
       const g = await s4Geometry(page);
@@ -23603,7 +23660,7 @@ async function gutterGeometry(page, sel) {
     // Nothing in §3.3 or §4.5 assigns a modified ⠿ press a meaning of its own,
     // and the sub-threshold press still opens the menu with any modifier held,
     // so nothing was taken away.
-    await s4Scenario('a ⠿ drag engages and completes with Shift, Ctrl or Alt held — the '
+    if (seg.scenario('S4 a ⠿ drag engages and completes with Shift, Ctrl or Alt held — the')) await s4Scenario('a ⠿ drag engages and completes with Shift, Ctrl or Alt held — the '
       + 'same answer the table grips give, pinned rather than left unrecorded', S4_DOC,
       async (page, mdPath) => {
       const original = S4_DOC;
@@ -23683,7 +23740,7 @@ async function gutterGeometry(page, sel) {
     // attached but no longer in the run's document order (indexOf() then
     // reports an opIndex for a layout that no longer exists, so §3.4 rule 2's
     // scope starts in the wrong place).
-    {
+    if (seg.scenario('clamp assert: a detached or reordered span refuses instead of answering')) {
       const { srv, url } = await setupListDoc(['- alpha', '  - beta', '  - gamma', '']);
       try {
         const page = await newPage(browser);
@@ -23722,7 +23779,7 @@ async function gutterGeometry(page, sel) {
     // v3.0.2 REGRESSION GUARD: a legitimate, freshly derived run still gets
     // exactly the answer it got before the assert existed. (Green before and
     // after — it is here to stay green.)
-    {
+    if (seg.scenario('clamp assert: a fresh in-order run is unaffected')) {
       const { srv, url } = await setupListDoc(['- alpha', '  - beta', '  - gamma', '']);
       try {
         const page = await newPage(browser);
@@ -23768,7 +23825,7 @@ async function gutterGeometry(page, sel) {
     // the clamp map, with no direct-write fallback, so the S4 RV "a BATCH
     // li move writes the clamped indents of the orphans it leaves behind"
     // scenario is a targeted guard against a wrongly-firing assert there.
-    {
+    if (seg.scenario('clamp assert: Tab and Shift+Tab still commit the same bytes')) {
       const { srv, url, mdPath } = await setupListDoc([
         '# List doc', '',
         '- Alpha item', '- Bravo item', '- Charlie item', '',
@@ -23793,7 +23850,7 @@ async function gutterGeometry(page, sel) {
       } finally { srv.close(); }
     }
 
-    {
+    if (seg.also()) {
       const { srv, url, mdPath } = await setupListDoc([
         '# List doc', '',
         '- Alpha item', '  - Bravo item', '- Charlie item', '',
@@ -23836,7 +23893,7 @@ async function gutterGeometry(page, sel) {
     // above which also require `s.hover`. :hover genuinely IS false over the
     // grip — it is not a .ed-block descendant — and this rule does not (and
     // cannot) restore it.
-    {
+    if (seg.scenario('table grips: the header row grip no longer blanks the ⠿')) {
       const { srv, url } = await setupTableDoc(
         ['| Name  | Age |', '|-------|-----|', '| Alice | 30  |', '']);
       try {
@@ -23863,7 +23920,7 @@ async function gutterGeometry(page, sel) {
 
     // v3.0.2 SCOPE GUARDS for the keep-alive — the three ways it must NOT
     // fire, each of which was a real hazard in the first draft of this fix.
-    {
+    if (seg.scenario('table grips: the keep-alive is scoped to the HEADER row')) {
       // (a) a BODY row's grip shares no Y with the ⠿, so it must not light it.
       const { srv, url } = await setupTableDoc(
         ['| Name  | Age |', '|-------|-----|', '| Alice | 30  |', '| Bob   | 41  |', '']);
@@ -23892,7 +23949,7 @@ async function gutterGeometry(page, sel) {
       } finally { srv.close(); }
     }
 
-    {
+    if (seg.scenario('table grips: a header-only table\'s column grip is safe and inert')) {
       // (b) a header-only table nulls gripRowTableEl while still showing the
       //     COLUMN grip. Both seams are reached in that state; without the
       //     null guard this throws in the pointermove hot path.
@@ -23923,7 +23980,7 @@ async function gutterGeometry(page, sel) {
       } finally { srv.close(); }
     }
 
-    {
+    if (seg.scenario('table grips: a real header anchor still withholds the class from the COLUMN grip')) {
       // (d, added by the final-review fix wave) the same first ternary as
       // (b) above
       // (`target.closest('.ed-te-grip-row') ? headerGripBlock() : null`), but
@@ -23961,7 +24018,7 @@ async function gutterGeometry(page, sel) {
       } finally { srv.close(); }
     }
 
-    {
+    if (seg.scenario('table grips: the keep-alive class is torn down on leave and on rerender')) {
       // (c) teardown — the class must not survive hideTableGrips(), including
       //     the rerenderAll() call site that reaches it with the table already
       //     detached.
@@ -24017,7 +24074,7 @@ async function gutterGeometry(page, sel) {
     //    outline stay enabled, everything else greys out; v3.10.0 removed the
     //    source-mode button, v3.21.1 added capture, v3.21.3 moved it to the
     //    outline's header). ────────────────────────────────────────────────
-    {
+    if (seg.scenario('v3.1.0 toolbar: the bar survives a full rerenderAll() and stays clickable')) {
       const { srv, url } = await setupTableDoc(['# Doc', '', 'A paragraph.', '']);
       try {
         const page = await newPage(browser);
@@ -24075,7 +24132,7 @@ async function gutterGeometry(page, sel) {
     //    well down the page — .ed-seltb is positioned against the selection,
     //    and a target near the top would park it over the fixed bar and eat
     //    the click. ─────────────────────────────────────────────────────────
-    {
+    if (seg.scenario('v3.1.0 toolbar: Bold from the fixed bar reaches the saved source')) {
       const { srv, url, mdPath } = await setupTableDoc([
         '# Doc', '',
         'Filler one.', '', 'Filler two.', '', 'Filler three.', '', 'Filler four.', '',
@@ -24140,7 +24197,7 @@ async function gutterGeometry(page, sel) {
     //    line, and content the serializer cannot round-trip — keep their own
     //    refusal coverage elsewhere in this file and are deliberately NOT
     //    touched here. ──────────────────────────────────────────────────────
-    {
+    if (seg.scenario('v3.1.0 修正 4: a list item\'s MD 原始碼 actually OPENS a raw editor on its own line')) {
       const { srv, url } = await setupTableDoc(['# Doc', '', '- alpha', '- bravo', '']);
       try {
         const page = await newPage(browser);
@@ -24191,7 +24248,7 @@ async function gutterGeometry(page, sel) {
     //    the source line's own leading spaces carry the depth.
     //    The paragraph row is the control: it was already right, so it proves
     //    the ratio this scenario asserts is reachable at all. ─────────────────
-    {
+    if (seg.scenario('li MD 原始碼 textarea spans the document column (depth 0 and 2, paragraph control)')) {
       const { srv, url } = await setupTableDoc(
         ['# Doc', '', 'Control paragraph.', '', '- alpha', '  - bravo', '    - charlie', '']);
       try {
@@ -24239,7 +24296,7 @@ async function gutterGeometry(page, sel) {
     //    commitBlockInsertion()/replaceLines() and serializeBlocks()'s
     //    existing gates like any other edit. The end-to-end proof is the
     //    SAVED FILE, not the DOM. ──────────────────────────────────────────
-    {
+    if (seg.scenario('v3.1.0 追加 2: pasting <h2>x</h2> lands as `## x` in the saved source')) {
       const { srv, url, mdPath } = await setupTableDoc(
         ['# Doc', '', 'Paste anchor paragraph.', '']);
       try {
@@ -24309,7 +24366,7 @@ async function gutterGeometry(page, sel) {
     //    bug to route around — it is what proves the round trip closed
     //    (renderer found the file the endpoint had just written, on disk,
     //    at the path the markdown names). ─────────────────────────────────
-    {
+    if (seg.scenario('v3.1.0 追加 3: dropping a PNG lands ![](assets/…) and writes the file to disk')) {
       const { dir, srv, url, mdPath } = await setupTableDoc(
         ['# Doc', '', 'Drop anchor paragraph.', '']);
       try {
@@ -24385,7 +24442,7 @@ async function gutterGeometry(page, sel) {
     //    drawioPlaceholderFor() in lib/md2doc.js). Asserting on <img> here
     //    would pass for a file that landed and rendered as a broken image,
     //    which is the exact half-fixed state this scenario exists to catch.
-    {
+    if (seg.scenario('v3.4.1: dropping a .drawio renders a diagram and writes the file; a non-diagram .xml is...')) {
       const { dir, srv, url, mdPath } = await setupTableDoc(
         ['# Doc', '', 'Diagram anchor paragraph.', '']);
       try {
@@ -24503,7 +24560,7 @@ async function gutterGeometry(page, sel) {
     //    C via a gutter action (⠿ 建立副本) — mousedown on ⠿ preventDefault()s,
     //    so A's focus is never disturbed by the click itself (Finding 5a).
     //    Node IDENTITY, not a selector re-match, is the point. ─────────────
-    {
+    if (seg.scenario('v3.2.0 incremental render: an unedited block\'s nodes survive a commit elsewhere (identi...')) {
       const { srv, url } = await setupTableDoc([
         'Case1 Para A text here.', '',
         'Case1 Para B text here.', '',
@@ -24597,7 +24654,7 @@ async function gutterGeometry(page, sel) {
     //    so comparing the id across a commit that touches a DIFFERENT block
     //    is the assertion — presence alone would not catch a silent redraw
     //    that happens to look identical. ─────────────────────────────────
-    {
+    if (seg.scenario('v3.2.0 incremental render: mermaid diagram is not redrawn by an unrelated commit')) {
       const { srv, url } = await setupTableDoc([
         '# Doc', '',
         'Case2 mermaid anchor paragraph.', '',
@@ -24667,7 +24724,7 @@ async function gutterGeometry(page, sel) {
     //    reads and 10 querySelector('[data-block-id=…]') lookups depend on.
     //    D's DOM node identity is also checked: applyPatch() REWRITES the
     //    attribute on a kept suffix node in place, it never recreates it. ──
-    {
+    if (seg.scenario('v3.2.0 incremental render: data-block-id stays a positional identity after a patch')) {
       const { srv, url } = await setupTableDoc([
         'Id3 para A.', '',
         'Id3 para B.', '',
@@ -24733,7 +24790,7 @@ async function gutterGeometry(page, sel) {
     //    and EXACTLY ONE :scope > .ed-handle. Exactly one matters:
     //    armEditables() is not idempotent, and a double-arm would leave two
     //    handles on the same block. ───────────────────────────────────────
-    {
+    if (seg.scenario('v3.2.0 incremental render: a block patched in by applyPatch() is fully armed')) {
       const { srv, url } = await setupTableDoc([
         'Case4 para A.', '',
         'Case4 para B.', '',
@@ -24805,7 +24862,7 @@ async function gutterGeometry(page, sel) {
     //    zero-width replaceSpan — the burst's own surface is then never
     //    removed. Same technique Task G's own scratchpad smoke used to prove
     //    burstSurvived is live code, not dead code. ─────────────────────────
-    {
+    if (seg.scenario('v3.2.0 incremental render: a surviving burst leaves __selCount at 1')) {
       const { srv, url } = await setupTableDoc([
         'Case5 freeze target paragraph text.', '',
       ]);
@@ -24983,7 +25040,7 @@ async function gutterGeometry(page, sel) {
     // open-ended wait with a bounded grace + a real-value assertion, so a
     // wrong prediction shows up as a fast, informative diff instead of
     // another blind 30s timeout.
-    {
+    if (seg.scenario('table row drag (v3.4.0 §2): a drag with no pre-focused cell and the header scrolled off...')) {
       const N = 40;
       const fromIndex = N - 1; // last row
       const afterIndex = N - 4; // drop boundary after body row (N-4)
@@ -25048,7 +25105,7 @@ async function gutterGeometry(page, sel) {
     // still be called. Kept at the very end alongside the scenario above,
     // same reasoning (this file's single top-level catch aborts every
     // scenario after the first failure).
-    {
+    if (seg.scenario('table row drag (v3.4.0 §2): a drag started from an edited cell keeps that cell focused')) {
       const { srv: tsrv, url: turl } = await setupTableDoc(longDocWithTableRows());
       try {
         const page = await newPage(browser);
@@ -25107,7 +25164,7 @@ async function gutterGeometry(page, sel) {
     // performColDrop() half of the round-7 fix. Pre-fix this landed on "b"
     // (a DIFFERENT cell — the pre-reorder ordinal, read after the column
     // swap, named a different column's cell in the same row).
-    {
+    if (seg.scenario('table col drag (v3.4.0 §2 review Case A): a drag started from an edited cell keeps that...')) {
       const { srv: tsrv, url: turl } = await setupTableDoc(
         ['| Col1 | Col2 |', '|---|---|', '| 1 | a |', '| 2 | b |', '| 3 | c |', '']);
       try {
@@ -25156,7 +25213,7 @@ async function gutterGeometry(page, sel) {
     // fix) is actually necessary for: retagCell() recreates that cell's
     // element (TH -> TD) mid-rebuild. Pre-fix this landed on "c" (the
     // DRAGGED row's own cell) and was still a TH.
-    {
+    if (seg.scenario('table row drag (v3.4.0 §2 review Case B): a drag promoting a DIFFERENT row keeps focus ...')) {
       const { srv: tsrv, url: turl } = await setupTableDoc(
         ['| Col1 | Col2 |', '|---|---|', '| 1 | a |', '| 2 | b |', '| 3 | c |', '']);
       try {
@@ -25232,7 +25289,7 @@ async function gutterGeometry(page, sel) {
     // whenever a burst was left open; `save` must not become a fourth name
     // on that list.
     // ══════════════════════════════════════════════════════════════════════
-    {
+    if (seg.scenario('save button (v3.4.0 §3): lights up on an uncommitted edit,')) {
       const { srv: s4srv, url: s4url, mdPath: s4mdPath } =
         await setupTableDoc(['# Doc', '', 'alpha', '']);
       try {
@@ -25298,7 +25355,7 @@ async function gutterGeometry(page, sel) {
     // subsequent keystroke was silently discarded — precisely backlog #6's
     // own symptom, reached through `save` instead of quote/code/line.
     // ══════════════════════════════════════════════════════════════════════
-    {
+    if (seg.scenario('save button (v3.4.0 §3 review C1): a NON-collapsed selection also gets its caret back')) {
       const { srv: s5srv, url: s5url, mdPath: s5mdPath } =
         await setupTableDoc(['# Doc', '', 'alpha', '']);
       try {
@@ -25368,7 +25425,7 @@ async function gutterGeometry(page, sel) {
     // paragraph's OWN Escape is the burst substrate, already covered
     // elsewhere), and a degraded code block opened directly.
     // ══════════════════════════════════════════════════════════════════════
-    {
+    if (seg.scenario('Task 7 item 5: Escape out of the raw editor is recoverable with Ctrl+Z (paragraph via g...')) {
       const { srv: t7srv, url: t7url, mdPath: t7mdPath } = await setupTableDoc([
         '# Doc', '', 'Alpha bold text here.', '', '```js', "console.log('a');", '```', '',
       ]);
@@ -25456,7 +25513,7 @@ async function gutterGeometry(page, sel) {
     // warm-up step will NOT turn it red; do not read that as "already
     // fixed" or "backlog description wrong".
     // ══════════════════════════════════════════════════════════════════════
-    {
+    if (seg.scenario('Task 7 item 1: repairing a swallowed fence no longer duplicates the tail on disk')) {
       const { srv: t7bsrv, url: t7burl, mdPath: t7bmdPath } = await setupTableDoc([
         '# Doc', '', 'Intro paragraph.', '', '```js', "console.log('a');", '',
         'Trailing paragraph text.', '',
@@ -25527,7 +25584,7 @@ async function gutterGeometry(page, sel) {
   //    actually indents. The bytes are asserted too, because a fix that kept
   //    the run editable while still writing the blank would leave the user
   //    deleting blank lines by hand forever.
-  {
+  if (seg.scenario('v3.4.2: a pasted list item joins the run tight, stays editable, and indents')) {
     const { srv, url, mdPath } = await setupListDoc([
       '# List doc', '',
       '1. Alpha item', '   - nested child', '2. Bravo item', '',
@@ -25610,10 +25667,11 @@ async function gutterGeometry(page, sel) {
     }
   }
 
+  await seg.done();
   console.log('editor-client-runtime.test.js OK');
   } finally {
-    await browser.close();
-    srv.close();
+    if (browser) await browser.close();
+    for (const s of sharedServers) s.close();
   }
 })().catch((e) => {
   console.error(e);

@@ -13,13 +13,24 @@
 // files that get a group of their own, and every other file of the script is
 // in `main`, in script order. So a file added to `test` is run by `main`
 // without touching this file, and the union of the groups is the whole script
-// by construction (asserted below anyway). CI's ci.yml runs one group per job.
+// by construction (asserted below anyway).
+//
+// The two LONG suites are themselves split into scenario shards
+// (test/tools/segments.js). A group's file sees this process's MD2DOC_SHARD /
+// MD2DOC_WORKERS, so CI's ci.yml runs `--group journey` with
+// MD2DOC_SHARD=i/N (one shard per job, test/shard-partition.test.js checks the
+// matrix covers every shard), and --parallel gives each LONG group
+// PARALLEL_WORKERS shards side by side unless MD2DOC_WORKERS says otherwise.
+// `main` never sees those variables: none of its files is split this way.
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..', '..');
 const LONG = { runtime: 'test/editor-client-runtime.test.js', journey: 'test/editor-journey.test.js' };
+// Shards per LONG group under --parallel (see the measurements in CLAUDE.md).
+const PARALLEL_WORKERS = { runtime: 3, journey: 3 };
+const SPLIT_VARS = ['MD2DOC_SHARD', 'MD2DOC_WORKERS', 'MD2DOC_LIST', 'MD2DOC_ONLY', 'MD2DOC_SHARD_CHILD'];
 
 function scriptFiles() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -41,17 +52,19 @@ function groups() {
   return out;
 }
 
-function runFile(file, stdio) {
+function runFile(file, stdio, env) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [file], { cwd: ROOT, stdio });
+    const child = spawn(process.execPath, [file], { cwd: ROOT, stdio, env });
     child.on('close', (code) => resolve({ code, child }));
   });
 }
 
 async function runGroup(name, files) {
   const t0 = Date.now();
+  const env = Object.assign({}, process.env);
+  if (!LONG[name]) for (const v of SPLIT_VARS) delete env[v];
   for (const f of files) {
-    const { code } = await runFile(f, 'inherit');
+    const { code } = await runFile(f, 'inherit', env);
     if (code !== 0) {
       console.error('run-suites: ' + name + ': ' + f + ' exited ' + code);
       return 1;
@@ -65,7 +78,9 @@ async function runParallel(all) {
   const names = Object.keys(all);
   const t0 = Date.now();
   const kids = names.map((name) => {
-    const child = spawn(process.execPath, [__filename, '--group', name], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    const env = Object.assign({}, process.env);
+    if (LONG[name] && !env.MD2DOC_WORKERS) env.MD2DOC_WORKERS = String(PARALLEL_WORKERS[name]);
+    const child = spawn(process.execPath, [__filename, '--group', name], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env });
     const kid = { name, text: '', out: 0, live: false, secs: 0 };
     const take = (b) => { kid.text += b.toString('utf8'); if (kid.live) flush(kid, false); };
     child.stdout.on('data', take); child.stderr.on('data', take);
@@ -106,4 +121,4 @@ if (require.main === module) (async () => {
   process.exit(2);
 })();
 
-module.exports = { groups };
+module.exports = { groups, LONG, PARALLEL_WORKERS };

@@ -8,14 +8,20 @@ name: CI
 # runs the scope job only and `test` reports success (.github/docs-only.sh
 # says why it must still report).
 #
-# `npm test` is split over three jobs by test/tools/run-suites.js: the two long
-# puppeteer suites (editor-client-runtime, editor-journey) each on a runner of
-# their own, every other file of the script in `main`, in script order. The
-# groups are derived from package.json's `test` script, so their union is the
-# whole script. `test` is the required check: green only when all three were.
-# Before the split it was one job of about 39 min (v3.21.2, run 48716948307:
-# npm test 38 min 35 s, of which editor-client-runtime 15 min 48 s and
-# editor-journey 18 min 40 s).
+# `npm test` is split by test/tools/run-suites.js into `main` (every file of
+# the script but the two long puppeteer suites, in script order) and the two
+# long suites, editor-client-runtime and editor-journey. Each long suite is
+# split again into scenario shards (test/tools/segments.js): a job runs shard
+# i/N of it (MD2DOC_SHARD) with `workers` shards of that shard side by side on
+# its runner (MD2DOC_WORKERS), so a suite's N jobs run all of its scenarios,
+# each once. test/shard-partition.test.js reads the matrix below and proves
+# it: every group of the script is here, and each long suite's shards are
+# 1/N..N/N, disjoint, adding up to the unsplit run. `test` is the required
+# check: green only when every job was.
+# Before: one job of about 39 min (v3.21.2, run 48716948307: npm test 38 min
+# 35 s, of which editor-client-runtime 15 min 48 s and editor-journey 18 min
+# 40 s); then three jobs, 19 min 18 s (run 48873257965: main 275 s, runtime
+# 950 s, journey 1118 s of test step).
 on:
   pull_request:
   workflow_dispatch:
@@ -42,8 +48,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [main, runtime, journey]
-    name: test (${{ matrix.group }})
+        # One line per job; test/shard-partition.test.js parses these lines.
+        include:
+          - { group: main }
+          - { group: runtime, shard: 1/2, workers: 3 }
+          - { group: runtime, shard: 2/2, workers: 3 }
+          - { group: journey, shard: 1/2, workers: 4 }
+          - { group: journey, shard: 2/2, workers: 4 }
+    name: test (${{ matrix.group }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -54,6 +66,9 @@ jobs:
       - name: Install
         run: npm ci || npm install
       - name: Test
+        env:
+          MD2DOC_SHARD: ${{ matrix.shard }}
+          MD2DOC_WORKERS: ${{ matrix.workers }}
         run: node test/tools/run-suites.js --group ${{ matrix.group }}
 
   test:
