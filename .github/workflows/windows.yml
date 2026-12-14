@@ -97,6 +97,58 @@ jobs:
         shell: bash
         run: node windows/smoke.js "$RUNNER_TEMP/pkg/md2doc"
 
+      # Informational, never fails the job: how long the zip takes to unpack
+      # on Windows, this build against the newest published release (the
+      # baseline; skipped when it cannot be downloaded). Expand-Archive is the
+      # PowerShell path, tar.exe is the system bsdtar. The runner's Defender
+      # settings are the runner image's, not a user's desktop, so read the
+      # ratio, not the seconds.
+      - name: Time the extraction (this build vs the latest release)
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $work = Join-Path $env:RUNNER_TEMP 'extract-timing'
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $zips = @()
+          $built = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'pkg') -Filter 'md2doc-win-x64-v*.zip' | Select-Object -First 1
+          if ($built) { $zips += [pscustomobject]@{ Label = "this build ($($built.Name))"; Path = $built.FullName } }
+          $url = gh api "repos/${{ github.repository }}/releases/latest" --jq '.assets[] | select(.name | test("^md2doc-win-x64-v.*\\.zip$")) | .browser_download_url' 2>$null | Select-Object -First 1
+          if ($url) {
+            $base = Join-Path $work (Split-Path $url -Leaf)
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $base -UseBasicParsing
+              $zips += [pscustomobject]@{ Label = "latest release ($(Split-Path $url -Leaf))"; Path = $base }
+            } catch { Write-Host "baseline download failed, skipped: $($_.Exception.Message)" }
+          } else { Write-Host 'no published release zip found, baseline skipped' }
+          $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+          $rows = @()
+          $i = 0
+          foreach ($z in $zips) {
+            $i++
+            $a = Join-Path $work "ea-$i"; $b = Join-Path $work "tar-$i"
+            New-Item -ItemType Directory -Path $b | Out-Null
+            $tEa = Measure-Command { Expand-Archive -LiteralPath $z.Path -DestinationPath $a -Force }
+            $tTar = Measure-Command { & $tar -xf $z.Path -C $b }
+            $files = (Get-ChildItem -Recurse -File $a | Measure-Object).Count
+            $dirs = (Get-ChildItem -Recurse -Directory $a | Measure-Object).Count
+            $rows += [pscustomobject]@{
+              Zip = $z.Label
+              'Zip MB' = [math]::Round((Get-Item $z.Path).Length / 1MB, 1)
+              Files = $files; Dirs = $dirs
+              'Expand-Archive s' = [math]::Round($tEa.TotalSeconds, 1)
+              'tar -xf s' = [math]::Round($tTar.TotalSeconds, 1)
+            }
+            Remove-Item -Recurse -Force $a, $b -ErrorAction SilentlyContinue
+          }
+          $rows | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          $rows | ConvertTo-Json | Write-Host
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+
       - name: Register, read the status, unregister (test root)
         shell: pwsh
         run: |
