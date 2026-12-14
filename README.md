@@ -67,6 +67,9 @@ md2doc --edit spec.md
 1. 到 [GitHub Releases](https://github.com/helping-ai-workflow/md2doc/releases) 下載
    `md2doc-win-x64-vX.Y.Z.zip`，解壓到任何你有寫入權限的資料夾（例如 `下載\md2doc\`）。
    不需要安裝程式，也不需要系統管理員權限。
+   **解壓比檔案總管的「全部解壓縮」快得多的做法**：在 zip 所在的資料夾開 PowerShell 或命令提示字元，執行
+   `tar -xf md2doc-win-x64-vX.Y.Z.zip`（Windows 10 1803 以後與 Windows 11 內建 `tar`），
+   或用 7-Zip 解壓。解出來是一個 `md2doc\` 資料夾。
 2. 雙擊資料夾裡的 `md2doc.exe`，按 **Make md2doc the .md app**。md2doc 會成為 `.md`／`.markdown`
    的預設程式（之前選過的「一律使用這個應用程式」也會一併清掉），之後雙擊 `.md` 就會用 md2doc 打開。
    只會寫入目前使用者的登錄機碼（HKCU）。對話框會寫出現在雙擊 `.md` 會用哪個程式打開。

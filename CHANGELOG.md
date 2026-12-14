@@ -3,6 +3,16 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.21.4 — 2026-12-14
+
+### Changed
+
+- **Windows 免安裝版的 zip 變小，解壓快很多。** zip 裡的檔案從約 14,900 個降到約 3,500 個（zip 約 83 MB → 45 MB）：
+  建置時刪掉執行時從不讀取的檔案——原始碼對照檔（`.map`）、TypeScript 原始碼與型別宣告、套件的 README／CHANGELOG 等說明文件、
+  `.github` 資料夾、`@types` 套件，以及 Mermaid 只供它自己的 ESM 版本用的相依套件（md2doc 只讀 `mermaid.min.js`）。
+  授權檔（LICENSE、NOTICE 等）全部保留。功能沒有任何改變。檔案總管的「全部解壓縮」與 Defender 掃描都是按檔案數計時，
+  所以檔案少了約四分之三，解壓就快得多；README 另外寫了更快的做法：在 PowerShell 用 `tar -xf md2doc-win-x64-vX.Y.Z.zip`，或用 7-Zip。
+
 ## v3.21.3 — 2026-12-11
 
 ### Changed
