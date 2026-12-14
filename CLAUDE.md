@@ -183,7 +183,11 @@ plan's 20 concurrent runners. Measured before (v3.21.2, run 48716948358 / 487169
 job logs): the click step 2 h 53 min (editor-click 2 h 37 min of it), `npm test` 38 min 35 s
 (runtime 15 min 48 s, journey 18 min 40 s). After PR #105 (runs 48873257830 / 48873257965, wall
 clock of the workflow run): `click` 18 min 25 s (editor-click test steps 870–1010 s), `test`
-19 min 18 s (test steps: main 275 s, runtime 950 s, journey 1118 s).
+19 min 18 s (test steps: main 275 s, runtime 950 s, journey 1118 s). After the scenario shards and
+the in-job workers (PR #106, runs 49217830996 / 49217830896, same method): `test` 5 min 11 s (test
+steps: main 274 s, runtime 228 / 247 s, journey 166 / 174 s, so `main` is now the long pole),
+`click` 7 min 43 s (editor-click test steps 306–383 s, reader-click 141 / 154 s, perf 237 s; each
+browser job also spends 33–71 s on its browser setup step).
 
 Measured on the 4-core cloud container, 2026-12-11, wall clock of each command: editor-click
 Chromium in one process (main at 9151188, 1741 checks) 4654 s; with `MD2DOC_WORKERS=2` 2360 s, with
