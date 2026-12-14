@@ -157,27 +157,48 @@ never be the one who finds a reader UI bug. One-time setup: `npx playwright inst
 `editor-click` by check index, round-robin: `MD2DOC_SHARD=i/N` runs checks `i-1, i-1+N, …`;
 `MD2DOC_WORKERS=K` makes the file fork K such shards of itself and print their output in shard
 order (default one per core, at most 4); `MD2DOC_LIST=1` prints the checks without a browser.
-Checks stay independent (each has its own server, context and page; each worker its own browser),
-and the runners carry on past a failure, so every shard reports every failing check.
-`test/shard-partition.test.js` (in `npm test`) reads the shard counts from `browser.yml`'s matrix
-(`# shards: <suite>=N`) and proves the shards are disjoint and add up to the unsharded run.
+With both set, the K workers split shard i/N again (worker s runs `(i + N*(s-1))/(N*K)`), which is
+how a CI job uses its runner's cores. Checks stay independent (each has its own server, context and
+page; each worker its own browser), and the runners carry on past a failure, so every shard
+reports every failing check. `test/shard-partition.test.js` (in `npm test`) reads the shard counts
+from `browser.yml`'s matrix (`# shards: <suite>=N`) and `ci.yml`'s, and proves the shards are
+disjoint and add up to the unsharded run, and that nested workers cover exactly their shard.
 `test/tools/run-suites.js` splits `npm test` into groups derived from the `test` script: `runtime`
-(editor-client-runtime), `journey` (editor-journey) and `main` (every other file, script order);
-those two long suites are not sharded inside, they stop at the first throw as before.
+(editor-client-runtime), `journey` (editor-journey) and `main` (every other file, script order).
+The two long suites are split again into **scenario shards** by `test/tools/segments.js` (the same
+`MD2DOC_SHARD` / `MD2DOC_WORKERS` / `MD2DOC_LIST`, plus `MD2DOC_ONLY=<text>` to run the scenarios
+whose name contains it and `MD2DOC_TIMES=1` for each scenario's seconds): every top-level scenario
+sits behind a `seg.scenario('name')` gate, numbered in source order. Inside a shard a suite still
+stops at its first throw; see "The Two Long Puppeteer Suites" below for what a new scenario owes
+the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long suite
+(`PARALLEL_WORKERS`); `main` never sees the split variables.
 
 CI: `browser.yml` runs a `scope` job (docs-only.sh), then `reader-click` per engine,
-`editor-click` per engine × 5 shards, and `perf` (the four timing suites, alone on a runner),
-then the required `click`, green only when every job was. `ci.yml` runs `scope`, then
-`test (main|runtime|journey)`, then the required `test`. Measured before (v3.21.2, run
-48716948358 / 48716948307, from the job logs): the click step 2 h 53 min (editor-click 2 h 37 min
-of it), `npm test` 38 min 35 s (runtime 15 min 48 s, journey 18 min 40 s).
+`editor-click` per engine × 5 shards (both with `MD2DOC_WORKERS: 3` inside the job), and `perf`
+(the four timing suites, alone on a runner), then the required `click`, green only when every job
+was. `ci.yml` runs `scope`, then `test (main)`, `test (runtime 1/2|2/2)` with 3 workers each and
+`test (journey 1/2|2/2)` with 4 workers each (one `- { group, shard, workers }` line per job, which
+the partition test parses), then the required `test`. That is 18 jobs at once, under the free
+plan's 20 concurrent runners. Measured before (v3.21.2, run 48716948358 / 48716948307, from the
+job logs): the click step 2 h 53 min (editor-click 2 h 37 min of it), `npm test` 38 min 35 s
+(runtime 15 min 48 s, journey 18 min 40 s). After PR #105 (runs 48873257830 / 48873257965, wall
+clock of the workflow run): `click` 18 min 25 s (editor-click test steps 870–1010 s), `test`
+19 min 18 s (test steps: main 275 s, runtime 950 s, journey 1118 s).
 
 Measured on the 4-core cloud container, 2026-12-11, wall clock of each command: editor-click
 Chromium in one process (main at 9151188, 1741 checks) 4654 s; with `MD2DOC_WORKERS=2` 2360 s, with
 4 1242 s (1742 checks); WebKit with 4 1348 s (1727 checks); `npm run test:browser` click part
 (reader-click 273 checks 215 s + editor-click 3469 checks 2605 s, both engines, 4 workers);
 `npm run test:parallel` 1141 s (main 305 s, runtime 990 s, journey 1141 s). Every one of those runs
-green. **`wave-canvas`'s redraw budget fails on this container with or without the change**: on
+green. After the scenario shards (2026-12-14, same container, each run green): the two long suites
+unsplit, side by side, journey 1122 s and runtime 966 s (17a1f6c); `npm run test:parallel` 485 s
+(main 294 s, runtime 485 s and journey 460 s with 3 workers each). The slowest scenarios, measured
+with `MD2DOC_TIMES=1` under that load: runtime's S3 T8 sweep 148 s and S2 T8 conversion matrix
+99 s (both land in runtime's shard 2 of 3, hence its 484 s against 261 s for the other two),
+journey's V2 toolbar matrix 53 s and V4 mark property 52 s. `npm run test:browser` at the same
+commit: reader-click 273 checks 207 s and editor-click 3469 checks 2509 s (4 workers, green), then
+wave-canvas's WebKit redraw budget red again (medians 25 / 24 / 26 ms against 24 ms), the
+known-red above; diagram-load-perf and theme-toggle-perf, run by hand after it, green. **`wave-canvas`'s redraw budget fails on this container with or without the change**: on
 main at 9151188, idle machine, Chromium medians 15–23 ms against 16 ms (2 of 3 runs red) and WebKit
 26–48 ms against 24 ms (every run red). Do not loosen it from here; CI uses its own CI budgets on
 the `perf` runner.
@@ -191,7 +212,7 @@ same time (each already uses every core it should, and the timing suites inside
 `test:browser` run only after the click workers have exited):
 
 ```bash
-npm run test:parallel     # everything CI's test jobs run: npm test in three parallel groups (~19 min here)
+npm run test:parallel     # everything CI's test jobs run: npm test's main group beside 3 shards of each long suite (~8 min here)
 npm run test:browser      # Chromium + WebKit click checks with parallel workers, then the timing suites (~50 min here)
 ```
 
@@ -430,6 +451,29 @@ that cost this repo 20 minutes a pop, twice in one batch:
    threw first and scenario 2 was never reached. When you add a scenario, confirm
    it actually appears in the `OK` output — an unreached scenario reads exactly
    like a passing one.
+
+**Split into shards since test-speed-2 (`test/tools/segments.js`).** Each top-level scenario is
+`if (seg.scenario('name')) { … }` in the suite's own function, numbered in the order that function
+reaches the gates; a shard runs every N-th one, in order, and its first throw ends that shard only
+(a worker that dies without its tally line fails the parent). What that asks of a scenario:
+
+- **A new scenario gets a gate** at the top level of the function, never inside a loop or a
+  branch (the index must not depend on run-time values). A further statement of the same scenario
+  (a trailing `console.log('… OK')`, a second block) is `if (seg.also())`. A scenario left without
+  a gate would run in every shard; `MD2DOC_LIST=1` (run by `shard-partition.test.js`) fails on
+  anything printed outside a gate, and that test also checks the gate count against the listing.
+- **No scenario may lean on another's leftovers**: a shard runs a different subset before it.
+  Two blocks that share state are one scenario (`seg.also()`): wave T9b compares against the
+  bytes T9a saved (`mouseCreatedDisk`). editor-client-runtime's scenarios that drive `setup()`'s
+  document each take a fresh copy, `const { url, mdPath } = await sharedDoc();` (they used to share
+  one server and one file). Declarations between scenarios (helpers, fixture text) run in every
+  shard, so they stay pure.
+- **"The test ran"** now also has a count: each shard ends with
+  `<suite>: k of n scenarios ran (shard i/N)`, and reaching that line means every one of its k
+  scenarios finished. The `OK` lines of all shards together are the unsplit run's, as a multiset
+  (checked when the split went in: journey 199, runtime 378, none missing or extra).
+- One scenario on its own: `MD2DOC_ONLY='<part of its name>' node test/editor-journey.test.js`
+  (`MD2DOC_LIST=1` prints the names).
 
 Reading a red run: a failure carrying **0 `AssertionError`** plus
 `TargetCloseError` / `Navigating frame was detached` / `Protocol error` is
