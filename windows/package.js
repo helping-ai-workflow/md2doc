@@ -12,7 +12,11 @@
 //   <dir>/md2doc/runtime/LICENSE     Node's licence, shipped with its binary
 //   <dir>/md2doc/app/                `npm pack` of this repo + production
 //                                    node_modules (PUPPETEER_SKIP_DOWNLOAD=1:
-//                                    the launcher points puppeteer at Edge)
+//                                    the launcher points puppeteer at Edge),
+//                                    the node_modules then rebuilt by
+//                                    windows/bundle.js into ~50 files (one
+//                                    esbuild bundle per package md2doc
+//                                    requires, plus the files it reads)
 //   <dir>/md2doc-win-x64-v<version>.zip
 //
 // logs/ is not created here: the launcher creates it on first launch.
@@ -23,15 +27,16 @@
 //
 // Reproducibility: the repo tracks no lockfile, so the exact dependency set
 // is whatever `npm install` resolves at build time. npm writes it to
-// app/package-lock.json, which stays in the zip as the record of what npm
-// resolved; pruneNodeModules (below) then removes the files and packages the
-// runtime never reads, and the build log names how many.
+// app/package-lock.json, which stays in the zip as the record of what shipped;
+// app/node_modules/THIRD-PARTY-LICENSES.txt names each package (and version)
+// that went into the bundles.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { bundle, countTree } = require('./bundle.js');
 
 const REPO = path.resolve(__dirname, '..');
 const IS_WIN = process.platform === 'win32';
@@ -162,7 +167,8 @@ function fetchNode(nodeVersion, cacheDir, runtimeDir) {
     fs.copyFileSync(path.join(extractDir, inner, 'LICENSE'), path.join(runtimeDir, 'LICENSE'));
 }
 
-function buildApp(cacheDir, appDir) {
+// `npm pack` of this repo, unpacked at appDir: exactly the files npm ships.
+function packApp(cacheDir, appDir) {
     const packDir = path.join(cacheDir, 'pack');
     fs.rmSync(packDir, { recursive: true, force: true });
     fs.mkdirSync(packDir, { recursive: true });
@@ -171,199 +177,48 @@ function buildApp(cacheDir, appDir) {
     const tarball = path.join(packDir, packed[0].filename);
     run(TAR, ['-xzf', tarball, '-C', packDir]);
     moveDir(path.join(packDir, 'package'), appDir);
+}
+
+// Swaps appDir/node_modules for the bundled one (windows/bundle.js).
+async function bundleNodeModules(cacheDir, appDir, resolveFrom = appDir) {
+    const before = fs.existsSync(path.join(appDir, 'node_modules')) ? countTree(path.join(appDir, 'node_modules')) : null;
+    const out = path.join(cacheDir, 'bundled-node_modules');
+    fs.rmSync(out, { recursive: true, force: true });
+    const r = await bundle({ appDir, resolveFrom, outDir: out });
+    for (const w of r.warnings) step(`[esbuild warning] ${w}`);
+    for (const x of r.externals) step(`left as a run-time require (not installed): ${x}`);
+    fs.rmSync(path.join(appDir, 'node_modules'), { recursive: true, force: true });
+    moveDir(out, path.join(appDir, 'node_modules'));
+    const after = countTree(path.join(appDir, 'node_modules'));
+    step(`node_modules bundled: ${before ? `${before.files} files → ` : ''}${after.files} files, ` +
+        `${r.items.filter((i) => i.kind === 'bundle').length} bundles, ${r.packages.length} packages`);
+    return r;
+}
+
+async function buildApp(cacheDir, appDir) {
+    packApp(cacheDir, appDir);
     step('npm install --omit=dev in app/ (PUPPETEER_SKIP_DOWNLOAD=1)');
     run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], {
         cwd: appDir,
         env: { ...process.env, PUPPETEER_SKIP_DOWNLOAD: '1' },
     });
-    const pruned = pruneNodeModules(appDir);
-    step(`pruned node_modules: ${pruned.packages} text-only dependencies and ${pruned.files} more files ` +
-        `(${(pruned.bytes / 1048576).toFixed(1)} MB in all) ${JSON.stringify(pruned.byRule)}`);
+    await bundleNodeModules(cacheDir, appDir);
 }
 
-// ── pruneNodeModules: drop what the runtime provably never reads (v3.21.4) ──
-//
-// Explorer's "Extract all" and Defender's scan both cost per FILE, and the
-// v3.21.3 zip held 14,917 of them, nearly all under app/node_modules. Each
-// rule below names one kind of file, why nothing md2doc runs reads it, and is
-// an allow-list of what goes (never "everything except ..."): a file no rule
-// names stays. Two guards sit over every rule:
-//   - LEGAL_FILE: licence / notice files are never removed, whatever their
-//     extension (LICENSE.md is still a licence);
-//   - RUNTIME_FILES: every path md2doc itself resolves or reads inside
-//     node_modules; test/windows-package.test.js proves no rule matches one,
-//     and pruneNodeModules checks each still exists after pruning.
-// Paths are relative to app/node_modules, '/'-separated on every platform.
-
-const LEGAL_FILE = /^(licen[cs]e|notice|copying|copyright|authors|patents|third[-_.]?party)/i;
-
-// Every file md2doc reads from node_modules at run time, as written in lib/
-// (require.resolve / safeResolve / require of a subpath). A unit row derives
-// the literals from lib/ and fails when one is missing here.
-const RUNTIME_FILES = [
-    'marked/marked.min.js',                          // lib/editor/server.js MARKED_SRC
-    'turndown/lib/turndown.browser.umd.js',          // lib/editor/server.js TURNDOWN_SRC
-    'katex/dist/katex.min.css',                      // lib/md2doc.js buildKatexStyleTag
-    'wavedrom/skins/default.js',                     // lib/md2doc.js localWaveDromSkin, bake
-    'wavedrom/wavedrom.min.js',                      // lib/md2doc.js localWaveDromJs
-    'mermaid/dist/mermaid.min.js',                   // lib/md2doc.js localMermaidJs
-    'wavedrom/lib/render-any.js',                    // lib/md2doc.js bakeWaveDromBody
-    'onml/stringify.js',                             // lib/md2doc.js bakeWaveDromBody
-    'highlight.js/lib/core.js',                      // lib/highlight.js browserBundle
-];
-// Directories whose every file is read (katex's woff2 fonts, inlined as data:
-// URIs; highlight.js's registered languages). No rule may match inside them.
-const RUNTIME_DIRS = ['katex/dist/fonts/', 'highlight.js/lib/languages/'];
-
-// A package md2doc keeps but never require()s: its own dependencies exist only
-// for code md2doc never loads. Mermaid is read as text (dist/mermaid.min.js, a
-// self-contained browser bundle inlined into the page and the bake browser);
-// its npm dependencies (d3, cytoscape, es-toolkit, lodash-es, dayjs, langium,
-// ...) serve its ESM build, which nothing runs.
-const TEXT_ONLY_PACKAGES = { mermaid: ['package.json', 'LICENSE', 'dist/mermaid.min.js'] };
-
-const PRUNE_RULES = [
-    {
-        name: 'source map',
-        why: 'read only by a debugger, or by node with --enable-source-maps, which the launcher never passes',
-        test: (rel) => /\.map$/i.test(rel),
-    },
-    {
-        name: 'TypeScript',
-        why: 'declarations are for type checkers; node 22 refuses to run .ts under node_modules (type stripping stops there)',
-        test: (rel) => /\.(d\.)?[mc]?ts$/i.test(rel),
-    },
-    {
-        name: 'Markdown docs',
-        why: 'README / CHANGELOG / API docs; no package reads its own docs (licence files are kept by LEGAL_FILE)',
-        test: (rel) => /\.(md|markdown)$/i.test(rel),
-    },
-    {
-        name: '.github folder',
-        why: "a package's CI and issue templates on GitHub",
-        test: (rel) => /(^|\/)\.github\//.test(rel),
-    },
-    {
-        name: '@types package',
-        why: 'type declarations only (@types/* hold no runnable code)',
-        test: (rel) => /^@types\//.test(rel),
-    },
-    {
-        name: 'text-only package',
-        why: 'a package md2doc reads as text keeps only the files listed in TEXT_ONLY_PACKAGES',
-        test: (rel) => {
-            const top = rel.split('/')[0];
-            const keep = TEXT_ONLY_PACKAGES[top];
-            return !!keep && !keep.includes(rel.slice(top.length + 1));
-        },
-    },
-];
-
-function isRuntimePath(rel) {
-    return RUNTIME_FILES.includes(rel) || RUNTIME_DIRS.some((d) => rel.startsWith(d));
-}
-
-// The rule that removes this file, or null when it stays.
-function pruneVerdict(rel) {
-    if (LEGAL_FILE.test(rel.split('/').pop())) return null;
-    if (isRuntimePath(rel)) return null;
-    return PRUNE_RULES.find((r) => r.test(rel)) || null;
-}
-
-// The installed packages that are reachable from app/ only through a
-// TEXT_ONLY_PACKAGES package, from npm's lockfile (v2/v3 "packages" map, keys
-// like "node_modules/a/node_modules/b"). Node's lookup: a dependency of the
-// package at dir D is D/node_modules/<name>, else the same in each parent.
-function textOnlyDependencies(lock) {
-    const pkgs = lock.packages || {};
-    const resolve = (from, name) => {
-        let dir = from;
-        for (;;) {
-            const cand = (dir ? dir + '/' : '') + 'node_modules/' + name;
-            if (pkgs[cand]) return cand;
-            if (!dir) return null;
-            const i = dir.lastIndexOf('/node_modules/');
-            dir = i < 0 ? '' : dir.slice(0, i);
-        }
-    };
-    const reached = new Set(['']);
-    const queue = [''];
-    while (queue.length) {
-        const at = queue.shift();
-        const meta = pkgs[at] || {};
-        const top = at.replace(/^.*node_modules\//, '');
-        if (at && TEXT_ONLY_PACKAGES[top]) continue;   // a text-only package: its deps are not followed
-        const names = Object.keys({ ...meta.dependencies, ...meta.optionalDependencies, ...meta.peerDependencies });
-        for (const n of names) {
-            const p = resolve(at, n);
-            if (p && !reached.has(p)) { reached.add(p); queue.push(p); }
-        }
-    }
-    return Object.keys(pkgs).filter((k) => k && !reached.has(k) && !pkgs[k].link);
-}
-
-function treeBytes(dir, fsImpl = fs) {
-    let n = 0;
-    for (const ent of fsImpl.readdirSync(dir, { withFileTypes: true })) {
-        const p = path.join(dir, ent.name);
-        n += ent.isDirectory() ? treeBytes(p, fsImpl) : fsImpl.lstatSync(p).size;
-    }
-    return n;
-}
-
-// Removes from appDir/node_modules every file a rule names and every package
-// only a text-only package depends on, then the folders left empty. Returns
-// the counts, and throws when a RUNTIME_FILES path is missing afterwards.
-function pruneNodeModules(appDir, fsImpl = fs) {
-    const nm = path.join(appDir, 'node_modules');
-    const stats = { files: 0, bytes: 0, packages: 0, byRule: {} };
-    const lockPath = path.join(appDir, 'package-lock.json');
-    const lock = JSON.parse(fsImpl.readFileSync(lockPath, 'utf8'));
-    for (const key of textOnlyDependencies(lock)) {
-        const dir = path.join(appDir, ...key.split('/'));
-        if (!fsImpl.existsSync(dir)) continue;
-        stats.bytes += treeBytes(dir, fsImpl);
-        fsImpl.rmSync(dir, { recursive: true, force: true });
-        stats.packages++;
-    }
-    const walk = (dir, rel) => {
-        let left = 0;
-        for (const ent of fsImpl.readdirSync(dir, { withFileTypes: true })) {
-            const abs = path.join(dir, ent.name);
-            const r = rel ? rel + '/' + ent.name : ent.name;
-            if (ent.isDirectory()) {
-                if (walk(abs, r) === 0) fsImpl.rmdirSync(abs);
-                else left++;
-                continue;
-            }
-            const rule = pruneVerdict(r);
-            if (!rule) { left++; continue; }
-            stats.bytes += fsImpl.lstatSync(abs).size;
-            fsImpl.unlinkSync(abs);
-            stats.files++;
-            stats.byRule[rule.name] = (stats.byRule[rule.name] || 0) + 1;
-        }
-        return left;
-    };
-    walk(nm, '');
-    const missing = RUNTIME_FILES.filter((f) => !fsImpl.existsSync(path.join(nm, ...f.split('/'))));
-    if (missing.length) throw new Error('pruning removed files md2doc reads: ' + missing.join(', '));
-    return stats;
-}
-
-// ── The zip a colleague unzips: file count and path length ceilings (v3.21.4) ──
+// ── The zip a colleague unzips: file count and path length ceilings ──
 //
 // Explorer's "Extract all" and Defender cost per file, and Windows paths stop
-// at 260 characters unless long paths are enabled. v3.21.4 measured, on Linux
-// with the same build, 3,503 files (3,525 entries counting the 22 .bin
-// symlinks npm makes on Linux) and a longest path of 109 characters
-// relative to the extracted folder's parent (md2doc/app/node_modules/...);
-// the native Windows install of v3.21.3 held 69 more files than the Linux
-// one. The ceilings leave modest headroom over that: 4,000 files (+14%), and
-// 140 characters, so a folder extracted under a 120-character prefix such as
-// C:\Users\<name>\Downloads\md2doc-win-x64-v<version>\ stays under 260.
+// at 260 characters unless long paths are enabled. v3.21.4 (pruned
+// node_modules) measured 3,503 files and a 109-character path on Linux.
+// v3.21.5 bundles node_modules (windows/bundle.js) and measured 101 files in
+// 29 folders and a longest path of 72 characters
+// (md2doc/app/node_modules/katex/dist/fonts/KaTeX_Caligraphic-Regular.woff2),
+// the same 101 files on the GitHub Windows runner. The ceilings leave modest
+// headroom over that: 130 files (+29%: a new dependency adds a file or two),
+// and 90 characters, so a folder extracted under a 120-character prefix such
+// as C:\Users\<name>\Downloads\md2doc-win-x64-v<version>\ stays well under 260.
 // Raise one only with a new measurement and a reason in CHANGELOG.md.
-const ZIP_LIMITS = { maxFiles: 4000, maxPathLength: 140 };
+const ZIP_LIMITS = { maxFiles: 130, maxPathLength: 90 };
 
 // Files, folders, bytes and the longest relative path (with the folder's own
 // name, '/'-separated) of the folder that goes into the zip.
@@ -401,7 +256,7 @@ function makeZip(outDir, folderName, zipPath) {
     else run('zip', ['-q', '-r', zipPath, folderName], { cwd: outDir });
 }
 
-function main(argv) {
+async function main(argv) {
     const args = parseArgs(argv);
     const version = require(path.join(REPO, 'package.json')).version;
     const nodeVersion = fs.readFileSync(path.join(__dirname, 'node-version.txt'), 'utf8').trim();
@@ -416,7 +271,7 @@ function main(argv) {
         fs.rmSync(root, { recursive: true, force: true });
         fs.mkdirSync(root, { recursive: true });
         fetchNode(nodeVersion, cacheDir, path.join(root, 'runtime'));
-        buildApp(cacheDir, path.join(root, 'app'));
+        await buildApp(cacheDir, path.join(root, 'app'));
         fs.copyFileSync(launcher, path.join(root, 'md2doc.exe'));
         const zipPath = path.join(outDir, zipName(version));
         const census = folderCensus(root);
@@ -434,15 +289,13 @@ function main(argv) {
 }
 
 if (require.main === module) {
-    try {
-        main(process.argv.slice(2));
-    } catch (e) {
+    main(process.argv.slice(2)).catch((e) => {
         process.stderr.write(`[package] error: ${e.message}\n`);
         process.exit(1);
-    }
+    });
 }
 
 module.exports = {
-    zipName, shaFromSums, tarCommand, moveDir, copyTree,
-    pruneNodeModules, pruneVerdict, folderCensus, censusProblems, ZIP_LIMITS, textOnlyDependencies, PRUNE_RULES, RUNTIME_FILES, RUNTIME_DIRS, TEXT_ONLY_PACKAGES,
+    zipName, shaFromSums, tarCommand, moveDir, copyTree, packApp, bundleNodeModules,
+    folderCensus, censusProblems, ZIP_LIMITS,
 };

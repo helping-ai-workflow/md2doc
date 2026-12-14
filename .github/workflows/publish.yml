@@ -147,6 +147,11 @@ jobs:
           v=$(node -p "require('./package.json').version")
           test "v$v" = "$TAG" || { echo "package.json says v$v, tag is $TAG"; exit 1; }
 
+      # windows/package.js bundles app/node_modules with esbuild, a
+      # devDependency of this repo (windows/bundle.js).
+      - name: Install the packaging tools
+        run: npm install
+
       - name: Build the launcher
         working-directory: windows/launcher
         run: cargo build --release

@@ -89,6 +89,8 @@ md2doc --edit spec.md
 - 更新：下載新版 zip，取代整個資料夾。若把新版解到**另一個**資料夾，雙擊 `.md` 仍會用舊資料夾的 md2doc，
   直到你打開新資料夾的 `md2doc.exe` 按 **Make md2doc the .md app**；之後才可以刪掉舊資料夾。
   移除：先按 **Unregister**，再刪掉資料夾。
+- 整個資料夾約 100 個檔案、解壓後約 110 MB（大部分是內附的 `node.exe`）。第三方套件打包成少數幾個檔案放在 `app\node_modules\`，
+  各套件的授權條款集中在 `app\node_modules\THIRD-PARTY-LICENSES.txt`。
 
 ---
 

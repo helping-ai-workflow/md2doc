@@ -18,3 +18,25 @@ digraph G { a -> b }
 ```
 
 ![diagram](single.drawio)
+
+Display math:
+
+$$
+\int_0^1 x^2 \, dx = \frac{1}{3}
+$$
+
+```verilog
+module top(input clk, output reg q);
+  always @(posedge clk) q <= ~q;
+endmodule
+```
+
+```python
+def f(x):
+    return x * 2  # doubled
+```
+
+| Signal | Width | Notes |
+|---|---|---|
+| `pmac_tx_tvalidchk` | 1 | valid check |
+| data | 64 | payload |
