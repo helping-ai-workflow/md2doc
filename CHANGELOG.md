@@ -3,17 +3,30 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.21.5 — 2026-12-14
+
+### Changed
+
+- **Windows 免安裝版的 zip 再縮到約 100 個檔案，解壓又快了一大截。** v3.21.4 刪掉用不到的檔案後還有約 3,500 個；
+  這一版把 `app\node_modules\` 整個換成用 esbuild 打包的版本：每個用到的套件打包成一個檔案，再加上 md2doc 會直接讀的檔案
+  （Mermaid、WaveDrom、KaTeX 樣式與字型、highlight.js 等）。整個資料夾從 v3.21.3 的 14,917 個檔案、973 個資料夾
+  變成 101 個檔案、29 個資料夾，zip 約 84 MB → 37 MB，解開後約 110 MB（大部分是內附的 `node.exe`），最長路徑 72 字元。
+  在 GitHub 的 Windows 機器上實測：PowerShell 的 `Expand-Archive` 從 15.3 秒變 0.6 秒，`tar -xf` 從 2.1 秒變 0.2 秒。
+  md2doc 自己的程式（`app\bin\`、`app\lib\`、`app\vendor\`）跟 npm 套件一模一樣，轉出來的 HTML 與 PDF 與原本相同。
+  各套件的授權條款集中在 `app\node_modules\THIRD-PARTY-LICENSES.txt`。npm 套件本身沒有任何改變。
+- 建置時的 zip 上限隨之降低：最多 130 個檔案、最長路徑 90 字元（原本 4,000 個、140 字元），超過就不產生 zip。
+
 ## v3.21.4 — 2026-12-14
 
 ### Changed
 
-- **Windows 免安裝版的 zip 解壓快很多。** 資料夾從近 15,000 個檔案、近千個資料夾減到約 100 個檔案、29 個資料夾，
-  zip 從約 88 MB 變成約 39 MB，解開後從約 300 MB 變成約 110 MB（大部分是內附的 `node.exe`）。
-  檔案總管的解壓縮和 Defender 的掃描都跟檔案數成正比，以前光是解壓就要等很久。
-  md2doc 自己的程式（`app\bin\`、`app\lib\`、`app\vendor\`）跟 npm 套件一模一樣；只有 `app\node_modules\` 改成
-  用 esbuild 把每個用到的套件打包成一個檔案，再加上 md2doc 會直接讀的檔案（Mermaid、WaveDrom、KaTeX 樣式與字型、
-  highlight.js 等），其他一萬四千多個用不到的檔案不再放進 zip。轉出來的 HTML 與原本逐位元組相同。
-  各套件的授權條款集中在 `app\node_modules\THIRD-PARTY-LICENSES.txt`。npm 套件本身沒有任何改變。
+- **Windows 免安裝版的 zip 變小，解壓快很多。** zip 裡的檔案從約 14,900 個降到約 3,500 個（zip 約 83 MB → 45 MB）：
+  建置時刪掉執行時從不讀取的檔案——原始碼對照檔（`.map`）、TypeScript 原始碼與型別宣告、套件的 README／CHANGELOG 等說明文件、
+  `.github` 資料夾、`@types` 套件，以及 Mermaid 只供它自己的 ESM 版本用的相依套件（md2doc 只讀 `mermaid.min.js`）。
+  授權檔（LICENSE、NOTICE 等）全部保留。功能沒有任何改變。檔案總管的「全部解壓縮」與 Defender 掃描都是按檔案數計時，
+  所以檔案少了約四分之三，解壓就快得多；README 另外寫了更快的做法：在 PowerShell 用 `tar -xf md2doc-win-x64-vX.Y.Z.zip`，或用 7-Zip。
+- **README 寫明把新版解到另一個資料夾時的情況**：雙擊 `.md` 仍會用舊資料夾的 md2doc，直到打開新資料夾的 `md2doc.exe`
+  按 **Make md2doc the .md app**。建置時也會檢查 zip 的檔案數（上限 4,000）與最長路徑（上限 140 字元），超過就不產生 zip。
 
 ## v3.21.3 — 2026-12-11
 

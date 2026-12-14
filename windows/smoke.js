@@ -33,7 +33,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const { spawnSync } = require('child_process');
-const { copyTree } = require('./package.js');
+const { copyTree, folderCensus, censusProblems } = require('./package.js');
 
 // ── Pure helpers (unit-tested on every platform by test/windows-package.test.js) ──
 
@@ -57,25 +57,6 @@ const HTML_MARKERS = [
 // What the edit page loads from /api/lib/ (lib/editor/server.js diagramLibBody).
 const EDIT_LIBS = ['mermaid.js', 'wavedrom.js', 'katex.css', 'highlight.js'];
 
-// A folder census, for the log and for the file-count budget the bundling
-// exists for (3.21.3's folder was 14,917 files).
-const FOLDER_FILE_BUDGET = 200;
-function census(dir) {
-    let files = 0;
-    let dirs = 0;
-    let bytes = 0;
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-        const p = path.join(dir, ent.name);
-        if (ent.isDirectory()) {
-            const c = census(p);
-            dirs += 1 + c.dirs; files += c.files; bytes += c.bytes;
-        } else {
-            files++;
-            bytes += fs.statSync(p).size;
-        }
-    }
-    return { files, dirs, bytes };
-}
 
 function htmlProblems(html) {
     const problems = HTML_MARKERS.filter(([, marker]) => !html.includes(marker)).map(([kind]) => kind);
@@ -195,9 +176,13 @@ async function main(argv) {
     for (const p of [node, script, path.join(folder, 'md2doc.exe')]) {
         if (!fs.existsSync(p)) fail('missing from the folder: ' + p);
     }
-    const c = census(folder);
-    process.stdout.write(`[smoke] folder: ${c.files} files, ${c.dirs} dirs, ${(c.bytes / 1e6).toFixed(1)} MB\n`);
-    if (c.files > FOLDER_FILE_BUDGET) fail(`the folder has ${c.files} files, budget ${FOLDER_FILE_BUDGET}: is app\\node_modules bundled?`);
+    // The unzipped folder against package.js's ZIP_LIMITS (before any launch
+    // writes logs\ into it).
+    const c = folderCensus(folder);
+    process.stdout.write(`[smoke] folder: ${c.files} files, ${c.dirs} dirs, ${(c.bytes / 1e6).toFixed(1)} MB, ` +
+        `longest path ${c.longestPath.length} characters\n`);
+    const over = censusProblems(c);
+    if (over.length) fail('the unzipped folder is over its ceilings: ' + over.join('; '));
 
     const work = path.join(os.tmpdir(), 'md2doc smoke 測試');
     fs.rmSync(work, { recursive: true, force: true });
@@ -246,4 +231,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { htmlProblems, newestLog, eolOf, census, checkEditLibs };
+module.exports = { htmlProblems, newestLog, eolOf, checkEditLibs };

@@ -67,6 +67,9 @@ md2doc --edit spec.md
 1. 到 [GitHub Releases](https://github.com/helping-ai-workflow/md2doc/releases) 下載
    `md2doc-win-x64-vX.Y.Z.zip`，解壓到任何你有寫入權限的資料夾（例如 `下載\md2doc\`）。
    不需要安裝程式，也不需要系統管理員權限。
+   **解壓比檔案總管的「全部解壓縮」快得多的做法**：在 zip 所在的資料夾開 PowerShell 或命令提示字元，執行
+   `tar -xf md2doc-win-x64-vX.Y.Z.zip`（Windows 10 1803 以後與 Windows 11 內建 `tar`），
+   或用 7-Zip 解壓。解出來是一個 `md2doc\` 資料夾。
 2. 雙擊資料夾裡的 `md2doc.exe`，按 **Make md2doc the .md app**。md2doc 會成為 `.md`／`.markdown`
    的預設程式（之前選過的「一律使用這個應用程式」也會一併清掉），之後雙擊 `.md` 就會用 md2doc 打開。
    只會寫入目前使用者的登錄機碼（HKCU）。對話框會寫出現在雙擊 `.md` 會用哪個程式打開。
@@ -83,7 +86,9 @@ md2doc --edit spec.md
 - 搬移資料夾後，下次開檔會自動把登錄改成新位置；只改路徑，不會把預設程式搶回來。
 - **Unregister** 會移除 md2doc 寫入的機碼，並清空 `.md`／`.markdown` 的預設程式（不管原本指向哪個程式）：
   之後雙擊 `.md`，Windows 會問你要用哪個應用程式打開。其他程式留在「開啟檔案」清單裡的項目不受影響。
-- 更新：下載新版 zip，取代整個資料夾。移除：先按 **Unregister**，再刪掉資料夾。
+- 更新：下載新版 zip，取代整個資料夾。若把新版解到**另一個**資料夾，雙擊 `.md` 仍會用舊資料夾的 md2doc，
+  直到你打開新資料夾的 `md2doc.exe` 按 **Make md2doc the .md app**；之後才可以刪掉舊資料夾。
+  移除：先按 **Unregister**，再刪掉資料夾。
 - 整個資料夾約 100 個檔案、解壓後約 110 MB（大部分是內附的 `node.exe`）。第三方套件打包成少數幾個檔案放在 `app\node_modules\`，
   各套件的授權條款集中在 `app\node_modules\THIRD-PARTY-LICENSES.txt`。
 

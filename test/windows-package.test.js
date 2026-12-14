@@ -102,6 +102,40 @@ assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'ut
     assert.deepStrictEqual(leaked, [], 'no path under windows/ in the npm package');
 }
 
+// --- the unzipped folder's ceilings: file count and path length (v3.21.4, lowered in v3.21.5) ---
+// v3.21.4 pruned node_modules (pruneNodeModules, its tests here); v3.21.5
+// replaced the whole node_modules with windows/bundle.js's, so there is
+// nothing left to prune. What the bundle must contain is
+// test/windows-bundle.test.js's job.
+{
+    const { folderCensus, censusProblems, ZIP_LIMITS } = require('../windows/package.js');
+    // The ceilings measured in package.js's comment (101 files, 72 characters):
+    // modest headroom, never so loose that the v3.21.4 pruned folder (3,503
+    // files, a 109-character path) fits.
+    assert.strictEqual(ZIP_LIMITS.maxFiles, 130);
+    assert.strictEqual(ZIP_LIMITS.maxPathLength, 90);
+    assert.ok(ZIP_LIMITS.maxFiles < 3503 && ZIP_LIMITS.maxPathLength < 109, 'the pruned v3.21.4 folder would not pass');
+    assert.ok(ZIP_LIMITS.maxPathLength + 120 <= 260, 'a 120-character extract prefix still fits in MAX_PATH');
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-census-'));
+    try {
+        const root = path.join(tmp, 'md2doc');
+        fs.mkdirSync(path.join(root, 'app', 'lib'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'md2doc.exe'), 'abc');
+        fs.writeFileSync(path.join(root, 'app', 'lib', 'x.js'), 'abcde');
+        const c = folderCensus(root);
+        assert.deepStrictEqual(c, { files: 2, dirs: 2, bytes: 8, longestPath: 'md2doc/app/lib/x.js' });
+        assert.deepStrictEqual(censusProblems(c), []);
+        const over = censusProblems({ files: 14848, longestPath: 'md2doc/' + 'a'.repeat(140) });
+        assert.strictEqual(over.length, 2);
+        assert.match(over[0], /^14848 files, over the 130 ceiling/);
+        assert.match(over[1], /^a 147-character path, over the 90 ceiling/);
+        assert.deepStrictEqual(censusProblems({ files: 130, longestPath: 'm'.repeat(90) }), [], 'the ceilings are inclusive');
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
 // --- smoke: what a rendered fixture must contain ---
 {
     const good = [

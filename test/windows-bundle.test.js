@@ -28,14 +28,15 @@ const assert = require('assert');
 const { spawn, spawnSync } = require('child_process');
 
 const REPO = path.resolve(__dirname, '..');
-const { packApp, bundleNodeModules } = require('../windows/package.js');
+const { packApp, bundleNodeModules, ZIP_LIMITS } = require('../windows/package.js');
 const { scanSpecifiers, targetPath, katexFonts, countTree } = require('../windows/bundle.js');
 const { LANGS } = require('../lib/highlight.js');
 
-// The budget. 3.21.3's app/ was ~14,900 files; bundled it is ~100. A new
-// dependency adds one or two files; crossing this means the bundling stopped
-// applying to something.
-const APP_FILE_BUDGET = 150;
+// The budget: package.js's ZIP_LIMITS for the whole folder, less the three
+// files outside app/ (md2doc.exe, runtime/node.exe, runtime/LICENSE). 3.21.3's
+// app/ was ~14,900 files; bundled it is ~100. node_modules on its own: 48 when
+// measured, so crossing 80 means the bundling stopped applying to something.
+const APP_FILE_BUDGET = ZIP_LIMITS.maxFiles - 3;
 const NODE_MODULES_FILE_BUDGET = 80;
 
 // --- pure helpers ---
