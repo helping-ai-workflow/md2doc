@@ -351,6 +351,48 @@ function pruneNodeModules(appDir, fsImpl = fs) {
     return stats;
 }
 
+// ── The zip a colleague unzips: file count and path length ceilings (v3.21.4) ──
+//
+// Explorer's "Extract all" and Defender cost per file, and Windows paths stop
+// at 260 characters unless long paths are enabled. v3.21.4 measured, on Linux
+// with the same build, 3,503 files (3,525 entries counting the 22 .bin
+// symlinks npm makes on Linux) and a longest path of 109 characters
+// relative to the extracted folder's parent (md2doc/app/node_modules/...);
+// the native Windows install of v3.21.3 held 69 more files than the Linux
+// one. The ceilings leave modest headroom over that: 4,000 files (+14%), and
+// 140 characters, so a folder extracted under a 120-character prefix such as
+// C:\Users\<name>\Downloads\md2doc-win-x64-v<version>\ stays under 260.
+// Raise one only with a new measurement and a reason in CHANGELOG.md.
+const ZIP_LIMITS = { maxFiles: 4000, maxPathLength: 140 };
+
+// Files, folders, bytes and the longest relative path (with the folder's own
+// name, '/'-separated) of the folder that goes into the zip.
+function folderCensus(root, fsImpl = fs) {
+    const out = { files: 0, dirs: 0, bytes: 0, longestPath: '' };
+    const walk = (dir, rel) => {
+        for (const ent of fsImpl.readdirSync(dir, { withFileTypes: true })) {
+            const r = rel + '/' + ent.name;
+            if (r.length > out.longestPath.length) out.longestPath = r;
+            if (ent.isDirectory()) { out.dirs++; walk(path.join(dir, ent.name), r); }
+            else { out.files++; out.bytes += fsImpl.lstatSync(path.join(dir, ent.name)).size; }
+        }
+    };
+    walk(root, path.basename(root));
+    return out;
+}
+
+// The problems that make a folder census unshippable (empty when none).
+function censusProblems(census, limits = ZIP_LIMITS) {
+    const problems = [];
+    if (census.files > limits.maxFiles) {
+        problems.push(`${census.files} files, over the ${limits.maxFiles} ceiling (Explorer's Extract all is slow per file)`);
+    }
+    if (census.longestPath.length > limits.maxPathLength) {
+        problems.push(`a ${census.longestPath.length}-character path, over the ${limits.maxPathLength} ceiling: ${census.longestPath}`);
+    }
+    return problems;
+}
+
 function makeZip(outDir, folderName, zipPath) {
     fs.rmSync(zipPath, { force: true });
     step(`zipping ${path.basename(zipPath)}`);
@@ -377,7 +419,13 @@ function main(argv) {
         buildApp(cacheDir, path.join(root, 'app'));
         fs.copyFileSync(launcher, path.join(root, 'md2doc.exe'));
         const zipPath = path.join(outDir, zipName(version));
+        const census = folderCensus(root);
+        step(`md2doc/ holds ${census.files} files in ${census.dirs} folders, ${(census.bytes / 1048576).toFixed(1)} MB; ` +
+            `longest path ${census.longestPath.length} characters: ${census.longestPath}`);
+        const problems = censusProblems(census);
+        if (problems.length) throw new Error('the zip would be too slow or too deep to unzip: ' + problems.join('; '));
         makeZip(outDir, 'md2doc', zipPath);
+        step(`zip: ${fs.statSync(zipPath).size} bytes`);
         step(`done: ${zipPath}`);
         return zipPath;
     } finally {
@@ -396,5 +444,5 @@ if (require.main === module) {
 
 module.exports = {
     zipName, shaFromSums, tarCommand, moveDir, copyTree,
-    pruneNodeModules, pruneVerdict, textOnlyDependencies, PRUNE_RULES, RUNTIME_FILES, RUNTIME_DIRS, TEXT_ONLY_PACKAGES,
+    pruneNodeModules, pruneVerdict, folderCensus, censusProblems, ZIP_LIMITS, textOnlyDependencies, PRUNE_RULES, RUNTIME_FILES, RUNTIME_DIRS, TEXT_ONLY_PACKAGES,
 };

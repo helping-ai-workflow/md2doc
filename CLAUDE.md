@@ -97,6 +97,17 @@ kept** (owner decision 2026-12-10): the same job then deletes every older releas
 `gh release delete` (never `--cleanup-tag`: the git tags stay, `publish.yml` reads them to know what
 is released, and each version's notes stay in `CHANGELOG.md`). No binary is ever committed to git.
 
+**Think Through the User's Whole Journey With the Zip (owner rule, v3.21.4).** Anything shipped to
+Windows users is checked along the whole path a colleague takes: download (zip size), unzip with
+Explorer's "Extract all" (file count, path length: the 14,917 files of v3.20–v3.21.3 made it slow
+and nobody measured it until users complained), first run (SmartScreen / Mark-of-the-Web prompts,
+registering as the `.md` app), upgrading into a new folder (the old folder stays registered until the
+new `md2doc.exe` is opened and *Make md2doc the .md app* pressed; README says so), and removal. A
+release that changes packaging reports the zip's file count, unpacked size and longest path (the
+build log prints all three). Guard: `ZIP_LIMITS` in `windows/package.js` (4,000 files, 140-character
+paths, from v3.21.4's measured 3,503 / 109 with modest headroom) fails the build via
+`censusProblems(`, and `test/windows-package.test.js` pins both numbers.
+
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
 heartbeat reads them). `POST /api/preview` (v3.17.0) serves the diagram panel's live Graphviz
