@@ -12,6 +12,8 @@ All notable changes to this project will be documented here. This project adhere
   `.github` 資料夾、`@types` 套件，以及 Mermaid 只供它自己的 ESM 版本用的相依套件（md2doc 只讀 `mermaid.min.js`）。
   授權檔（LICENSE、NOTICE 等）全部保留。功能沒有任何改變。檔案總管的「全部解壓縮」與 Defender 掃描都是按檔案數計時，
   所以檔案少了約四分之三，解壓就快得多；README 另外寫了更快的做法：在 PowerShell 用 `tar -xf md2doc-win-x64-vX.Y.Z.zip`，或用 7-Zip。
+- **README 寫明把新版解到另一個資料夾時的情況**：雙擊 `.md` 仍會用舊資料夾的 md2doc，直到打開新資料夾的 `md2doc.exe`
+  按 **Make md2doc the .md app**。建置時也會檢查 zip 的檔案數（上限 4,000）與最長路徑（上限 140 字元），超過就不產生 zip。
 
 ## v3.21.3 — 2026-12-11
 
