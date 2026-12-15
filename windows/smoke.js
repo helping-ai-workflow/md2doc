@@ -133,9 +133,11 @@ async function checkEditLibs(url, fileId) {
 
 async function launchAndSave(folder, file, expectEol, opts = {}) {
     const logsDir = path.join(folder, 'logs');
+    // stdio 'ignore', as Explorer starts it: with pipes, spawnSync also waits
+    // for the detached node that inherits them (wsl-smoke.js measured that).
     const r = spawnSync(path.join(folder, 'md2doc.exe'), [file], {
         env: { ...process.env, MD2DOC_LAUNCHER_NO_OPEN: '1', MD2DOC_LAUNCHER_NO_DIALOG: '1' },
-        encoding: 'utf8',
+        stdio: 'ignore',
         timeout: 60000,
     });
     const logName = fs.existsSync(logsDir) ? newestLog(fs.readdirSync(logsDir)) : null;

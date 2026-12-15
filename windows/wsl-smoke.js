@@ -17,15 +17,16 @@
 //     wsl$ spelling;
 //   - the launcher (MD2DOC_LAUNCHER_NO_OPEN / _NO_DIALOG) on the file, plain
 //     and in its \\?\UNC\ form; the edit page; a save (the bytes, LF, the
-//     Linux mode / owner after the replace-rename); a second save straight
+//     Linux mode, owner and inode: written in place); a second save straight
 //     after on the returned mtime (no false conflict);
 //   - an edit made inside the distro, then a save from the stale page: 409;
 //     the same with the mtime put back (`touch -r`): still 409;
 //   - an image pasted through /api/asset lands in the distro's assets/, and
 //     DELETE takes it back; a Graphviz preview in the worker; a draw.io file
 //     edited inside the distro is reported stale on the next /api/ping;
-//   - symlinks inside the distro (relative and absolute) as Windows sees them:
-//     recorded, and nothing may crash;
+//   - symlinks inside the distro (relative and absolute): Windows cannot
+//     follow them, so md2doc must answer "input not found" with the WSL hint
+//     (lib/wsl-path.js), never a crash, and the launcher's log must say why;
 //   - a stopped distro (wsl --terminate): the launcher still gets its URL.
 //
 // Every check runs even when an earlier one failed, so one CI run reports
@@ -150,20 +151,25 @@ function stopSession(port) {
 const sessions = [];
 
 // The launcher on `file`, as Explorer would start it. Returns { url, port, ms, log }.
-function launch(folder, file) {
+// stdio 'ignore': the launcher hands its own handles on to the detached node
+// it starts, so with pipes spawnSync would wait for that node (the first run
+// of this script measured every launch at its 120 s timeout that way).
+// Explorer gives the launcher no stdio at all, which 'ignore' matches.
+function launch(folder, file, expectExit = 0) {
     const logsDir = path.join(folder, 'logs');
     const before = fs.existsSync(logsDir) ? new Set(fs.readdirSync(logsDir)) : new Set();
     const t0 = Date.now();
     const r = spawnSync(path.join(folder, 'md2doc.exe'), [file], {
         env: { ...process.env, MD2DOC_LAUNCHER_NO_OPEN: '1', MD2DOC_LAUNCHER_NO_DIALOG: '1' },
-        encoding: 'utf8',
+        stdio: 'ignore',
         timeout: 120000,
     });
     const ms = Date.now() - t0;
     const fresh = fs.existsSync(logsDir) ? fs.readdirSync(logsDir).filter((n) => !before.has(n)) : [];
     const logName = newestLog(fresh);
     const log = logName ? fs.readFileSync(path.join(logsDir, logName), 'utf8') : '(no log)';
-    if (r.status !== 0) fail(`launcher exited ${r.status} after ${ms} ms on ${file}\n${log}`);
+    if (r.status !== expectExit) fail(`launcher exited ${r.status} (expected ${expectExit}) after ${ms} ms on ${file}\n${log}`);
+    if (expectExit !== 0) return { ms, log };
     const m = /^(http:\/\/127\.0\.0\.1:(\d+)\/edit\/\S+)/m.exec(log);
     if (!m) fail(`no edit URL in ${logName}\n${log}`);
     sessions.push(m[2]);
@@ -339,6 +345,9 @@ async function main(argv) {
         if (after.mode !== before.mode || after.uid !== before.uid || after.gid !== before.gid) {
             fail(`mode/owner changed by the save: ${before.mode} ${before.uid}:${before.gid} → ${after.mode} ${after.uid}:${after.gid}`);
         }
+        // Written in place (lib/editor/server.js writeDocument): the same file,
+        // so hard links and the owner survive too.
+        if (after.ino !== before.ino) fail(`the save replaced the file (inode ${before.ino} → ${after.ino})`);
         return `${eolOf(bytes.toString('utf8'))}, mode ${before.mode} → ${after.mode}, inode ${before.ino} → ${after.ino}`;
     });
 
@@ -411,34 +420,30 @@ async function main(argv) {
         if (p1.status !== 200 || !JSON.parse(p1.body).stale) fail(`ping after the edit → ${p1.status} ${p1.body}`);
     });
 
-    await check('symlinks inside the distro: recorded, nothing crashes', async () => {
+    // Windows node cannot follow a Linux symlink through \\wsl (measured on
+    // WSL 1 and WSL 2: lstat EISDIR, read ENOENT, relative and absolute
+    // alike). md2doc must say so and exit, never crash.
+    await check('symlinks inside the distro: "input not found" with the WSL hint, no crash', async () => {
         facts.symlinks = {};
         for (const name of ['rel-link.md', 'abs-link.md']) {
             const p = toUnc(ROOT, `${dir}/${name}`);
             const f = {};
             try { f.lstat = fs.lstatSync(p).isSymbolicLink() ? 'symlink' : 'not a symlink'; } catch (e) { f.lstat = 'error: ' + e.code; }
             try { f.read = fs.readFileSync(p).length + ' bytes'; } catch (e) { f.read = 'error: ' + e.code; }
-            try { f.realpath = fs.realpathSync(p); } catch (e) { f.realpath = 'error: ' + e.code; }
             const out = toUnc(ROOT, `${dir}/${name}.html`);
             const r = spawnSync(node, [script, p, '--out', out], { encoding: 'utf8', timeout: 240000 });
-            f.render = r.status === 0 ? 'ok' : `exit ${r.status}: ${(r.stderr || '').trim().split(/\r?\n/).pop()}`;
-            if (r.status !== 0 && /\n\s+at /.test(r.stderr || '')) f.crash = true;
+            f.render = r.status === 0 ? 'ok' : `exit ${r.status}`;
             facts.symlinks[name] = f;
+            if (r.status === 0) continue; // followed after all: fine, and recorded
+            if (/\n\s+at /.test(r.stderr || '')) fail(`${name}: a stack trace\n${r.stderr}`);
+            if (!/Windows cannot follow WSL symlinks/.test(r.stderr || '')) fail(`${name}: exit ${r.status} without the hint\n${r.stderr}`);
         }
-        const crashed = Object.entries(facts.symlinks).filter(([, f]) => f.crash).map(([n]) => n);
-        if (crashed.length) fail('a stack trace from: ' + crashed.join(', '));
         return JSON.stringify(facts.symlinks);
     });
 
-    await check('a save through a relative symlink: recorded', async () => {
-        const s3 = launch(folder, toUnc(ROOT, `${dir}/rel-link.md`));
-        const { state: s } = await editState(s3.url);
-        const r = await save(s3.url, s, s.lines.join('\n') + 'via link\n');
-        const kind = lx('if [ -L "$1" ]; then echo symlink; else echo regular; fi', [`${dir}/rel-link.md`]).trim();
-        const target = lxBytes(`${dir}/smoke.md`).toString('utf8').endsWith('via link\n');
-        facts.saveThroughSymlink = { status: r.status, linkAfter: kind, targetUpdated: target };
-        if (r.status !== 200) fail(`save → ${r.status} ${r.body}`);
-        return JSON.stringify(facts.saveThroughSymlink);
+    await check('the launcher on a WSL symlink reports it, and its log says why', async () => {
+        const { log } = launch(folder, toUnc(ROOT, `${dir}/rel-link.md`), 3);
+        if (!/Windows cannot follow WSL symlinks/.test(log)) fail('no hint in the log\n' + log);
     });
 
     await check('the \\\\?\\UNC\\ form opens too', async () => {
