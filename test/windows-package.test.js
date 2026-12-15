@@ -81,7 +81,7 @@ assert.strictEqual(tarCommand('linux', { SystemRoot: 'C:\\Windows' }), 'tar');
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
-    for (const f of ['package.js', 'smoke.js', 'bundle.js']) {
+    for (const f of ['package.js', 'smoke.js', 'wsl-smoke.js', 'bundle.js']) {
         const code = fs.readFileSync(path.join(REPO, 'windows', f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
         assert.ok(!/\bcpSync\b/.test(code), `windows/${f} copies with copyTree, not fs.cpSync`);
     }
@@ -166,5 +166,19 @@ assert.strictEqual(newestLog(['notes.txt']), null);
 assert.strictEqual(eolOf('a\r\nb\r\n'), 'crlf');
 assert.strictEqual(eolOf('a\nb\n'), 'lf');
 assert.strictEqual(eolOf('a\r\nb\n'), 'mixed');
+
+// --- wsl-smoke (v3.22.0): the WSL version that ran, and the UNC spellings ---
+{
+    const { wslVersionOf, uncRoots, toUnc } = require('../windows/wsl-smoke.js');
+    assert.strictEqual(wslVersionOf('6.6.87.2-microsoft-standard-WSL2'), 2);
+    assert.strictEqual(wslVersionOf('5.15.153.1-microsoft-standard-WSL2\n'), 2);
+    assert.strictEqual(wslVersionOf('4.4.0-20348-Microsoft'), 1);
+    assert.strictEqual(wslVersionOf('6.8.0-1017-azure'), null);
+    assert.strictEqual(wslVersionOf(''), null);
+    assert.deepStrictEqual(uncRoots('Ubuntu-24.04'),
+        { localhost: '\\\\wsl.localhost\\Ubuntu-24.04', dollar: '\\\\wsl$\\Ubuntu-24.04' });
+    assert.strictEqual(toUnc('\\\\wsl.localhost\\D', '/root/md2doc wsl 測試/a.md'),
+        '\\\\wsl.localhost\\D\\root\\md2doc wsl 測試\\a.md');
+}
 
 console.log('windows-package.test.js OK');

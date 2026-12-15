@@ -190,6 +190,41 @@ function assertNoAutoCloseFor(server, ms) {
     assert.ok(fs.readFileSync(mdPath, 'utf8').includes('vim was here'),
       'conflicting save must not touch the file');
 
+    // v3.22.0: an outside edit that leaves the mtime where it was (a stat
+    // answered from a network redirector's cache over \\wsl.localhost, or
+    // `touch -r` / `cp -p` anywhere) is still a conflict: the bytes on disk
+    // are not the bytes the tab's baseline was minted from. Whole seconds, so
+    // utimes puts back exactly the mtimeMs the page was handed.
+    {
+      const t = Math.floor(Date.now() / 1000) - 60;
+      fs.utimesSync(mdPath, t, t);
+      const page = await req(srv.port, 'GET', '/edit/0');
+      assert.strictEqual(page.status, 200);
+      const ed = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page.body)[1].replace(/\\u003c/g, '<'));
+      assert.strictEqual(ed.mtimeMs, t * 1000, 'the page must be handed the mtime utimes set');
+      const before = fs.readFileSync(mdPath, 'utf8');
+      fs.writeFileSync(mdPath, before + 'edited outside, mtime put back\n');
+      fs.utimesSync(mdPath, t, t);
+      assert.strictEqual(fs.statSync(mdPath).mtimeMs, t * 1000);
+      const same = await req(srv.port, 'POST', '/api/save',
+        { fileId: 0, content: '# clobber\n', baseMtimeMs: ed.mtimeMs });
+      assert.strictEqual(same.status, 409, 'same mtime, different bytes: ' + same.status + ' ' + same.body);
+      assert.strictEqual(JSON.parse(same.body).error, 'mtime-conflict');
+      assert.ok(fs.readFileSync(mdPath, 'utf8').endsWith('mtime put back\n'),
+        'the refused save must not touch the file');
+      // A fresh page of the same bytes saves, and so does the save after it,
+      // against the baseline the first reply handed back.
+      const page2 = await req(srv.port, 'GET', '/edit/0');
+      const ed2 = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page2.body)[1].replace(/\\u003c/g, '<'));
+      const s1 = await req(srv.port, 'POST', '/api/save',
+        { fileId: 0, content: edited + 'one\n', baseMtimeMs: ed2.mtimeMs });
+      assert.strictEqual(s1.status, 200, s1.body);
+      const s2 = await req(srv.port, 'POST', '/api/save',
+        { fileId: 0, content: edited, baseMtimeMs: JSON.parse(s1.body).mtimeMs });
+      assert.strictEqual(s2.status, 200, s2.body);
+      assert.strictEqual(fs.readFileSync(mdPath, 'utf8'), edited);
+    }
+
     // no tmp litter
     assert.ok(!fs.readdirSync(dir).some((f) => f.includes('md2doc-tmp')));
 
