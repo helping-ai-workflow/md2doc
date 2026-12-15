@@ -226,7 +226,11 @@ async function main(argv) {
         home = lx('printf %s "$HOME"');
         roots = uncRoots(distro);
         facts.reachable = {};
-        for (const [k, r] of Object.entries(roots)) facts.reachable[k] = fs.existsSync(r + '\\etc\\os-release');
+        // A directory, not /etc/os-release: that one is a symlink in Ubuntu
+        // (../usr/lib/os-release), and how Windows sees a Linux symlink is one
+        // of the things measured below, not a precondition.
+        for (const [k, r] of Object.entries(roots)) facts.reachable[k] = fs.existsSync(r + '\\etc');
+        try { facts.osReleaseSymlinkFromWindows = fs.readFileSync(roots.localhost + '\\etc\\os-release', 'utf8').length + ' bytes'; } catch (e) { facts.osReleaseSymlinkFromWindows = 'error: ' + e.code; }
         if (!facts.reachable.localhost && !facts.reachable.dollar) fail(`neither ${roots.localhost} nor ${roots.dollar} is reachable`);
         ROOT = facts.reachable.localhost ? roots.localhost : roots.dollar;
     } catch (e) {
