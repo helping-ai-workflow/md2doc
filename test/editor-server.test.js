@@ -4,7 +4,8 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const assert = require('assert');
-const { createEditorServer, assertBlockRangesFit } = require('../lib/editor/server.js');
+const { createEditorServer, assertBlockRangesFit, writeDocument } = require('../lib/editor/server.js');
+const { isWslUncPath, inputNotFoundMessage } = require('../lib/wsl-path.js');
 
 function req(port, method, p, body) {
   return new Promise((resolve, reject) => {
@@ -189,6 +190,40 @@ function assertNoAutoCloseFor(server, ms) {
     assert.strictEqual(cr.status, 409);
     assert.ok(fs.readFileSync(mdPath, 'utf8').includes('vim was here'),
       'conflicting save must not touch the file');
+
+    // v3.22.0: an outside edit that leaves the mtime where it was (`touch -r`,
+    // `cp -p`; windows/wsl-smoke.js does it inside WSL) is still a conflict:
+    // the bytes on disk are not the bytes the tab's baseline was minted from.
+    // Whole seconds, so utimes puts back exactly the mtimeMs the page was handed.
+    {
+      const t = Math.floor(Date.now() / 1000) - 60;
+      fs.utimesSync(mdPath, t, t);
+      const page = await req(srv.port, 'GET', '/edit/0');
+      assert.strictEqual(page.status, 200);
+      const ed = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page.body)[1].replace(/\\u003c/g, '<'));
+      assert.strictEqual(ed.mtimeMs, t * 1000, 'the page must be handed the mtime utimes set');
+      const before = fs.readFileSync(mdPath, 'utf8');
+      fs.writeFileSync(mdPath, before + 'edited outside, mtime put back\n');
+      fs.utimesSync(mdPath, t, t);
+      assert.strictEqual(fs.statSync(mdPath).mtimeMs, t * 1000);
+      const same = await req(srv.port, 'POST', '/api/save',
+        { fileId: 0, content: '# clobber\n', baseMtimeMs: ed.mtimeMs });
+      assert.strictEqual(same.status, 409, 'same mtime, different bytes: ' + same.status + ' ' + same.body);
+      assert.strictEqual(JSON.parse(same.body).error, 'mtime-conflict');
+      assert.ok(fs.readFileSync(mdPath, 'utf8').endsWith('mtime put back\n'),
+        'the refused save must not touch the file');
+      // A fresh page of the same bytes saves, and so does the save after it,
+      // against the baseline the first reply handed back.
+      const page2 = await req(srv.port, 'GET', '/edit/0');
+      const ed2 = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page2.body)[1].replace(/\\u003c/g, '<'));
+      const s1 = await req(srv.port, 'POST', '/api/save',
+        { fileId: 0, content: edited + 'one\n', baseMtimeMs: ed2.mtimeMs });
+      assert.strictEqual(s1.status, 200, s1.body);
+      const s2 = await req(srv.port, 'POST', '/api/save',
+        { fileId: 0, content: edited, baseMtimeMs: JSON.parse(s1.body).mtimeMs });
+      assert.strictEqual(s2.status, 200, s2.body);
+      assert.strictEqual(fs.readFileSync(mdPath, 'utf8'), edited);
+    }
 
     // no tmp litter
     assert.ok(!fs.readdirSync(dir).some((f) => f.includes('md2doc-tmp')));
@@ -1356,6 +1391,51 @@ function assertNoAutoCloseFor(server, ms) {
     assert.strictEqual(settings.defaultConfigDir({ MD2DOC_CONFIG_DIR: dir }), path.resolve(dir));
     assert.strictEqual(settings.defaultConfigDir({}), path.join(os.homedir(), '.md2doc'));
     console.log('server: the theme choice is stored in the settings folder and written into the page — OK');
+  }
+
+  // v3.22.0: how a save lands on disk (writeDocument), and which paths are
+  // inside WSL. The in-place way is what /api/save uses for a \\wsl path;
+  // here it runs on a local file, which is the same system calls.
+  {
+    for (const p of ['\\\\wsl.localhost\\Ubuntu\\home\\a.md', '\\\\WSL$\\Ubuntu\\a.md', '//wsl.localhost/Ubuntu/a.md',
+      '\\\\?\\UNC\\wsl.localhost\\Ubuntu\\a.md', '\\\\?\\unc\\wsl$\\U\\a.md']) {
+      assert.ok(isWslUncPath(p), p);
+    }
+    for (const p of ['C:\\a.md', '\\\\fileserver\\share\\a.md', 'D:\\wsl.localhost\\a.md', '\\\\wsl.localhostX\\a.md',
+      '/home/u/wsl$/a.md', '', null]) {
+      assert.ok(!isWslUncPath(p), String(p));
+    }
+    assert.ok(/Windows cannot follow WSL symlinks/.test(inputNotFoundMessage('\\\\wsl.localhost\\U\\l.md')));
+    assert.strictEqual(inputNotFoundMessage('/x/a.md'), 'error: input not found: /x/a.md\n');
+
+    const wdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-write-'));
+    try {
+      const f = path.join(wdir, 'note.md');
+      fs.writeFileSync(f, 'a long first version of the note\n');
+      fs.chmodSync(f, 0o640);
+      const ino = fs.statSync(f).ino;
+      writeDocument(f, Buffer.from('short\n'), { inPlace: true });
+      assert.strictEqual(fs.readFileSync(f, 'utf8'), 'short\n', 'in place: shorter text truncates');
+      writeDocument(f, Buffer.from('a longer second version, 中文\n'), { inPlace: true });
+      assert.strictEqual(fs.readFileSync(f, 'utf8'), 'a longer second version, 中文\n');
+      assert.strictEqual(fs.statSync(f).ino, ino, 'in place: same inode');
+      assert.strictEqual(fs.statSync(f).mode & 0o777, 0o640, 'in place: mode kept');
+      assert.deepStrictEqual(fs.readdirSync(wdir), ['note.md'], 'in place: the safety copy is removed');
+      if (process.platform !== 'win32') {
+        writeDocument(f, Buffer.from('renamed\n'));
+        assert.strictEqual(fs.readFileSync(f, 'utf8'), 'renamed\n');
+        assert.strictEqual(fs.statSync(f).mode & 0o777, 0o640, 'rename: the old mode is copied over (was 0644 before v3.22.0)');
+        assert.deepStrictEqual(fs.readdirSync(wdir), ['note.md']);
+      }
+      // A failed in-place write keeps the safety copy and names it.
+      const gone = path.join(wdir, 'missing.md');
+      assert.throws(() => writeDocument(gone, Buffer.from('kept\n'), { inPlace: true }),
+        (e) => e.message.includes(gone + '.md2doc-tmp'));
+      assert.strictEqual(fs.readFileSync(gone + '.md2doc-tmp', 'utf8'), 'kept\n');
+    } finally {
+      fs.rmSync(wdir, { recursive: true, force: true });
+    }
+    console.log('server: writeDocument keeps mode (in place and by rename) and isWslUncPath — OK');
   }
 
   console.log('editor-server.test.js OK');

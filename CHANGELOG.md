@@ -3,6 +3,28 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.22.0 — 2026-12-15
+
+### Added
+
+- **Windows 免安裝版可以直接開 WSL 裡的 `.md`。** 在檔案總管從 `\\wsl.localhost\<發行版>\…` 或 `\\wsl$\…` 雙擊，
+  會跟 Windows 磁碟上的檔案一樣打開編輯頁：同資料夾的圖片與 draw.io 檔照常顯示，存檔寫回 WSL（換行維持 LF），
+  貼上的圖片存進 WSL 裡的 `assets\`。v3.20.0 起這種路徑會跳出「can't open files inside WSL yet」並拒絕打開（issue #93 的 v1 限制），
+  這一版取消了。`\\?\UNC\…` 形式的路徑先轉成一般的 `\\…` 再交給 md2doc；WSL 的檔案等編輯頁網址最多 60 秒
+  （一般 20 秒），因為發行版沒在執行時，第一次讀檔會先把它啟動。
+- Windows CI 新增 WSL 測試（`windows/wsl-smoke.js`，WSL 1 與 WSL 2 各跑一次，Ubuntu 24.04）：從解壓後的資料夾透過
+  `\\wsl.localhost`／`\\wsl$` 轉 HTML 與 PDF、開編輯頁、存檔、在 WSL 裡另外改檔後確認舊分頁存檔被擋（409）、貼圖、
+  Graphviz 預覽、draw.io 過期偵測、停掉發行版後再開，每一項都在 WSL 裡用 `stat`／`base64` 檢查結果。
+
+### Changed
+
+- **存檔保留檔案原本的權限。** 存檔一向是先寫暫存檔再改名蓋過去，結果檔案的權限會被換成預設值（例如 `0640` 變 `0644`）。
+  現在在 Linux／macOS 上改名前先把原本的權限複製到暫存檔；WSL 裡的檔案（Windows 無法替它設定 Linux 權限）改成直接寫回原檔，
+  權限、擁有者、inode 都不變，暫存檔留到寫完才刪，寫入失敗時錯誤訊息會指出新內容在哪個暫存檔裡。
+- **存檔衝突檢查多看一層內容。** 除了比對修改時間，伺服器也記住每個分頁載入（或上次存檔）時檔案內容的 SHA-256；
+  修改時間相同但內容已被別人改過（例如 `touch -r`、`cp -p` 把時間改回去）時一樣回 409，不會蓋掉。
+- WSL 裡的符號連結從 Windows 無法跟隨（實測 WSL 1、WSL 2 都一樣）：`input not found` 的訊息會加上說明，請改開它指向的檔案。
+
 ## v3.21.5 — 2026-12-14
 
 ### Changed

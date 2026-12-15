@@ -78,7 +78,13 @@ md2doc --edit spec.md
 
 - 第一次執行時 Windows SmartScreen 可能擋下（程式沒有簽章）：按「其他資訊」→「仍要執行」。
 - draw.io 圖與 PDF 用 Windows 內建的 Microsoft Edge 繪製，不另外下載 Chromium。
-- WSL 裡的檔案（`\\wsl.localhost\…`、`\\wsl$\…`）暫不支援：請先複製到 Windows 的資料夾再開。
+- **WSL 裡的 `.md` 也能直接雙擊開啟、編輯、存檔**（v3.22.0 起）：在檔案總管裡從 `\\wsl.localhost\<發行版>\…`
+  （或 `\\wsl$\…`）雙擊即可，同資料夾的圖片、draw.io 檔照常顯示，貼上的圖片存進 WSL 裡的 `assets\`。
+  - 存檔保留檔案原本的 Linux 權限、擁有者與換行（LF）。存檔時若檔案已在 WSL 裡被改過（例如在 VS Code 或 vim 另外存了），
+    md2doc 會拒絕覆蓋並提示重新載入，不會蓋掉別人的修改。
+  - WSL 沒在執行時，第一次開檔會先把發行版啟動，可能要多等幾秒；透過 `\\wsl` 讀寫也比 Windows 磁碟上的檔案慢一些。
+  - WSL 裡的**符號連結（symlink）**從 Windows 打不開：md2doc 會跳出「couldn't open」，log 裡寫明原因。請改開它指向的那個檔案。
+  - 在 GitHub 的 Windows 機器上用 WSL 1 與 WSL 2 都實測過；你的電腦多半是 WSL 2。
 - 每次開檔的紀錄在資料夾裡的 `logs\`（保留最新 20 個、最多 5 MB）；資料夾不能寫入時改寫到
   `%LOCALAPPDATA%\md2doc\logs\`。出錯時的對話框會寫出這次的 log 檔路徑。
 - 登記後，檔案總管裡的 `.md` 檔會顯示 md2doc 的檔案圖示（一張折角的紙，右半邊是藍色內文線，左緣疊著藍色的 M 字底板）。

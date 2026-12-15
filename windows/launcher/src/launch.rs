@@ -11,14 +11,21 @@ use std::time::{Duration, Instant};
 /// after unzipping, when antivirus scans node.exe and every module it loads,
 /// while still turning a hung child into an error dialog instead of nothing.
 pub const URL_TIMEOUT: Duration = Duration::from_secs(20);
+/// The same wait for a file inside WSL (v3.22.0): md2doc checks the file
+/// before it listens, and when the distro is not running that first access
+/// starts it, which adds seconds (more on a cold WSL 2 VM) on top of the cold
+/// node start above.
+pub const URL_TIMEOUT_WSL: Duration = Duration::from_secs(60);
 /// How often the log file and the child are polled while waiting.
 pub const URL_TICK: Duration = Duration::from_millis(100);
 
-/// Exit code when a WSL path is refused (`MD2DOC_LAUNCHER_NO_DIALOG=1` runs read it).
-pub const EXIT_WSL: i32 = 2;
+/// The wait for the editor URL, by where the file lives.
+pub fn url_timeout(wsl: bool) -> Duration {
+    if wsl { URL_TIMEOUT_WSL } else { URL_TIMEOUT }
+}
 
-pub const WSL_MESSAGE: &str =
-    "md2doc can't open files inside WSL yet. Copy the file to a Windows folder and open it from there.";
+/// The log line for a file inside WSL (v1 refused these with a dialog).
+pub const WSL_NOTE: &str = "file is inside WSL: opened through its \\\\wsl path; the first access may start the distro";
 
 pub fn failure_message(file: &OsStr, log: &Path) -> String {
     // Split on both separators by hand so the rule is the same on every host.
@@ -206,10 +213,12 @@ mod win {
         if index == 0 {
             self_heal(&mut log, exe);
         }
-        if paths::is_wsl_path(&file.to_string_lossy()) {
-            tell(&mut log, WSL_MESSAGE);
-            return EXIT_WSL;
+        let wsl = paths::is_wsl_path(&file.to_string_lossy());
+        if wsl {
+            log.line(WSL_NOTE);
         }
+        let file_arg = paths::normalize_file_arg(file);
+        let file = file_arg.as_os_str();
 
         let layout = AppLayout::from_exe(exe);
         let args = child_args(&layout, file, env_flag("MD2DOC_LAUNCHER_NO_OPEN"));
@@ -248,7 +257,7 @@ mod win {
                 Ok(None) => None,
                 Err(_) => Some(None),
             },
-            URL_TIMEOUT,
+            url_timeout(wsl),
             URL_TICK,
         );
         match &outcome {
@@ -259,7 +268,7 @@ mod win {
                 tell(&mut log, &msg);
             }
             Outcome::TimedOut => {
-                log.line(&format!("no editor URL within {} s", URL_TIMEOUT.as_secs()));
+                log.line(&format!("no editor URL within {} s", url_timeout(wsl).as_secs()));
                 let msg = failure_message(file, &log.path);
                 tell(&mut log, &msg);
             }
@@ -360,7 +369,6 @@ mod tests {
     #[test]
     fn exit_codes() {
         assert_eq!(Outcome::Url("u".into()).exit_code(), 0);
-        assert_eq!(EXIT_WSL, 2);
         assert_eq!(Outcome::Exited(Some(1)).exit_code(), 3);
         assert_eq!(Outcome::Exited(None).exit_code(), 3);
         assert_eq!(Outcome::TimedOut.exit_code(), 4);
@@ -368,10 +376,16 @@ mod tests {
 
     #[test]
     fn messages() {
-        assert_eq!(WSL_MESSAGE,
-            "md2doc can't open files inside WSL yet. Copy the file to a Windows folder and open it from there.");
+        assert_eq!(WSL_NOTE,
+            r"file is inside WSL: opened through its \\wsl path; the first access may start the distro");
         assert_eq!(failure_message(OsStr::new(r"C:\docs\My notes.md"), Path::new(r"C:\x\md2doc\logs\md2doc-1.log")),
             r"md2doc couldn't open My notes.md. Details are in C:\x\md2doc\logs\md2doc-1.log.");
+    }
+
+    #[test]
+    fn wsl_files_wait_longer() {
+        assert_eq!(url_timeout(false), Duration::from_secs(20));
+        assert_eq!(url_timeout(true), Duration::from_secs(60));
     }
 
     #[test]

@@ -237,13 +237,14 @@ function resolveOutputs(args) {
 }
 
 const { openViewer } = require('../lib/editor/open.js');
+const { inputNotFoundMessage } = require('../lib/wsl-path.js');
 
 function main() {
     const args = parseArgs(process.argv.slice(2));
 
     for (const input of args.inputs) {
         if (!fs.existsSync(input)) {
-            process.stderr.write('error: input not found: ' + input + '\n');
+            process.stderr.write(inputNotFoundMessage(input));
             process.exit(1);
         }
     }
@@ -255,7 +256,7 @@ function main() {
         }
         for (const input of args.inputs) {
             if (!fs.existsSync(input)) {
-                process.stderr.write('error: input not found: ' + input + '\n');
+                process.stderr.write(inputNotFoundMessage(input));
                 process.exit(1);
             }
             if (fs.statSync(input).isDirectory()) {
