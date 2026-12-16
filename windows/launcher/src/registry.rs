@@ -12,7 +12,7 @@
 //! Unregister removes the app and clears the class default whatever it points
 //! at, plus `UserChoice` / `UserChoiceLatest`, so Windows asks which app to use.
 //!
-//! v3.24.0: `register_app` also writes two Explorer right-click verbs, 「用 md2doc
+//! v3.25.0: `register_app` also writes two Explorer right-click verbs, 「用 md2doc
 //! 開啟」 and 「用 md2doc 轉成 PDF」, under `SystemFileAssociations\<ext>\shell`.
 //! That key applies whatever app is the default, md2doc included, so one copy
 //! serves both cases (a second copy on the ProgID would list each verb twice
@@ -307,7 +307,7 @@ pub fn owned_values(root: &RegRoot) -> Vec<(String, String)> {
 
 /// True when md2doc is registered (`current_command` is Some) with a command
 /// other than this exe's (the folder was moved or the exe renamed), or without
-/// this exe's PDF verb (`pdf_verb`: registered by a release before v3.24.0, or
+/// this exe's PDF verb (`pdf_verb`: registered by a release before v3.25.0, or
 /// moved). Paths on Windows are case-insensitive, so the comparison is too. An
 /// unregistered machine is never registered by self-heal.
 pub fn needs_heal(current_command: Option<&str>, pdf_verb: Option<&str>, exe: &Path) -> bool {
@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn needs_heal_adds_verbs_to_an_older_registration() {
-        // Registered by v3.23 or earlier at this very path: no right-click verbs yet.
+        // Registered by v3.24 or earlier at this very path: no right-click verbs yet.
         assert!(needs_heal(Some(r#""C:\t\md2doc.exe" "%1""#), None, Path::new(r"C:\t\md2doc.exe")));
         assert!(!needs_heal(Some(r#""C:\t\md2doc.exe" "%1""#), PDF_T, Path::new(r"C:\t\md2doc.exe")));
     }

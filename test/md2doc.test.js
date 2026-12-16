@@ -584,6 +584,12 @@ console.log('md2doc dot WASM test passed');
   assert.ok(/<li class="task-item is-checked"><input[^>]*checked[^>]*>\s*<span class="task-text">done<\/span>\s*<ul>/.test(html), 'checked task wraps only its own text: ' + html);
   assert.ok(/<li class="task-item"><input[^>]*>\s*<span class="task-text">child<\/span><\/li>/.test(html), 'unchecked child');
   assert.ok(/<li>plain<\/li>/.test(html), 'plain items untouched');
+  // v3.24.0: each checkbox is named by its item's own text (a screen reader
+  // said "checkbox, not checked" with no word of what).
+  assert.ok(/<input[^>]*checked[^>]*aria-label="done">/.test(html) && /<input[^>]*aria-label="child">/.test(html) &&
+    /<input[^>]*aria-label="open">/.test(html), 'checkboxes are named by their text: ' + html);
+  const named = await render('- [ ] see **the** `a<b` & [link](https://x.y) "q"\n');
+  assert.ok(named.includes('aria-label="see the a&lt;b &amp; link &quot;q&quot;"'), 'the name is plain text: ' + named);
   const loose = await render('- [x] a\n\n- [ ] b\n');
   assert.ok(loose.includes('<span class="task-text">a</span></p>'), 'loose task item: ' + loose);
   // A block child ends the item's own text too (review finding: the span used

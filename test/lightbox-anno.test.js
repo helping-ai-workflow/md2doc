@@ -84,7 +84,7 @@ async function drag(page, x1, y1, x2, y2) {
     }));
     assert.deepStrictEqual(bar.tools, ['f', 'e', 'r', 'l', 'a', 'm'], 'tool buttons f/e/r/l/a/m present');
     assert.ok(bar.clear, 'Clear button present');
-    // v3.24.0: every labelled button keeps its text on one line (符合 and 清除
+    // v3.25.0: every labelled button keeps its text on one line (符合 and 清除
     // once wrapped to two in a shrinking flex item). A text range over a label
     // has one client rect per line it occupies.
     const wrapped = await page.evaluate(() => Array.from(document.querySelectorAll('.lightbox-bar button'))

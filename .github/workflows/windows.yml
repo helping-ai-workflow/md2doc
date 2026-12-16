@@ -242,7 +242,7 @@ jobs:
           $icon = Get-Default $iconKey
           if ($icon -ne "`"$exe`",1") { throw "DefaultIcon after --register: '$icon'" }
           Write-Host "DefaultIcon: $icon"
-          # v3.24.0: the right-click verbs, for .md and .markdown whatever the default app.
+          # v3.25.0: the right-click verbs, for .md and .markdown whatever the default app.
           $verbs = @(
             @{ Key = 'md2doc.open'; Text = '用 md2doc 開啟'; Command = "`"$exe`" `"%1`"" },
             @{ Key = 'md2doc.pdf'; Text = '用 md2doc 轉成 PDF'; Command = "`"$exe`" --pdf `"%1`"" }
@@ -309,7 +309,7 @@ jobs:
           Write-Host "self-heal rewrote the command, DefaultIcon and the verbs only: $cmd / $icon / $pdfCmd"
           if ((Run-Exe '--unregister') -ne 0) { throw '--unregister failed' }
 
-      # v3.24.0: the right-click 「用 md2doc 轉成 PDF」, run the way Explorer runs
+      # v3.25.0: the right-click 「用 md2doc 轉成 PDF」, run the way Explorer runs
       # it: the registered command (test root) with %1 replaced by the file. No
       # console, no dialog on success; a PDF beside the file. Then a failure:
       # exit 3, the zh-TW message in the log, no dialog (MD2DOC_LAUNCHER_NO_DIALOG).
@@ -361,7 +361,7 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--unregister' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--unregister exited $($p.ExitCode)" }
 
-      # v3.24.0: the status dialog, opened for real on the runner (never on a
+      # v3.25.0: the status dialog, opened for real on the runner (never on a
       # desktop of the owner's), its four command links checked through UI
       # Automation (stacked, same width, 取消登記 disabled while unregistered)
       # and screenshotted for review. Uploaded as md2doc-dialog-screenshots.

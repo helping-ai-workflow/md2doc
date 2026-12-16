@@ -1,5 +1,5 @@
 //! Opening a file: `runtime\node.exe app\bin\md2doc.js --edit <file>`, or
-//! (v3.24.0, the right-click 「用 md2doc 轉成 PDF」) `--pdf <file> --out <same
+//! (v3.25.0, the right-click 「用 md2doc 轉成 PDF」) `--pdf <file> --out <same
 //! folder>\<name>.pdf`, with the child's output going straight into the
 //! launch's log file. Dialog text is zh-TW; log lines stay English.
 use crate::paths::AppLayout;

@@ -1,9 +1,9 @@
 //! Native dialogs. Copy is Traditional Chinese (zh-TW), matching md2doc's UI
-//! since v3.24.0; the log files stay English (diagnostic).
+//! since v3.25.0; the log files stay English (diagnostic).
 //!
 //! The status dialog is a TaskDialog whose four custom buttons are command
 //! links (`TDF_USE_COMMAND_LINKS`): stacked vertically, full width, in the
-//! order of `BUTTONS`, Close the last of them (v3.24.0, owner decision; until
+//! order of `BUTTONS`, Close the last of them (v3.25.0, owner decision; until
 //! then one horizontal row). Custom buttons, not the common Close button, so
 //! every label is exactly this copy whatever the Windows display language.
 //! The text is drawn in the system UI font, which Windows links to a CJK face.

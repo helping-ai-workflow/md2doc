@@ -31,7 +31,7 @@ const PHONE = { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, isM
 
 // caret: 'initial' — Playwright hides the caret by injecting a <style>, and the
 // edit page counts that DOM change as an edit (the status turns to unsaved).
-// `quality` overrides QUALITY for one shot: v3.24.0's zh-TW chrome made three
+// `quality` overrides QUALITY for one shot: v3.25.0's zh-TW chrome made three
 // of them a few hundred bytes larger at 78, over the file each replaces.
 async function shot(page, name, clip, quality = QUALITY) {
   await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality, clip, caret: 'initial' });
