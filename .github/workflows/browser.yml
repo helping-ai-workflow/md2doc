@@ -19,8 +19,9 @@ name: browser
 #                  Both run MD2DOC_WORKERS shards of their shard side by side
 #                  on the runner's cores (shard.js: child s of K runs
 #                  (i + N*(s-1))/(N*K)), each worker with its own browser.
-#   perf           the four timing suites, on a runner of their own so no
-#                  other work shares their CPU
+#   perf           the four timing suites and the edit page's layout
+#                  count, on a runner of their own so no other work
+#                  shares their CPU
 #   click          the required check: green only when every job above was
 #                  (or, on a docs-only PR, when they were all skipped)
 # test/shard-partition.test.js (npm test) reads the shard counts below and

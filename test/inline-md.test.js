@@ -1049,12 +1049,12 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   assert.strictEqual(marked.parseInline(md('x^2^')), 'x^2^');
 }
 
-// v3.23.0: typedInlineMark() — the text before the caret, ending in the
+// v3.24.0: typedInlineMark() — the text before the caret, ending in the
 // character just typed, and whether it closes an inline construct. Positions
 // and texts are pinned, not just a match.
 {
   const t = require('../lib/editor/inline-md.js').typedInlineMark;
-  const eq = (before, want, why) => assert.deepStrictEqual(t(before), want, 'v3230 typed: ' + why + ' ' + JSON.stringify(before));
+  const eq = (before, want, why) => assert.deepStrictEqual(t(before), want, 'v3240 typed: ' + why + ' ' + JSON.stringify(before));
   eq('a **b**', { start: 2, tag: 'STRONG', text: 'b' }, 'bold');
   eq('**two words**', { start: 0, tag: 'STRONG', text: 'two words' }, 'bold at the start, a space inside');
   eq('a *b*', { start: 2, tag: 'EM', text: 'b' }, 'italic');

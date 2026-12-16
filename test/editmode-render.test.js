@@ -172,7 +172,7 @@ const { buildBlockMap } = require('../lib/editor/blockmap.js');
   const uncheckedHtml = await renderEdit('- [ ] todo');
   assert(/<span class="ed-li-check" data-checked="0" role="checkbox" aria-checked="false" aria-label="todo"><\/span><div class="ed-li-text">todo<\/div>/.test(uncheckedHtml),
     'unchecked task check span carries data-checked="0" / aria-checked="false"');
-  // v3.23.0: the checkbox is named by its item's text, markup and entities
+  // v3.24.0: the checkbox is named by its item's text, markup and entities
   // taken off (taskLabelOf()).
   const labelled = await renderEdit('- [ ] see **the** `a<b` & [link](https://x.y) "q"');
   assert(labelled.includes('aria-label="see the a&lt;b &amp; link &quot;q&quot;"'),

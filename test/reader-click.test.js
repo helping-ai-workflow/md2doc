@@ -2839,12 +2839,12 @@ for (const [id, q, want, flags] of [['t1', 'Zeta bold label', 'Zeta bold label',
   });
 }
 
-// ── v3.23.0: accessibility of the reader page ──
+// ── v3.24.0: accessibility of the reader page ──
 // The README demo document (task lists, tables, diagrams), rendered by the
 // lib: every task checkbox is named by its item's text, and one axe-core scan
 // (a pinned devDependency) finds no serious or critical violation.
 const AXE_SRC = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
-check('desktop: v3230 a11y: task checkboxes are named and axe finds no serious or critical issue', DESKTOP, async (page) => {
+check('desktop: v3240 a11y: task checkboxes are named and axe finds no serious or critical issue', DESKTOP, async (page) => {
   const demo = fs.readFileSync(path.join(REPO, 'docs', 'readme', 'demo.md'), 'utf8');
   await page.goto(fixtureUrl('a11y-demo', demo.split('\n')), { waitUntil: 'load' }); await wait(600);
   const boxes = await page.evaluate(() => Array.from(document.querySelectorAll('.content input[type="checkbox"]'))

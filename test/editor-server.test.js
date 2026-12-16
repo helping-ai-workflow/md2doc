@@ -714,6 +714,157 @@ function assertNoAutoCloseFor(server, ms) {
     console.log('server: external .drawio edit is detected via /api/ping and re-baked via /api/render — OK');
   }
 
+  // v3.23.0 (perf): the session's draw.io memo and bake browser. A second
+  // /api/render of a document whose .drawio files did not change launches no
+  // browser and bakes nothing, and answers the same bytes; an edited .drawio
+  // file is re-baked (new SVG) in the browser that is still open.
+  {
+    const drawioLib = require('../lib/drawio.js');
+    const { bakeStats } = require('../lib/md2doc.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-drawio-memo-'));
+    const mdPath = path.join(dir, 'diagram.md');
+    const drawioPath = path.join(dir, 'single.drawio');
+    const v1 = fs.readFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), 'utf8');
+    fs.writeFileSync(drawioPath, v1, 'utf8');
+    const mdSrc = '# Diagram\n\n![d](single.drawio)\n\ntext\n\n![again](single.drawio)\n';
+    fs.writeFileSync(mdPath, mdSrc, 'utf8');
+    const srv = await createEditorServer({ files: [mdPath], clientJs: '' });
+    try {
+      const r0 = await req(srv.port, 'POST', '/api/render', { fileId: 0, content: mdSrc });
+      assert.strictEqual(r0.status, 200);
+      const launches0 = bakeStats().browserLaunches;
+      const bakes0 = drawioLib.stats().bakes;
+      const r1 = await req(srv.port, 'POST', '/api/render', { fileId: 0, content: mdSrc });
+      assert.strictEqual(r1.status, 200);
+      assert.strictEqual(bakeStats().browserLaunches - launches0, 0,
+        'a second /api/render must launch no browser');
+      assert.strictEqual(drawioLib.stats().bakes - bakes0, 0,
+        'a second /api/render of unchanged .drawio files must bake nothing');
+      assert.strictEqual(r1.body, r0.body, 'the memoised render must be byte-identical');
+      assert.ok(r1.body.includes('SINGLE_BOX'));
+      // The GET path shares the memo too.
+      const page = await req(srv.port, 'GET', '/edit/0');
+      assert.strictEqual(drawioLib.stats().bakes - bakes0, 0, 'GET /edit/0 must reuse the memo');
+      assert.ok(page.body.includes('SINGLE_BOX'));
+      fs.writeFileSync(drawioPath, v1.replace('SINGLE_BOX', 'MEMO_CHANGED_BOX'), 'utf8');
+      const r2 = await req(srv.port, 'POST', '/api/render', { fileId: 0, content: mdSrc });
+      assert.ok(r2.body.includes('MEMO_CHANGED_BOX') && !r2.body.includes('SINGLE_BOX'),
+        'an edited .drawio file must be re-baked');
+      assert.strictEqual(drawioLib.stats().bakes - bakes0, 1, 'the edited file is baked once for both references');
+      assert.strictEqual(bakeStats().browserLaunches - launches0, 0, 'in the browser that stayed open');
+    } finally {
+      srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    console.log('server: /api/render reuses the session draw.io memo and bake browser; an edited .drawio re-bakes — OK');
+  }
+
+  // v3.23.0 (perf): the bake browser recovers from a crash, the way
+  // dot-preview.js recreates its worker, and is closed with close().
+  {
+    const { createBakeBrowser, bakeStats } = require('../lib/md2doc.js');
+    const ref = createBakeBrowser();
+    const b1 = await ref.get();
+    assert.strictEqual(await ref.get(), b1, 'get() keeps one browser');
+    const gone = new Promise((resolve) => b1.once('disconnected', resolve));
+    b1.process().kill('SIGKILL');
+    await gone;
+    const launches = bakeStats().browserLaunches;
+    const b2 = await ref.get();
+    assert.notStrictEqual(b2, b1, 'a crashed browser is replaced');
+    assert.strictEqual(bakeStats().browserLaunches - launches, 1);
+    const svgs = await require('../lib/drawio.js').bakeDrawioSvg(
+      fs.readFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), 'utf8'), { browser: b2 });
+    assert.ok(svgs[0].includes('SINGLE_BOX'), 'the replacement draws');
+    await ref.close();
+    assert.strictEqual(b2.isConnected(), false, 'close() closes the browser');
+    await assert.rejects(ref.get(), /closed/, 'a closed bake browser launches nothing more');
+    console.log('server: the bake browser is replaced after a crash and closed by close() — OK');
+  }
+
+  // v3.23.0 (perf): prerender. The first GET is served the render made at
+  // start when the file is unchanged, and it is the same page a fresh render
+  // gives; a file (or a referenced .drawio file) changed between start and
+  // the GET is rendered afresh.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-prerender-'));
+    const mdPath = path.join(dir, 'doc.md');
+    const drawioPath = path.join(dir, 'single.drawio');
+    const v1 = fs.readFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), 'utf8');
+    fs.writeFileSync(drawioPath, v1, 'utf8');
+    const md1 = '# Pre\n\nPRE_V1_TEXT\n\n![d](single.drawio)\n\n```dot\ndigraph { a -> b }\n```\n';
+    fs.writeFileSync(mdPath, md1, 'utf8');
+    const stripId = (b) => b.replace(/"drawioClientId":"[0-9a-f]+"/, '"drawioClientId":""');
+    // Bytes, decoded once: req() above appends each chunk as a string, which
+    // splits a multi-byte character across chunks differently run to run.
+    const getPage = (port) => new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/edit/0' }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      }).on('error', reject);
+    });
+    const open = async (opts) => {
+      const srv = await createEditorServer(Object.assign({ files: [mdPath], clientJs: '' }, opts));
+      await srv.whenPrerendered();
+      return srv;
+    };
+    const plain = await open({});
+    const fresh = await getPage(plain.port);
+    plain.close();
+    try {
+      // Unchanged: served from the prerender, same bytes.
+      let srv = await open({ prerender: true });
+      try {
+        const page = await getPage(srv.port);
+        assert.strictEqual(page.status, 200);
+        assert.strictEqual(srv.prerenderStats().served, 1, 'the first GET must use the prerender');
+        assert.strictEqual(stripId(page.body), stripId(fresh.body),
+          'the prerendered page must be the page a fresh render gives');
+        clientIdOf(page.body);
+        const again = await getPage(srv.port);
+        assert.strictEqual(srv.prerenderStats().served, 1, 'a reload renders afresh');
+        assert.strictEqual(stripId(again.body), stripId(fresh.body));
+      } finally { srv.close(); }
+
+      // The markdown changed between start and GET: rendered afresh.
+      srv = await open({ prerender: true });
+      try {
+        fs.writeFileSync(mdPath, md1.replace('PRE_V1_TEXT', 'PRE_V2_TEXT'), 'utf8');
+        const page = await getPage(srv.port);
+        assert.strictEqual(srv.prerenderStats().served, 0, 'a changed file must not be served the prerender');
+        assert.ok(page.body.includes('PRE_V2_TEXT') && !page.body.includes('PRE_V1_TEXT'));
+      } finally { srv.close(); fs.writeFileSync(mdPath, md1, 'utf8'); }
+
+      // Same mtime, different bytes (touch -r): the hash refuses it too.
+      // A whole second, so the put-back mtime compares equal to the
+      // millisecond (a Date round trip drops the sub-millisecond part).
+      fs.utimesSync(mdPath, 1700000000, 1700000000);
+      srv = await open({ prerender: true });
+      try {
+        const st = fs.statSync(mdPath);
+        fs.writeFileSync(mdPath, md1.replace('PRE_V1_TEXT', 'PRE_V3_TEXT'), 'utf8');
+        fs.utimesSync(mdPath, 1700000000, 1700000000);
+        assert.strictEqual(fs.statSync(mdPath).mtimeMs, st.mtimeMs, 'the mtime is put back');
+        const page = await getPage(srv.port);
+        assert.strictEqual(srv.prerenderStats().served, 0, 'same mtime, other bytes: no prerender');
+        assert.ok(page.body.includes('PRE_V3_TEXT'));
+      } finally { srv.close(); fs.writeFileSync(mdPath, md1, 'utf8'); }
+
+      // A referenced .drawio file changed: rendered afresh with the new SVG.
+      srv = await open({ prerender: true });
+      try {
+        fs.writeFileSync(drawioPath, v1.replace('SINGLE_BOX', 'PRERENDER_CHANGED_BOX'), 'utf8');
+        const page = await getPage(srv.port);
+        assert.strictEqual(srv.prerenderStats().served, 0, 'a changed .drawio file must not be served the prerender');
+        assert.ok(page.body.includes('PRERENDER_CHANGED_BOX') && !page.body.includes('SINGLE_BOX'));
+      } finally { srv.close(); }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    console.log('server: prerender serves the first GET when unchanged, renders afresh when the file or a .drawio changed — OK');
+  }
+
   // (b) Safe degrade: the referenced .drawio file disappears out from under
   // an open session (deleted or renamed outside the editor). Must not throw
   // anywhere in the request path, and the disappearance itself still counts

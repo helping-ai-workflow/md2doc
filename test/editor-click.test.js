@@ -16347,7 +16347,7 @@ for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after',
 }
 
 
-// ── v3.23.0 batch 3: live outline, TOC jump, Markdown paste, inline shortcuts,
+// ── v3.24.0 batch 3: live outline, TOC jump, Markdown paste, inline shortcuts,
 // block keys, checkbox names ──
 const V323_LONG = (() => {
   const out = ['# Doc', ''];
@@ -16367,7 +16367,7 @@ async function v323HeadingHit(page, id) {
   }, id);
 }
 for (const vp of [DESKTOP, { width: 1280, height: 720 }]) {
-  check('v3230 outline: a TOC jump lands the heading below the toolbar and keeps the caret (' + vp.width + 'x' + vp.height + ')', vp, async (page, boot) => {
+  check('v3240 outline: a TOC jump lands the heading below the toolbar and keeps the caret (' + vp.width + 'x' + vp.height + ')', vp, async (page, boot) => {
     await focusSurface(page, ('Para 1 text here. ').repeat(50).trim(), 4);
     await page.locator('.toc a[href="#sec-6"]').click(); await wait(400);
     const h = await v323HeadingHit(page, 'sec-6');
@@ -16381,13 +16381,13 @@ for (const vp of [DESKTOP, { width: 1280, height: 720 }]) {
 }
 // Screenshot mode takes the toolbar away (--ed-toolbar-h 0) and every press
 // with it, so the margin is read rather than jumped to.
-check('v3230 outline: a heading\'s jump margin follows the toolbar, 12px in screenshot mode', DESKTOP, async (page) => {
+check('v3240 outline: a heading\'s jump margin follows the toolbar, 12px in screenshot mode', DESKTOP, async (page) => {
   const margin = () => page.evaluate(() => getComputedStyle(document.getElementById('sec-5')).scrollMarginTop);
   assert.strictEqual(await margin(), '56px', 'the 44px toolbar and 12px');
   await page.locator('#capture-mode-toggle').click(); await wait(300);
   assert.strictEqual(await margin(), '12px');
 }, { md: V323_LONG });
-check('v3230 outline: a renamed heading and a new one show in the TOC, and their rows jump', DESKTOP, async (page, boot) => {
+check('v3240 outline: a renamed heading and a new one show in the TOC, and their rows jump', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Sec 2', 5);
   await page.keyboard.type(' renamed'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
   const para2 = ('Para 2 text here. ').repeat(50).trim();
@@ -16407,7 +16407,7 @@ check('v3230 outline: a renamed heading and a new one show in the TOC, and their
   const disk = await saveAndRead(page, boot);
   assert.ok(disk.includes('## Sec 2 renamed\n') && disk.includes('## Brand new\n'), disk.slice(0, 200));
 }, { md: V323_LONG });
-check('v3230 outline: a collapsed row stays collapsed and the active row stays lit across a render', DESKTOP, async (page) => {
+check('v3240 outline: a collapsed row stays collapsed and the active row stays lit across a render', DESKTOP, async (page) => {
   await page.locator('.toc a[href="#sec-3"]').click(); await wait(500);
   await focusSurface(page, ('Para 3 text here. ').repeat(50).trim(), 2);
   await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(400);
@@ -16449,7 +16449,7 @@ for (const [what, text, plain, want] of [
   ['a single Markdown line stays inline', '## not a heading', false, '# Doc\n\nAlph## not a headinga.\n\nOmega.\n'],
   ['Ctrl+Shift+V keeps Markdown literal', '## T\n\n- a\n- b', true, null],
 ]) {
-  check('v3230 paste: ' + what, DESKTOP, async (page, boot) => {
+  check('v3240 paste: ' + what, DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 4);
     await v323PastePlain(page, text, plain);
     const disk = await commitAndRead(page, boot);
@@ -16474,13 +16474,13 @@ for (const [what, typed, want] of [
   // inside starts or ends with punctuation next to a letter so it reads back.
   ['bold around CJK punctuation', '的**「重要」**後', 'Alpha.的<!-- -->**「重要」**<!-- -->後'],
 ]) {
-  check('v3230 inline: typing ' + what + ' makes the mark and the next character is plain', DESKTOP, async (page, boot) => {
+  check('v3240 inline: typing ' + what + ' makes the mark and the next character is plain', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
     await page.keyboard.type(typed); await renderIdle(page);
     assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], want);
   }, { md: '# Doc\n\nAlpha.\n\nOmega.\n' });
 }
-check('v3230 inline: one Ctrl+Z after the swap gives the typed characters back', DESKTOP, async (page, boot) => {
+check('v3240 inline: one Ctrl+Z after the swap gives the typed characters back', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.type(' **bold**'); await wait(100);
   assert.strictEqual(await page.evaluate(() => document.activeElement.querySelectorAll('strong').length), 1, 'guard: swapped');
@@ -16488,17 +16488,17 @@ check('v3230 inline: one Ctrl+Z after the swap gives the typed characters back',
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Alpha. **bold**');
   assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha. \\*\\*bold\\*\\*');
 }, { md: '# Doc\n\nAlpha.\n\nOmega.\n' });
-check('v3230 inline: nothing is swapped inside a code span', DESKTOP, async (page, boot) => {
+check('v3240 inline: nothing is swapped inside a code span', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha a*b.', 7);
   await page.keyboard.type('*x*'); await renderIdle(page);
   assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha `a*x**b`.');
 }, { md: '# Doc\n\nAlpha `a*b`.\n\nOmega.\n' });
-check('v3230 inline: a mark typed in a table cell is written in the cell', DESKTOP, async (page, boot) => {
+check('v3240 inline: a mark typed in a table cell is written in the cell', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'v1', 2);
   await page.keyboard.type(' **b** z'); await renderIdle(page);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n| k | v |\n|---|---|\n| a | v1 **b** z |\n\nOmega.\n');
 }, { md: '# Doc\n\n| k | v |\n|---|---|\n| a | v1 |\n\nOmega.\n' });
-check('v3230 inline: an IME character composed right after the swap is plain', DESKTOP, async (page, boot) => {
+check('v3240 inline: an IME character composed right after the swap is plain', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.type('**粗**');
   const cdp = await page.context().newCDPSession(page);
@@ -16507,7 +16507,7 @@ check('v3230 inline: an IME character composed right after the swap is plain', D
   await renderIdle(page); await wait(100);
   assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha.**粗**你');
 }, { md: '# Doc\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
-check('v3230 inline: Ctrl+E makes the selection inline code', DESKTOP, async (page, boot) => {
+check('v3240 inline: Ctrl+E makes the selection inline code', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha beta.', 6);
   await page.keyboard.down('Shift');
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
@@ -16532,7 +16532,7 @@ for (const [what, text, at, keys, want, md] of [
   ['Ctrl+Alt+1 / 3 / 4 make headings 1, 3 and 4', 'Bravo.', 2, ['Control+Alt+1', 'Control+Alt+3', 'Control+Alt+4'], '# Doc\n\nAlpha.\n\n#### Bravo.\n\nCharlie.\n'],
   ['Ctrl+Alt+0 makes a heading a paragraph again', 'Bravo.', 2, ['Control+Alt+0'], V323_BLOCKS, '# Doc\n\nAlpha.\n\n### Bravo.\n\nCharlie.\n'],
 ]) {
-  check('v3230 block keys: ' + what, DESKTOP, async (page, boot) => {
+  check('v3240 block keys: ' + what, DESKTOP, async (page, boot) => {
     await focusSurface(page, text, at);
     for (const k of keys) {
       if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
@@ -16544,14 +16544,14 @@ for (const [what, text, at, keys, want, md] of [
 }
 
 // Accessible names: every task checkbox is named by its item.
-check('v3230 a11y: the edit page names each task checkbox by its item', DESKTOP, async (page) => {
+check('v3240 a11y: the edit page names each task checkbox by its item', DESKTOP, async (page) => {
   const names = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-li-check[role="checkbox"]')).map((c) => c.getAttribute('aria-label')));
   assert.deepStrictEqual(names, ['done item', 'open child', 'open item']);
 });
 // One axe-core scan of the edit page (the README demo document): no serious or
 // critical violation. axe-core is a pinned devDependency.
 const AXE_SRC = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
-check('v3230 a11y: axe finds no serious or critical issue on the edit page', DESKTOP, async (page) => {
+check('v3240 a11y: axe finds no serious or critical issue on the edit page', DESKTOP, async (page) => {
   await page.addScriptTag({ content: AXE_SRC });
   const bad = await page.evaluate(async () => {
     const res = await window.axe.run(document, { resultTypes: ['violations'] });

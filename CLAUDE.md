@@ -35,6 +35,34 @@ cannot bake: a source the codec cannot read, `WAVEDROM_JS` / `WAVEDROM_SKIN_JS` 
 `test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget and the parity with
 the live drawing.
 
+**Render-time perf (v3.23.0).** Four rules the speed depends on; each has a test.
+- *draw.io*: `lib/drawio.js` keeps ONE viewer page per browser (`viewerPageEntry(`; diagrams drawn one
+  after another, the `.mxgraph` element removed after each, the page dropped if it crashed, replaced
+  after `VIEWER_PAGE_RECYCLE` diagrams), and `renderMarkdown` bakes each distinct `.drawio` text once
+  per render through a memo (`createSvgMemo(`, keyed by SHA-256; `html` and `bodyHtml` share it).
+  A caller may pass `opts.drawioMemo` and `opts.browserRef`; a render never closes a browser it was
+  handed. `test/drawio.test.js` holds byte-identical SVGs from a reused page and the bake counts
+  (`drawio.stats()`).
+- *Editor server*: one session memo and one bake browser (`createBakeBrowser(` in `lib/md2doc.js`:
+  kept open while idle, closed with the server, relaunched after `disconnected`) for every
+  `renderEdit(` (GET /edit/:id and /api/render). Launched with puppeteer's signal handlers OFF
+  (its SIGTERM / SIGHUP handler closes the browser and does not exit; its SIGINT one exits 130 ahead
+  of cli.js): `SESSION_SIGNALS` kills Chromium and re-raises a signal nothing else listens for, so
+  `kill <pid>` still ends `md2doc --edit` (row in `test/cli-edit.test.js`). The staleness heartbeat is untouched (each render
+  still stamps every referenced file; an edited `.drawio` is a new key). `prerender: true` (only
+  `lib/editor/cli.js` passes it) renders each file right after listen; the FIRST GET takes it only
+  when mtime, SHA-256 and every referenced `.drawio` stamp are unchanged and it is under 30 s old
+  (`takePrerender(`). Rows in `test/editor-server.test.js`.
+- *Edit page*: `alignGutterTops(` in `client.js` measures every block, then writes every
+  `--ed-pair-top` (read/write interleaved forced one layout per block).
+  `test/editor-layout-perf.test.js` (Chromium, `test:browser` and `test:browser:perf`) bounds
+  LayoutCount at open on ~1,000 blocks.
+- *PDF*: `printPdf(` sleeps `DIAGRAM_RENDER_WAIT_MS` only when the HTML still has a
+  `data-md2doc-diagram-engine` script (a fallback page); otherwise fonts + two frames.
+  `test/cli-pdf.test.js` (in `npm test`) compares the PDF with one printed after the old 2.5 s sleep,
+  dates, `/ID` and Chromium's `(nodeNNN)` structure ids blanked (those count DOM nodes the renderer
+  made, so they move with whatever else ran in that browser).
+
 **Edit-page screenshot mode (v3.21.1; trigger moved in v3.21.3).** The reader's own
 `#capture-mode-toggle` (📷 in the outline's `.toc-header-actions`, beside Expand / Collapse all; on a
 phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, marked
@@ -49,7 +77,7 @@ paste and drop while `body[data-capture-mode]` is set; Esc runs `exitCaptureMode
 caret back with `restoreCaretForSave()` and the scroll position back. The CSS that hides the editor's
 chrome sits beside `.page-layout { padding-top: var(--ed-toolbar-h); }` in `editModeLayoutCss`.
 
-**Edit-page outline and keys (v3.23.0).** `/api/render` answers `{ parts, blocks, toc }`: `toc` is
+**Edit-page outline and keys (v3.24.0).** `/api/render` answers `{ parts, blocks, toc }`: `toc` is
 `renderMarkdown`'s `liveToc` (the TOC list HTML from `renderTocNodes`, the chapters flag, the search
 sections). `client.js`'s `scheduleOutlineRefresh(` (debounced, after a render lands in `rerenderAll`)
 hands it to the reader runtime's `window.__md2docRefreshToc`, which swaps `.toc > .toc-list` in place
@@ -162,7 +190,9 @@ spelled out separately rather than under one sentence.
 Recipe for both: **last occurrence before the enclosing close tag**, never the
 first occurrence in the file.
 
-CLI entry point: `bin/md2doc.js`. Shells out to `lib/md2doc.js` once per `(input, format)` pair.
+CLI entry point: `bin/md2doc.js`. Shells out to `lib/md2doc.js` once per input, handing it every
+output of that input (`node lib/md2doc.js in.md out.html out.pdf --list-outputs`; one render, the PDF
+printed in the render's own browser; before v3.23.0 it was once per `(input, format)` pair).
 
 Tests live in `test/` — `md2doc.test.js` (renderer), `images.test.js` (image assets), `scroll-anchor.test.js` (zoom/resize reading position), `lightbox.test.js` (diagram popup), `cli.test.js`, `code-operator.test.js`, `highlight.test.js` (syntax colour), `code-edit.test.js` (the in-place code edit's pure core, `lib/editor/code-edit.js`), `theme-runtime.test.js` (`lib/theme/runtime.js` in a vm: the order of Mermaid renders on its serial chain); mostly regex assertions against rendered HTML. `editor-click.test.js` is the edit page's click-through check (Playwright, Chromium + WebKit, part of `test:browser`; the two IME checks run in Chromium only, `opts.engines`, because they drive composition through CDP); `wave-canvas.test.js` checks the wave editor's engine canvas the same way (also `test:browser` only — CI's `test` job installs no browsers). Run with `npm test`; a new file must be added to the `test` script in `package.json`.
 
@@ -204,7 +234,7 @@ the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long su
 
 CI: `browser.yml` runs a `scope` job (docs-only.sh), then `reader-click` per engine,
 `editor-click` per engine × 5 shards (both with `MD2DOC_WORKERS: 3` inside the job), and `perf`
-(the four timing suites, alone on a runner), then the required `click`, green only when every job
+(the four timing suites plus the edit page's layout count, alone on a runner), then the required `click`, green only when every job
 was. `ci.yml` runs `scope`, then `test (main)`, `test (runtime 1/2|2/2)` with 3 workers each and
 `test (journey 1/2|2/2)` with 4 workers each (one `- { group, shard, workers }` line per job, which
 the partition test parses), then the required `test`. That is 18 jobs at once, under the free

@@ -584,7 +584,7 @@ console.log('md2doc dot WASM test passed');
   assert.ok(/<li class="task-item is-checked"><input[^>]*checked[^>]*>\s*<span class="task-text">done<\/span>\s*<ul>/.test(html), 'checked task wraps only its own text: ' + html);
   assert.ok(/<li class="task-item"><input[^>]*>\s*<span class="task-text">child<\/span><\/li>/.test(html), 'unchecked child');
   assert.ok(/<li>plain<\/li>/.test(html), 'plain items untouched');
-  // v3.23.0: each checkbox is named by its item's own text (a screen reader
+  // v3.24.0: each checkbox is named by its item's own text (a screen reader
   // said "checkbox, not checked" with no word of what).
   assert.ok(/<input[^>]*checked[^>]*aria-label="done">/.test(html) && /<input[^>]*aria-label="child">/.test(html) &&
     /<input[^>]*aria-label="open">/.test(html), 'checkboxes are named by their text: ' + html);

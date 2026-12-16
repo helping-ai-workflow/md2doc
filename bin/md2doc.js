@@ -276,26 +276,29 @@ function main() {
 
     const pairs = resolveOutputs(args);
     const outputs = [];
-    // Each (input, format) pair renders in its own child, and each child would
-    // print the input's wavedrom overflow warnings: only the first child per
-    // input prints them, so --html --pdf does not say everything twice.
-    const warned = new Set();
-    for (const { input, output } of pairs) {
+    // v3.23.0 (perf): one child per INPUT, handed every output of it, so
+    // `--html --pdf` renders the document once (it used to render it once per
+    // format, in a child each) and prints the PDF in the browser that render
+    // already opened. Pairs are input-major, and the child prints each
+    // output's path right after that output's own line (--list-outputs;
+    // stdout is ignored under --quiet, as before), so stdout reads as it did.
+    const groups = [];
+    for (const pair of pairs) {
+        const last = groups[groups.length - 1];
+        if (last && last.input === pair.input) last.outputs.push(pair.output);
+        else groups.push({ input: pair.input, outputs: [pair.output] });
+    }
+    for (const { input, outputs: outs } of groups) {
         const stdio = args.quiet ? ['inherit', 'ignore', 'inherit'] : 'inherit';
-        const childArgs = [LIB, input, output];
+        const childArgs = [LIB, input, ...outs, '--list-outputs'];
         if (args.bakeSvg) childArgs.push('--bake-svg');
         if (args.lang) childArgs.push('--lang=' + args.lang);
-        if (warned.has(input)) childArgs.push('--no-wave-warn');
-        warned.add(input);
         const r = spawnSync(process.execPath, childArgs, { stdio });
         if (r.status !== 0) {
             process.stderr.write('error: render failed for ' + input + ' (exit ' + r.status + ')\n');
             process.exit(r.status || 1);
         }
-        if (!args.quiet) {
-            process.stdout.write(output + '\n');
-        }
-        outputs.push(output);
+        outputs.push(...outs);
     }
 
     if (args.open) {

@@ -102,7 +102,7 @@ function table(headerRow, bodyRows) {
   }, 'minimal emission');
 }
 
-// 2. literal '|' in a cell -> '\|' (v3.23.0; '&#124;' before)
+// 2. literal '|' in a cell -> '\|' (v3.24.0; '&#124;' before)
 {
   const t = table(tr(th({}, 'H')), [tr(td({}, 'a|b'))]);
   const { md } = serializeTable(t);
@@ -297,7 +297,7 @@ const CODE_PIPE_TEXT = {
 }
 
 // Plain (non-code) pipe-in-text still works exactly as before — Finding 4
-// must not regress the existing plain-pipe escape path ('\|' since v3.23.0).
+// must not regress the existing plain-pipe escape path ('\|' since v3.24.0).
 {
   const t = table(tr(th({}, 'H')), [tr(td({}, 'a|b'))]);
   const { md, unsupported } = serializeTable(t);
@@ -347,7 +347,7 @@ const CODE_PIPE_TEXT = {
   rejects('| H |\n|---|\n| a|b |', { header: ['H'], rows: [['a|b']] },
     'an unescaped pipe splitting a cell in two');
   // the backslash spelling round-trips through marked; so does '&#124;', which
-  // the serializer wrote for plain-text pipes before v3.23.0 — a round trip
+  // the serializer wrote for plain-text pipes before v3.24.0 — a round trip
   // cannot tell the two spellings apart, which is why the byte assertions
   // above stay. (This line
   // used to call the form "gate-illegal"; paperwork 10.4.0 has no such rule —
