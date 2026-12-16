@@ -163,15 +163,20 @@ const { buildBlockMap } = require('../lib/editor/blockmap.js');
   // task li renders check chrome between the marker and ed-li-text, and
   // carries BOTH axes (data-list-type AND data-task).
   const taskHtml = await renderEdit('- [x] done');
-  assert(/<span class="ed-li-marker" aria-hidden="true"><\/span><span class="ed-li-check" data-checked="1" role="checkbox" aria-checked="true"><\/span><div class="ed-li-text">done<\/div>/.test(taskHtml),
+  assert(/<span class="ed-li-marker" aria-hidden="true"><\/span><span class="ed-li-check" data-checked="1" role="checkbox" aria-checked="true" aria-label="done"><\/span><div class="ed-li-text">done<\/div>/.test(taskHtml),
     'task check span sits between the marker and ed-li-text, got:\n' + taskHtml);
   assert(/data-task="1"/.test(taskHtml), 'a task item carries data-task="1"');
 
   // UNCHECKED task item: data-checked="0" / aria-checked="false" (the checked
   // case above alone leaves the unchecked branch of the check chrome untested)
   const uncheckedHtml = await renderEdit('- [ ] todo');
-  assert(/<span class="ed-li-check" data-checked="0" role="checkbox" aria-checked="false"><\/span><div class="ed-li-text">todo<\/div>/.test(uncheckedHtml),
+  assert(/<span class="ed-li-check" data-checked="0" role="checkbox" aria-checked="false" aria-label="todo"><\/span><div class="ed-li-text">todo<\/div>/.test(uncheckedHtml),
     'unchecked task check span carries data-checked="0" / aria-checked="false"');
+  // v3.24.0: the checkbox is named by its item's text, markup and entities
+  // taken off (taskLabelOf()).
+  const labelled = await renderEdit('- [ ] see **the** `a<b` & [link](https://x.y) "q"');
+  assert(labelled.includes('aria-label="see the a&lt;b &amp; link &quot;q&quot;"'),
+    'the task checkbox is named by its text, got:\n' + labelled);
 
   // ORDERED task item: both axes at once (RULING F-N).
   const olTaskHtml = await renderEdit('1. [ ] todo\n');
