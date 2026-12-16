@@ -12891,6 +12891,20 @@ check('export: the button sits after save and opens the 264px menu under it', DE
   assert.deepStrictEqual(m.hintRight, [10, 10, 10], 'hints flush right, inside the 10px padding');
   assert.strictEqual(m.foot, '檔案存到 .md 所在的資料夾，同名檔案會被覆蓋');
   assert.strictEqual(m.footRule, '1px');
+  // The footer's two lines split evenly (text-wrap: balance): no lone 「蓋」.
+  const footLines = await page.evaluate(() => {
+    const t = document.querySelector('.ed-tb-menu-foot').firstChild;
+    const r = document.createRange(); const lines = []; let top = null; let cur = '';
+    for (let i = 0; i < t.length; i++) {
+      r.setStart(t, i); r.setEnd(t, i + 1);
+      const y = Math.round(r.getBoundingClientRect().top);
+      if (top !== null && y !== top) { lines.push(cur); cur = ''; }
+      top = y; cur += t.data[i];
+    }
+    lines.push(cur);
+    return lines;
+  });
+  assert.ok(footLines.length <= 2 && footLines[footLines.length - 1].length >= 4, 'footer lines split evenly: ' + JSON.stringify(footLines));
   assert.ok(m.pressed, 'the button is drawn pressed (accent) while its menu is open');
   // A press elsewhere closes it and the button stops looking pressed.
   await page.locator('main.content p').first().click(); await wait(150);
