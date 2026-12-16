@@ -2781,7 +2781,7 @@ check('source mode: gone from the page', DESKTOP, async (page) => {
     ta: !!document.querySelector('textarea.ed-source'),
     count: document.querySelectorAll('.ed-toolbar-btn').length,
   }));
-  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 22 });   // v3.21.1: + capture; v3.21.3: capture moved to the outline header
+  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 23 });   // v3.21.1: + capture; v3.21.3: capture moved to the outline header; v3.24.0: + export
 });
 
 check('save status: clean, dirty with save lit, then saved after Ctrl+S', DESKTOP, async (page, boot) => {

@@ -1868,7 +1868,7 @@ async function main() {
 
   // ══ V2: 工具列 + ⠿ 選單全矩陣 ═════════════════════════════════════════
   // 族群級的網：Task 3 只修了 convertBlockViaMenu() 一條路徑，這一段逐一
-  // 真實點擊 22 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
+  // 真實點擊 23 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
   // 按完之後還有著力點」。
   //
   // 每一列的「必需答案」是量測出來的，不是猜的（量測腳本見 task-11 報告）：
@@ -2092,8 +2092,8 @@ async function main() {
       return r;
     })();
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
-    // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。
-    assert.strictEqual(ids.length, 22, '工具列應為 22 顆，got ' + ids.length);
+    // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。v3.24.0 加了匯出：23 顆。
+    assert.strictEqual(ids.length, 23, '工具列應為 23 顆，got ' + ids.length);
 
     const TB_ROWS = [
       // v3.4.0 §3: `ctx.dirty` is wired now (lib/editor/client.js's
@@ -2159,6 +2159,12 @@ async function main() {
       // 只開 H▾ 選單，不轉換 —— 所以它的可觀察量是那張下拉，不是文件。
       { id: 'headings',     state: 'sel',  answer: 'caret',
         effect: (b, a) => !a.toolbarMenu ? 'H▾ 必須開出 .ed-toolbar-menu'
+          : (same(b, a) ? null : '只開選單不得動到文件，got ' + a.types + ' / ' + a.text) },
+      // v3.24.0: 匯出 opens its menu (the same .ed-toolbar-menu) and touches
+      // neither the document nor the file; the exports themselves are
+      // test/editor-click.test.js's and test/editor-server.test.js's rows.
+      { id: 'export',       state: 'sel',  answer: 'caret',
+        effect: (b, a) => !a.toolbarMenu ? '匯出必須開出 .ed-toolbar-menu'
           : (same(b, a) ? null : '只開選單不得動到文件，got ' + a.types + ' / ' + a.text) },
       // Task 9 review M4: bar-only → caret. backlog #6's fix
       // (restoreAfterStructuralOp()'s `allowRawEditRescue`) now opens the
@@ -6965,8 +6971,9 @@ async function main() {
     // v3.4.0 §3: 4 hops, not 3 — the document is dirty here (' typed' is
     // still an uncommitted burst edit), so `save` (BUTTON_DEFS' new first
     // button) is enabled and is where entry now lands; undo/redo/headings/
-    // quote follow it in that order, one hop each.
-    for (let i = 0; i < 4; i++) {
+    // quote follow it in that order, one hop each. v3.24.0: 5 — `export`
+    // sits between save and undo.
+    for (let i = 0; i < 5; i++) {
       await ctx.page.keyboard.press('ArrowRight');
       await new Promise((r) => setTimeout(r, 90));
     }
@@ -7030,7 +7037,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
     // A traversal bound, derived from the bar itself (CLAUDE.md, "A Traversal
-    // Bound Is Not a Count"): the roster went 22 → 23 (v3.21.1) → 22 (v3.21.3).
+    // Bound Is Not a Count"): the roster went 22 → 23 (v3.21.1) → 22 (v3.21.3) → 23 (v3.24.0).
     const walkCap = await ctx.page.evaluate(() => document.querySelectorAll('.ed-toolbar .ed-toolbar-btn').length);
     const stops = [];
     for (let i = 0; i < walkCap; i++) {
@@ -7049,14 +7056,14 @@ async function main() {
       await new Promise((r) => setTimeout(r, 90));
       const s2 = await f12Snap(ctx.page);
       backStops.push(s2);
-      if (s2.at === 'undo') break;
+      if (s2.at === 'export') break;   // v3.24.0: the row's first lit button
     }
     const bad = stops.concat(backStops).filter((s) => !s.onScreen || !s.clearOfSlot)
       .map((s) => s.at);
     assert.deepStrictEqual(bad, [],
       '鍵盤游標停過的每一站都必須被捲到看得見、且不在模式槽底下，got ' +
       JSON.stringify(bad));
-    assert.strictEqual(backStops[backStops.length - 1].at, 'undo',
+    assert.strictEqual(backStops[backStops.length - 1].at, 'export',
       '往左走必須走得回列首，got ' + JSON.stringify(backStops.map((x) => x.at)));
     assert.deepStrictEqual(
       { at: last.at, scrolled: last.scrolled, who: last.who },
@@ -7075,7 +7082,9 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    for (let i = 0; i < 3; i++) {
+    // Clean document: entry lands on `export` (v3.24.0; `undo` before it),
+    // then undo / redo / headings / quote.
+    for (let i = 0; i < 4; i++) {
       await ctx.page.keyboard.press('ArrowRight');
       await new Promise((r) => setTimeout(r, 90));
     }
@@ -7155,7 +7164,10 @@ async function main() {
     // uncommitted burst edit), so entry now lands on `save` (BUTTON_DEFS'
     // new first button) instead of `undo`; one more hop reaches `redo`,
     // which is what this scenario actually needs to be "somewhere on the
-    // bar" for its own assertion below.
+    // bar" for its own assertion below. v3.24.0: 3 hops — `export` sits
+    // between save and undo.
+    await ctx.page.keyboard.press('ArrowRight');
+    await new Promise((r) => setTimeout(r, 90));
     await ctx.page.keyboard.press('ArrowRight');
     await new Promise((r) => setTimeout(r, 90));
     await ctx.page.keyboard.press('ArrowRight');
@@ -7201,6 +7213,8 @@ async function main() {
     // still an uncommitted burst edit), so entry now lands on `save`
     // (BUTTON_DEFS' new first button); undo then redo then headings follow
     // it one hop each, so one more ArrowRight than before reaches `headings`.
+    // v3.24.0: one more again — `export` sits between save and undo.
+    await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
@@ -7286,7 +7300,7 @@ async function main() {
     await ctx.page.keyboard.press('Escape');
     await new Promise((r) => setTimeout(r, 200));
     const afterTwo = await ctx.page.evaluate(() => window.__edTestGetSelection());
-    assert.strictEqual(inSel.at, 'undo',
+    assert.strictEqual(inSel.at, 'export',
       '區塊選取狀態下也必須進得了工具列，got ' + JSON.stringify(inSel));
     assert.deepStrictEqual(selAfter, selBefore,
       '進工具列不得動到區塊選取，got ' + JSON.stringify(selAfter));
@@ -7327,7 +7341,7 @@ async function main() {
     const on = await f12Snap(ctx.page);
     await f12Enter(ctx.page);
     const off = await f12Snap(ctx.page);
-    assert.strictEqual(on.at, 'undo',
+    assert.strictEqual(on.at, 'export',
       '前提失敗：第一發 Alt+F10 必須進得去，got ' + JSON.stringify(on));
     assert.deepStrictEqual({ at: off.at, cursors: off.cursors },
       { at: null, cursors: [] },
@@ -7349,7 +7363,9 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    for (let i = 0; i < 3; i++) {
+    // Clean document: entry lands on `export` (v3.24.0; `undo` before it),
+    // then undo / redo / headings / quote.
+    for (let i = 0; i < 4; i++) {
       await ctx.page.keyboard.press('ArrowRight');
       await new Promise((r) => setTimeout(r, 90));
     }
@@ -7378,6 +7394,8 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
+    // v3.24.0: 3 hops from `export` (export, undo, redo, headings).
+    await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
     await new Promise((r) => setTimeout(r, 150));
@@ -7432,7 +7450,7 @@ async function main() {
       at: document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav'),
       sel: window.__edTestGetSelection(),
     }));
-    assert.deepStrictEqual(after, { at: 'redo', sel: null },
+    assert.deepStrictEqual(after, { at: 'undo', sel: null },   // v3.24.0: one step from `export`
       'Shift+方向鍵在模式裡走的是工具列游標，而且不得生出區塊選取，got ' +
       JSON.stringify(after));
     assert.strictEqual(ctx.errs.length, 0,
@@ -7506,8 +7524,9 @@ async function main() {
     const clean = await f12Snap(ctx.page);
     assert.notStrictEqual(clean.at, 'save',
       '乾淨文件上，Alt+F10 的游標不得落在灰掉的 save 按鈕上，got ' + JSON.stringify(clean));
-    assert.strictEqual(clean.at, 'undo',
-      '乾淨文件上，Alt+F10 的游標必須落在第一顆還亮著的按鈕（undo）上，got ' +
+    // v3.24.0: `export` (never disabled) is that first lit button now.
+    assert.strictEqual(clean.at, 'export',
+      '乾淨文件上，Alt+F10 的游標必須落在第一顆還亮著的按鈕（export）上，got ' +
       JSON.stringify(clean));
     // Escape only retires the virtual cursor — real DOM focus/caret never
     // left the block this whole time (see this section's own opening
@@ -9313,7 +9332,7 @@ async function main() {
     const ctx = await newPage('# H\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     const BUTTON_IDS = [
-      'save', 'undo', 'redo', 'headings', 'quote', 'code', 'list', 'ordered-list',
+      'save', 'export', 'undo', 'redo', 'headings', 'quote', 'code', 'list', 'ordered-list',
       'check', 'bold', 'italic', 'strike', 'inline-code', 'link', 'outdent',
       'indent', 'table', 'insert-before', 'insert-after', 'line', 'image',
       'outline',
@@ -9346,7 +9365,7 @@ async function main() {
       'T10 前提失敗：keynav-exit banner 沒有升起');
     const hits1 = await hitTestAllButtons();
     assert.strictEqual(bannerCount(hits1), 0,
-      'T10：keynav-exit banner 升起時，22 顆工具列按鈕必須仍打得到自己，got ' +
+      'T10：keynav-exit banner 升起時，23 顆工具列按鈕必須仍打得到自己，got ' +
       JSON.stringify(hits1));
 
     // Dismiss and switch to trigger 2: the real save-conflict banner
@@ -9366,7 +9385,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 200));
     const hits2 = await hitTestAllButtons();
     assert.strictEqual(bannerCount(hits2), 0,
-      'T10：真正的存檔衝突 banner 升起時，22 顆工具列按鈕必須仍打得到自己，got ' +
+      'T10：真正的存檔衝突 banner 升起時，23 顆工具列按鈕必須仍打得到自己，got ' +
       JSON.stringify(hits2));
 
     assert.strictEqual(ctx.errs.length, 0, 'T10：不得有 pageerror: ' + ctx.errs.join(' | '));
