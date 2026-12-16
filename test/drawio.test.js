@@ -356,5 +356,80 @@ assert.strictEqual(D.resolvePageIndex(names, '0'), 0,
   assert.ok(/<div class="graphviz"><svg/.test(html), 'dot 必須真的烤成 SVG');
 }
 
+// ── v3.23.0 (perf)：一顆瀏覽器一個 viewer 頁、一份 render 每份 xml 只烤一次 ──
+//
+// 重用的 viewer 頁畫出來的 SVG 必須與全新頁面逐位元組相同：三個 fixture、
+// 每一頁、在同一頁上連畫兩輪（第 2..8 張圖），對照各自一顆新瀏覽器的結果。
+{
+  const puppeteer = require('puppeteer');
+  const fixtures = ['single.drawio', 'drawio-two-pages.drawio', 'drawio-dollar.drawio']
+    .map((f) => fs.readFileSync(path.join(__dirname, 'fixtures', f), 'utf8'));
+  const fresh = [];
+  for (const xml of fixtures) fresh.push(await D.bakeDrawioSvg(xml));   // own browser each
+  const browser = await puppeteer.launch({
+    headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const before = D.stats();
+    for (let round = 0; round < 2; round++) {
+      for (let k = 0; k < fixtures.length; k++) {
+        const svgs = await D.bakeDrawioSvg(fixtures[k], { browser });
+        assert.deepStrictEqual(svgs, fresh[k],
+          '重用的 viewer 頁畫出的 SVG 必須與全新頁面相同（fixture ' + k + '，第 ' + (round + 1) + ' 輪）');
+      }
+    }
+    // 並行的呼叫在同一頁上依序執行，結果各自正確。
+    const parallel = await Promise.all(fixtures.map((xml) => D.bakeDrawioSvg(xml, { browser })));
+    assert.deepStrictEqual(parallel, fresh, '同一顆瀏覽器上的並行烤圖結果必須與依序相同');
+    // 壞掉的來源丟錯，但不弄壞頁面：下一張照常、仍是同一頁。
+    let threw = null;
+    try { await D.bakeDrawioSvg('<mxfile><diagram>NOT XML</diagram></mxfile>', { browser }); }
+    catch (e) { threw = e; }
+    assert.ok(threw, '壞掉的來源在共用頁上也必須丟錯');
+    assert.deepStrictEqual(await D.bakeDrawioSvg(fixtures[0], { browser }), fresh[0],
+      '壞來源之後，共用頁畫出的下一張圖必須照舊');
+    const after = D.stats();
+    assert.strictEqual(after.viewerPageOpens - before.viewerPageOpens, 1,
+      '一顆瀏覽器只開一個 viewer 頁（addScriptTag 一次）。Got ' + (after.viewerPageOpens - before.viewerPageOpens));
+  } finally {
+    await browser.close();
+  }
+}
+
+// 一份 render：四個參照指向兩個檔案 → 只烤兩次、只開一個 viewer 頁；html 與
+// bodyHtml 共用同一份結果（以前 html 和 bodyHtml 各烤一次，10 個參照烤 20 次）。
+{
+  const before = D.stats();
+  const { html, bodyHtml } = await renderMarkdown(
+    '# R\n\n![a](single.drawio)\n\n![b](drawio-two-pages.drawio#Flow)\n\n' +
+    '![c](single.drawio)\n\n![d](drawio-two-pages.drawio)\n',
+    path.join(__dirname, 'fixtures', '__drawio_test__.md'), {});
+  const after = D.stats();
+  assert.strictEqual(after.bakes - before.bakes, 2,
+    '每份不同的 .drawio 內容一份 render 只烤一次。Got ' + (after.bakes - before.bakes));
+  assert.strictEqual(after.viewerPageOpens - before.viewerPageOpens, 1,
+    '一份 render 只開一個 viewer 頁。Got ' + (after.viewerPageOpens - before.viewerPageOpens));
+  assert.strictEqual(extractDrawioBlocks(html).length, 4, 'html 四個 drawio 區塊');
+  assert.deepStrictEqual(extractDrawioBlocks(bodyHtml), extractDrawioBlocks(html),
+    'bodyHtml 的 drawio 區塊必須與 html 的逐位元組相同');
+}
+
+// 呼叫端給的 memo 跨 render 有效（編輯伺服器的 session memo）：第二次 render 不烤；
+// 內容一變就是新 key、重烤。
+{
+  const memo = D.createSvgMemo();
+  const fake = path.join(__dirname, 'fixtures', '__drawio_test__.md');
+  const md = '![a](single.drawio)\n';
+  const first = await renderMarkdown(md, fake, { editMode: true, drawioMemo: memo });
+  const mid = D.stats();
+  const second = await renderMarkdown(md, fake, { editMode: true, drawioMemo: memo });
+  assert.strictEqual(D.stats().bakes - mid.bakes, 0, '同一份 memo 的第二次 render 不得再烤');
+  assert.strictEqual(second.html, first.html, 'memo 命中的 render 必須與第一次逐位元組相同');
+  assert.strictEqual(memo.size, 1);
+  const third = await renderMarkdown('![a](drawio-two-pages.drawio)\n', fake, { editMode: true, drawioMemo: memo });
+  assert.strictEqual(D.stats().bakes - mid.bakes, 1, '不同內容必須重烤');
+  assert.ok(third.html.includes('FLOW_BOX'));
+}
+
 console.log('drawio.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
