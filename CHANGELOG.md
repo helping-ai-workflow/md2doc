@@ -3,6 +3,27 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.23.0 — 2026-12-16
+
+### Changed
+
+效能版本：輸出（HTML、SVG、PDF）與介面都不變，只是變快。以下數字是在 cloud container 上量的同一份產生出來的規格書
+（301 個標題、80 張暫存器表、60 段 Verilog、Mermaid／WaveDrom／Graphviz 各 10 張、10 個 draw.io 參照、30 張 240 KB 的圖片）。
+
+- **draw.io 圖不再一張開一次 viewer。** 以前每張 draw.io 圖都開一個新分頁、重新載入 4 MB 的 viewer（每張約 0.4 秒），
+  而且 HTML 和內文各烤一次。現在一顆瀏覽器只開一個 viewer 分頁，一份文件裡同樣內容的 `.drawio` 只烤一次。
+  規格書轉 HTML 9.8 秒 → 2.1 秒，兩倍大的版本 18.2 秒 → 3.2 秒。
+- **編輯頁的每次提交不再重烤 draw.io。** 編輯伺服器記住這次工作階段烤過的 draw.io 圖（以檔案內容的 SHA-256 為鍵），
+  烤圖用的 Chromium 開著不關、伺服器結束時才關、當掉會自動重開；外部改了 `.drawio` 檔照樣偵測並重烤。
+  規格書上 `/api/render` 一次 4.2–4.8 秒 → 0.2 秒。
+- **編輯頁一啟動就先轉好。** `md2doc --edit` 在開瀏覽器的同時就開始轉檔，第一次載入時檔案（以及它引用的 draw.io 檔）
+  沒變就直接用；變了就照舊重轉。從啟動到編輯頁可以操作 6.1 秒 → 2.2 秒。
+- 編輯頁開啟時對齊每個區塊 ⠿／＋ 的位置，原本每個區塊都觸發一次整頁排版，現在整份只排一次（1,012 個區塊：282 次 → 5 次）。
+- **PDF 不再固定等 2.5 秒。** 圖表都已在轉檔時畫好，頁面載入完就能列印；只有頁面裡還要靠瀏覽器畫圖的備援情況才等。
+  `--html --pdf` 只轉一次，HTML 和 PDF 用同一份結果，PDF 直接用轉檔時開好的瀏覽器。
+  README 轉 PDF 3.5 秒 → 1.0 秒，規格書轉 PDF 14.5 秒 → 4.2 秒，`--html --pdf` 23.9 秒 → 4.6 秒；
+  產出的 PDF 與以前逐位元組相同（日期、文件 ID、Chromium 的內部節點編號除外）。
+
 ## v3.22.0 — 2026-12-15
 
 ### Added

@@ -183,6 +183,64 @@ async function waitForUrl(state, timeoutMs) {
       '(b) SIGINT must print its own line — got stdout: ' + JSON.stringify(state.out));
   }
 
+  // v3.23.0 (perf): the edit server keeps its draw.io bake browser open for
+  // the whole session, and puppeteer's own signal handlers would change what a
+  // signal does for as long as it is open (its SIGTERM / SIGHUP handler closes
+  // the browser and does not exit; its SIGINT one exits 130). With the
+  // browser open, each signal must do what it did before: SIGINT goes through
+  // cli.js (exit 0, its line), SIGTERM and SIGHUP end the process by the
+  // signal. And Chromium must not outlive it (Linux: read from /proc).
+  {
+    const drawioDoc = path.join(dir, 'd.md');
+    fs.copyFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), path.join(dir, 'single.drawio'));
+    fs.writeFileSync(drawioDoc, '# D\n\n![d](single.drawio)\n');
+    // Live (not zombie) processes whose parent is `ppid`.
+    const childrenOf = (ppid) => {
+      if (process.platform !== 'linux') return [];
+      const out = [];
+      for (const ent of fs.readdirSync('/proc')) {
+        if (!/^\d+$/.test(ent)) continue;
+        let stat;
+        try { stat = fs.readFileSync('/proc/' + ent + '/stat', 'utf8'); } catch (e) { continue; }
+        const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+        if (Number(f[1]) === ppid && f[0] !== 'Z') out.push(Number(ent));
+      }
+      return out;
+    };
+    const alive = (pid) => {
+      try { return !/^\S+ \(.*\) Z /.test(fs.readFileSync('/proc/' + pid + '/stat', 'utf8')); } catch (e) { return false; }
+    };
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+      const child = spawn(process.execPath, [BIN, '--edit', drawioDoc, '--no-open'],
+        { stdio: ['ignore', 'pipe', 'inherit'] });
+      const state = { out: '' };
+      child.stdout.on('data', (c) => { state.out += c; });
+      try {
+        const url = await waitForUrl(state, 15000);
+        const page = await get(url);
+        assert.ok(page.body.includes('SINGLE_BOX'), sig + ': precondition: the page baked the .drawio file');
+        const chrome = childrenOf(child.pid);
+        if (process.platform === 'linux') {
+          assert.ok(chrome.length >= 1, sig + ': precondition: the bake browser is open while the session is');
+        }
+        child.kill(sig);
+        const { code, signal } = await waitForExit(child, 10000);
+        if (sig === 'SIGINT') {
+          assert.strictEqual(code, 0, 'SIGINT with the bake browser open still exits 0 through cli.js (got code=' +
+            code + ' signal=' + signal + ')');
+          assert.ok(state.out.includes('md2doc: interrupted — closing this editor session.'), JSON.stringify(state.out));
+        } else {
+          assert.strictEqual(signal, sig, sig + ' with the bake browser open must end the process by the signal (got code=' +
+            code + ' signal=' + signal + ')');
+        }
+        await waitFor(() => chrome.every((pid) => !alive(pid)), 10000, sig + ': Chromium exits with the editor');
+      } finally {
+        try { child.kill('SIGKILL'); } catch (e) { /* already exited */ }
+      }
+    }
+    console.log('cli-edit: with the bake browser open, SIGINT exits 0, SIGTERM / SIGHUP end it, Chromium goes too — OK');
+  }
+
   // (a) tab closed: the page is opened and its /api/alive connection is
   // established (the real browser flow — client.js opens the EventSource
   // right after running), then that connection drops and nothing replaces

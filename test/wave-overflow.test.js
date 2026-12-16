@@ -94,8 +94,9 @@ check('CLI: one warning line per diagram, naming the largest scale and the count
   ], r.stderr);
 });
 
-// Final review M1: bin/md2doc.js renders each format in its own child process, and every
-// child used to print the warnings, so --html --pdf printed each line twice.
+// Final review M1: bin/md2doc.js rendered each format in its own child process, and every
+// child used to print the warnings, so --html --pdf printed each line twice. Since v3.23.0
+// one child renders once for both formats; this still holds the once.
 check('CLI (bin): --html --pdf prints each warning once', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wo-'));
   const md = path.join(dir, 'd.md');
