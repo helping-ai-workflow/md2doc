@@ -122,6 +122,10 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
   field) removes the key and its nested lines. Both rewrite the block whole (`commitFmBlock(`), one undo step; an
   emptied value stays an empty `key:`. Rows are `div.ed-fm-row` (display: contents) inside the dl. The click delegator leaves
   `.ed-block[data-ed-fm]` and `[data-ed-math-edit]` to their own handlers, except their ⠿ / ＋.
+- CSS: every rule of the four lives in `editModeLayoutCss` (edit page only), not the shared stylesheet: shipped to the
+  reader page they cost its sidebar toggle's style recalc (15.4 vs 12.6 ms, Chromium under load) and PR #121's
+  WebKit `sidebar D1` went red twice. That check now reads the painted width every frame from the click
+  (`paintedSidebarFrames`), not at a fixed 100 ms: WebKit's first moving frame came ~95 ms after the click under load.
 - Tests: `v3290` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.29.0 in place` journey
   scenario (one CRLF document, four edits, undo), `front-matter-edit.test.js`, rows in `inline-md.test.js` / `md2doc.test.js`.
 
