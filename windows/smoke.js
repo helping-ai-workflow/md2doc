@@ -143,6 +143,30 @@ async function checkEditLibs(url, fileId) {
     process.stdout.write(`[smoke] edit page engines served (${EDIT_LIBS.join(', ')}) and a Graphviz preview drawn in the worker\n`);
 }
 
+// v3.26.0: the edit page's 匯出 through the launcher's session (Edge is the
+// browser the launcher hands node): a PDF and a single-file HTML of the page's
+// text, written beside the .md, then the 開啟資料夾 route answering.
+async function checkExport(url, fileId, file, text) {
+    const stem = path.join(path.dirname(file), path.basename(file, '.md'));
+    for (const format of ['pdf', 'html']) {
+        const out = stem + '.' + format;
+        fs.rmSync(out, { force: true });
+        const r = await request('POST', new URL('/api/export', url).href, { fileId, format, text });
+        if (r.status !== 200) fail(`POST /api/export ${format} → ${r.status} ${r.body}`);
+        const j = JSON.parse(r.body);
+        if (path.resolve(j.path) !== path.resolve(out)) fail(`export ${format} wrote ${j.path}, expected ${out}`);
+        const buf = fs.readFileSync(out);
+        // HTML: the same markers the CLI render is held to (htmlProblems: every
+        // diagram baked, no failed draw.io host). A bare /drawio-failed/ test
+        // matched the page's own CSS rule for that class.
+        const problems = format === 'pdf' ? [] : htmlProblems(buf.toString('utf8'));
+        const ok = format === 'pdf' ? buf.subarray(0, 5).toString('latin1') === '%PDF-' && buf.length > 10000
+            : /^<!DOCTYPE html>/i.test(buf.toString('utf8')) && problems.length === 0;
+        if (!ok) fail(`the exported ${out} is not a ${format} (${buf.length} bytes${problems.length ? ': ' + problems.join(', ') : ''})`);
+        process.stdout.write(`[smoke] exported ${out} through the editor (${buf.length} bytes)\n`);
+    }
+}
+
 async function launchAndSave(folder, file, expectEol, opts = {}) {
     const logsDir = path.join(folder, 'logs');
     // stdio 'ignore', as Explorer starts it: with pipes, spawnSync also waits
@@ -166,6 +190,7 @@ async function launchAndSave(folder, file, expectEol, opts = {}) {
         const state = JSON.parse(ed[1].replace(/\\u003c/g, '<'));
         if (state.eol !== expectEol) fail(`${file}: page eol ${JSON.stringify(state.eol)}, expected ${JSON.stringify(expectEol)}`);
         if (opts.libs) await checkEditLibs(url, state.fileId);
+        if (opts.exports) await checkExport(url, state.fileId, file, state.lines.join(state.eol));
         const lines = state.lines.slice();
         lines[0] = lines[0] + ' (smoke edit)';
         const content = lines.join(state.eol);
@@ -232,7 +257,7 @@ async function main(argv) {
     if (head !== '%PDF-' || size < 10000) fail(`smoke.pdf is not a PDF (${JSON.stringify(head)}, ${size} bytes)`);
     process.stdout.write(`[smoke] exported ${pdf} (${size} bytes) through ${edge}\n`);
 
-    await launchAndSave(folder, md, '\n', { libs: true });
+    await launchAndSave(folder, md, '\n', { libs: true, exports: true });
     const crlfAfter = await launchAndSave(folder, crlfFile, '\r\n');
     if (eolOf(crlfAfter) !== 'crlf') fail(`crlf.md is ${eolOf(crlfAfter)} after the save, expected crlf`);
     process.stdout.write('[smoke] OK\n');
@@ -245,4 +270,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { htmlProblems, newestLog, eolOf, checkEditLibs };
+module.exports = { htmlProblems, newestLog, eolOf, checkEditLibs, checkExport };

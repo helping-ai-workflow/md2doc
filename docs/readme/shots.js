@@ -130,7 +130,7 @@ async function setDark(page) {
   for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft');
   await page.keyboard.up('Shift');
   await wait(500);
-  await shot(page, 'editor.jpg');
+  await shot(page, 'editor.jpg', undefined, 77);   // v3.26.0: 匯出 in the toolbar
 
   // Waveform editor.
   await page.keyboard.press('Escape');
@@ -142,7 +142,7 @@ async function setDark(page) {
   await wait(300);
   await page.locator('.ed-wave-edit-btn').click();
   await wait(1200);
-  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 }, 77);
+  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 }, 76);   // v3.26.0: 匯出 in the toolbar
   await page.context().close();
 
   await browser.close();

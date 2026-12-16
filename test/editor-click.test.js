@@ -2847,7 +2847,7 @@ check('source mode: gone from the page', DESKTOP, async (page) => {
     ta: !!document.querySelector('textarea.ed-source'),
     count: document.querySelectorAll('.ed-toolbar-btn').length,
   }));
-  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 22 });   // v3.21.1: + capture; v3.21.3: capture moved to the outline header
+  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 23 });   // v3.21.1: + capture; v3.21.3: capture moved to the outline header; v3.26.0: + export
 });
 
 check('save status: clean, dirty with save lit, then saved after Ctrl+S', DESKTOP, async (page, boot) => {
@@ -12815,6 +12815,257 @@ check('v31712: Enter in an emptied paragraph holding a space and a comment opens
   await page.keyboard.press('Enter'); await page.keyboard.type('W'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\nPrev.\n\nW\n\n<!-- k -->\n\nNext.\n', 'the bytes on disk');
 }, { md: '# Doc\n\nPrev.\n\nAlpha </span> <!-- k -->\n\nNext.\n' });
+
+// ── v3.26.0: 匯出 (the toolbar's export button and menu) and Ctrl+P ─────────
+// One hooks object per check (lib/editor/export.js's seams): `mode` makes the
+// copy to the destination fail the way Windows does when a PDF reader holds
+// the file (EBUSY) or the folder cannot be written (EACCES); `browser:
+// false` hands the export child a browser path that does not exist; openFile /
+// reveal record what 開啟 / 開啟資料夾 asked for instead of opening it.
+function exportHooks() {
+  const h = { mode: 'ok', browser: true, opened: [], tempRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-edclick-tmp-')) };
+  h.copyFile = (a, b) => {
+    if (h.mode === 'busy') throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    if (h.mode === 'unwritable') throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    fs.copyFileSync(a, b);
+  };
+  h.spawnChild = (args, o) => require('child_process').spawn(process.execPath, args, h.browser ? o
+    : Object.assign({}, o, { env: Object.assign({}, process.env, { PUPPETEER_EXECUTABLE_PATH: path.join(h.tempRoot, 'no-browser') }) }));
+  h.openFile = (f) => h.opened.push(['file', f]);
+  h.reveal = (f) => h.opened.push(['folder', f]);
+  return h;
+}
+const EXPORT_MD = '# 匯出測試\n\n**版本:** 0.9\n\n## One\n\nAlpha paragraph.\n\n## Two\n\nBravo.\n\n## Three\n\nCharlie.\n';
+async function exportBanner(page) {
+  await page.waitForSelector('.ed-conflict[data-export-banner]', { timeout: 60000 });
+  await wait(100);
+  return page.evaluate(() => {
+    const el = document.querySelector('.ed-conflict[data-export-banner]');
+    return { level: el.getAttribute('data-level'), text: el.querySelector('.ed-msg-text').textContent,
+      buttons: [...el.querySelectorAll('button:not(.ed-msg-x)')].map((b) => (b.className ? b.className + ':' : '') + b.textContent),
+      x: !!el.querySelector('.ed-msg-x'), count: document.querySelectorAll('.ed-conflict').length };
+  });
+}
+async function pickExport(page, row) {
+  await page.locator('[data-ed-tb="export"]').click();
+  await page.locator('.ed-toolbar-menu [data-export="' + row + '"]').click();
+}
+
+const EXPORT_LAYOUT_HOOKS = exportHooks();
+check('export: the button sits after save and opens the 264px menu under it', DESKTOP, async (page) => {
+  const bar = await page.evaluate(() => {
+    const kids = [...document.querySelector('.ed-toolbar').children].slice(0, 4);
+    const b = document.querySelector('[data-ed-tb="export"]');
+    return { kids: kids.map((k) => k.getAttribute('data-ed-tb') || k.className), title: b.title, aria: b.getAttribute('aria-label'),
+      disabled: b.disabled, icon: b.innerHTML.includes('M21 15v4a2 2 0 0 1-2 2H5') };
+  });
+  assert.deepStrictEqual(bar, { kids: ['save', 'export', 'ed-toolbar-sep', 'undo'], title: '匯出', aria: '匯出', disabled: false, icon: true },
+    'save, export, then the first separator');
+  await page.locator('[data-ed-tb="export"]').click(); await wait(150);
+  const m = await page.evaluate(() => {
+    const btn = document.querySelector('[data-ed-tb="export"]').getBoundingClientRect();
+    const menu = document.querySelector('.ed-toolbar-menu');
+    const r = menu.getBoundingClientRect();
+    const rows = [...menu.querySelectorAll('.ed-toolbar-menu-btn')];
+    const cs = getComputedStyle(document.querySelector('[data-ed-tb="export"]'));
+    const accent = getComputedStyle(document.body).getPropertyValue('--md-accent').trim();
+    const probe = document.createElement('i'); probe.style.color = accent; document.body.appendChild(probe);
+    const accentRgb = getComputedStyle(probe).color; probe.remove();
+    return {
+      w: r.width, dTop: r.top - btn.bottom, dLeft: r.left - btn.left, z: getComputedStyle(menu).zIndex,
+      rows: rows.map((b) => [b.querySelector('.ed-tb-menu-label').textContent, b.querySelector('.ed-tb-menu-hint').textContent]),
+      icons: rows.map((b) => b.querySelector('.ed-tb-menu-ico svg').getAttribute('width')),
+      flex: rows.map((b) => getComputedStyle(b).display + ' ' + getComputedStyle(b).gap),
+      hintRight: rows.map((b) => Math.round(b.getBoundingClientRect().right - b.querySelector('.ed-tb-menu-hint').getBoundingClientRect().right)),
+      foot: menu.querySelector('.ed-tb-menu-foot').textContent,
+      footRule: getComputedStyle(menu.querySelector('.ed-tb-menu-foot')).borderTopWidth,
+      pressed: cs.color === accentRgb && document.querySelector('[data-ed-tb="export"]').hasAttribute('data-ed-menu-open'),
+    };
+  });
+  assert.strictEqual(m.w, 264, 'menu width');
+  assert.ok(Math.abs(m.dTop - 4) < 0.6 && Math.abs(m.dLeft) < 0.6, 'under the button, 4px down, left-aligned ' + JSON.stringify(m));
+  assert.strictEqual(m.z, '102');
+  assert.deepStrictEqual(m.rows, [['匯出 PDF', 'doc.pdf'], ['匯出 HTML（單一檔案）', 'doc.html'], ['列印…', /Mac/.test(await page.evaluate(() => navigator.platform)) ? '⌘P' : 'Ctrl+P']]);
+  assert.deepStrictEqual(m.icons, ['16', '16', '16']);
+  assert.deepStrictEqual(m.flex, ['flex 8px', 'flex 8px', 'flex 8px']);
+  assert.deepStrictEqual(m.hintRight, [10, 10, 10], 'hints flush right, inside the 10px padding');
+  assert.strictEqual(m.foot, '檔案存到 .md 所在的資料夾，同名檔案會被覆蓋');
+  assert.strictEqual(m.footRule, '1px');
+  // The footer's two lines split evenly (text-wrap: balance): no lone 「蓋」.
+  const footLines = await page.evaluate(() => {
+    const t = document.querySelector('.ed-tb-menu-foot').firstChild;
+    const r = document.createRange(); const lines = []; let top = null; let cur = '';
+    for (let i = 0; i < t.length; i++) {
+      r.setStart(t, i); r.setEnd(t, i + 1);
+      const y = Math.round(r.getBoundingClientRect().top);
+      if (top !== null && y !== top) { lines.push(cur); cur = ''; }
+      top = y; cur += t.data[i];
+    }
+    lines.push(cur);
+    return lines;
+  });
+  assert.ok(footLines.length <= 2 && footLines[footLines.length - 1].length >= 4, 'footer lines split evenly: ' + JSON.stringify(footLines));
+  assert.ok(m.pressed, 'the button is drawn pressed (accent) while its menu is open');
+  // A press elsewhere closes it and the button stops looking pressed.
+  await page.locator('main.content p').first().click(); await wait(150);
+  assert.deepStrictEqual(await page.evaluate(() => ({ menu: !!document.querySelector('.ed-toolbar-menu'),
+    open: document.querySelector('[data-ed-tb="export"]').hasAttribute('data-ed-menu-open') })), { menu: false, open: false });
+  // 列印… calls window.print() and closes the menu.
+  await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
+  await pickExport(page, 'print'); await wait(150);
+  assert.deepStrictEqual(await page.evaluate(() => ({ n: window.__printed, menu: !!document.querySelector('.ed-toolbar-menu') })), { n: 1, menu: false });
+}, { srv: { exportHooks: EXPORT_LAYOUT_HOOKS } });
+
+const EXPORT_KEYS_HOOKS = exportHooks();
+check('export: Alt+F10 lands on it, Enter opens, ↑↓ move, Esc closes, Enter exports', DESKTOP, async (page, boot) => {
+  await page.locator('main.content p').first().click(); await wait(150);
+  await page.keyboard.press('Alt+F10'); await wait(150);
+  const at = () => page.evaluate(() => ({ at: document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav'),
+    menu: !!document.querySelector('.ed-toolbar-menu'),
+    cur: [...document.querySelectorAll('.ed-toolbar-menu-btn')].findIndex((b) => b.hasAttribute('data-ed-tb-menu-cursor')) }));
+  assert.deepStrictEqual(await at(), { at: 'export', menu: false, cur: -1 }, 'a clean page: the first lit button is 匯出');
+  await page.keyboard.press('Enter'); await wait(150);
+  assert.deepStrictEqual(await at(), { at: 'export', menu: true, cur: -1 });
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await wait(100);
+  assert.deepStrictEqual(await at(), { at: 'export', menu: true, cur: 2 }, 'three steps down: 列印…');
+  await page.keyboard.press('ArrowUp'); await wait(100);
+  assert.deepStrictEqual(await at(), { at: 'export', menu: true, cur: 1 });
+  await page.keyboard.press('Escape'); await wait(100);
+  assert.deepStrictEqual(await at(), { at: 'export', menu: false, cur: -1 }, 'Esc takes the menu, the keyboard mode stays');
+  await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await wait(100);
+  await page.keyboard.press('Enter');
+  const b = await exportBanner(page);
+  assert.deepStrictEqual(b, { level: 'notice', text: '已匯出 doc.html', buttons: ['開啟', 'alt:開啟資料夾'], x: false, count: 1 });
+  assert.ok(fs.readFileSync(path.join(path.dirname(boot.mdPath), 'doc.html'), 'utf8').includes('<title>Editor Fixture</title>'), 'doc.html written beside doc.md');
+}, { srv: { exportHooks: EXPORT_KEYS_HOOKS } });
+
+const EXPORT_PDF_HOOKS = exportHooks();
+check('export: PDF spins and says so while it runs, then the notice opens the file and the folder', DESKTOP, async (page, boot) => {
+  await pickExport(page, 'pdf');
+  const during = await page.evaluate(() => {
+    const b = document.querySelector('[data-ed-tb="export"]');
+    const st = document.querySelector('.ed-toolbar-status');
+    const spin = b.querySelector('svg.ed-spin');
+    return { disabled: b.disabled, spin: !!spin, anim: spin ? getComputedStyle(spin).animationName + ' ' + getComputedStyle(spin).animationDuration : '',
+      status: st.getAttribute('data-state'), text: st.textContent, statusSpin: !!st.querySelector('svg.ed-spin[width="16"]') };
+  });
+  assert.deepStrictEqual(during, { disabled: true, spin: true, anim: 'ed-spin 1s', status: 'exporting', text: '正在匯出 PDF…', statusSpin: true });
+  const b = await exportBanner(page);
+  assert.deepStrictEqual(b, { level: 'notice', text: '已匯出 doc.pdf', buttons: ['開啟', 'alt:開啟資料夾'], x: false, count: 1 });
+  const after = await page.evaluate(() => ({ disabled: document.querySelector('[data-ed-tb="export"]').disabled,
+    spin: !!document.querySelector('[data-ed-tb="export"] svg.ed-spin'),
+    status: document.querySelector('.ed-toolbar-status').getAttribute('data-state') }));
+  assert.deepStrictEqual(after, { disabled: false, spin: false, status: 'clean' }, 'back to the save status');
+  const pdf = path.join(path.dirname(boot.mdPath), 'doc.pdf');
+  assert.strictEqual(fs.readFileSync(pdf).subarray(0, 5).toString('latin1'), '%PDF-');
+  // The notice's look: the primary button is the accent, the other outlined.
+  const look = await page.evaluate(() => {
+    const [p, a] = document.querySelectorAll('.ed-conflict[data-export-banner] button');
+    return { p: getComputedStyle(p).backgroundColor !== 'rgba(0, 0, 0, 0)', a: getComputedStyle(a).backgroundColor, ac: getComputedStyle(a).color === getComputedStyle(p).backgroundColor };
+  });
+  assert.deepStrictEqual(look, { p: true, a: 'rgba(0, 0, 0, 0)', ac: true });
+  EXPORT_PDF_HOOKS.opened.length = 0;
+  await page.locator('.ed-conflict[data-export-banner] button', { hasText: '開啟資料夾' }).click(); await wait(300);
+  assert.deepStrictEqual(EXPORT_PDF_HOOKS.opened, [['folder', pdf]], '開啟資料夾 reveals the file');
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-conflict')), false, 'and takes the notice down');
+  await pickExport(page, 'pdf'); await exportBanner(page);
+  await page.locator('.ed-conflict[data-export-banner] button', { hasText: /^開啟$/ }).click(); await wait(300);
+  assert.deepStrictEqual(EXPORT_PDF_HOOKS.opened, [['folder', pdf], ['file', pdf]], '開啟 opens the file');
+}, { srv: { exportHooks: EXPORT_PDF_HOOKS }, md: EXPORT_MD });
+
+const EXPORT_ERR_HOOKS = exportHooks();
+check('export: one error card at a time, each with its way out', DESKTOP, async (page, boot) => {
+  const H = EXPORT_ERR_HOOKS;
+  const dir = path.dirname(boot.mdPath);
+  H.mode = 'ok'; H.browser = false;
+  await pickExport(page, 'pdf');
+  let b = await exportBanner(page);
+  assert.deepStrictEqual(b, { level: 'error', text: '找不到 Microsoft Edge 或 Chrome，無法產生 PDF。可以先匯出 HTML，再用瀏覽器列印成 PDF。',
+    buttons: ['匯出 HTML'], x: true, count: 1 });
+  assert.ok(!fs.existsSync(path.join(dir, 'doc.pdf')), 'no PDF written');
+  const oneLine = await page.evaluate(() => {
+    const btn = document.querySelector('.ed-conflict[data-export-banner] button:not(.ed-msg-x)');
+    const r = document.createRange(); r.selectNodeContents(btn);
+    return r.getClientRects().length;
+  });
+  assert.strictEqual(oneLine, 1, '匯出 HTML stays on one line beside the long message');
+  await page.locator('.ed-conflict[data-export-banner] button', { hasText: '匯出 HTML' }).click();
+  await page.waitForFunction(() => /已匯出 doc\.html/.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 60000 });
+  assert.ok(fs.existsSync(path.join(dir, 'doc.html')), '匯出 HTML wrote doc.html');
+  H.browser = true; H.mode = 'busy';
+  await pickExport(page, 'html');
+  await page.waitForFunction(() => /正在被其他程式開啟/.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 60000 });
+  b = await exportBanner(page);
+  assert.deepStrictEqual(b, { level: 'error', text: 'doc.html 正在被其他程式開啟（例如 PDF 閱讀器），請先關閉它。', buttons: ['重試'], x: true, count: 1 });
+  H.mode = 'ok';
+  await page.locator('.ed-conflict[data-export-banner] button', { hasText: '重試' }).click();
+  await page.waitForFunction(() => /已匯出 doc\.html/.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 60000 });
+  H.mode = 'unwritable';
+  await pickExport(page, 'html');
+  await page.waitForFunction(() => /無法寫入/.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 60000 });
+  b = await exportBanner(page);
+  assert.deepStrictEqual(b, { level: 'error', text: '無法寫入這個資料夾。', buttons: ['改存到暫存資料夾'], x: true, count: 1 });
+  H.mode = 'ok';
+  await page.locator('.ed-conflict[data-export-banner] button', { hasText: '改存到暫存資料夾' }).click();
+  await page.waitForFunction(() => /已匯出 /.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 60000 });
+  const tmpPath = path.join(H.tempRoot, 'md2doc-export', 'doc.html');
+  b = await exportBanner(page);
+  assert.strictEqual(b.text, '已匯出 ' + tmpPath, 'the notice names the full temporary path');
+  assert.ok(fs.existsSync(tmpPath));
+  // The error card is the error level's: under the toolbar, with a ✕.
+  H.mode = 'busy';
+  await pickExport(page, 'html');
+  await page.waitForFunction(() => /正在被其他程式開啟/.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 60000 });
+  const pos = await page.evaluate(() => {
+    const c = document.querySelector('.ed-conflict').getBoundingClientRect();
+    return Math.round(c.top - document.querySelector('.ed-toolbar').getBoundingClientRect().bottom);
+  });
+  assert.strictEqual(pos, 10, 'the card sits 10px under the toolbar');
+  await page.locator('.ed-conflict .ed-msg-x').click(); await wait(100);
+  assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-conflict').length), 0, '✕ closes it');
+  H.mode = 'ok';
+}, { srv: { exportHooks: EXPORT_ERR_HOOKS }, md: EXPORT_MD });
+
+const EXPORT_DIRTY_HOOKS = exportHooks();
+check('export: unsaved edits are exported, not saved, and the notice says so', DESKTOP, async (page, boot) => {
+  await page.locator('main.content p', { hasText: 'Alpha paragraph.' }).click();
+  await page.keyboard.press('End'); await page.keyboard.type(' UNSAVED'); await wait(300);
+  await pickExport(page, 'html');
+  const b = await exportBanner(page);
+  assert.strictEqual(b.text, '已匯出 doc.html（含尚未儲存的修改）');
+  const dir = path.dirname(boot.mdPath);
+  assert.ok(fs.readFileSync(path.join(dir, 'doc.html'), 'utf8').includes('Alpha paragraph. UNSAVED'), 'the export holds the unsaved text');
+  assert.ok(!fs.readFileSync(boot.mdPath, 'utf8').includes('UNSAVED'), 'the .md is not saved');
+  const st = await page.evaluate(() => ({ status: document.querySelector('.ed-toolbar-status').getAttribute('data-state'),
+    save: document.querySelector('[data-ed-tb="save"]').disabled, active: document.activeElement && document.activeElement.className }));
+  assert.deepStrictEqual({ status: st.status, save: st.save }, { status: 'dirty', save: false }, 'still unsaved');
+  assert.ok(/ed-wys-armed/.test(st.active), 'the caret stays in the paragraph: ' + st.active);
+  await page.keyboard.type('!'); await wait(200);
+  assert.ok(await page.evaluate(() => /UNSAVED!/.test(document.querySelector('main.content').textContent)), 'typing goes on where it was');
+}, { srv: { exportHooks: EXPORT_DIRTY_HOOKS }, md: EXPORT_MD });
+
+check('print: Ctrl+P on the edit page prints what screenshot mode shows', DESKTOP, async (page) => {
+  await page.locator('main.content p').first().click(); await wait(150);
+  await page.emulateMedia({ media: 'print' });
+  const r = await page.evaluate(() => {
+    const d = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).display : 'absent'; };
+    return {
+      toolbar: d('.ed-toolbar'), sidebar: d('.reader-sidebar'), splitter: d('.sidebar-splitter'),
+      theme: d('.md2doc-theme-toggle'), handle: d('.ed-handle'), insert: d('.ed-insert'),
+      pad: getComputedStyle(document.querySelector('.page-layout')).paddingTop,
+      contentPad: getComputedStyle(document.querySelector('main.content')).paddingLeft,
+      tbh: getComputedStyle(document.body).getPropertyValue('--ed-toolbar-h').trim(),
+      outline: getComputedStyle(document.querySelector('.ed-wys-armed')).outlineStyle,
+    };
+  });
+  for (const k of ['toolbar', 'sidebar', 'splitter', 'theme', 'handle', 'insert']) {
+    assert.ok(r[k] === 'none' || r[k] === 'absent', k + ' is not printed: ' + JSON.stringify(r));
+  }
+  assert.deepStrictEqual({ pad: r.pad, contentPad: r.contentPad, tbh: r.tbh, outline: r.outline },
+    { pad: '0px', contentPad: '0px', tbh: '0px', outline: 'none' }, 'no toolbar band, no gutter, no edit ring');
+  await page.emulateMedia({ media: 'screen' });
+  assert.notStrictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-toolbar')).display), 'none', 'the screen keeps its toolbar');
+});
 
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
