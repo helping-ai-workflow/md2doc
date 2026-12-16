@@ -25695,7 +25695,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await openGutterMenu(page, sel);
       const labels = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
         .filter((b) => !b.hidden).map((b) => b.textContent));
-      assert.deepStrictEqual(labels, ['建立副本', '刪除', 'MD 原始碼'], 'no 轉換成 on the front matter: ' + JSON.stringify(labels));
+      assert.deepStrictEqual(labels, ['上移', '下移', '建立副本', '刪除', 'MD 原始碼'], 'no 轉換成 on the front matter: ' + JSON.stringify(labels));
+      // v3.28.0 (with v3.27.0's 上移 / 下移): the front matter only counts at
+      // byte 0, so neither moves it.
+      assert.deepStrictEqual(await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+        .filter((b) => b.textContent === '上移' || b.textContent === '下移').map((b) => b.disabled)), [true, true],
+        'the front matter cannot be moved');
       await page.keyboard.press('Escape');
       await openBlockEditor(page, sel);
       await page.waitForSelector(sel + ' textarea.ed-raw');
