@@ -36,8 +36,13 @@ function workflowShards() {
     assert.ok(shardList, 'browser.yml has a shard matrix list after the ' + suite + ' shard count');
     const want = Array.from({ length: found[suite] }, (_, i) => String(i + 1));
     assert.deepStrictEqual(shardList[1].split(',').map((s) => s.trim()), want, suite + ' matrix lists shards 1..' + found[suite]);
-    const env = /MD2DOC_SHARD:\s*\$\{\{\s*matrix\.shard\s*\}\}\/(\d+)/.exec(yml.slice(m.index));
-    assert.ok(env && Number(env[1]) === found[suite], suite + ' job sets MD2DOC_SHARD to <shard>/' + found[suite]);
+    // The step that runs the suite (several suites can share one job) sets
+    // MD2DOC_SHARD to <shard>/N in its own env.
+    const runAt = yml.indexOf('run: node test/' + suite + '.test.js');
+    assert.ok(runAt !== -1, 'browser.yml has a step running test/' + suite + '.test.js');
+    const step = yml.slice(yml.lastIndexOf('- name:', runAt), runAt);
+    const env = /MD2DOC_SHARD:\s*\$\{\{\s*matrix\.shard\s*\}\}\/(\d+)/.exec(step);
+    assert.ok(env && Number(env[1]) === found[suite], suite + ' step sets MD2DOC_SHARD to <shard>/' + found[suite]);
   }
   return found;
 }
@@ -100,15 +105,23 @@ function listLong(file, extra) {
   return out.split('\n').filter(Boolean);
 }
 
-// ci.yml's matrix, one `- { group: …, shard: i/N, workers: K }` line per job.
+// ci.yml's matrix, one `- { run: '<part> + <part>' }` line per job, each part
+// `<group>[ i/N][ xK]`, read by run-suites.js's own parser (the one the job
+// runs), so the parts below are exactly what CI runs. Flattened: one entry
+// per part, whichever job it is in.
 function ciJobs() {
   const yml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
-  const jobs = [];
-  const re = /^\s*-\s*\{\s*group:\s*([\w-]+)\s*(?:,\s*shard:\s*(\d+)\/(\d+)\s*)?(?:,\s*workers:\s*(\d+)\s*)?\}\s*$/gm;
+  const lines = [];
+  const re = /^\s*-\s*\{\s*run:\s*'([^']*)'\s*\}\s*$/gm;
   let m;
-  while ((m = re.exec(yml))) jobs.push({ group: m[1], shard: m[2] ? { index: Number(m[2]), total: Number(m[3]) } : null, workers: m[4] ? Number(m[4]) : 1 });
-  assert.ok(jobs.length > 0, 'ci.yml lists its test jobs as "- { group: … }" lines');
-  return jobs;
+  while ((m = re.exec(yml))) lines.push(m[1]);
+  assert.ok(lines.length > 0, "ci.yml lists its test jobs as \"- { run: '…' }\" lines");
+  assert.ok(/node test\/tools\/run-suites\.js --run "\$\{\{ matrix\.run \}\}"/.test(yml), 'ci.yml runs each matrix line through run-suites.js --run');
+  const all = runSuites.groups();
+  const parts = [];
+  for (const line of lines) parts.push(...runSuites.parseRun(line, all));
+  console.log('ci.yml: ' + lines.length + ' test job(s): ' + lines.join(' | '));
+  return parts;
 }
 
 const jobs = ciJobs();
