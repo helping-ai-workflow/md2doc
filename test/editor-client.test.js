@@ -1095,7 +1095,7 @@ const shortcutOrderChecks = [
     'Ctrl+Enter (raw-editor commit) must preventDefault() before commit()'],
   // §10-gap fix (review): Esc inside the raw editor went through
   // cancelAndMaybeDiscard() (restore() + the pristine-insert auto-remove
-  // check). v3.25.0 (4A): Esc applies the box — escLeave() answers commit()
+  // check). v3.27.0 (4A): Esc applies the box — escLeave() answers commit()
   // for a changed box and cancelAndMaybeDiscard() for an untouched one (pinned
   // after this list); ✕ is the cancel.
   [/e\.key === 'Escape'\)\s*\{(?:\s*\/\/[^\n]*)*\s*e\.preventDefault\(\);\s*leaveByKey\(escLeave\(\)\);/,
@@ -1106,7 +1106,7 @@ const shortcutOrderChecks = [
 for (const [re, msg] of shortcutOrderChecks) {
   assert.ok(re.test(src), msg);
 }
-// v3.25.0 (4A): Esc commits a changed raw box and cancels an untouched one
+// v3.27.0 (4A): Esc commits a changed raw box and cancels an untouched one
 // (no write; a pristine insert goes away), and ✕ alone cancels.
 assert.ok(/function escLeave\(\) \{ return self\.hasChanges\(\) \? commit : cancelAndMaybeDiscard; \}/.test(src),
   'escLeave() must answer commit for a changed box and cancelAndMaybeDiscard for an untouched one');
@@ -1838,7 +1838,7 @@ function countInCode(source, needle) {
   // site: commitTransientAsListPara() — a depth transient (a continuation
   // paragraph) commits by one commitRangeEdit() over its item's list span and
   // owns its rollback (+1). 1 declaration + 32 call lines = 33.
-  // MIGRATED by v3.25.0 (33 -> 34). ONE genuinely new commit-then-render
+  // MIGRATED by v3.27.0 (33 -> 34). ONE genuinely new commit-then-render
   // site: findReplace() — 取代 / 全部取代 write every replaced block through
   // one commitRangeEdit() over the lines from the first to the last and own
   // its rollback (+1). 1 declaration + 33 call lines = 34.

@@ -494,7 +494,7 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   }
   assert.strictEqual(rw('![a](x.png)  ', { alt: 'b\\c' }), '![b&#92;c](x.png)  ');
   assert.strictEqual(rw('![a](x.png)', {}), '![a](x.png)');
-  // v3.25.0 (10A): the title as the figure's caption — written in double
+  // v3.27.0 (10A): the title as the figure's caption — written in double
   // quotes (a quote or a backslash escaped), replaced in place, taken away
   // with its space by '', and read back as typed.
   assert.strictEqual(rw('![a](x.png)', { title: '圖 1：A' }), '![a](x.png "圖 1：A")');

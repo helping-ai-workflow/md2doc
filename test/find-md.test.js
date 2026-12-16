@@ -1,5 +1,5 @@
 'use strict';
-// v3.25.0 (5): the pure core of find & replace (lib/editor/find-md.js) — the
+// v3.27.0 (5): the pure core of find & replace (lib/editor/find-md.js) — the
 // visible text of a block built from its source, the map back into the
 // source, matching, and replacements that never touch a syntax marker.
 const assert = require('assert');

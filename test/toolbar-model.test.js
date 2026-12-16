@@ -16,7 +16,7 @@ function ok(cond, msg) {
 // --- BUTTONS roster ----------------------------------------------------------
 
 ok(Array.isArray(tm.BUTTONS), 'BUTTONS is an array');
-eq(tm.BUTTONS.length, 24, '24 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.25.0 加尋找與取代、鍵盤快捷鍵）');
+eq(tm.BUTTONS.length, 25, '25 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出；v3.27.0 加尋找與取代、鍵盤快捷鍵）');
 ok(!tm.BUTTONS.some((b) => b.id === 'capture'), 'v3.21.3: the camera lives in the outline header, not the toolbar');
 ok(!tm.BUTTONS.some((b) => b.id === 'preview'), 'the source-mode button is gone');
 
@@ -57,7 +57,7 @@ for (const b of tm.BUTTONS) {
 
 // exact roster from spec §4 table, per-group in render order
 const expectedByGroup = {
-  file: ['save'],
+  file: ['save', 'export'],
   history: ['undo', 'redo'],
   block: ['headings', 'quote', 'code', 'list', 'ordered-list', 'check'],
   inline: ['bold', 'italic', 'strike', 'inline-code', 'link'],
@@ -70,8 +70,26 @@ for (const g of tm.GROUPS) {
     'group ' + g + ' roster matches spec §4 table');
 }
 
-// `export▾` was pulled out of scope (no browser-reachable export path).
-ok(!ids.includes('export'), 'export is not part of the 22 (moved out of scope)');
+// v3.26.0: 匯出 sits directly after 存檔, before the first separator.
+eq(ids.slice(0, 2), ['save', 'export'], 'export is the second button, right after save');
+eq(tm.BUTTONS[1].icon, 'download', 'export draws the Lucide download icon');
+eq(tm.BUTTONS[1].title, '匯出', 'export title / aria-label is 匯出');
+
+// v3.26.0: never disabled except while an export runs — no block, a clean
+// document, a continuation paragraph, an empty transient all leave it on.
+{
+  const ctxs = [
+    { blockType: null }, { blockType: undefined, dirty: false }, { dirty: true },
+    { inListPara: true }, { transient: 'empty' }, { blockType: 'heading', headingDepth: 1 },
+  ];
+  for (const o of ctxs) {
+    eq(tm.deriveState(Object.assign({ blockType: 'paragraph', indent: 0 }, o)).export.disabled, false,
+      'export enabled for ' + JSON.stringify(o));
+  }
+  eq(tm.deriveState({ blockType: 'paragraph', exporting: true }).export.disabled, true, 'export disabled while exporting');
+  eq(tm.deriveState({ blockType: null, exporting: true }).export.disabled, true, 'export disabled while exporting, no block');
+  eq(tm.deriveState({ blockType: 'paragraph', exporting: true }).save.disabled, true, 'exporting touches nothing else');
+}
 
 // --- deriveState: every button gets an entry --------------------------------
 
@@ -194,8 +212,8 @@ function baseCtx(overrides) {
 
 {
   const state = tm.deriveState(baseCtx({ blockType: null }));
-  // v3.25.0: + the two panels (find, shortcuts), which touch no block.
-  const allowed = new Set(['undo', 'redo', 'outline', 'find', 'shortcuts']);
+  // v3.26.0: + export; v3.27.0: + the two panels (find, shortcuts), which touch no block.
+  const allowed = new Set(['undo', 'redo', 'outline', 'export', 'find', 'shortcuts']);
   for (const id of ids) {
     if (allowed.has(id)) {
       eq(state[id].disabled, false, id + ' stays enabled with no block');
@@ -205,7 +223,7 @@ function baseCtx(overrides) {
   }
 }
 
-// v3.25.0: 尋找與取代 and 鍵盤快捷鍵 are pressed while their panel is open,
+// v3.27.0: 尋找與取代 and 鍵盤快捷鍵 are pressed while their panel is open,
 // and only then; both sit in the view group, find left of outline, shortcuts last.
 {
   const closed = tm.deriveState(baseCtx({}));
@@ -328,7 +346,7 @@ function baseCtx(overrides) {
           for (const indent of [0, 1, 2]) {
             for (const headingDepth of [1, 2, 3, 4, 5, 6]) {
               for (const hasSelection of [false, true]) {
-                // v3.25.0: the two panels' open flags join the sweep.
+                // v3.27.0: the two panels' open flags join the sweep.
                 for (const panels of [false, true]) {
                   combos++;
                   const st = tm.deriveState({ blockType, indent, headingDepth,

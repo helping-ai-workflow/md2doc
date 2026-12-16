@@ -33,7 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-// The toolbar's button count, read off the roster (v3.25.0: 24; toolbar-model.test.js pins the number).
+// The toolbar's button count, read off the roster (v3.27.0: 24; toolbar-model.test.js pins the number).
 const TOOLBAR_ROSTER_LEN = require('../lib/editor/toolbar-model.js').BUTTONS.length;
 const puppeteer = require('puppeteer');
 const { createEditorServer } = require('../lib/editor/server.js');
@@ -13097,7 +13097,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         const labels = await page.evaluate(() =>
           Array.from(document.querySelectorAll('.ed-slash-menu .ed-slash-item'))
             .map((b) => b.querySelector('.ed-slash-label').textContent));
-        // v3.25.0 (7): 25 items (16 before).
+        // v3.27.0 (7): 25 items (16 before).
         assert.deepStrictEqual(labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖'],
           '＋ must open the "/" menu with all 25 blocks, in order');
         assert.deepStrictEqual(
@@ -24071,7 +24071,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    it back. __edTestForceRerender() runs the REAL rerenderAll() (see
     //    client.js's own comment on that seam), which is the only way to reach
     //    that swap without going through a commit first. The bar must still be
-    //    there, still be the ONLY one, still carry the whole 22-button roster
+    //    there, still be the ONLY one, still carry the whole roster
     //    — and still be LIVE, not merely present: resetToolbarBlock() zeroes
     //    the tracked block on every rerender, so what a post-rerender click
     //    meets is the model's documented no-block state (undo / redo /
@@ -25443,7 +25443,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         await page.waitForSelector(paraSel + ' textarea.ed-raw', { timeout: 5000 });
         await page.focus(paraSel + ' textarea.ed-raw');
         await page.keyboard.type(' MYWORDS');
-        // v3.25.0 (4A): Esc applies the box now; ✕ is the discard this pins.
+        // v3.27.0 (4A): Esc applies the box now; ✕ is the discard this pins.
         await page.click(paraSel + ' .ed-cancel');
         await settleEditor(page);
 

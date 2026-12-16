@@ -65,6 +65,15 @@ jobs:
           node-version: '20'
       - name: Install
         run: npm ci || npm install
+      # v3.26.0: test/cli-pdf.test.js reads the PDF's pages and metadata with
+      # pdftotext / pdfinfo (the footer, the contents page, no page ending
+      # with a heading). `apt-get update` exits 100 when ANY source fails (the
+      # runner's packages.microsoft.com answered 403 on 2026-12-16 and failed
+      # a browser job's install that way); the Ubuntu lists it did fetch are
+      # enough for poppler-utils, so its status is not the step's.
+      - name: Install poppler-utils
+        if: matrix.group == 'main'
+        run: command -v pdftotext || ((sudo apt-get update || true) && sudo apt-get install -y poppler-utils)
       - name: Test
         env:
           MD2DOC_SHARD: ${{ matrix.shard }}

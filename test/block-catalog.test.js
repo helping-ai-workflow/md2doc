@@ -1,10 +1,10 @@
 'use strict';
 // v3.15.0 T1: the "/" menu's block catalogue (lib/editor/block-catalog.js) —
-// its items (16; 25 since v3.25.0), their groups, the filter (D7) and the skeletons (D5).
+// its items (16; 25 since v3.27.0), their groups, the filter (D7) and the skeletons (D5).
 const assert = require('assert');
 const cat = require('../lib/editor/block-catalog.js');
 const ids = (q) => cat.filterSlashItems(q).map((i) => i.id);
-// v3.25.0 (7): + 標題 4, 折疊區塊, the five callouts (提示框), 暫存器欄位 and draw.io 圖.
+// v3.27.0 (7): + 標題 4, 折疊區塊, the five callouts (提示框), 暫存器欄位 and draw.io 圖.
 assert.deepStrictEqual(cat.SLASH_ITEMS.map((i) => i.id), ['text','h1','h2','h3','h4','ul','ol','task','quote','code','divider','table','image','details',
   'note','tip','important','warning','caution','mermaid','graphviz','wavedrom','math','reg','drawio']);
 assert.deepStrictEqual(cat.SLASH_GROUPS.map((g) => g.label), ['基本','清單','區塊','提示框','圖表']);
