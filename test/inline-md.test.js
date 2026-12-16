@@ -1097,7 +1097,17 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   assert.strictEqual(md(chip('$x$'), '。').md, '$x$。', 'v3280 chip: allowed punctuation after');
   assert.strictEqual(md('a ', chip('$x$')).md, 'a $x$', 'v3280 chip: at the end');
   assert.strictEqual(md(chip('$x$')).md, '$x$', 'v3280 chip: alone');
-  assert.strictEqual(md('為', chip('$W$'), '是').md, '為 $W$ 是', 'v3280 chip: a space on each side that needs one');
+  // v3.28.0 (3C): a CJK neighbour reads as a formula (lib/md2doc.js's rule),
+  // so it is written as typed; a Latin one gets the space.
+  assert.strictEqual(md('為', chip('$W$'), '是').md, '為$W$是', 'v3280 chip: CJK neighbours, no space');
+  assert.strictEqual(md('（', chip('$W$'), '）').md, '（$W$）', 'v3280 chip: fullwidth punctuation, no space');
+  assert.strictEqual(md('a', chip('$W$'), 'b').md, 'a $W$ b', 'v3280 chip: a space on each Latin side');
+  // The class is lib/md2doc.js's, kept equal by hand.
+  {
+    const fs = require('fs');
+    const cls = (f) => /const CJK_MATH_NEIGHBOUR = (\/[^\n]*\/);/.exec(fs.readFileSync(require.resolve(f), 'utf8'))[1];
+    assert.strictEqual(cls('../lib/editor/inline-md.js'), cls('../lib/md2doc.js'), 'v3280: the same CJK class on both sides');
+  }
   assert.strictEqual(md('a ', chip('$x$'), chip('$y$')).md, 'a $x$ $y$', 'v3280 chip: two chips touching');
   assert.strictEqual(md('a ', chip('$$\\sum$$'), ' b').md, 'a $$\\sum$$ b', 'v3280 chip: inline display source');
   assert.strictEqual(md('cost $5 and ', chip('$x$'), ' y').md, 'cost \\$5 and $x$ y', 'v3280 chip: a typed $ next to a formula is escaped');

@@ -17262,7 +17262,8 @@ check('v3280 inline math: an IME character composed right after the formula land
   await cdp.send('Input.insertText', { text: '你' });
   await renderIdle(page); await wait(100);
   assert.strictEqual(await page.locator('.ed-block .ed-math').count(), 1, 'the formula is still one chip');
-  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W$ 你 為寬度。\n\nOmega.\n');
+  // 3C: a CJK character right after a formula needs no space.
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W$你 為寬度。\n\nOmega.\n');
 }, { md: V3280_MATH, engines: ['chromium'] });
 check('v3280 inline math: an IME composition in the LaTeX field is not taken as Enter', DESKTOP, async (page, boot) => {
   await v3280Chip(page).click(); await wait(300);

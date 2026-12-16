@@ -95,9 +95,14 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
   `inlineMathChips`, set beside `blockMathText`): `span.ed-math[data-md2doc-math="<source as written>"][contenteditable=false]`,
   so a paragraph (heading, item, cell, footnote text) holding a formula stays armed (before, its KaTeX markup made it
   unsupported and the whole paragraph opened as a raw box). `inline-md.js` writes the chip back verbatim
-  (`mathChipPiece(`) and `settleMathChips(` adds ONE space where KaTeX's inline rule would otherwise not read it as a
-  formula (a `$` right after plain text, or any character after it but a space / its punctuation; not at the start or end
-  of a mark's or link's own content, which marked lexes on its own). The chip's sentinel is U+F8F1, NOT U+E000
+  (`mathChipPiece(`) and `settleMathChips(` adds ONE space where the inline rule would otherwise not read it as a
+  formula (a `$` right after a Latin letter or digit, or one of those right after it; not at the start or end of a mark's
+  or link's own content, which marked lexes on its own). The inline rule is md2doc's own since 3C (owner decision):
+  `inlineMathExtension(` / `INLINE_MATH_RULE` in `lib/md2doc.js`, marked-katex-extension's rule plus
+  `CJK_MATH_NEIGHBOUR` (CJK characters, fullwidth punctuation) on both sides, so `寬度$W$為` is math in the reader, the
+  PDF and the edit page; the extension's own inline rule is filtered out, its block rule kept. inline-md.js carries the
+  same class (a unit row compares the two sources). Audited when it went in: no `.md` in the repo and no test fixture
+  string rendered differently. The chip's sentinel is U+F8F1, NOT U+E000
   (table-md.js's code-pipe placeholder). A press on a chip opens `.ed-mathpop` (`openMathChip(`): the change belongs to
   the surface's burst (the document focusout exempts `.ed-mathpop`, like `.ed-linkbar`; `closeMathPop(` opens a burst
   from the chip's original state when none holds the surface: a press during another edit's render lost it otherwise).

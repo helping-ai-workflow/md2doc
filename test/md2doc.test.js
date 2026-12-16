@@ -1163,6 +1163,18 @@ console.log('md2doc dot WASM test passed');
     assert.match(rd.bodyHtml, /其中 <span class="katex">/);
     console.log('md2doc v3.28.0 inline formula chip test passed');
   }
+  // v3.28.0 (3C, owner decision): CJK characters and fullwidth punctuation are
+  // neighbours of the `$` delimiters; currency and escaped dollars stay text.
+  for (const [src, n] of [
+    ['寬度$W$為', 1], ['$x$的值', 1], ['（$a$）', 1], ['$y$，接著', 1], ['用$a$與$b$相加', 2], ['為 $W$ 是', 1],
+    ['$5 和 $6 元', 0], ['價格$5和$6元', 0], ['\\$5 與 \\$6', 0], ['cost $5 to $10', 0], ['a$x$b', 0],
+  ]) {
+    const got = ((await renderMarkdown(src + '\n', P, {})).bodyHtml.match(/class="katex"/g) || []).length;
+    assert.strictEqual(got, n, 'v3280 3C: ' + src);
+    const ed = ((await renderMarkdown(src + '\n', P, { editMode: true })).bodyHtml.match(/class="ed-math"/g) || []).length;
+    assert.strictEqual(ed, n, 'v3280 3C edit page: ' + src);
+  }
+  console.log('md2doc v3.28.0 CJK-adjacent inline math test passed');
 
   // 18: 複製此節 on every top-level heading of the reader, with the section's
   // source carried in the page; never in edit mode's markup.
