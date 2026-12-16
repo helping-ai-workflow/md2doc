@@ -1616,8 +1616,13 @@ function assertNoAutoCloseFor(server, ms) {
       const page = await req(srv.port, 'GET', '/edit/0');
       assert.strictEqual(page.status, 422, 'a Big5 file is refused, not opened');
       assert.ok(!page.body.includes('window.__ED__'), 'no editor on the refusal page');
-      assert.ok(/not UTF-8/.test(page.body), 'the page says why: ' + page.body);
-      assert.ok(!/<script/i.test(page.body), 'the refusal page has no script');
+      // #i20 (20B): the owner-approved card.
+      assert.ok(page.body.includes('無法編輯 big5.md'), 'the title names the file: ' + page.body.slice(0, 400));
+      assert.ok(page.body.includes('這個檔案不是 UTF-8 編碼（可能是 Big5），直接編輯會損毀中文。'), 'the body says why');
+      assert.ok(page.body.includes('轉成 UTF-8 並開啟（原檔另存 .bak）') && page.body.includes('>關閉</button>'), 'both buttons');
+      const pageNonce = /script-src 'nonce-([^']+)'/.exec(page.headers['content-security-policy'])[1];
+      assert.strictEqual((page.body.match(/<script\b/g) || []).length, (page.body.match(new RegExp('<script nonce="' + pageNonce.replace(/[+/=]/g, (c) => '\\' + c) + '"', 'g')) || []).length,
+        'every script on the page carries its nonce');
       const mtimeMs = fs.statSync(big5).mtimeMs;
       const save = await req(srv.port, 'POST', '/api/save', { fileId: 0, content: '# 中文\n\ntext\n', baseMtimeMs: mtimeMs });
       assert.strictEqual(save.status, 422, 'a save over a Big5 file is refused: ' + save.body);
@@ -1648,7 +1653,54 @@ function assertNoAutoCloseFor(server, ms) {
     } finally {
       fs.rmSync(cdir, { recursive: true, force: true });
     }
-    console.log('server: a non-UTF-8 (Big5) file is refused on open and on save, bytes unchanged; the CLI warns — OK');
+    // #i20 (20B): the conversion. The original goes byte for byte to .bak, the
+    // file becomes its UTF-8 text, and the editor then opens it.
+    const kdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-big5conv-'));
+    try {
+      const f = path.join(kdir, 'spec.md');
+      fs.writeFileSync(f, bytes);
+      fs.writeFileSync(f + '.bak', 'an older backup\n');
+      const other = path.join(kdir, 'other.md');
+      const otherBytes = Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x80, 0x0a]); // not UTF-8, not Big5
+      fs.writeFileSync(other, otherBytes);
+      const srv = await createEditorServer({ files: [f, other], clientJs: '' });
+      try {
+        const declined = await req(srv.port, 'GET', '/edit/0');
+        assert.strictEqual(declined.status, 422);
+        assert.ok(fs.readFileSync(f).equals(bytes), 'opening the page writes nothing');
+        // Not Big5: no convert button, and the route refuses.
+        const op = await req(srv.port, 'GET', '/edit/1');
+        assert.ok(op.body.includes('這個檔案不是 UTF-8 編碼，直接編輯會損毀中文。') && !op.body.includes('可能是 Big5'), op.body.slice(0, 600));
+        assert.ok(!op.body.includes('轉成 UTF-8'), 'no convert button for a file that is not Big5');
+        const no = await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 1 });
+        assert.strictEqual(no.status, 422);
+        assert.ok(fs.readFileSync(other).equals(otherBytes) && !fs.existsSync(other + '.bak'), 'nothing written for it');
+        assert.strictEqual((await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 0 }, { cookie: null })).status, 403, 'token-protected');
+        const conv = await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 0 });
+        assert.strictEqual(conv.status, 200, conv.body);
+        assert.strictEqual(JSON.parse(conv.body).bak, 'spec.md.bak2', 'an existing .bak is never overwritten');
+        assert.strictEqual(fs.readFileSync(f + '.bak', 'utf8'), 'an older backup\n');
+        assert.ok(fs.readFileSync(f + '.bak2').equals(bytes), 'the .bak2 holds the original bytes');
+        assert.strictEqual(fs.readFileSync(f, 'utf8'), '# 中文\n\ntext\n', 'the file is the Big5 text in UTF-8');
+        assert.strictEqual((await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 0 })).status, 409, 'already UTF-8');
+        const opened = await req(srv.port, 'GET', '/edit/0');
+        assert.strictEqual(opened.status, 200);
+        assert.ok(opened.body.includes('window.__ED__') && opened.body.includes('"fileName":"spec.md"'), 'the editor opens it');
+      } finally { srv.close(); }
+      // 「關閉」: nothing written, and the session ends when no tab of it is open.
+      fs.writeFileSync(f, bytes);
+      const before = fs.readdirSync(kdir).sort();
+      const one = await createEditorServer({ files: [f], clientJs: '' });
+      const ended = new Promise((resolve) => one.server.once('md2doc-auto-close', resolve));
+      const c = await req(one.port, 'POST', '/api/close-session', {});
+      assert.deepStrictEqual(JSON.parse(c.body), { closing: true });
+      assert.strictEqual(await ended, 'closed');
+      assert.ok(fs.readFileSync(f).equals(bytes));
+      assert.deepStrictEqual(fs.readdirSync(kdir).sort(), before, 'nothing written when declined');
+    } finally {
+      fs.rmSync(kdir, { recursive: true, force: true });
+    }
+    console.log('server: a non-UTF-8 (Big5) file is refused on open and on save, bytes unchanged; the CLI warns; 20B converts with a .bak — OK');
   }
 
   // v3.22.1 (batch 1): the session token. Any local process could find the
@@ -1670,6 +1722,7 @@ function assertNoAutoCloseFor(server, ms) {
       const none = { cookie: null };
       const page = await req(srv.port, 'GET', '/edit/0', null, none);
       assert.strictEqual(page.status, 403);
+      assert.ok(page.body.includes('這個編輯頁需要用 md2doc 開啟時的連結。請從 md2doc 重新開啟檔案。'), 'the 403 page: ' + page.body.slice(-300));
       assert.ok(!page.body.includes('window.__ED__') && !page.body.includes(String(mtimeMs)), 'no page, no mtime');
       for (const [m, p, b] of [['POST', '/api/save', { fileId: 0, content: 'pwned\n', baseMtimeMs: 1 }],
         ['POST', '/api/save', { fileId: 0, content: 'pwned\n', baseMtimeMs: mtimeMs }],
