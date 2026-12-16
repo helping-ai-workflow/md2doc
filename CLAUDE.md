@@ -45,7 +45,10 @@ the live drawing.
   (`drawio.stats()`).
 - *Editor server*: one session memo and one bake browser (`createBakeBrowser(` in `lib/md2doc.js`:
   kept open while idle, closed with the server, relaunched after `disconnected`) for every
-  `renderEdit(` (GET /edit/:id and /api/render). The staleness heartbeat is untouched (each render
+  `renderEdit(` (GET /edit/:id and /api/render). Launched with puppeteer's signal handlers OFF
+  (its SIGTERM / SIGHUP handler closes the browser and does not exit; its SIGINT one exits 130 ahead
+  of cli.js): `SESSION_SIGNALS` kills Chromium and re-raises a signal nothing else listens for, so
+  `kill <pid>` still ends `md2doc --edit` (row in `test/cli-edit.test.js`). The staleness heartbeat is untouched (each render
   still stamps every referenced file; an edited `.drawio` is a new key). `prerender: true` (only
   `lib/editor/cli.js` passes it) renders each file right after listen; the FIRST GET takes it only
   when mtime, SHA-256 and every referenced `.drawio` stamp are unchanged and it is under 30 s old
