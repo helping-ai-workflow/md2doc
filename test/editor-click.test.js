@@ -17227,7 +17227,9 @@ for (const [row, run] of [
     });
     assert.strictEqual(prevented, false, 'Ctrl+P reaches the browser');
   }],
-  ['移到工具列 Alt+F10', async (page) => { await focusSurface(page, 'Omega.', 2); await page.keyboard.press('Alt+F10'); await wait(150); assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'undo'); }],
+  // The cursor lands on the first enabled button: 儲存 is off on a clean file,
+  // so 匯出 (since v3.26.0 right after it; it was 復原 before).
+  ['移到工具列 Alt+F10', async (page) => { await focusSurface(page, 'Omega.', 2); await page.keyboard.press('Alt+F10'); await wait(150); assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'export'); }],
   ['這張表 ?', async (page) => { await page.evaluate(() => document.activeElement && document.activeElement.blur()); await wait(100); await page.keyboard.press('?'); await wait(300); assert.ok(await v24Sheet(page)); }],
 ]) {
   check('v324 sheet keys: ' + row, DESKTOP, run, { md: V24_KEYS_MD });
