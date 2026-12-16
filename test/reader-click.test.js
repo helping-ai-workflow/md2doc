@@ -656,28 +656,62 @@ check('sidebar: a scroll, a resize or a second click mid-slide lands the toggle 
       w: Math.round(s.getBoundingClientRect().width), clip: getComputedStyle(s).clipPath,
       running: document.querySelector('.page-layout').getAnimations({ subtree: true }).filter((a) => a.playState === 'running' || a.playState === 'paused').length });
   })));
-  // Two frames into the slide: past the hold, the blocks moving.
-  const midSlide = () => page.evaluate(() => new Promise((r) => {
+  // The first frame in which a slide is running (its pending start resolved,
+  // not finished): the scroll and the second click land right there, in the
+  // page, with no round trip in between. Not the frame the hold lifts: the
+  // slides are still pending there, and a scroll in that frame did not end
+  // the slide in either engine (measured; the scroll listener leaves the
+  // anchor's own corrections alone, suppressAnchorCapture). v3.28.1: this
+  // read the slides three frames after the click and interrupted after a
+  // round trip, which raced the 240ms slide: PR #120's CI, WebKit, twice,
+  // "the on-screen blocks are sliding, 0" with the mark still "closing" (a
+  // long frame can finish the slide while the mark waits for the settle). A
+  // resize can only come from outside the page: its event's time stamp is
+  // held against the time the running slide ends, so that one is still
+  // proven mid-slide.
+  const midSlide = (what) => page.evaluate((what) => new Promise((r) => {
+    const side = document.querySelector('.reader-sidebar');
+    if (what === 'resize') {
+      window.__resizeAt = null;
+      window.addEventListener('resize', (e) => { window.__resizeAt = e.timeStamp; }, { once: true });
+    }
     document.getElementById('toc-collapse-toggle').click();
-    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => {
-      r({ anim: document.querySelector('.reader-sidebar').getAttribute('data-toc-anim'),
-        slides: [...document.querySelector('.content').children].filter((e) => e.getAnimations().length).length });
-    })));
-  }));
+    const sliding = (a) => a.playState === 'running' && !a.pending;
+    const look = () => {
+      const kids = [...document.querySelector('.content').children];
+      const started = kids.some((e) => e.getAnimations().some(sliding));
+      const any = kids.some((e) => e.getAnimations().some((a) => a.playState !== 'finished'));
+      if (side.hasAttribute('data-toc-hold') || (!started && any)) { requestAnimationFrame(look); return; }
+      const running = [].concat(...kids.map((e) => e.getAnimations().filter(sliding)));
+      const mid = { anim: side.getAttribute('data-toc-anim'), slides: kids.filter((e) => e.getAnimations().some(sliding)).length };
+      // When the slide ends, on the clock event time stamps use.
+      window.__slideEnd = Math.max(...running.map((a) => a.startTime + a.effect.getComputedTiming().endTime));
+      if (what === 'scroll') window.scrollBy(0, 300);
+      if (what === 'second click') document.getElementById('toc-collapse-toggle').click();
+      r(mid);
+    };
+    requestAnimationFrame(look);
+  }), what);
   const interrupts = [
-    ['scroll', () => page.evaluate(() => window.scrollBy(0, 300))],
-    ['resize', () => page.setViewportSize({ width: DESKTOP.width - 40, height: DESKTOP.height })],
-    ['second click', () => page.evaluate(() => document.getElementById('toc-collapse-toggle').click())],
+    ['scroll', null],
+    ['resize', async (dir) => {
+      await page.setViewportSize({ width: DESKTOP.width - 40, height: DESKTOP.height });
+      // A resize event is dispatched in the next rendering update.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+      const t = await page.evaluate(() => ({ at: window.__resizeAt, end: window.__slideEnd }));
+      assert.ok(t.at !== null && t.at < t.end, 'resize / ' + dir + ': the resize arrived before the slide would have ended, ' + JSON.stringify(t));
+    }],
+    ['second click', null],
   ];
   let collapsed = false;
   for (const [what, act] of interrupts) {
     for (const dir of ['collapse', 'expand']) {
       await page.setViewportSize(DESKTOP);
       await wait(300);
-      const mid = await midSlide();
+      const mid = await midSlide(what);
       assert.strictEqual(mid.anim, dir === 'collapse' ? 'closing' : 'opening', what + ' / ' + dir + ': still sliding when interrupted');
       assert.ok(mid.slides > 0, what + ' / ' + dir + ': the on-screen blocks are sliding, ' + mid.slides);
-      await act();
+      if (act) await act(dir);
       const s = await settled();
       collapsed = dir === 'collapse';
       assert.deepStrictEqual({ anim: s.anim, hold: s.hold, collapsed: s.collapsed, clip: s.clip, running: s.running },
