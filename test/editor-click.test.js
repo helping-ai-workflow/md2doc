@@ -17754,3 +17754,123 @@ check('v3240 a11y: axe finds no serious or critical issue on the edit page', DES
   });
   assert.deepStrictEqual(bad, []);
 }, { md: fs.readFileSync(path.join(__dirname, '..', 'docs', 'readme', 'demo.md'), 'utf8') });
+
+// ── v3.27.2: the caret of an emptied paragraph sits at its hint's start ──
+// Typing "/" (or a letter) into an empty paragraph and deleting it left the
+// engine's line placeholder, a lone <br>, in the surface. The hint is a
+// ::before, laid out ahead of every child, and Chromium draws a caret that
+// sits before a <br> at that <br>: after the whole hint. MEASURED on 9837348
+// (caret pixels across blink frames, Chromium): x = hint start + 200 after
+// "/" + Backspace, x = hint start right after Enter. WebKit drew it at the
+// start even with the <br>, so its rows guard the state the fix leaves.
+// `dx` is the x of the node the caret sits before (a <br>'s box), or of the
+// caret itself in text, minus the hint's start (the surface's content box);
+// an empty surface has none, and its caret is at the start.
+const hintCaret = (page) => page.evaluate(() => {
+  const s = document.activeElement;
+  if (!s || !s.matches || !s.matches('.ed-block[data-block-type="paragraph"] > .ed-wys-armed')) return { focus: String(s && s.className) };
+  const sel = getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed || !s.contains(sel.anchorNode)) return { caret: false };
+  const cs = getComputedStyle(s);
+  const start = s.getBoundingClientRect().left + s.clientLeft + parseFloat(cs.paddingLeft);
+  const n = sel.anchorNode; const o = sel.anchorOffset;
+  const r = document.createRange();
+  let x = start;
+  if (n.nodeType === 3) { r.setStart(n, o); r.collapse(true); }
+  else if (n.childNodes[o]) r.selectNode(n.childNodes[o]);
+  else if (n.lastChild) { r.selectNode(n.lastChild); r.collapse(false); }
+  const rs = n === s && !s.firstChild ? [] : [...r.getClientRects()];
+  if (rs.length) x = rs[0].left;
+  return { hint: getComputedStyle(s, '::before').content, html: s.innerHTML, dx: Math.round(x - start) };
+});
+const HINT_AT_START = { hint: '"輸入文字，或按「/」選擇區塊"', html: '', dx: 0 };
+const typeAndErase = async (page, ch) => {
+  await page.keyboard.type(ch); await wait(250);
+  await page.keyboard.press('Backspace'); await wait(250);
+};
+check('hint-caret: Enter, "/" then Backspace: the caret is at the hint\'s start and typing lands there', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START, 'guard: right after Enter');
+  await page.keyboard.type('/'); await wait(250);
+  assert.strictEqual((await slashMenu(page)).open, true, 'guard: the menu opened');
+  await page.keyboard.press('Backspace'); await wait(250);
+  assert.strictEqual((await slashMenu(page)).open, false, 'the menu closed');
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
+}, { md: BASE_MD });
+check('hint-caret: Enter, a letter then Backspace', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  await typeAndErase(page, 'a');
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
+}, { md: BASE_MD });
+check('hint-caret: ＋, a letter then Backspace', DESKTOP, async (page, boot) => {
+  await plusClick(page, 'Alpha.');
+  await typeAndErase(page, 'a');
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.press('Escape'); await wait(150);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
+}, { md: BASE_MD });
+check('hint-caret: 在下方插入, "/" then Backspace', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await tb(page, 'insert-after');
+  await page.keyboard.press('Escape'); await wait(150);
+  await typeAndErase(page, '/');
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
+}, { md: BASE_MD });
+check('hint-caret: the empty document, "/" then Backspace', DESKTOP, async (page, boot) => {
+  await typeAndErase(page, '/');
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await saveAndRead(page, boot), 'Z\n');
+}, { md: '' });
+check('hint-caret: a real paragraph emptied by Backspace', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'A', 1);
+  await page.keyboard.press('Backspace'); await wait(250);
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nZ\n\nOmega.\n');
+}, { md: '# D\n\nA\n\nOmega.\n' });
+check('hint-caret: a depth paragraph in a list, "/" then Backspace', DESKTOP, async (page, boot) => {
+  await plusClick(page, 'child');
+  await slashPick(page, '文字'); await wait(150);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.closest('.ed-block').getAttribute('data-list-para')), '1', 'guard: a depth transient');
+  await typeAndErase(page, '/');
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('P'); await wait(100);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n\n  P\n');
+}, { md: '# Doc\n\n- alpha\n  - child\n' });
+check('hint-caret: Enter, a letter then Ctrl+Z', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('a'); await wait(250);
+  await page.keyboard.press('Control+z'); await renderIdle(page); await wait(150);
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
+}, { md: BASE_MD });
+check('hint-caret: Enter, "/", Esc closes the menu, then Backspace', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('/'); await wait(250);
+  await page.keyboard.press('Escape'); await wait(250);
+  assert.strictEqual((await slashMenu(page)).open, false, 'guard: Esc closed the menu');
+  await page.keyboard.press('Backspace'); await wait(250);
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
+}, { md: BASE_MD });
+check('hint-caret: Enter, then an IME composition cancelled', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
+  await wait(150);
+  await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+  await cdp.send('Input.insertText', { text: '' });
+  await wait(250);
+  assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
+}, { md: BASE_MD, engines: ['chromium'] });
