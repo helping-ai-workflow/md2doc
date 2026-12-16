@@ -472,6 +472,7 @@ console.log('Task 9 — inference guardrails OK');
         assert.ok(/Microsoft Edge/.test(noBrowserMessage(new Error('x'), 'win32')));
         console.log('v3.22.1 — no browser for PDF is one [ERROR] line; the Chromium sandbox stays on where it works OK');
     })().catch((e) => { console.error(e); process.exit(1); });
+}
 
 // --- v3.25.0 (19): --new <file.md> writes the spec template, then edits it ---
 {
@@ -526,14 +527,17 @@ console.log('Task 9 — inference guardrails OK');
     (async () => {
         let url = null;
         while (!url && Date.now() < deadline) {
-            const m = out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+/);
+            // v3.24.1: the printed URL carries the session token (`?t=`).
+            const m = out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+/);
             if (m) url = m[0]; else await new Promise((res) => setTimeout(res, 100));
         }
         try {
             assert.ok(url, '--new printed an edit URL: ' + out);
             assert.strictEqual(fs.readFileSync(fresh, 'utf8').split('\n')[0], '# <模組名稱>設計規格書', 'the template was written');
             const body = await new Promise((resolve, reject) => {
-                http.get(url, (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => resolve(b)); }).on('error', reject);
+                const u = new URL(url);
+                http.get({ host: u.hostname, port: u.port, path: '/edit/' + u.pathname.split('/').pop(),
+                    headers: { cookie: 'md2doc-' + u.port + '=' + u.searchParams.get('t') } }, (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => resolve(b)); }).on('error', reject);
             });
             assert.ok(body.includes('window.__ED__'), 'the edit page is served');
             assert.ok(body.includes('設計規格書'), 'for the new file');
