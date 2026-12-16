@@ -580,30 +580,53 @@ check('sidebar D1: the toggle keeps its y in every frame of both animations and 
 // or opening from the rail, so "between the two states" is the PAINTED width:
 // the box's width less the clip's right inset (negative while the expanded
 // content overflows the 32px box on the way in).
-const paintedSidebarAt100 = () => {
+// The sidebar's painted width on every frame from the click until the slide
+// has ended (v3.29.0). The slide starts after the click's style recalc and
+// layout, which on a loaded runner took ~95ms in WebKit (median of 12 under
+// 5 busy loops, measured on this head and on main 183b7d2 alike, max 133ms),
+// so a reading at a fixed 100ms after the click was a coin toss: PR #121's CI,
+// WebKit 3/4, twice, read the start state (painted 300). Each frame is read
+// in the page, so the check proves what it did, an animated slide, wherever
+// the runner puts its first frame.
+const paintedSidebarFrames = () => {
+  window.__frames = null;
   document.getElementById('toc-collapse-toggle').addEventListener('click', () => {
-    setTimeout(() => {
-      const s = document.querySelector('.reader-sidebar');
+    const s = document.querySelector('.reader-sidebar');
+    const t0 = performance.now();
+    const frames = [];
+    const read = () => {
       const clip = getComputedStyle(s).clipPath;
       const m = /^inset\(\s*(-?[\d.]+)px\s+(-?[\d.]+)px/.exec(clip);
-      window.__w100 = { box: s.getBoundingClientRect().width, clip, painted: m ? s.getBoundingClientRect().width - parseFloat(m[2]) : null };
-    }, 100);
+      const w = s.getBoundingClientRect().width;
+      frames.push({ t: Math.round(performance.now() - t0), box: w, painted: m ? w - parseFloat(m[2]) : w });
+      if (performance.now() - t0 < 1500 && (clip !== 'none' || frames.length < 3)) requestAnimationFrame(read);
+      else window.__frames = frames;
+    };
+    requestAnimationFrame(read);
   }, { once: true });
 };
-check('sidebar D1: collapse animates (100ms after the click the painted width is between the two states)', DESKTOP, async (page) => {
+// The first frame painted away from `from` must sit strictly between the two
+// states (a jump straight to `to` is no slide), and the last must be at `to`.
+function assertSlides(frames, from, to, what) {
+  assert.ok(Array.isArray(frames) && frames.length, what + ': frames were read');
+  const lo = Math.min(from, to), hi = Math.max(from, to);
+  const moved = frames.find((f) => Math.abs(f.painted - from) > 0.5);
+  assert.ok(moved && moved.painted > lo + 0.5 && moved.painted < hi - 0.5,
+    what + ': the first frame that moved is painted strictly between ' + lo + ' and ' + hi + ', got ' + JSON.stringify(frames.slice(0, 8)));
+  assert.ok(Math.abs(frames[frames.length - 1].painted - to) <= 0.5, what + ': ends at ' + to + ', got ' + JSON.stringify(frames.slice(-3)));
+}
+check('sidebar D1: collapse animates (the first frame that moves is painted between the two states)', DESKTOP, async (page) => {
   const wide = (await box(page, '.reader-sidebar')).w;
-  await page.evaluate(paintedSidebarAt100);
+  await page.evaluate(paintedSidebarFrames);
   await page.click('#toc-collapse-toggle');
-  await wait(700);
-  const w100 = await page.evaluate(() => window.__w100);
-  assert.ok(w100.painted > 32.5 && w100.painted < wide - 0.5, 'mid-animation painted width strictly between 32 and ' + wide + ', got ' + JSON.stringify(w100));
+  await page.waitForFunction(() => window.__frames !== null, null, { timeout: 5000 });
+  assertSlides(await page.evaluate(() => window.__frames), wide, 32, 'collapse');
   assert.ok(Math.abs((await box(page, '.reader-sidebar')).w - 32) <= 0.5, 'ends on the 32px rail');
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.reader-sidebar')).clipPath), 'none', 'no clip at rest');
-  await page.evaluate(paintedSidebarAt100);
+  await page.evaluate(paintedSidebarFrames);
   await page.click('#toc-collapse-toggle');
-  await wait(700);
-  const e100 = await page.evaluate(() => window.__w100);
-  assert.ok(e100.painted > 32.5 && e100.painted < wide - 0.5, 'expand animates too, got ' + JSON.stringify(e100));
+  await page.waitForFunction(() => window.__frames !== null, null, { timeout: 5000 });
+  assertSlides(await page.evaluate(() => window.__frames), 32, wide, 'expand');
   assert.ok(Math.abs((await box(page, '.reader-sidebar')).w - wide) <= 0.5, 'ends at ' + wide);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.reader-sidebar')).clipPath), 'none', 'no clip at rest');
 });

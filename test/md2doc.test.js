@@ -1143,11 +1143,38 @@ console.log('md2doc dot WASM test passed');
   // Edit mode: definitions stay where they are, numbered; references carry their id.
   const edf = await renderMarkdown(fmd, P, { editMode: true });
   assert.match(edf.bodyHtml, /<sup class="fn" id="fnref-1" data-md2doc-fn="z" contenteditable="false"><a href="#fn-1">\[1\]<\/a><\/sup>/);
-  assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def"><sup class="fn-def-n">\[2\]<\/sup> Alpha <strong>bold<\/strong>\.<\/div>/);
-  assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def"><sup class="fn-def-n">\[unused\]<\/sup> never cited<\/div>/);
+  // v3.29.0 (2A): the text is its own span (the edit page's surface), the
+  // number is chrome the caret never enters, the label rides on .fn-def.
+  assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def" data-fn-label="a"><sup class="fn-def-n" contenteditable="false">\[2\]<\/sup> <span class="fn-def-t">Alpha <strong>bold<\/strong>\.<\/span><\/div>/);
+  assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def" data-fn-label="unused"><sup class="fn-def-n" contenteditable="false">\[unused\]<\/sup> <span class="fn-def-t">never cited<\/span><\/div>/);
   assert.deepStrictEqual(buildBlockMap(fmd).blocks.map((b) => [b.type, b.startLine, b.endLine]),
     [['paragraph', 1, 1], ['footnoteDef', 3, 3], ['footnoteDef', 4, 5], ['footnoteDef', 6, 6]]);
   console.log('md2doc v3.28.0 footnote test passed');
+
+  // v3.29.0 (3b): on the edit page an inline formula is one atomic chip that
+  // carries its source; the reader draws it as before.
+  {
+    const mmd = '其中 $W_{bus}$ 為寬度， $$\\sum$$ 也是。\n';
+    const ed = await renderMarkdown(mmd, P, { editMode: true });
+    assert.match(ed.bodyHtml, /<span class="ed-math" data-md2doc-math="\$W_\{bus\}\$" contenteditable="false"><span class="katex">/, 'v3290 chip: ' + ed.bodyHtml.slice(0, 300));
+    assert.match(ed.bodyHtml, /<span class="ed-math" data-md2doc-math="\$\$\\sum\$\$" contenteditable="false"><span class="katex-display">/, 'v3290 chip: inline $$');
+    const rd = await renderMarkdown(mmd, P, {});
+    assert.ok(!/ed-math|data-md2doc-math/.test(rd.bodyHtml), 'v3290 chip: never on the reader');
+    assert.match(rd.bodyHtml, /其中 <span class="katex">/);
+    console.log('md2doc v3.29.0 inline formula chip test passed');
+  }
+  // v3.29.0 (3C, owner decision): CJK characters and fullwidth punctuation are
+  // neighbours of the `$` delimiters; currency and escaped dollars stay text.
+  for (const [src, n] of [
+    ['寬度$W$為', 1], ['$x$的值', 1], ['（$a$）', 1], ['$y$，接著', 1], ['用$a$與$b$相加', 2], ['為 $W$ 是', 1],
+    ['$5 和 $6 元', 0], ['價格$5和$6元', 0], ['\\$5 與 \\$6', 0], ['cost $5 to $10', 0], ['a$x$b', 0],
+  ]) {
+    const got = ((await renderMarkdown(src + '\n', P, {})).bodyHtml.match(/class="katex"/g) || []).length;
+    assert.strictEqual(got, n, 'v3290 3C: ' + src);
+    const ed = ((await renderMarkdown(src + '\n', P, { editMode: true })).bodyHtml.match(/class="ed-math"/g) || []).length;
+    assert.strictEqual(ed, n, 'v3290 3C edit page: ' + src);
+  }
+  console.log('md2doc v3.29.0 CJK-adjacent inline math test passed');
 
   // 18: 複製此節 on every top-level heading of the reader, with the section's
   // source carried in the page; never in edit mode's markup.

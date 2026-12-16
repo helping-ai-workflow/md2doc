@@ -90,6 +90,45 @@ swaps the characters between two burst snapshots and moves the next input out of
 Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
 `paste-md.js`'s `plainTextAsMarkdown(`.
 
+**Formulas, footnote text and 文件資訊 edited in place (v3.29.0, approved preview X94XUfMDx519XZ6gWXeLY7).**
+- *Inline `$…$`*: on the edit page `renderMarkdown` draws each as one chip (the `inlineKatex` renderer under
+  `inlineMathChips`, set beside `blockMathText`): `span.ed-math[data-md2doc-math="<source as written>"][contenteditable=false]`,
+  so a paragraph (heading, item, cell, footnote text) holding a formula stays armed (before, its KaTeX markup made it
+  unsupported and the whole paragraph opened as a raw box). `inline-md.js` writes the chip back verbatim
+  (`mathChipPiece(`) and `settleMathChips(` adds ONE space where the inline rule would otherwise not read it as a
+  formula (a `$` right after a Latin letter or digit, or one of those right after it; not at the start or end of a mark's
+  or link's own content, which marked lexes on its own). The inline rule is md2doc's own since 3C (owner decision):
+  `inlineMathExtension(` / `INLINE_MATH_RULE` in `lib/md2doc.js`, marked-katex-extension's rule plus
+  `CJK_MATH_NEIGHBOUR` (CJK characters, fullwidth punctuation) on both sides, so `寬度$W$為` is math in the reader, the
+  PDF and the edit page; the extension's own inline rule is filtered out, its block rule kept. inline-md.js carries the
+  same class (a unit row compares the two sources). Audited when it went in: no `.md` in the repo and no test fixture
+  string rendered differently. The chip's sentinel is U+F8F1, NOT U+E000
+  (table-md.js's code-pipe placeholder). A press on a chip opens `.ed-mathpop` (`openMathChip(`): the change belongs to
+  the surface's burst (the document focusout exempts `.ed-mathpop`, like `.ed-linkbar`; `closeMathPop(` opens a burst
+  from the chip's original state when none holds the surface: a press during another edit's render lost it otherwise).
+  KaTeX for the live drawing is `GET /api/lib/katex.js` (`loadDiagramEngine('katex.js')`).
+- *`$$` blocks*: `editMathInPlace(` (from `openDegradedBlock(`), an `activeEditor` session like the in-place code edit
+  (`mathEditState`, `commitFencedRangeAndRender`, the `$$` lines kept). The raw box stays on ⠿ → MD 原始碼.
+- *Footnote text*: `.fn-def > .fn-def-t` is an ordinary armed surface of block type `footnoteDef` (one-line definitions
+  only, `footnoteDefArmable(`); `blockDepthOf(` returns its LABEL and `commitTextOf(` writes `[^label]: `. Enter / Shift+Enter
+  do nothing there, a paste lands on its one line, and `toolbar-model.js` turns the block buttons off.
+  `blockEdgeDelete` / `mergeSurfaceOf` already skip any type but paragraph / heading / li, so nothing merges into it.
+- *文件資訊*: `armFrontMatter(` redraws the card from `lines` (front-matter-edit.js), one `.ed-fm-field` per value
+  (contenteditable plaintext-only), a nested value as `.ed-fm-lock` (opens the raw box AFTER the click's dispatch,
+  `openFmRawLater(`: the click delegator runs after it with a microtask checkpoint between). A field is an
+  `activeEditor` session (`startFmEdit(` / `commitFmEdit(`) writing ONE line. Owner's A/B 3tCiHBXEuVFPaYWHMJNq2E: 1A
+  `＋ 新增欄位` adds a DOM-only row (`openFmNewRow(`, its own `activeEditor`), the name typed first, its line inserted above
+  the closing `---` when left with a name, dropped without one; 2B the row's `×` (`deleteFmRow(`, on hover; none on the last
+  field) removes the key and its nested lines. Both rewrite the block whole (`commitFmBlock(`), one undo step; an
+  emptied value stays an empty `key:`. Rows are `div.ed-fm-row` (display: contents) inside the dl. The click delegator leaves
+  `.ed-block[data-ed-fm]` and `[data-ed-math-edit]` to their own handlers, except their ⠿ / ＋.
+- CSS: every rule of the four lives in `editModeLayoutCss` (edit page only), not the shared stylesheet: shipped to the
+  reader page they cost its sidebar toggle's style recalc (15.4 vs 12.6 ms, Chromium under load) and PR #121's
+  WebKit `sidebar D1` went red twice. That check now reads the painted width every frame from the click
+  (`paintedSidebarFrames`), not at a fixed 100 ms: WebKit's first moving frame came ~95 ms after the click under load.
+- Tests: `v3290` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.29.0 in place` journey
+  scenario (one CRLF document, four edits, undo), `front-matter-edit.test.js`, rows in `inline-md.test.js` / `md2doc.test.js`.
+
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
 `pushListItemBlocks()`; both ask the same `continuationPlan(item)` whether an item splits. A split
@@ -103,7 +142,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the last four since v3.28.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the last one since v3.29.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -123,6 +162,7 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/section-copy.js` (v3.28.0) | 複製此節: puts a section on the clipboard as text/html (computed styles inlined, svg → PNG through a canvas, images as data URIs; an svg the canvas refuses, e.g. Mermaid's foreignObject labels, stays svg) and text/plain (Markdown) in ONE `ClipboardItem` created inside the click. UMD: inlined into the reader page after the runtime (`installReader()`, data in `#md2doc-section-source`) and injected into the edit page by `server.js` (`window.md2docSectionCopy`), so never a closing script tag in it | `function copySection(` |
 | `lib/editor/renumber.js` (v3.28.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
 | `lib/spec-template.js` (v3.28.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
+| `lib/editor/front-matter-edit.js` (v3.29.0) | 文件資訊 edited in place, the pure core: `fieldsOf(blockLines)` (each key with its line index in the block, nested values and comments kept out; the key / close patterns equal `spec-syntax.js`'s, a unit row compares them) and `fieldLine(key, value)` (one `key: value` line, double-quoted only where YAML would read it otherwise; every written value reads back through `parseFrontMatter`). UMD: `window.md2docFrontMatterEdit`, injected by `server.js` like `block-catalog.js`, never a closing script tag in it; tested by `test/front-matter-edit.test.js` | `function fieldsOf(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
