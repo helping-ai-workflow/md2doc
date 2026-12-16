@@ -1945,5 +1945,144 @@ function assertNoAutoCloseFor(server, ms) {
     console.log('server: POST /api/save-conflict writes <name>.conflict-<stamp>.md beside the document only — OK');
   }
 
+  // v3.26.0: POST /api/export (the edit page's 匯出) and /api/export-open.
+  {
+    const { spawnSync } = require('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-srv-export-'));
+    const md = path.join(dir, 'spec.md');
+    fs.writeFileSync(md, '# Saved Title\n\nsaved text\n');
+    // Not the saved text: an export prints what the page posts.
+    const text = '# 匯出規格\n\n**版本:** 1.4\n\n## One\n\nalpha\n\n## Two\n\nbeta\n\n## Three\n\ngamma\n';
+    const opened = [];
+    let copyMode = 'ok';
+    const hooks = {
+      copyFile: (a, b) => {
+        if (copyMode === 'busy') { const e = new Error('EBUSY: resource busy or locked, copyfile'); e.code = 'EBUSY'; throw e; }
+        if (copyMode === 'eacces') { const e = new Error('EACCES: permission denied, copyfile'); e.code = 'EACCES'; throw e; }
+        fs.copyFileSync(a, b);
+      },
+      tempRoot: path.join(dir, 'tmproot'),
+      openFile: (f) => opened.push(['file', f]),
+      reveal: (f) => opened.push(['folder', f]),
+    };
+    const srv = await createEditorServer({ files: [md], clientJs: '', exportHooks: hooks });
+    try {
+      // PDF: a real PDF beside the .md, with as many pages as pdfinfo says.
+      const t0 = Date.now();
+      const pending = req(srv.port, 'POST', '/api/export', { fileId: 0, format: 'pdf', text });
+      // The child process does the work: the server keeps answering.
+      const pingStart = Date.now();
+      const ping = await req(srv.port, 'POST', '/api/ping', {});
+      const pingMs = Date.now() - pingStart;
+      const r = await pending;
+      assert.strictEqual(r.status, 200, 'export pdf: 200, got ' + r.status + ' ' + r.body);
+      const j = JSON.parse(r.body);
+      assert.deepStrictEqual({ name: j.name, path: j.path, temp: j.temp },
+        { name: 'spec.pdf', path: path.join(dir, 'spec.pdf'), temp: false }, 'export pdf: answers the file beside the .md');
+      const pdf = fs.readFileSync(path.join(dir, 'spec.pdf'));
+      assert.strictEqual(pdf.slice(0, 5).toString('latin1'), '%PDF-', 'export pdf: a PDF');
+      const info = spawnSync('pdfinfo', [path.join(dir, 'spec.pdf')], { encoding: 'utf8' });
+      assert.strictEqual(info.status, 0, 'pdfinfo runs (poppler-utils): ' + info.stderr);
+      assert.ok(/^Pages:\s+2$/m.test(info.stdout), 'export pdf: 2 pages (contents + body): ' + info.stdout);
+      assert.ok(/^Title:\s+匯出規格$/m.test(info.stdout), 'export pdf: the posted text, not the saved one: ' + info.stdout);
+      assert.ok(ping.status < 300 && pingMs < Date.now() - t0, 'the server answers while the PDF prints (ping ' + pingMs + ' ms)');
+      assert.strictEqual(fs.readFileSync(md, 'utf8'), '# Saved Title\n\nsaved text\n', 'an export never saves');
+      // HTML: the very bytes the CLI writes for the same text.
+      const h = await req(srv.port, 'POST', '/api/export', { fileId: 0, format: 'html', text });
+      assert.strictEqual(h.status, 200, 'export html: 200 ' + h.body);
+      const cliDir = path.join(dir, 'cli');
+      fs.mkdirSync(cliDir);
+      fs.writeFileSync(path.join(cliDir, 'spec.md'), text);
+      const cli = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'md2doc.js'), path.join(cliDir, 'spec.md'),
+        '--out', path.join(cliDir, 'spec.html'), '--no-open'], { encoding: 'utf8' });
+      assert.strictEqual(cli.status, 0, cli.stderr);
+      // The page's own file path is not in the HTML, so the two are equal
+      // byte for byte although the sources sit in different folders.
+      assert.ok(fs.readFileSync(path.join(dir, 'spec.html')).equals(fs.readFileSync(path.join(cliDir, 'spec.html'))),
+        'export html: the same file the CLI writes for the same text');
+      // 開啟 / 開啟資料夾: only an id this server answered.
+      assert.strictEqual((await req(srv.port, 'POST', '/api/export-open', { id: j.id, what: 'file' })).status, 200);
+      assert.strictEqual((await req(srv.port, 'POST', '/api/export-open', { id: j.id, what: 'folder' })).status, 200);
+      assert.deepStrictEqual(opened, [['file', path.join(dir, 'spec.pdf')], ['folder', path.join(dir, 'spec.pdf')]], 'open file, reveal folder');
+      assert.strictEqual((await req(srv.port, 'POST', '/api/export-open', { id: 'x999', what: 'file' })).status, 404, 'unknown id: 404');
+      assert.strictEqual((await req(srv.port, 'POST', '/api/export-open', { id: j.id, what: 'run' })).status, 400, 'bad what: 400');
+      assert.strictEqual(opened.length, 2, 'nothing else was opened');
+      // A cross-site simple POST (no JSON content type) never reaches either route.
+      for (const p of ['/api/export', '/api/export-open']) {
+        const bad = await new Promise((resolve, reject) => {
+          const rq = http.request({ host: '127.0.0.1', port: srv.port, method: 'POST', path: p,
+            headers: { 'content-type': 'text/plain', cookie: sessionCookieFor(srv.port) } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+          rq.on('error', reject); rq.end(JSON.stringify({ fileId: 0, format: 'html', text: 'x', id: j.id, what: 'file' }));
+        });
+        assert.strictEqual(bad, 415, p + ': a non-JSON POST is refused');
+      }
+      assert.strictEqual(opened.length, 2, 'the refused open opened nothing');
+      // Without the session cookie (batch 1's token), neither route does anything.
+      for (const [p, body] of [['/api/export', { fileId: 0, format: 'html', text: '# no token\n' }], ['/api/export-open', { id: j.id, what: 'file' }]]) {
+        const before = fs.readFileSync(path.join(dir, 'spec.html'));
+        const r403 = await req(srv.port, 'POST', p, body, { cookie: null });
+        assert.strictEqual(r403.status, 403, p + ' without the session cookie: 403, got ' + r403.status);
+        const wrong = await req(srv.port, 'POST', p, body, { cookie: 'md2doc-' + srv.port + '=' + '0'.repeat(48) });
+        assert.strictEqual(wrong.status, 403, p + ' with a wrong token: 403');
+        assert.ok(fs.readFileSync(path.join(dir, 'spec.html')).equals(before), p + ': nothing written');
+      }
+      assert.strictEqual(opened.length, 2, 'the refused opens opened nothing');
+      // Bad input.
+      assert.strictEqual((await req(srv.port, 'POST', '/api/export', { fileId: 0, format: 'docx', text })).status, 400);
+      assert.strictEqual((await req(srv.port, 'POST', '/api/export', { fileId: 5, format: 'pdf', text })).status, 400);
+      assert.strictEqual((await req(srv.port, 'POST', '/api/export', { fileId: 0, format: 'pdf' })).status, 400);
+      // The file is open in a PDF reader (EBUSY): 409 busy, the old file kept.
+      const before = fs.readFileSync(path.join(dir, 'spec.html'));
+      copyMode = 'busy';
+      const busy = await req(srv.port, 'POST', '/api/export', { fileId: 0, format: 'html', text: '# changed\n' });
+      assert.strictEqual(busy.status, 409, 'busy: 409 ' + busy.body);
+      assert.deepStrictEqual(JSON.parse(busy.body).error, 'busy');
+      assert.strictEqual(JSON.parse(busy.body).name, 'spec.html');
+      assert.ok(fs.readFileSync(path.join(dir, 'spec.html')).equals(before), 'busy: the file on disk is untouched');
+      // A folder that cannot be written: 403 unwritable; then temp: true.
+      copyMode = 'eacces';
+      const ro = await req(srv.port, 'POST', '/api/export', { fileId: 0, format: 'html', text: '# changed\n' });
+      assert.strictEqual(ro.status, 403, 'unwritable: 403 ' + ro.body);
+      assert.strictEqual(JSON.parse(ro.body).error, 'unwritable');
+      copyMode = 'ok';
+      const tmp = await req(srv.port, 'POST', '/api/export', { fileId: 0, format: 'html', text: '# changed\n', temp: true });
+      assert.strictEqual(tmp.status, 200, 'temp: 200 ' + tmp.body);
+      const tj = JSON.parse(tmp.body);
+      assert.deepStrictEqual({ temp: tj.temp, path: tj.path }, { temp: true, path: path.join(dir, 'tmproot', 'md2doc-export', 'spec.html') });
+      assert.ok(fs.readFileSync(tj.path, 'utf8').includes('<title>changed</title>'), 'temp: the export is there');
+    } finally {
+      srv.close();
+    }
+    // No browser for the PDF: 503 no-browser, nothing written.
+    const nob = await createEditorServer({ files: [md], clientJs: '', exportHooks: {
+      spawnChild: (args, o) => require('child_process').spawn(process.execPath, args,
+        Object.assign({}, o, { env: Object.assign({}, process.env, { PUPPETEER_EXECUTABLE_PATH: path.join(dir, 'no-such-browser') }) })),
+    } });
+    try {
+      fs.rmSync(path.join(dir, 'spec.pdf'));
+      const r = await req(nob.port, 'POST', '/api/export', { fileId: 0, format: 'pdf', text });
+      assert.strictEqual(r.status, 503, 'no browser: 503 ' + r.body);
+      assert.strictEqual(JSON.parse(r.body).error, 'no-browser');
+      assert.ok(!fs.existsSync(path.join(dir, 'spec.pdf')), 'no browser: no PDF written');
+    } finally {
+      nob.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    // The classification itself, both platforms.
+    const { classifyWriteError, exportTarget, stemOf } = require('../lib/editor/export.js');
+    const e = (code) => Object.assign(new Error(code), { code });
+    assert.strictEqual(classifyWriteError(e('EBUSY')), 'busy');
+    assert.strictEqual(classifyWriteError(e('EPERM'), { platform: 'win32', dstExists: true }), 'busy', 'Windows: EPERM on an existing file is a reader holding it');
+    assert.strictEqual(classifyWriteError(e('EACCES'), { platform: 'win32', dstExists: true }), 'busy');
+    assert.strictEqual(classifyWriteError(e('EPERM'), { platform: 'win32', dstExists: false }), 'unwritable');
+    assert.strictEqual(classifyWriteError(e('EACCES'), { platform: 'linux', dstExists: true }), 'unwritable');
+    assert.strictEqual(classifyWriteError(e('EROFS')), 'unwritable');
+    assert.strictEqual(classifyWriteError(e('EIO')), null);
+    assert.strictEqual(stemOf('/a/My Spec.MD'), 'My Spec');
+    assert.strictEqual(stemOf('/a/notes.markdown'), 'notes');
+    assert.strictEqual(exportTarget(path.join('/a', 'b.md'), 'pdf').path, path.join('/a', 'b.pdf'));
+    console.log('server: /api/export writes PDF / HTML beside the .md off the event loop, busy / unwritable / no-browser, temp, export-open — OK');
+  }
+
   console.log('editor-server.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

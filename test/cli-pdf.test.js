@@ -45,20 +45,167 @@ function pdfStable(buf) {
     .replace(/\(node\d+\)/g, '(node)');
 }
 
-// The pre-v3.23.0 print: load, sleep waitMs, page.pdf() with the CLI's options.
+// The pre-v3.23.0 print: load, sleep waitMs, page.pdf() with the CLI's options
+// (since v3.26.0 those include the contents page printPdf() inserts and the
+// footer, so the comparison is still about the wait alone).
 async function printOld(browser, htmlPath, pdfPath, waitMs) {
+  const { PRINT_EXTRAS_FN, pdfFooterTemplate } = require('../lib/md2doc.js');
   const page = await browser.newPage();
   try {
     await page.goto('file://' + htmlPath, { waitUntil: 'load' });
+    const extras = await page.evaluate(PRINT_EXTRAS_FN);
     await new Promise((r) => setTimeout(r, waitMs));
     await page.pdf({
       path: pdfPath, format: 'A4', printBackground: true, outline: true, tagged: true,
       margin: { top: '20mm', bottom: '20mm', left: '15mm', right: '15mm' },
+      displayHeaderFooter: true, headerTemplate: '<span></span>',
+      footerTemplate: pdfFooterTemplate(extras.title, extras.version),
     });
   } finally {
     await page.close();
   }
   return fs.readFileSync(pdfPath);
+}
+
+// v3.26.0: pdftotext (poppler-utils; ci.yml installs it for this job) reads
+// each page's text, pages separated by form feeds.
+function pdfPages(pdfPath) {
+  const r = spawnSync('pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, 'pdftotext runs (install poppler-utils): ' + (r.error ? r.error.message : r.stderr));
+  return r.stdout.split('\f').filter((p, i, a) => i < a.length - 1 || p.trim())
+    .map((p) => p.split('\n').map((l) => l.trim()).filter(Boolean));
+}
+function pdfInfo(pdfPath) {
+  const r = spawnSync('pdfinfo', [pdfPath], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, 'pdfinfo runs: ' + r.stderr);
+  const out = {};
+  for (const l of r.stdout.split('\n')) { const m = /^([^:]+):\s*(.*)$/.exec(l); if (m) out[m[1]] = m[2]; }
+  return out;
+}
+
+// v3.26.0 (12A / 13A / 14): the printed contents page, the footer, the
+// document Title, and no page that ends with a heading.
+async function pdfLayoutChecks(tmp) {
+  // A spec long enough for many page breaks: sections whose bodies vary in
+  // length so headings fall at every height of a page.
+  const secs = [];
+  const headingTexts = new Set();
+  for (let i = 1; i <= 36; i++) {
+    const h = 'Section ' + i + ' title';
+    headingTexts.add(h);
+    let body = '';
+    const n = (i * 7) % 11 + 1;
+    for (let k = 0; k < n; k++) body += 'Paragraph ' + i + '.' + k + ' ' + 'lorem ipsum dolor sit amet '.repeat(6) + '\n\n';
+    secs.push('## ' + h + '\n\n' + body + (i % 4 === 0 ? '### Sub ' + i + ' detail\n\n' + body : ''));
+    if (i % 4 === 0) headingTexts.add('Sub ' + i + ' detail');
+  }
+  const md = path.join(tmp, 'layout.md');
+  // The title is ASCII on purpose: pdftotext reads glyphs back through each
+  // font's own Unicode map, and the CI runner's CJK font gave 「Layout 格書」 for
+  // 「Layout 規格書」 (the glyph drawn, 規 not extracted). CJK is checked below
+  // where it does not go through glyph extraction (metadata, the template).
+  fs.writeFileSync(md, '# Layout Spec\n\n**版本:** 2.1\n**作者:** Test\n\n' + secs.join('\n'), 'utf8');
+  const pdf = path.join(tmp, 'layout.pdf');
+  run([md, '--out', pdf]);
+  const pages = pdfPages(pdf);
+  const info = pdfInfo(pdf);
+  assert.strictEqual(info.Title, 'Layout Spec', 'PDF Title metadata is the first H1');
+  assert.ok(pages.length >= 8, 'guard: the fixture spans many pages, got ' + pages.length);
+  const N = pages.length;
+  // Footer: the last line of every page, "<title> · v<version>   n / N".
+  pages.forEach((lines, i) => {
+    const foot = lines[lines.length - 1];
+    assert.ok(/^Layout Spec · v2\.1\s+(\d+)\s*\/\s*(\d+)$/.test(foot), 'page ' + (i + 1) + ' footer: ' + JSON.stringify(foot));
+    const m = /(\d+)\s*\/\s*(\d+)$/.exec(foot);
+    assert.deepStrictEqual([Number(m[1]), Number(m[2])], [i + 1, N], 'page ' + (i + 1) + ' numbering');
+  });
+  // Contents page: page 1 holds the title, the info block and 目錄 with every
+  // H2 / H3 in order and no "#"; page 2 starts the body.
+  // The contents rows start at the first 'Section 1 title' of page 1 (found by
+  // its ASCII text, not by the 目錄 heading's glyphs; see the title note above).
+  const p1 = pages[0];
+  assert.ok(p1.indexOf('Section 1 title') > p1.indexOf('Layout Spec'), 'page 1 lists the contents after the title: ' + JSON.stringify(p1.slice(0, 8)));
+  const tocLines = p1.slice(p1.indexOf('Section 1 title'), -1);
+  const want = [];
+  for (let i = 1; i <= 36; i++) { want.push('Section ' + i + ' title'); if (i % 4 === 0) want.push('Sub ' + i + ' detail'); }
+  // A long contents list continues on the next page(s) before the body.
+  let toc = tocLines.slice();
+  let pi = 1;
+  while (toc.length < want.length && pi < pages.length) { toc = toc.concat(pages[pi].slice(0, -1)); pi++; }
+  assert.deepStrictEqual(toc.slice(0, want.length), want, 'contents rows: every heading, in order, without its # anchor');
+  assert.ok(!toc.slice(0, want.length).some((l) => /#\s*$/.test(l)), 'no trailing # anchor text');
+  assert.strictEqual(pages[pi][0], 'Section 1 title', 'the body starts on a new page after the contents');
+  // Every contents link is a named destination the PDF defines.
+  const raw = fs.readFileSync(pdf).toString('latin1');
+  const dests = Array.from(raw.matchAll(/\/Subtype \/Link[\s\S]*?\/Dest (\/[^\s>\/]+)/g)).map((m) => m[1]);
+  assert.ok(dests.length >= want.length, 'one link per contents row, got ' + dests.length);
+  const destsObj = /\/Dests (\d+) 0 R/.exec(raw);
+  assert.ok(destsObj, 'the PDF has a /Dests dictionary');
+  const objAt = raw.indexOf('\n' + destsObj[1] + ' 0 obj');
+  const destsBody = raw.slice(objAt, raw.indexOf('endobj', objAt));
+  for (const d of dests) assert.ok(destsBody.includes(d + ' '), 'link destination ' + d + ' is defined');
+  console.log('cli-pdf: contents page, ' + dests.length + ' links resolve, footer on ' + N + ' pages, Title — OK');
+  // 12A: no page (the contents pages aside) ends with a heading.
+  const orphans = [];
+  pages.forEach((lines, i) => {
+    if (i < pi) return;
+    const last = lines[lines.length - 2];
+    if (headingTexts.has(last)) orphans.push((i + 1) + ': ' + last);
+  });
+  assert.deepStrictEqual(orphans, [], 'no page ends with a heading');
+  console.log('cli-pdf: no page ends with a heading (' + N + ' pages) — OK');
+
+  // Fewer than 3 headings: no contents page; no version: the title alone.
+  const small = path.join(tmp, 'small.md');
+  fs.writeFileSync(small, '# Small\n\n## One\n\nText.\n\n## Two\n\nText.\n', 'utf8');
+  const smallPdf = path.join(tmp, 'small.pdf');
+  run([small, '--out', smallPdf]);
+  const sp = pdfPages(smallPdf);
+  assert.strictEqual(sp.length, 1, 'no contents page under 3 headings: one page');
+  assert.strictEqual(sp[0].filter((l) => l === 'One').length, 1, 'no contents row: the heading appears once');
+  assert.ok(/^Small\s+1\s*\/\s*1$/.test(sp[0][sp[0].length - 1]), 'footer without a version: ' + JSON.stringify(sp[0][sp[0].length - 1]));
+  // No H1: the title is the file name.
+  const noH1 = path.join(tmp, 'no-h1.md');
+  fs.writeFileSync(noH1, 'Just text.\n', 'utf8');
+  const noH1Pdf = path.join(tmp, 'no-h1.pdf');
+  run([noH1, '--out', noH1Pdf]);
+  assert.strictEqual(pdfInfo(noH1Pdf).Title, 'no-h1', 'no H1: Title is the file stem');
+  // CJK: the Title metadata (no glyph extraction), and the footer template
+  // itself (its CJK-capable font stack, the text escaped).
+  const cjk = path.join(tmp, 'cjk.md');
+  fs.writeFileSync(cjk, '# 規格書 <測試> & 1\n\n**版本:** v0.3\n\nText.\n', 'utf8');
+  const cjkPdf = path.join(tmp, 'cjk.pdf');
+  run([cjk, '--out', cjkPdf]);
+  assert.strictEqual(pdfInfo(cjkPdf).Title, '規格書 <測試> & 1', 'CJK Title metadata, escaped into <title> and back (<測試> is not a tag name, so it stays text)');
+  const { pdfFooterTemplate } = require('../lib/md2doc.js');
+  const tpl = pdfFooterTemplate('規格書 <a> & "b"', 'v0.3');
+  assert.ok(tpl.includes('規格書 &lt;a&gt; &amp; &quot;b&quot; · v0.3'), 'title escaped, one v: ' + tpl);
+  assert.ok(/Microsoft JhengHei/.test(tpl) && /PingFang TC/.test(tpl) && /Noto Sans CJK TC/.test(tpl), 'CJK font stack');
+  assert.ok(/color:#57606a/.test(tpl) && /font-size:8px/.test(tpl) && /class="pageNumber"/.test(tpl) && /class="totalPages"/.test(tpl));
+  assert.ok(!pdfFooterTemplate('T', '').includes(' · v'), 'no version: no " · v"');
+  console.log('cli-pdf: no contents under 3 headings, footer without version, stem title, CJK title and footer template — OK');
+
+  // v3.27.0: a document whose 文件資訊 is YAML front matter. The footer's
+  // version is the front matter's `version`; the contents page goes after the
+  // grid (and after a bold-key grid under the same H1), never between them;
+  // a front matter `title` names the PDF only when there is no H1.
+  const fm = path.join(tmp, 'fm.md');
+  fs.writeFileSync(fm, '---\nversion: 4.2\nauthor: FM Author\n---\n# FM Spec\n\n**Owner:** Bold Row\n**Team:** T\n\n' +
+    '## Alpha\n\nA.\n\n## Bravo\n\nB.\n\n## Charlie\n\nC.\n', 'utf8');
+  const fmPdf = path.join(tmp, 'fm.pdf');
+  run([fm, '--out', fmPdf]);
+  const fp = pdfPages(fmPdf);
+  assert.ok(/^FM Spec · v4\.2\s+1\s*\/\s*\d+$/.test(fp[0][fp[0].length - 1]), 'front matter version in the footer: ' + JSON.stringify(fp[0][fp[0].length - 1]));
+  const at = (t) => fp[0].findIndex((l) => l.indexOf(t) !== -1);
+  assert.ok(at('FM Author') > at('FM Spec') && at('Bold Row') > at('FM Author') && at('Alpha') > at('Bold Row'),
+    'title, front matter grid, bold-key grid, then the contents: ' + JSON.stringify(fp[0].slice(0, 12)));
+  assert.ok(!fp[0].some((l) => /version: 4\.2|^---$/.test(l)), 'no raw front matter on the page');
+  const fmNoH1 = path.join(tmp, 'fm-no-h1.md');
+  fs.writeFileSync(fmNoH1, '---\ntitle: FM Named\nversion: 1\n---\nText.\n', 'utf8');
+  const fmNoH1Pdf = path.join(tmp, 'fm-no-h1.pdf');
+  run([fmNoH1, '--out', fmNoH1Pdf]);
+  assert.strictEqual(pdfInfo(fmNoH1Pdf).Title, 'FM Named', 'no H1: the front matter title names the PDF');
+  console.log('cli-pdf: front matter version in the footer, contents after both info grids, front matter title — OK');
 }
 
 (async () => {
@@ -117,6 +264,8 @@ async function printOld(browser, htmlPath, pdfPath, waitMs) {
     assert.strictEqual(pdfStable(fbPdf), pdfStable(fbOld),
       'with an engine in the page the PDF still waits for it: same PDF as after the old wait');
     console.log('cli-pdf: a page that still draws Mermaid itself is printed after the wait — OK');
+
+    await pdfLayoutChecks(tmp);
   } finally {
     await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });

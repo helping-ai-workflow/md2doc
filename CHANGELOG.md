@@ -3,7 +3,7 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.26.0 — 2026-12-16
+## v3.27.0 — 2026-12-16
 
 ### Added
 
@@ -26,6 +26,32 @@ All notable changes to this project will be documented here. This project adhere
   放進剪貼簿，提示「已複製 標題（含 n 張圖）」；瀏覽器拒絕時提示「無法複製（瀏覽器拒絕存取剪貼簿）」。
 - **`md2doc --new <file.md>`**：用設計規格書範本建新檔（修訂紀錄、概述、名詞定義、介面訊號、功能描述（Mermaid）、時序（WaveDrom）、
   暫存器、驗證計畫、待決事項，日期是今天），接著用編輯模式打開。檔案已存在時拒絕。
+- 列印目錄與 PDF 頁尾（v3.26.0）也讀文件資訊：頁尾的版本取自 front matter 的 `version`，目錄頁排在文件資訊表之後。
+
+## v3.26.0 — 2026-12-16
+
+### Added
+
+- **編輯頁的「匯出」。** 存檔旁新增 ⤓（工具列 22 → 23 顆），打開選單：「匯出 PDF」「匯出 HTML（單一檔案）」「列印…」。
+  檔案寫到 `.md` 所在的資料夾（`spec.md` → `spec.pdf`／`spec.html`，同名覆蓋；WSL 裡的檔案也一樣寫回 WSL）。
+  匯出的是畫面上的內容：還沒存檔的修改照樣匯出、不會替你存檔，通知會寫「（含尚未儲存的修改）」。
+  匯出時按鈕轉圈、右上角顯示「正在匯出 PDF…」，轉檔在另一個行程跑，編輯頁照常可以打字、存檔。
+  完成後底部通知可以「開啟」檔案或「開啟資料夾」（Windows 在檔案總管裡選取該檔）。
+  出錯時一次一張紅卡：找不到 Edge／Chrome →「匯出 HTML」；PDF 正被閱讀器開著 →「重試」；資料夾不能寫入 →「改存到暫存資料夾」。
+  新的 API：`POST /api/export`、`POST /api/export-open`（與其他寫入路由一樣要求 JSON content-type）。
+- **PDF 頁尾**：每頁左下「標題 · v版本」、右下「頁碼 / 總頁數」。標題是文件的第一個 `# 標題`，版本取標題下文件資訊的「版本」；
+  沒有版本就只印標題。
+- **PDF 目錄頁**：有三個以上的章節標題（H2–H4）時，文件資訊之後接一頁「目錄」，每一列都能點、跳到該節；不印頁碼。
+  只出現在 PDF，HTML 不受影響。
+- `node lib/md2doc.js <src.md> <out> --stdin` 從 stdin 讀 Markdown（`<src.md>` 只當路徑用），找不到瀏覽器轉 PDF 時以 exit code 3 結束。
+
+### Changed
+
+- **HTML 的 `<title>` 與 PDF 的 Title 改成第一個 `# 標題`**（沒有 H1 時才用檔名）。
+- **PDF 的章節標題不再單獨落在頁尾**：標題與它後面的第一個區塊放在同一頁；表格的一列、一張圖表不跨頁切開。
+  量測（產生的規格書，140 章、840 個標題）：落單的標題 17 處 → 0 處；內文 275 頁 → 279 頁，另加 36 頁目錄。
+- **在編輯頁按 Ctrl+P**：印出來跟截圖模式一樣，只有文件內容（不再每頁印工具列、版面也不再偏右）。
+  截圖模式與列印共用同一份要隱藏的元件清單。
 
 ## v3.25.0 — 2026-12-16
 

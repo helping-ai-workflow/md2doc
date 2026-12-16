@@ -1,5 +1,5 @@
 'use strict';
-// v3.26.0 (16): 重新編號標題's pure planner (lib/editor/renumber.js), and the
+// v3.27.0 (16): 重新編號標題's pure planner (lib/editor/renumber.js), and the
 // two message builders the edit page shows.
 const assert = require('assert');
 const { planRenumber, confirmMessage, doneMessage } = require('../lib/editor/renumber.js');

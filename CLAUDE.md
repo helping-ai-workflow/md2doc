@@ -69,7 +69,7 @@ phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, 
 `data-edit-capture`: the reader runtime skips its own click listener for a button with that
 attribute, and `client.js`'s delegated `isCaptureToggle(` click listener (its mousedown is
 `preventDefault`ed like a toolbar button's, so the caret stays put) calls `enterCaptureMode(`: one
-path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons). `enterCaptureMode(` resolves the open session
+path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons; 23 since v3.26.0's `export`). `enterCaptureMode(` resolves the open session
 (`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
 CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
 `window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
@@ -103,7 +103,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the last four since v3.26.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the last four since v3.27.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -118,10 +118,10 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/chromium.js` (v3.22.1) | How md2doc starts headless Chromium (PDF, the Mermaid and draw.io bakes): sandboxed unless root on Linux, `MD2DOC_NO_SANDBOX=1`, or a sandboxed launch failed on Linux (retried once without); and `noBrowserMessage(`, the CLI's one-line `[ERROR]` when no browser starts for a PDF | `function launchChromium(` |
 | `lib/utf8.js` (v3.22.1) | `isUtf8Bytes(`: the editor refuses to open or save a file that is not UTF-8 (GET /edit 422, /api/save 422 `not-utf8`), the CLI render warns | `function isUtf8Bytes(` |
 | `lib/wsl-path.js` (v3.22.0) | `isWslUncPath(` (a `\\wsl.localhost\…` / `\\wsl$\…` path, either slash, with or without `\\?\UNC\`) and `inputNotFoundMessage(` (bin's "input not found", plus the hint that Windows cannot follow a WSL symlink: measured lstat EISDIR / read ENOENT on WSL 1 and 2). `lib/editor/server.js`'s `writeDocument(` saves such a file IN PLACE (tmp copy first, then `r+` write + truncate through the file's own handle, tmp removed after), because the usual tmp + rename through the WSL file server gave a new inode with the default mode (640 → 644 measured) and Windows cannot chmod it back; elsewhere it keeps the rename and, off Windows, copies the old mode onto the tmp first. Since v3.22.1 it also resolves a symlink first (the link stays a link), writes a file with more than one hard link in place too, refuses a read-only file (`EREADONLY`, `/api/save` 403), and fsyncs the tmp and (POSIX) the folder. `/api/save`'s conflict guard is the mtime compare PLUS `baselineHashes` (SHA-256 of the bytes each baseline mtime was handed out with): same mtime, different bytes (`touch -r`) is a 409 | `function isWslUncPath(` |
-| `lib/spec-syntax.js` (v3.26.0) | Front matter (a `---` block at byte 0 of simple `key: value` lines → one `frontMatter` token), footnotes (`footnoteDef` block token, `footnoteRef` inline token only when its id is defined) and callouts (a blockquote whose first line is `[!NOTE]` … gets `callout`), installed on marked's shared registry at require time like `lib/task-items.js`. Required by BOTH `lib/md2doc.js` and `lib/editor/blockmap.js`, so the two lex the same blocks; `blockmap.js`'s dropped-definition step skips a `[^id]:` line (it is a token, not a link definition). The byte-0 test is `Lexer.prototype.lex` recording the document it was given (`md2docDoc`). Footnote numbering is per render (`beginFootnotes` / `endFootnotes` around the synchronous parse, like `blockMathText`) | `function parseFrontMatter(` |
-| `lib/section-copy.js` (v3.26.0) | 複製此節: puts a section on the clipboard as text/html (computed styles inlined, svg → PNG through a canvas, images as data URIs; an svg the canvas refuses, e.g. Mermaid's foreignObject labels, stays svg) and text/plain (Markdown) in ONE `ClipboardItem` created inside the click. UMD: inlined into the reader page after the runtime (`installReader()`, data in `#md2doc-section-source`) and injected into the edit page by `server.js` (`window.md2docSectionCopy`), so never a closing script tag in it | `function copySection(` |
-| `lib/editor/renumber.js` (v3.26.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
-| `lib/spec-template.js` (v3.26.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
+| `lib/spec-syntax.js` (v3.27.0) | Front matter (a `---` block at byte 0 of simple `key: value` lines → one `frontMatter` token), footnotes (`footnoteDef` block token, `footnoteRef` inline token only when its id is defined) and callouts (a blockquote whose first line is `[!NOTE]` … gets `callout`), installed on marked's shared registry at require time like `lib/task-items.js`. Required by BOTH `lib/md2doc.js` and `lib/editor/blockmap.js`, so the two lex the same blocks; `blockmap.js`'s dropped-definition step skips a `[^id]:` line (it is a token, not a link definition). The byte-0 test is `Lexer.prototype.lex` recording the document it was given (`md2docDoc`). Footnote numbering is per render (`beginFootnotes` / `endFootnotes` around the synchronous parse, like `blockMathText`) | `function parseFrontMatter(` |
+| `lib/section-copy.js` (v3.27.0) | 複製此節: puts a section on the clipboard as text/html (computed styles inlined, svg → PNG through a canvas, images as data URIs; an svg the canvas refuses, e.g. Mermaid's foreignObject labels, stays svg) and text/plain (Markdown) in ONE `ClipboardItem` created inside the click. UMD: inlined into the reader page after the runtime (`installReader()`, data in `#md2doc-section-source`) and injected into the edit page by `server.js` (`window.md2docSectionCopy`), so never a closing script tag in it | `function copySection(` |
+| `lib/editor/renumber.js` (v3.27.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
+| `lib/spec-template.js` (v3.27.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
@@ -176,6 +176,27 @@ template anchors), and the document's own HTML never does. So a new inline `<scr
 must go through the inject list or the template (outside `<main>`), never an inline `on…=` attribute,
 and nothing may `eval`: edit mode draws WaveDrom with `md2docWaveNoEval` (the codec's
 `parseSource`) instead of `ProcessAll`. `test/editor-click.test.js`'s `csp:` checks count the violations.
+
+**匯出 (v3.26.0).** The toolbar's `export` button (right after `save`, before the first separator;
+`toggleToolbarExportMenu(` in `client.js`, the H▾ menu's own `toolbarMenuEl` machinery) posts the
+page's text, as `/api/render` does, to `POST /api/export` `{ fileId, format: 'pdf'|'html', text, temp? }`.
+An open edit commits first and nothing is saved. `lib/editor/export.js` (`function runExport(`) renders
+it in a CHILD process, `node lib/md2doc.js <doc.md> <tmp out> --stdin` (the CLI's own render and
+`printPdf(`), so a long PDF never blocks the server's event loop, then copies the result beside the
+.md (or into `<tmpdir>/md2doc-export/` with `temp: true`) and classifies the copy's fs error:
+`busy` (EBUSY; EPERM / EACCES on an existing file on Windows: a PDF reader holds it, 409),
+`unwritable` (403), a child exit 3 (`EXIT_NO_BROWSER`, `printPdf` could not start a browser) is
+`no-browser` (503). `POST /api/export-open` `{ id, what: 'file'|'folder' }` opens only a file this
+server exported (by the id `/api/export` answered): `openViewer` / `revealInFolder` (`lib/editor/open.js`,
+Explorer `/select,` on Windows). `exportHooks` on `createEditorServer` are the test seams (copyFile,
+spawnChild, tempRoot, openFile, reveal). The PDF itself (CLI and 匯出 alike): `printPdf(` runs
+`PRINT_EXTRAS_FN` in the page first (inserts the contents page `nav.ptoc` for ≥ 3 H2–H4, reads the
+footer's title and 版本), then prints with `pdfFooterTemplate(` (`#57606a` literal: Chromium's
+header/footer page reads no stylesheet). `<title>` is `firstH1Text(` of the body, else the file stem.
+The edit page's `@media print` hides `CAPTURE_HIDE_READER` + `CAPTURE_HIDE_EDITOR`, the same two
+lists the screenshot-mode rules are generated from (`captureHideRule(`): add a control to the list,
+not to one of the rules. `test/cli-pdf.test.js` reads PDFs with `pdftotext` / `pdfinfo`
+(poppler-utils; `ci.yml` installs it for the `main` group).
 
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
