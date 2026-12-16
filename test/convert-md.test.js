@@ -76,12 +76,25 @@ eq(cm.emitAs(['alpha', 'beta'], 'h2', {}), ['## alpha beta'], 'multi-line to hea
 // --- the target list the submenu renders ------------------------------------
 
 eq(cm.CONVERT_TARGETS.map((t) => t.id),
-  ['text', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'task', 'code', 'quote'],
-  'submenu order, spec 3.2 v1 — no collapsible list in this version');
+  ['text', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'task', 'code', 'quote',
+    'callout-note', 'callout-tip', 'callout-important', 'callout-warning', 'callout-caution'],
+  'submenu order, spec 3.2 v1 — no collapsible list in this version; v3.28.0 adds the five callouts');
 eq(cm.CONVERT_TARGETS.map((t) => t.label),
   ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '標題 5', '標題 6',
-   '項目符號列表', '編號列表', '待辦清單', '程式碼', '引用'],
+   '項目符號列表', '編號列表', '待辦清單', '程式碼', '引用', '備註', '提示', '重要', '警告', '注意'],
   'submenu labels');
+
+// v3.28.0: callouts. The marker line is stripped as a marker, never kept as
+// text; a callout target writes it in front, blank lines as a bare `>`.
+eq(cm.stripMarker(['> [!WARNING]', '> a', '>', '> b'], 'blockquote'), { content: ['a', '', 'b'], ok: true },
+  'a callout loses its marker line with its quote column');
+eq(cm.stripMarker(['> [!note]  '], 'blockquote'), { content: [], ok: true }, 'a lower-case marker with trailing space is a marker');
+eq(cm.stripMarker(['> [!NOTE] x'], 'blockquote'), { content: ['[!NOTE] x'], ok: true }, 'text after the bracket is not a marker');
+eq(cm.emitAs(['a', '', 'b'], 'quote', {}), ['> a', '>', '> b'], 'a blank line in a quote is a bare >');
+eq(cm.emitAs(['a', '', 'b'], 'callout-tip', {}), ['> [!TIP]', '> a', '>', '> b'], 'to a callout');
+eq(cm.emitAs(['a'], 'callout-caution', { indentPrefix: '  ' }), ['  > [!CAUTION]', '  > a'], 'an indented callout');
+eq(cm.calloutKindOf('callout-important'), 'important', 'calloutKindOf');
+eq(cm.calloutKindOf('quote'), null, 'quote is not a callout');
 
 eq(cm.targetIsList('ul'), true, 'ul is a list target');
 eq(cm.targetIsList('task'), true, 'task is a list target');

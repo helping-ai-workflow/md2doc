@@ -103,7 +103,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the last one since v3.27.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the last four since v3.28.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -119,6 +119,10 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/utf8.js` (v3.22.1) | `isUtf8Bytes(`: the editor refuses to open or save a file that is not UTF-8 (GET /edit 422, /api/save 422 `not-utf8`), the CLI render warns | `function isUtf8Bytes(` |
 | `lib/wsl-path.js` (v3.22.0) | `isWslUncPath(` (a `\\wsl.localhost\…` / `\\wsl$\…` path, either slash, with or without `\\?\UNC\`) and `inputNotFoundMessage(` (bin's "input not found", plus the hint that Windows cannot follow a WSL symlink: measured lstat EISDIR / read ENOENT on WSL 1 and 2). `lib/editor/server.js`'s `writeDocument(` saves such a file IN PLACE (tmp copy first, then `r+` write + truncate through the file's own handle, tmp removed after), because the usual tmp + rename through the WSL file server gave a new inode with the default mode (640 → 644 measured) and Windows cannot chmod it back; elsewhere it keeps the rename and, off Windows, copies the old mode onto the tmp first. Since v3.22.1 it also resolves a symlink first (the link stays a link), writes a file with more than one hard link in place too, refuses a read-only file (`EREADONLY`, `/api/save` 403), and fsyncs the tmp and (POSIX) the folder. `/api/save`'s conflict guard is the mtime compare PLUS `baselineHashes` (SHA-256 of the bytes each baseline mtime was handed out with): same mtime, different bytes (`touch -r`) is a 409 | `function isWslUncPath(` |
 | `lib/editor/find-md.js` (v3.27.0) | The pure core of the edit page's 尋找與取代 (Ctrl+F / Ctrl+H, the toolbar's 🔍): `visibleText(src, kind)` builds a block's text as a reader sees it from its Markdown source (markers, URLs, images, raw HTML tags and inline math left out) with a map from each visible character back to its source offset; `findAll` (case / whole-word options), `sourceRange` and `replaceMatches`, which writes a replacement only where the match maps to consecutive source characters (never across a marker, an escape or an entity). Code blocks and Mermaid / Graphviz / WaveDrom / math sources are searched and replaced too (`kindOf`); a rule and a raw HTML block are not. The client (`computeFindMatches(` in `client.js`) marks the DOM with the CSS Custom Highlight API when a block's DOM text gives the same matches, and marks the whole block otherwise; a replacement is one `commitRangeEdit` (one undo step). UMD: `window.md2docFindMd` (reads `window.marked`, so it is injected after `MARKED_SRC`), never a closing script tag in it; tested by `test/find-md.test.js` | `function visibleText(` |
+| `lib/spec-syntax.js` (v3.28.0) | Front matter (a `---` block at byte 0 of simple `key: value` lines → one `frontMatter` token), footnotes (`footnoteDef` block token, `footnoteRef` inline token only when its id is defined) and callouts (a blockquote whose first line is `[!NOTE]` … gets `callout`), installed on marked's shared registry at require time like `lib/task-items.js`. Required by BOTH `lib/md2doc.js` and `lib/editor/blockmap.js`, so the two lex the same blocks; `blockmap.js`'s dropped-definition step skips a `[^id]:` line (it is a token, not a link definition). The byte-0 test is `Lexer.prototype.lex` recording the document it was given (`md2docDoc`). Footnote numbering is per render (`beginFootnotes` / `endFootnotes` around the synchronous parse, like `blockMathText`) | `function parseFrontMatter(` |
+| `lib/section-copy.js` (v3.28.0) | 複製此節: puts a section on the clipboard as text/html (computed styles inlined, svg → PNG through a canvas, images as data URIs; an svg the canvas refuses, e.g. Mermaid's foreignObject labels, stays svg) and text/plain (Markdown) in ONE `ClipboardItem` created inside the click. UMD: inlined into the reader page after the runtime (`installReader()`, data in `#md2doc-section-source`) and injected into the edit page by `server.js` (`window.md2docSectionCopy`), so never a closing script tag in it | `function copySection(` |
+| `lib/editor/renumber.js` (v3.28.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
+| `lib/spec-template.js` (v3.28.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
@@ -457,6 +461,16 @@ then, build only the plumbing that nothing draws (a server route, a client state
 any text the user could meet a plain placeholder marked as pending the preview. After implementing,
 screenshot the real page and compare it with the approved preview before the PR merges. A bug fix
 that restores the expected behaviour without new chrome is not gated.
+
+### Edit In Place, Notion-Like (owner rule, 2026-12-16)
+
+Text content on the edit page is edited directly where it is shown, with the caret in place, never
+through a separate source box. Raw / MD 原始碼 editing is acceptable only as an explicit secondary
+option (⠿ → MD 原始碼) or for diagram sources. Any block that can only be edited through a source
+box is a gap to report to the owner, not a finished feature. v3.28.0 moved blockquotes and callouts
+to in-place editing because of this rule (before, a click on a quote opened the raw box, and the
+first draft of callouts did the same; the owner rejected it). Still source-only today, and reported:
+footnote definitions (`[^id]: …`) and the front matter (文件資訊).
 
 ### Reader and Edit Page Stay Consistent
 

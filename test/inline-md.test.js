@@ -1095,4 +1095,29 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   ]) eq(before, null, why);
 }
 
+// v3.28.0: a quote / callout body typed in place (serializeQuoteBody /
+// quoteBlockText). Each paragraph serializes as a paragraph block does
+// (line starts escaped), joined by a blank line; an empty one is not
+// written; anything but a paragraph is unsupported (the block keeps MD 原始碼).
+{
+  const { serializeQuoteBody, quoteBlockText } = require('../lib/editor/inline-md.js');
+  const ws = { nodeType: 3, data: '\n', textContent: '\n' };
+  const body = el('div', {}, el('p', {}, 'one ', el('strong', {}, 'b')), ws, el('p', {}, '# not a heading'), el('p', {}));
+  assert.deepStrictEqual(serializeQuoteBody(body), { md: 'one **b**\n\n\\# not a heading', unsupported: [] });
+  assert.deepStrictEqual(serializeQuoteBody(el('div', {}, el('p', {}, 'a'), el('ul', {}))).unsupported, ['UL']);
+  assert.strictEqual(quoteBlockText('a\n\nb', ''), '> a\n>\n> b');
+  assert.strictEqual(quoteBlockText('a', '> [!NOTE]'), '> [!NOTE]\n> a');
+  assert.strictEqual(quoteBlockText('', '> [!TIP]'), '> [!TIP]', 'an empty callout keeps its marker');
+  assert.strictEqual(quoteBlockText('', ''), '>', 'an empty quote is one bare >');
+  assert.strictEqual(quoteBlockText('[!NOTE]\nx', ''), '> \\[!NOTE]\n> x', 'a plain quote never turns into a callout');
+  assert.strictEqual(quoteBlockText('[!NOTE] x', ''), '> [!NOTE] x', 'text after the bracket is no marker');
+  // Each written text reads back as the same block kind (marked + spec-syntax).
+  require('../lib/spec-syntax.js');
+  const lexed = (md) => marked.lexer(md).filter((t) => t.type !== 'space');
+  const q = lexed(quoteBlockText('[!NOTE]\nx', ''));
+  assert.ok(q.length === 1 && q[0].type === 'blockquote' && !q[0].callout, 'escaped marker: a plain quote');
+  const c = lexed(quoteBlockText('a\n\nb', '> [!WARNING]'));
+  assert.ok(c.length === 1 && c[0].type === 'blockquote' && c[0].callout === 'warning', 'a callout stays one');
+}
+
 console.log('inline-md.test.js OK');

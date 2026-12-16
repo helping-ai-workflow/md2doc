@@ -2341,6 +2341,116 @@ check('desktop: an ordered task item keeps its number', DESKTOP, async (page) =>
   assert.deepStrictEqual(r, ['decimal', 'decimal', 'decimal']);
 });
 
+// ── 複製此節 (v3.28.0, item 18) ─────────────────────────────────────────
+// The clipboard is replaced by a recorder (or a refuser) so both engines answer
+// the same way; the recorder keeps the ClipboardItem the page built and the
+// check reads its two types back.
+const SEC_MD = ['# Spec', '', '## 1. Intro', '', 'Intro text[^n].', '', '## 2. Figure', '', 'Before the graph.', '',
+  '\x60\x60\x60dot', 'digraph G { a -> b }', '\x60\x60\x60', '', '> [!TIP]', '> A tip.', '',
+  '### 2.1 Sub', '', 'Sub text.', '', '## 3. Tail', '', filler('sec', 3), '', '[^n]: The note.', ''];
+const secUrl = () => fixtureUrl('seccopy', SEC_MD);
+async function stubSectionClipboard(page, refuse) {
+  await page.evaluate((no) => {
+    window.__secItems = null;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      write: (items) => { if (no) return Promise.reject(new Error('denied')); window.__secItems = items; return Promise.resolve(); },
+    } });
+  }, !!refuse);
+}
+async function clipboardTypes(page) {
+  return page.evaluate(async () => {
+    const it = window.__secItems && window.__secItems[0];
+    if (!it) return null;
+    const out = {};
+    for (const t of ['text/plain', 'text/html']) out[t] = await (await it.getType(t)).text();
+    return out;
+  });
+}
+const secState = (page, id) => page.evaluate((hid) => {
+  const h = document.getElementById(hid);
+  const b = h.querySelector('.sec-copy');
+  const a = h.querySelector('.heading-anchor');
+  const rb = b.getBoundingClientRect(), ra = a.getBoundingClientRect();
+  return { opacity: getComputedStyle(b).opacity, w: Math.round(rb.width), h: Math.round(rb.height),
+    afterAnchor: b.previousElementSibling === a && rb.left >= ra.right - 0.5 && rb.left - ra.right < 12,
+    label: b.getAttribute('aria-label'), title: b.getAttribute('title') };
+}, id);
+check('desktop: 複製此節 shows with the #, copies the section as Markdown and HTML, and toasts', DESKTOP, async (page) => {
+  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
+  await stubSectionClipboard(page);
+  await page.mouse.move(5, 5); await wait(250);
+  assert.strictEqual((await secState(page, '2-figure')).opacity, '0', 'hidden at rest');
+  await page.hover('[id="2-figure"]'); await wait(250);
+  const st = await secState(page, '2-figure');
+  assert.deepStrictEqual(st, { opacity: '1', w: 26, h: 26, afterAnchor: true, label: '複製此節', title: '複製此節' });
+  await page.click('[id="2-figure"] .sec-copy');
+  await page.waitForSelector('.md2doc-toast', { timeout: 5000 });
+  const clip = await clipboardTypes(page);
+  assert.ok(clip, 'the page handed the clipboard an item');
+  assert.strictEqual(clip['text/plain'], SEC_MD.slice(6, 21).join('\n').replace(/\n+$/, ''),
+    'text/plain is the section source: the H2 up to the next H2, its H3 included');
+  const html = clip['text/html'];
+  assert.ok(/<h2[^>]*style="[^"]*font-weight/.test(html), 'styles are inlined');
+  assert.ok(/<img[^>]+src="data:image\/png;base64,/.test(html), 'the diagram is a PNG data URI');
+  assert.ok(!/<svg/.test(html.replace(/<svg[^>]*>[\s\S]*?<\/svg>/g, (m) => /foreignObject/.test(m) ? '' : m)), 'no svg left (graphviz has no foreignObject)');
+  assert.ok(!/sec-copy|heading-anchor|<button/.test(html), 'no page chrome in the copy');
+  const htmlText = html.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ');
+  assert.ok(/2\.1 Sub/.test(htmlText) && !/3\. Tail/.test(htmlText), 'the H3 is in, the next H2 is out: ' + htmlText.slice(0, 300));
+  const t = await page.evaluate(() => {
+    const el = document.querySelector('.md2doc-toast');
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent, role: el.getAttribute('role'), bottom: Math.round(innerHeight - r.bottom),
+      // Centred within a pixel: CI lays the page out at fractional pixels,
+      // where a rounded offset can come back as -0.
+      centred: Math.abs(r.left + r.width / 2 - innerWidth / 2) < 1, icon: !!el.querySelector('svg') };
+  });
+  assert.deepStrictEqual(t, { text: '已複製 2. Figure（含 1 張圖）', role: 'status', bottom: 28, centred: true, icon: true });
+});
+check('desktop: 複製此節 carries the footnote a section cites, and says when the clipboard is refused', DESKTOP, async (page) => {
+  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
+  await stubSectionClipboard(page);
+  await page.hover('[id="1-intro"]'); await wait(200);
+  await page.click('[id="1-intro"] .sec-copy');
+  await page.waitForSelector('.md2doc-toast', { timeout: 5000 });
+  const clip = await clipboardTypes(page);
+  assert.strictEqual(clip['text/plain'], '## 1. Intro\n\nIntro text[^n].\n\n[^n]: The note.');
+  assert.ok(/The note\./.test(clip['text/html']), 'the cited note travels with the HTML');
+  assert.strictEqual(await page.$eval('.md2doc-toast', (e) => e.textContent), '已複製 1. Intro', 'no parenthesis without figures');
+  await stubSectionClipboard(page, true);
+  await page.click('[id="1-intro"] .sec-copy');
+  await page.waitForFunction(() => /無法複製/.test((document.querySelector('.md2doc-toast') || {}).textContent || ''), { timeout: 5000 });
+  assert.strictEqual(await page.$eval('.md2doc-toast', (e) => e.textContent + '|' + e.getAttribute('data-level')),
+    '無法複製（瀏覽器拒絕存取剪貼簿）|error');
+});
+check('phone: 複製此節 is on every heading and copies by tap', PHONE, async (page) => {
+  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
+  await stubSectionClipboard(page);
+  assert.strictEqual(await page.$$eval('.content [data-reader-heading] .sec-copy', (b) => b.length), 5);
+  // Without hover (a touch screen) it is always shown, like the code copy button.
+  if (await page.evaluate(() => matchMedia('(hover: none)').matches)) {
+    assert.strictEqual((await secState(page, '3-tail')).opacity, '1', 'no hover on a phone: always shown');
+  }
+  await page.click('[id="3-tail"] .sec-copy');
+  await page.waitForSelector('.md2doc-toast', { timeout: 5000 });
+  assert.match(await page.$eval('.md2doc-toast', (e) => e.textContent), /^已複製 3\. Tail$/);
+});
+
+check('desktop: a footnote number jumps to its note and ↩ comes back; a callout has its title row', DESKTOP, async (page) => {
+  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.click('sup.fn a'); await wait(300);
+  assert.strictEqual(await page.evaluate(() => location.hash), '#fn-1');
+  assert.strictEqual(await page.$eval('[data-footnotes] li', (li) => li.textContent.replace('↩', '').trim()), 'The note.');
+  await page.click('[data-footnotes] .fn-back'); await wait(300);
+  assert.strictEqual(await page.evaluate(() => location.hash), '#fnref-1');
+  const c = await page.$eval('blockquote.callout.co-tip', (q) => {
+    const t = q.querySelector('.t');
+    const cs = getComputedStyle(q);
+    return { title: t.textContent, flex: getComputedStyle(t).display, border: cs.borderLeftWidth + ' ' + cs.borderLeftStyle,
+      bg: cs.backgroundColor, icon: Math.round(t.querySelector('svg').getBoundingClientRect().width) };
+  });
+  assert.deepStrictEqual(c, { title: '提示', flex: 'flex', border: '4px solid', bg: 'rgb(218, 251, 225)', icon: 16 });
+});
+
 // ── Code copy button (v3.12.0) ─────────────────────────────────────────────
 // One fixture for every copy check: a highlighted block whose first line is far
 // wider than the column (so <pre> scrolls sideways) and holds characters the
