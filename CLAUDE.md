@@ -49,6 +49,19 @@ paste and drop while `body[data-capture-mode]` is set; Esc runs `exitCaptureMode
 caret back with `restoreCaretForSave()` and the scroll position back. The CSS that hides the editor's
 chrome sits beside `.page-layout { padding-top: var(--ed-toolbar-h); }` in `editModeLayoutCss`.
 
+**Edit-page outline and keys (v3.23.0).** `/api/render` answers `{ parts, blocks, toc }`: `toc` is
+`renderMarkdown`'s `liveToc` (the TOC list HTML from `renderTocNodes`, the chapters flag, the search
+sections). `client.js`'s `scheduleOutlineRefresh(` (debounced, after a render lands in `rerenderAll`)
+hands it to the reader runtime's `window.__md2docRefreshToc`, which swaps `.toc > .toc-list` in place
+and rebuilds `tocLinks` / `sections` / the rail (`buildTocRail(`); the reader page never calls it.
+`wireOutlineJumps(` keeps a TOC press from taking the caret and scrolls the heading itself
+(`.content [id] { scroll-margin-top: calc(var(--ed-toolbar-h) + 12px) }` in `editModeLayoutCss`).
+Typed inline Markdown: `inline-md.js`'s pure `typedInlineMark(` decides, `wireInlineShortcuts(`
+swaps the characters between two burst snapshots and moves the next input out of the new mark
+(`moveTypedOutOfMark(`). Block keys: `blockKeysKeydown(` (Ctrl+Shift+↑/↓ through `performBlockDrop`,
+Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
+`paste-md.js`'s `plainTextAsMarkdown(`.
+
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
 `pushListItemBlocks()`; both ask the same `continuationPlan(item)` whether an item splits. A split

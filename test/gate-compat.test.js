@@ -13,8 +13,10 @@
 //   3. a table emission contains ONLY '|'-prefixed lines (no orphan cell
 //      lines — i.e. no line inside a table emission is anything other than
 //      a full '|'-delimited row)
-//   4. a literal '|' in a cell's plain text is emitted as '&#124;'; a '|'
-//      inside a code span is emitted as '\|' (v3.17.6). The second half is
+//   4. a literal '|' in a cell's plain text is emitted as '\|' (v3.23.0;
+//      '&#124;' until then, md2doc's own choice, not a gate rule: the
+//      paperwork checks below count a pipe after a backslash as no cell
+//      break); a '|' inside a code span is emitted as '\|' (v3.17.6). The second half is
 //      paperwork's own rule, not md2doc's: G-MD-TABLE-PIPE
 //      (`scan_table_rows_for_unescaped_pipe_in_backtick`,
 //      scripts/gate/shared.py, paperwork 10.4.0) hard-FAILs an unescaped pipe
@@ -110,8 +112,8 @@ function assertPipeEscapes(md, label) {
         JSON.stringify(line));
     }
     const plain = line.replace(PW_CODE_SPAN_RE, '');
-    assert.ok(!/\\\|/.test(plain),
-      label + ': line ' + i + ': a plain-text pipe must be emitted as &#124;, not \\|: ' +
+    assert.ok(!/&#124;/.test(plain),
+      label + ': line ' + i + ': a plain-text pipe must be emitted as \\|, not &#124; (v3.23.0): ' +
       JSON.stringify(line));
     // md_table_shape: every row declares as many cell breaks as the separator.
     assert.strictEqual(breaks(line), breaks(lines[1] || lines[0]),
@@ -240,12 +242,12 @@ function assertGateCompatListRoundTrips(md, label) {
   assertGateCompatTable(md, 'alignment variants');
 }
 
-// 3. a literal '|' in a cell's plain text — emitted as '&#124;'.
+// 3. a literal '|' in a cell's plain text — emitted as '\|' (v3.23.0).
 {
   const t = table(tr(th({}, 'H')), [tr(td({}, 'a|b|c'))]);
   const { md } = tableMd.serializeTable(t);
   assertGateCompatTable(md, 'literal pipe in cell');
-  assert.ok(md.includes('&#124;'), 'literal pipe in cell: must contain the &#124; escape, got:\n' + md);
+  assert.ok(md.includes('| a\\|b\\|c |'), 'literal pipe in cell: must carry the \\| escape, got:\n' + md);
 }
 
 // 4. a <br> cell (multi-line content represented as the LITERAL '<br>'
@@ -314,7 +316,8 @@ function assertGateCompatListRoundTrips(md, label) {
 
 // 8b. v3.17.6: pipes inside code spans, the paperwork-workspace-rtk shape
 // (mac-tx-ctrl design-doc). Each code span carries '\|', the plain-text pipe
-// next to it '&#124;', and the row still declares three columns.
+// next to it too (v3.23.0; '&#124;' before), and the row still declares three
+// columns.
 {
   const t = table(
     tr(th({}, '判斷'), th({}, '條件'), th({}, '來源')),
@@ -330,7 +333,7 @@ function assertGateCompatListRoundTrips(md, label) {
   const { md, unsupported } = tableMd.serializeTable(t);
   assert.deepStrictEqual(unsupported, [], 'code-pipe cells: must stay WYSIWYG-editable');
   assertGateCompatTable(md, 'code-pipe cells');
-  assert.ok(md.includes('`rxc_fc_inbw \\| rxc_flowctrl`') && md.includes('| a&#124;b |'),
+  assert.ok(md.includes('`rxc_fc_inbw \\| rxc_flowctrl`') && md.includes('| a\\|b |'),
     'code-pipe cells: each pipe takes its own escape, got:\n' + md);
 }
 

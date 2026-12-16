@@ -2839,6 +2839,27 @@ for (const [id, q, want, flags] of [['t1', 'Zeta bold label', 'Zeta bold label',
   });
 }
 
+// ── v3.23.0: accessibility of the reader page ──
+// The README demo document (task lists, tables, diagrams), rendered by the
+// lib: every task checkbox is named by its item's text, and one axe-core scan
+// (a pinned devDependency) finds no serious or critical violation.
+const AXE_SRC = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+check('desktop: v3230 a11y: task checkboxes are named and axe finds no serious or critical issue', DESKTOP, async (page) => {
+  const demo = fs.readFileSync(path.join(REPO, 'docs', 'readme', 'demo.md'), 'utf8');
+  await page.goto(fixtureUrl('a11y-demo', demo.split('\n')), { waitUntil: 'load' }); await wait(600);
+  const boxes = await page.evaluate(() => Array.from(document.querySelectorAll('.content input[type="checkbox"]'))
+    .map((b) => ({ name: b.getAttribute('aria-label'), text: b.parentElement.querySelector('.task-text').textContent.replace(/\s+/g, ' ').trim() })));
+  assert.ok(boxes.length >= 2, 'the demo has task items: ' + boxes.length);
+  boxes.forEach((b) => assert.ok(b.name && b.name === b.text, 'named by its text: ' + JSON.stringify(b)));
+  await page.addScriptTag({ content: AXE_SRC });
+  const bad = await page.evaluate(async () => {
+    const res = await window.axe.run(document, { resultTypes: ['violations'] });
+    return res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => v.impact + ' ' + v.id + ': ' + v.nodes.slice(0, 5).map((n) => n.target.join(' ')).join(', '));
+  });
+  assert.deepStrictEqual(bad, []);
+});
+
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];
