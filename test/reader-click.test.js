@@ -2487,6 +2487,98 @@ check('anchor: a TOC jump from the drawer survives classic scrollbars', { width:
   }
 }, undefined, { engines: ['chromium'], launch: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
+// ── The sidebar at the very bottom of the page (owner report, v3.23.1) ──────
+// The sticky sidebar ends 24px above the viewport bottom, its containing block
+// (.page-layout) 48px above the page bottom, so the last 24px of scroll used to
+// push it up 24px, flush against the top of the window. Each check reads the
+// sidebar where it sits at the top of the page, scrolls to the very bottom, and
+// asks the browser what is painted just inside and just outside the box it read
+// first (elementFromPoint, never a rectangle comparison alone).
+async function sidebarBox(page) {
+  return page.evaluate(() => {
+    const r = document.querySelector('.reader-sidebar').getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, x: r.left + Math.min(16, r.width / 2) };
+  });
+}
+async function assertSidebarHeld(page, at0, how) {
+  const now = await page.evaluate(() => ({ y: scrollY, max: document.documentElement.scrollHeight - innerHeight }));
+  assert.ok(Math.abs(now.y - now.max) <= 1, how + ': reached the very bottom, scrollY=' + now.y + ' of ' + now.max);
+  const b = await sidebarBox(page);
+  assert.ok(Math.abs(b.top - at0.top) <= 0.5 && Math.abs(b.bottom - at0.bottom) <= 0.5,
+    how + ': the sidebar stays at ' + at0.top + '..' + at0.bottom + ', got ' + b.top + '..' + b.bottom);
+  const hits = await page.evaluate((a) => {
+    const inSb = (y) => { const e = document.elementFromPoint(a.x, y); return !!(e && e.closest('.reader-sidebar')); };
+    return { aboveTop: inSb(a.top - 4), insideTop: inSb(a.top + 4), insideBottom: inSb(a.bottom - 4), belowBottom: inSb(a.bottom + 4) };
+  }, at0);
+  assert.deepStrictEqual(hits, { aboveTop: false, insideTop: true, insideBottom: true, belowBottom: false },
+    how + ': what is painted at the sidebar\'s top-of-page edges');
+}
+async function toTopOfPage(page) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await wait(150);
+}
+async function scrollToBottomBy(page, how) {
+  if (how === 'End') await page.keyboard.press('End');
+  else if (how === 'wheel') {
+    await page.mouse.move(Math.round((await page.viewportSize()).width * 0.6), 300);
+    for (let i = 0; i < 60; i++) {
+      await page.mouse.wheel(0, 600);
+      if (await page.evaluate(() => scrollY >= document.documentElement.scrollHeight - innerHeight - 1)) break;
+    }
+  } else await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await wait(400);
+}
+for (const vp of [DESKTOP, { width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 1280, height: 600 }]) {
+  check('sidebar: stays put at the very bottom of the page, open and as the rail, ' + vp.width + 'x' + vp.height, vp, async (page) => {
+    for (const rail of [false, true]) {
+      if (rail) { await page.click('#toc-collapse-toggle'); await wait(700); }
+      const at0 = await sidebarBox(page);
+      for (const how of ['End', 'wheel', 'scrollTo']) {
+        await toTopOfPage(page);
+        await scrollToBottomBy(page, how);
+        await assertSidebarHeld(page, at0, (rail ? 'rail' : 'open') + ', ' + how);
+      }
+    }
+  });
+}
+check('sidebar: stays put at the bottom after a TOC jump to the last section and a theme toggle', DESKTOP, async (page) => {
+  const at0 = await sidebarBox(page);
+  await page.click('#toc-expand-all');
+  await page.click('.toc-list a[href="#8-1-child-of-8"]', { position: { x: 24, y: 10 } });
+  await wait(500);
+  await scrollToBottomBy(page, 'End');
+  await assertSidebarHeld(page, at0, 'TOC jump then End');
+  await page.click('.md2doc-theme-toggle');
+  await wait(400);
+  await scrollToBottomBy(page, 'wheel');
+  await assertSidebarHeld(page, at0, 'after a theme toggle');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await wait(400);
+  await toTopOfPage(page);
+  const at1 = await sidebarBox(page);
+  await scrollToBottomBy(page, 'End');
+  await assertSidebarHeld(page, at1, 'after a resize');
+});
+check('sidebar: a document shorter than the window does not scroll and its sidebar stays put', DESKTOP, async (page) => {
+  await page.goto(fixtureUrl('short-sidebar', ['# Short', '', '## A', '', 'Text.', '', '## B', '', 'More text.', '']), { waitUntil: 'load' });
+  await wait(400);
+  const at0 = await sidebarBox(page);
+  const max = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  assert.strictEqual(max, 0, 'nothing to scroll');
+  await scrollToBottomBy(page, 'wheel');
+  await assertSidebarHeld(page, at0, 'short document, wheel');
+});
+check('sidebar: stays put at the very bottom with classic scrollbars', DESKTOP, async (page) => {
+  const sb = await page.evaluate(() => innerWidth - document.documentElement.clientWidth);
+  assert.strictEqual(sb, 15, 'classic 15 px page scrollbar present');
+  const at0 = await sidebarBox(page);
+  for (const how of ['End', 'wheel']) {
+    await toTopOfPage(page);
+    await scrollToBottomBy(page, how);
+    await assertSidebarHeld(page, at0, 'classic scrollbars, ' + how);
+  }
+}, undefined, { engines: ['chromium'], launch: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 // ── Chapters of a multi-H1 TOC (R3, user decision B) ───────────────────────
 // Two or more H1s that the TOC keeps as its top level are chapters: a rule and
 // a gap set each one apart from the one above. Font weight does not change.
