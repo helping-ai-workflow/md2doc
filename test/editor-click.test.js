@@ -17433,3 +17433,38 @@ check('v3280 inline math: a formula pressed while another edit is still being wr
   await page.keyboard.press('End'); await page.keyboard.type('_1'); await page.keyboard.press('Enter'); await wait(150);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W_1$ 為寬度。\n\nOmega.Q\n');
 }, { md: V3280_MATH });
+check('v3280 文件資訊: ＋ 新增欄位 puts the caret on a name in the new row; Tab to its value; the line goes in above ---', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-ed-fm] .ed-fm-add').click(); await wait(300);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.className), 'ed-fm-name');
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.activeElement, '::before').content), '"欄位名稱"', 'the placeholder');
+  await page.keyboard.type('owner'); await page.keyboard.press('Tab');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.className), 'ed-fm-newval');
+  await page.keyboard.type('Q: A'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM.replace('  - 陳\n---', '  - 陳\nowner: "Q: A"\n---'));
+  assert.deepStrictEqual(await page.locator('.ed-block[data-ed-fm] dt').allTextContents(), ['標題', '版本', '作者', 'reviewers', 'owner']);
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM, 'one undo step');
+}, { md: V3280_FM });
+check('v3280 文件資訊: a new row left without a name is dropped and writes nothing', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-ed-fm] .ed-fm-add').click(); await wait(300);
+  await page.keyboard.press('Tab'); await page.keyboard.type('orphan');
+  await page.locator('.ed-block[data-block-type="paragraph"] p', { hasText: 'Omega.' }).click(); await renderIdle(page);
+  assert.strictEqual(await page.locator('.ed-block[data-ed-fm] .ed-fm-new').count(), 0);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM);
+}, { md: V3280_FM });
+check('v3280 文件資訊: the × at a row\'s end shows on hover and takes the row out (its nested lines too); one Ctrl+Z puts it back', DESKTOP, async (page, boot) => {
+  const del = page.locator('.ed-block[data-ed-fm] .ed-fm-row', { has: page.locator('dt', { hasText: 'reviewers' }) }).locator('.ed-fm-del');
+  assert.strictEqual(await del.evaluate((b) => getComputedStyle(b).opacity), '0', 'hidden until hovered');
+  await page.locator('.ed-block[data-ed-fm] .ed-fm-lock').hover(); await wait(150);
+  assert.strictEqual(await del.evaluate((b) => getComputedStyle(b).opacity), '1');
+  await del.click(); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM.replace('reviewers:\n  - 林\n  - 陳\n', ''));
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM);
+}, { md: V3280_FM });
+check('v3280 文件資訊: an emptied value stays an empty value; the last field has no ×', DESKTOP, async (page, boot) => {
+  await v3280Field(page, 'a').click(); await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '---\na:\n---\n\n# Doc\n');
+  assert.strictEqual(await page.locator('.ed-block[data-ed-fm] .ed-fm-del').evaluate((b) => b.hidden), true);
+}, { md: '---\na: b\n---\n\n# Doc\n' });

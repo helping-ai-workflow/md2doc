@@ -111,7 +111,11 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
 - *文件資訊*: `armFrontMatter(` redraws the card from `lines` (front-matter-edit.js), one `.ed-fm-field` per value
   (contenteditable plaintext-only), a nested value as `.ed-fm-lock` (opens the raw box AFTER the click's dispatch,
   `openFmRawLater(`: the click delegator runs after it with a microtask checkpoint between). A field is an
-  `activeEditor` session (`startFmEdit(` / `commitFmEdit(`) writing ONE line. The click delegator leaves
+  `activeEditor` session (`startFmEdit(` / `commitFmEdit(`) writing ONE line. Owner's A/B 3tCiHBXEuVFPaYWHMJNq2E: 1A
+  `＋ 新增欄位` adds a DOM-only row (`openFmNewRow(`, its own `activeEditor`), the name typed first, its line inserted above
+  the closing `---` when left with a name, dropped without one; 2B the row's `×` (`deleteFmRow(`, on hover; none on the last
+  field) removes the key and its nested lines. Both rewrite the block whole (`commitFmBlock(`), one undo step; an
+  emptied value stays an empty `key:`. Rows are `div.ed-fm-row` (display: contents) inside the dl. The click delegator leaves
   `.ed-block[data-ed-fm]` and `[data-ed-math-edit]` to their own handlers, except their ⠿ / ＋.
 - Tests: `v3280` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.28.0 in place` journey
   scenario (one CRLF document, four edits, undo), `front-matter-edit.test.js`, rows in `inline-md.test.js` / `md2doc.test.js`.
