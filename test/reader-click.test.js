@@ -2400,9 +2400,11 @@ check('desktop: 複製此節 shows with the #, copies the section as Markdown an
     const el = document.querySelector('.md2doc-toast');
     const r = el.getBoundingClientRect();
     return { text: el.textContent, role: el.getAttribute('role'), bottom: Math.round(innerHeight - r.bottom),
-      centre: Math.round(r.left + r.width / 2 - innerWidth / 2), icon: !!el.querySelector('svg') };
+      // Centred within a pixel: CI lays the page out at fractional pixels,
+      // where a rounded offset can come back as -0.
+      centred: Math.abs(r.left + r.width / 2 - innerWidth / 2) < 1, icon: !!el.querySelector('svg') };
   });
-  assert.deepStrictEqual(t, { text: '已複製 2. Figure（含 1 張圖）', role: 'status', bottom: 28, centre: 0, icon: true });
+  assert.deepStrictEqual(t, { text: '已複製 2. Figure（含 1 張圖）', role: 'status', bottom: 28, centred: true, icon: true });
 });
 check('desktop: 複製此節 carries the footnote a section cites, and says when the clipboard is refused', DESKTOP, async (page) => {
   await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
