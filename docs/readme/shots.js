@@ -31,8 +31,13 @@ const PHONE = { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, isM
 
 // caret: 'initial' — Playwright hides the caret by injecting a <style>, and the
 // edit page counts that DOM change as an edit (the status turns to unsaved).
+// A shot whose content grew (v3.24.0: the edit page's toolbar gained a file
+// name and two buttons) takes a lower quality so its file stays at or under
+// the one it replaces; the others keep QUALITY and come out byte-identical.
+const QUALITY_FOR = { 'editor.jpg': 76, 'wave-editor.jpg': 76 };
 async function shot(page, name, clip) {
-  await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality: QUALITY, clip, caret: 'initial' });
+  const quality = QUALITY_FOR[name] || QUALITY;
+  await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality, clip, caret: 'initial' });
   console.log('wrote docs/images/readme/' + name);
 }
 
