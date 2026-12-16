@@ -32,7 +32,9 @@ const PHONE = { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, isM
 // caret: 'initial' — Playwright hides the caret by injecting a <style>, and the
 // edit page counts that DOM change as an edit (the status turns to unsaved).
 // `quality` overrides QUALITY for one shot: v3.25.0's zh-TW chrome made three
-// of them a few hundred bytes larger at 78, over the file each replaces.
+// of them a few hundred bytes larger at 78, over the file each replaces;
+// v3.27.0 (the toolbar's file name and two more buttons) took editor.jpg
+// and wave-editor.jpg lower again.
 async function shot(page, name, clip, quality = QUALITY) {
   await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality, clip, caret: 'initial' });
   console.log('wrote docs/images/readme/' + name);
@@ -130,7 +132,7 @@ async function setDark(page) {
   for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft');
   await page.keyboard.up('Shift');
   await wait(500);
-  await shot(page, 'editor.jpg', undefined, 77);   // v3.26.0: 匯出 in the toolbar
+  await shot(page, 'editor.jpg', undefined, 76);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨
 
   // Waveform editor.
   await page.keyboard.press('Escape');
@@ -142,7 +144,7 @@ async function setDark(page) {
   await wait(300);
   await page.locator('.ed-wave-edit-btn').click();
   await wait(1200);
-  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 }, 76);   // v3.26.0: 匯出 in the toolbar
+  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 }, 75);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨
   await page.context().close();
 
   await browser.close();

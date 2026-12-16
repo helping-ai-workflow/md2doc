@@ -16,7 +16,7 @@ function ok(cond, msg) {
 // --- BUTTONS roster ----------------------------------------------------------
 
 ok(Array.isArray(tm.BUTTONS), 'BUTTONS is an array');
-eq(tm.BUTTONS.length, 23, '23 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出）');
+eq(tm.BUTTONS.length, 25, '25 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出；v3.27.0 加尋找與取代、鍵盤快捷鍵）');
 ok(!tm.BUTTONS.some((b) => b.id === 'capture'), 'v3.21.3: the camera lives in the outline header, not the toolbar');
 ok(!tm.BUTTONS.some((b) => b.id === 'preview'), 'the source-mode button is gone');
 
@@ -63,7 +63,7 @@ const expectedByGroup = {
   inline: ['bold', 'italic', 'strike', 'inline-code', 'link'],
   indent: ['outdent', 'indent'],
   insert: ['table', 'insert-before', 'insert-after', 'line', 'image'],
-  view: ['outline'],
+  view: ['find', 'outline', 'shortcuts'],
 };
 for (const g of tm.GROUPS) {
   eq(tm.BUTTONS.filter((b) => b.group === g).map((b) => b.id), expectedByGroup[g],
@@ -212,7 +212,8 @@ function baseCtx(overrides) {
 
 {
   const state = tm.deriveState(baseCtx({ blockType: null }));
-  const allowed = new Set(['undo', 'redo', 'outline', 'export']);
+  // v3.26.0: + export; v3.27.0: + the two panels (find, shortcuts), which touch no block.
+  const allowed = new Set(['undo', 'redo', 'outline', 'export', 'find', 'shortcuts']);
   for (const id of ids) {
     if (allowed.has(id)) {
       eq(state[id].disabled, false, id + ' stays enabled with no block');
@@ -220,6 +221,19 @@ function baseCtx(overrides) {
       eq(state[id].disabled, true, id + ' is disabled with no block');
     }
   }
+}
+
+// v3.27.0: 尋找與取代 and 鍵盤快捷鍵 are pressed while their panel is open,
+// and only then; both sit in the view group, find left of outline, shortcuts last.
+{
+  const closed = tm.deriveState(baseCtx({}));
+  eq([closed.find.active, closed.shortcuts.active], [false, false], 'panels closed: neither pressed');
+  const open = tm.deriveState(baseCtx({ findOpen: true, shortcutsOpen: true }));
+  eq([open.find.active, open.shortcuts.active], [true, true], 'panels open: both pressed');
+  eq([tm.BUTTONS.find((b) => b.id === 'find').toggle, tm.BUTTONS.find((b) => b.id === 'shortcuts').toggle], [true, true], 'both are toggles');
+  eq(ids.slice(-3), ['find', 'outline', 'shortcuts'], 'find left of outline, shortcuts the last button');
+  eq([tm.BUTTONS.find((b) => b.id === 'find').icon, tm.BUTTONS.find((b) => b.id === 'shortcuts').icon], ['search', 'keyboard'], 'their icons');
+  eq([tm.BUTTONS.find((b) => b.id === 'find').title, tm.BUTTONS.find((b) => b.id === 'shortcuts').title], ['尋找與取代 (Ctrl+F)', '鍵盤快捷鍵'], 'their titles');
 }
 
 {
@@ -332,12 +346,15 @@ function baseCtx(overrides) {
           for (const indent of [0, 1, 2]) {
             for (const headingDepth of [1, 2, 3, 4, 5, 6]) {
               for (const hasSelection of [false, true]) {
-                combos++;
-                const st = tm.deriveState({ blockType, indent, headingDepth,
-                  inList, listOrdered, hasSelection, marks });
-                // 不在這裡逐鈕 ok()：那會把 checks 灌到十萬級而毫無資訊量，
-                // 型別本身上面「deriveState entry exists」那段已經釘住了。
-                for (const id of ids) if (st[id].active || st[id].mixed) observedActive.add(id);
+                // v3.27.0: the two panels' open flags join the sweep.
+                for (const panels of [false, true]) {
+                  combos++;
+                  const st = tm.deriveState({ blockType, indent, headingDepth,
+                    inList, listOrdered, hasSelection, marks, findOpen: panels, shortcutsOpen: panels });
+                  // 不在這裡逐鈕 ok()：那會把 checks 灌到十萬級而毫無資訊量，
+                  // 型別本身上面「deriveState entry exists」那段已經釘住了。
+                  for (const id of ids) if (st[id].active || st[id].mixed) observedActive.add(id);
+                }
               }
             }
           }
