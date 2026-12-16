@@ -91,8 +91,12 @@ jobs:
         env:
           MD2DOC_ENGINES: ${{ matrix.engine }}
           MD2DOC_SHARD: ${{ matrix.shard }}/4
-          # workers: reader-click=4
-          MD2DOC_WORKERS: 4
+          # 3, not 4: the reader's animation checks (sidebar D1, 100 ms after
+          # the click) read the first frames, and with 4 workers on the 4-core
+          # runner WebKit missed them (PR #119's first run). 3 is what they
+          # always passed with; the reader shard is under a minute either way.
+          # workers: reader-click=3
+          MD2DOC_WORKERS: 3
         run: node test/reader-click.test.js
       # Runs after a red reader step too, so one run reports every failing
       # check of both suites (never after a cancel or a failed setup).

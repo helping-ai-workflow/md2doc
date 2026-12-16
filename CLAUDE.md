@@ -337,18 +337,29 @@ is paid once per job. Four rules, each already in the workflows:
   (next section): every push to a PR is a full paid run of all three workflows.
 
 Measured before (run 49824370694 / 49824370698 / 49811432041, PR #116 / #115, billed = each job's
-duration rounded up; jobs API): `CI` 7 jobs **28** min (test steps: main 307 s, runtime 235 / 256 s,
-journey 216 / 156 s; setup per job 25–45 s, poppler 23 s of it in `main`), `browser` 15 jobs
-**94** min (editor-click 37–71 s browser setup + 330–412 s test step each, the WebKit
-`install-deps` alone 41 s), `windows` 3 jobs 11 min = **22** billed: about **144 billed minutes per
-push** to a code PR (windows only when its paths change). Projected after (local timings on the
-4-core container plus the measured setup costs; the PR that made the change reports the real run):
-`CI` ~16, `browser` ~68, `windows` ~16. `npm install` uses `setup-node`'s npm cache keyed on
-`package.json` (`package-lock.json` is gitignored: versions still resolve fresh, only tarballs come
-from the cache); the Playwright browser cache in `.github/actions/browsers` hits (`Cache restored
-from key: playwright-<engines>-Linux-ubuntu24-<version>`). The repository is public, and GitHub's
-standard hosted runners are free for public repositories: if the bill does not move, check what is
-billed before cutting further.
+duration rounded up; jobs API; wall = run start to last update): `CI` 7 jobs **28** min, 6.3 min
+wall (test steps: main 307 s, runtime 235 / 256 s, journey 216 / 156 s; setup per job 25–45 s,
+poppler 23 s of it in `main`), `browser` 15 jobs **94** min, 10.5 min wall (editor-click 37–71 s
+browser setup + 330–412 s test step each, the WebKit `install-deps` alone 41 s), `windows` 3 jobs
+11 min = **22** billed, 3.8 min wall: about **144 billed minutes per push** to a code PR (windows
+only when its paths change). PR #119's first run (49852233403 / 49852233073 / 49852233251): `CI`
+**17** billed, 7.4 min wall (`main + journey x4` 427 s, `runtime x4` 401 s); `browser` the seven
+click-checks jobs that ran their tests 418–552 s each, 64 billed with perf; `windows` 22 billed
+(wsl legs 150 s each, 6 + 6 instead of 8 + 8, but the windows job's cargo was cold: 276 s).
+
+**Caches are per branch.** A pull request reads its own branch's caches and `main`'s, nothing
+else, and these three workflows run on pull requests only, so `main` held no cache and the FIRST run
+of every new PR branch started cold: npm, the Playwright browsers (PR #119: no WebKit cache, then a
+slow apt mirror held one job in `playwright install` until its 20 min timeout cancelled it) and
+cargo. `cache-warm.yml` fills them on `main` (when `package.json`, the browsers action or the Cargo
+files change, weekly, and by hand) and does nothing on a hit. A new cache key read by a PR workflow
+belongs in it. `npm install` uses `setup-node`'s npm cache keyed on `package.json`
+(`package-lock.json` is gitignored: versions still resolve fresh, only tarballs come from the cache).
+
+**More workers is not free for timing checks.** reader-click runs 3 workers, not 4: with 4 on the
+4-core runner WebKit missed the sidebar's first animation frames (`sidebar D1`, PR #119's first
+run). editor-click runs 4. The repository is public, and GitHub's standard hosted runners are free
+for public repositories: if the bill does not move, check what is billed before cutting further.
 
 ## Push Once, After a Green Local Gate
 

@@ -6,6 +6,12 @@ inputs:
   engines:
     description: Space-separated Playwright engines, e.g. "chromium webkit"
     required: true
+  system-deps:
+    description: >
+      'false' only fills the caches (cache-warm.yml): no apt install of the
+      browsers' system libraries, which only a job that runs them needs.
+    required: false
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -40,8 +46,8 @@ runs:
     - name: Install browsers
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: npx playwright install --with-deps ${{ inputs.engines }}
+      run: npx playwright install ${{ inputs.engines }}
     - name: Install browser system deps
-      if: steps.cache.outputs.cache-hit == 'true'
+      if: inputs.system-deps == 'true'
       shell: bash
       run: npx playwright install-deps ${{ inputs.engines }}
