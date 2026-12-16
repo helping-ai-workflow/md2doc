@@ -184,6 +184,28 @@ async function pdfLayoutChecks(tmp) {
   assert.ok(/color:#57606a/.test(tpl) && /font-size:8px/.test(tpl) && /class="pageNumber"/.test(tpl) && /class="totalPages"/.test(tpl));
   assert.ok(!pdfFooterTemplate('T', '').includes(' · v'), 'no version: no " · v"');
   console.log('cli-pdf: no contents under 3 headings, footer without version, stem title, CJK title and footer template — OK');
+
+  // v3.28.0: a document whose 文件資訊 is YAML front matter. The footer's
+  // version is the front matter's `version`; the contents page goes after the
+  // grid (and after a bold-key grid under the same H1), never between them;
+  // a front matter `title` names the PDF only when there is no H1.
+  const fm = path.join(tmp, 'fm.md');
+  fs.writeFileSync(fm, '---\nversion: 4.2\nauthor: FM Author\n---\n# FM Spec\n\n**Owner:** Bold Row\n**Team:** T\n\n' +
+    '## Alpha\n\nA.\n\n## Bravo\n\nB.\n\n## Charlie\n\nC.\n', 'utf8');
+  const fmPdf = path.join(tmp, 'fm.pdf');
+  run([fm, '--out', fmPdf]);
+  const fp = pdfPages(fmPdf);
+  assert.ok(/^FM Spec · v4\.2\s+1\s*\/\s*\d+$/.test(fp[0][fp[0].length - 1]), 'front matter version in the footer: ' + JSON.stringify(fp[0][fp[0].length - 1]));
+  const at = (t) => fp[0].findIndex((l) => l.indexOf(t) !== -1);
+  assert.ok(at('FM Author') > at('FM Spec') && at('Bold Row') > at('FM Author') && at('Alpha') > at('Bold Row'),
+    'title, front matter grid, bold-key grid, then the contents: ' + JSON.stringify(fp[0].slice(0, 12)));
+  assert.ok(!fp[0].some((l) => /version: 4\.2|^---$/.test(l)), 'no raw front matter on the page');
+  const fmNoH1 = path.join(tmp, 'fm-no-h1.md');
+  fs.writeFileSync(fmNoH1, '---\ntitle: FM Named\nversion: 1\n---\nText.\n', 'utf8');
+  const fmNoH1Pdf = path.join(tmp, 'fm-no-h1.pdf');
+  run([fmNoH1, '--out', fmNoH1Pdf]);
+  assert.strictEqual(pdfInfo(fmNoH1Pdf).Title, 'FM Named', 'no H1: the front matter title names the PDF');
+  console.log('cli-pdf: front matter version in the footer, contents after both info grids, front matter title — OK');
 }
 
 (async () => {
