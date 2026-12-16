@@ -97,6 +97,11 @@ async function setup() {
     // item instead, so the rest of this test (which asserts on
     // textarea.ed-raw) is unaffected; this test is about the reader-runtime
     // rebind after ANY commit, not about which editor produced it.
+    // v3.24.0: the sanity jump above now lands its heading 56px down (below
+    // the 44px toolbar), so the only part of the paragraph above it left on
+    // screen is the strip UNDER the fixed toolbar, and a press at its centre
+    // hit the toolbar. Brought into view first, as a reader would scroll.
+    await page.evaluate((s) => document.querySelector(s).scrollIntoView({ block: 'center' }), paraSel);
     await page.hover(paraSel);
     await page.click(paraSel + ' .ed-handle');
     await page.waitForFunction(

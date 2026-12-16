@@ -330,4 +330,50 @@ eq(
   eq(pm.pickPayload({ 'text/html': '<div data-md2doc-source="%E0%A4%A"><p><b>x</b></p></div>' }, false).value, '**x**', 'v3187 F1: a broken source falls back to the HTML');
 }
 
+// v3.24.0: a text/plain-only payload that is Markdown blocks (or TSV rows)
+// lands as blocks; prose, a single line and Ctrl+Shift+V stay text.
+{
+  const md = (t) => pm.pickPayload({ 'text/plain': t }, false);
+  const blocks = [
+    ['a heading and a paragraph', '## Title\n\nSome text.'],
+    ['two bullets', '- one\n- two'],
+    ['two ordered items', '1. one\n2) two'],
+    ['two task items', '- [ ] a\n- [x] b'],
+    ['a closed fence', '```js\nx = 1;\n```'],
+    ['a closed tilde fence', '~~~\nx\n~~~'],
+    ['a GFM table', '| a | b |\n|---|:--:|\n| 1 | 2 |'],
+    ['two quote lines', '> q\n> r'],
+    ['a heading over a list', '# T\n- a'],
+  ];
+  for (const [what, t] of blocks) eq(md(t), { kind: 'markdown', value: t }, 'v3240 paste: ' + what + ' is Markdown');
+  eq(md('\r\n## T\r\n\r\nx\r\n\r\n'), { kind: 'markdown', value: '## T\n\nx' }, 'v3240 paste: CRLF and edge blank lines');
+  const prose = [
+    ['a single line with a marker', '## Title'],
+    ['a single bullet', '- one'],
+    ['two lines of prose', 'Hello world.\nSecond line.'],
+    ['one dash line in a letter', 'Dear Bob,\n- see below\nThanks'],
+    ['a shell script with comments', '# install\nnpm ci\n# run\nnpm test'],
+    ['an unclosed fence', '```\ncode'],
+    ['a setext underline under a pipe-less line', 'Title\n---'],
+    ['prose with a pipe over a rule', 'a | b\n---'],
+    ['a single quote line then prose', '> q\nreply'],
+    ['emphasis only', 'some *word*\nand **more**'],
+    ['a hashtag', '#tag one\n#tag two'],
+  ];
+  for (const [what, t] of prose) eq(md(t), { kind: 'text', value: t }, 'v3240 paste: ' + what + ' stays text');
+  eq(md('a\tb\nc\td'), { kind: 'markdown', value: '| a | b |\n| --- | --- |\n| c | d |' }, 'v3240 paste: TSV becomes a table');
+  eq(md('h1\th2\th3\n1\t\t3\n'), { kind: 'markdown', value: '| h1 | h2 | h3 |\n| --- | --- | --- |\n| 1 |  | 3 |' }, 'v3240 paste: an empty TSV cell');
+  eq(md('a|x\tb\\|y\nc\td'), { kind: 'markdown', value: '| a\\|x | b\\\\\\|y |\n| --- | --- |\n| c | d |' }, 'v3240 paste: pipes in TSV cells are escaped');
+  eq(md('a\tb\nc'), { kind: 'text', value: 'a\tb\nc' }, 'v3240 paste: a line without a tab is not TSV');
+  eq(md('a\tb\nc\td\te'), { kind: 'text', value: 'a\tb\nc\td\te' }, 'v3240 paste: ragged TSV stays text');
+  eq(md('a\tb'), { kind: 'text', value: 'a\tb' }, 'v3240 paste: one TSV line stays text');
+  eq(md('a\tb\n\nc\td'), { kind: 'text', value: 'a\tb\n\nc\td' }, 'v3240 paste: TSV with a blank line inside stays text');
+  eq(pm.pickPayload({ 'text/plain': '## T\n\nx' }, true), { kind: 'text', value: '## T\n\nx' }, 'v3240 paste: Ctrl+Shift+V stays literal');
+  eq(pm.pickPayload({ 'text/plain': 'a\tb\nc\td' }, true), { kind: 'text', value: 'a\tb\nc\td' }, 'v3240 paste: Ctrl+Shift+V keeps TSV literal');
+  // The table it writes reads back as the cells pasted.
+  const { marked } = require('marked');
+  const html = marked.parse(pm.plainTextAsMarkdown('a|x\tb\\|y\nc\td'));
+  ok(html.includes('<th>a|x</th>') && html.includes('<th>b\\|y</th>'), 'v3240 paste: escaped TSV cells read back: ' + html);
+}
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');

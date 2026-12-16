@@ -102,11 +102,11 @@ function table(headerRow, bodyRows) {
   }, 'minimal emission');
 }
 
-// 2. literal '|' in a cell -> '&#124;'
+// 2. literal '|' in a cell -> '\|' (v3.24.0; '&#124;' before)
 {
   const t = table(tr(th({}, 'H')), [tr(td({}, 'a|b'))]);
   const { md } = serializeTable(t);
-  assert.strictEqual(md, ['| H |', '|---|', '| a&#124;b |'].join('\n'));
+  assert.strictEqual(md, ['| H |', '|---|', '| a\\|b |'].join('\n'));
   // THE case this file could not previously see: the string assertion above is
   // satisfied by any escape spelling; only the round trip proves the cell still
   // holds one column reading 'a|b' rather than two columns reading 'a' and 'b'.
@@ -265,7 +265,7 @@ const CODE_PIPE_TEXT = {
   const t = table(tr(th({}, 'H')), [tr(td({}, 'x|y ', el('code', {}, 'a|b')))]);
   const { md, unsupported } = serializeTable(t);
   assert.deepStrictEqual(unsupported, []);
-  assert.strictEqual(md, ['| H |', '|---|', '| x&#124;y `a\\|b` |'].join('\n'));
+  assert.strictEqual(md, ['| H |', '|---|', '| x\\|y `a\\|b` |'].join('\n'));
   assertTableRoundTrips(md, { header: ['H'], rows: [['x|y <code>a|b</code>']] }, 'mixed pipes');
 }
 // (d) a code span that needs a longer fence keeps it, and its pipe escape
@@ -297,11 +297,11 @@ const CODE_PIPE_TEXT = {
 }
 
 // Plain (non-code) pipe-in-text still works exactly as before — Finding 4
-// must not regress the existing &#124; escape path.
+// must not regress the existing plain-pipe escape path ('\|' since v3.24.0).
 {
   const t = table(tr(th({}, 'H')), [tr(td({}, 'a|b'))]);
   const { md, unsupported } = serializeTable(t);
-  assert.strictEqual(md, ['| H |', '|---|', '| a&#124;b |'].join('\n'));
+  assert.strictEqual(md, ['| H |', '|---|', '| a\\|b |'].join('\n'));
   assert.deepStrictEqual(unsupported, []);
 }
 
@@ -346,9 +346,10 @@ const CODE_PIPE_TEXT = {
   // an unescaped '|' splits one cell into two columns
   rejects('| H |\n|---|\n| a|b |', { header: ['H'], rows: [['a|b']] },
     'an unescaped pipe splitting a cell in two');
-  // the backslash spelling round-trips through marked too, yet the serializer
-  // writes plain-text pipes as '&#124;' — a round trip cannot tell the two
-  // spellings apart, which is why the byte assertions above stay. (This line
+  // the backslash spelling round-trips through marked; so does '&#124;', which
+  // the serializer wrote for plain-text pipes before v3.24.0 — a round trip
+  // cannot tell the two spellings apart, which is why the byte assertions
+  // above stay. (This line
   // used to call the form "gate-illegal"; paperwork 10.4.0 has no such rule —
   // its G-MD-TABLE-PIPE check asks for '\|' inside code spans, see the
   // v3.17.6 code-pipe cases above.)
@@ -398,7 +399,7 @@ const F1_FIXTURES = [
     orig: L('| a | b |', '|---|---|', '| p \\| q | k |', '| r | s |'),
     head: ['a', 'b'], rows: [['p | q', 'k'], ['R', 's']],
     expect: L('| a | b |', '|---|---|', '| p \\| q | k |', '| R | s |'),
-    base: L('| a | b |', '|---|---|', '| p &#124; q | k |', '| R | s |'),
+    base: L('| a | b |', '|---|---|', '| p \\| q | k |', '| R | s |'),
   },
   {
     // Regression guard, green before the fix too: the edited cell itself is
