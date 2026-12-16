@@ -47,7 +47,7 @@ check('direct roles never claim a reader literal', () => {
   const out = T.applyThemeTokens('  .x {\n    background: #ffffff;\n  }');
   assert.ok(out.includes('var(--md-bg)'), 'reader #ffffff still maps to bg: ' + out);
   // svg-hit (v3.17.3) is the one reader-side direct role: the svg plate is white in both themes.
-  for (const t of direct) assert.ok(/^(ed|syn|callout)-/.test(t.name) || t.name === 'svg-hit', 'direct role names start ed-, syn- or callout- (v3.24.0: the "/" menu callout icons): ' + t.name);
+  for (const t of direct) assert.ok(/^(ed|syn|callout)-/.test(t.name) || t.name === 'svg-hit', 'direct role names start ed-, syn- or callout- (v3.25.0: the "/" menu callout icons): ' + t.name);
 });
 check('applyThemeTokens rewrites a role literal and leaves an unknown one alone', () => {
   const out = T.applyThemeTokens('  body {\n    color: #24292e;\n    background: #FFFFFF;\n    border-color: #123456;\n  }');

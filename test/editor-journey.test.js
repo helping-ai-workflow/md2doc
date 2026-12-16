@@ -724,7 +724,7 @@ function itemClickFired(page) {
 // runs every scenario in order, as it always did.
 const seg = require('./tools/segments.js').create('editor-journey');
 // Every "enabled count" of the toolbar below leaves out save (its own state
-// is the dirty flag, see readLeverage()'s Review I2 note) and, since v3.24.0,
+// is the dirty flag, see readLeverage()'s Review I2 note) and, since v3.25.0,
 // the two panel buttons (尋找與取代, 鍵盤快捷鍵: on with or without a block,
 // so counting them would lift every "collapsed bar" sentinel by two).
 
@@ -732,8 +732,8 @@ async function main() {
   await require('./tools/segments.js').forkOrRun(__filename, 'editor-journey');
   if (!seg.listing) browser = await puppeteer.launch({ args: ['--no-sandbox'] });
 
-  // ── R1: ✕ in a raw source editor DISCARDS; v3.24.0 (4A): Esc APPLIES ──
-  // Until v3.24.0 Esc was the discard, and the text typed was gone without a
+  // ── R1: ✕ in a raw source editor DISCARDS; v3.25.0 (4A): Esc APPLIES ──
+  // Until v3.25.0 Esc was the discard, and the text typed was gone without a
   // word (the audit's bug). Esc now leaves the box the way ✓ / Ctrl+Enter /
   // a click elsewhere do; ✕ is the one way to throw the text away.
   if (seg.scenario('R1 ✕ discards, Esc applies the raw box')) {
@@ -2041,7 +2041,7 @@ async function main() {
       filePickers: window.__edPickerOpens || 0,
       sidebarOpen: document.body.hasAttribute('data-sidebar-open'),
       toggleExpanded: tg ? tg.getAttribute('aria-expanded') : null,
-      // v3.24.0: what the find / shortcut rows' afterPress saw before it
+      // v3.25.0: what the find / shortcut rows' afterPress saw before it
       // closed the panel again (null when it never ran).
       panelSeen: window.__v24PanelSeen || null,
     };
@@ -2131,7 +2131,7 @@ async function main() {
     })();
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
     // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。
-    // v3.24.0 加了尋找與取代、鍵盤快捷鍵：24 顆。
+    // v3.25.0 加了尋找與取代、鍵盤快捷鍵：24 顆。
     assert.strictEqual(ids.length, 24, '工具列應為 24 顆，got ' + ids.length);
 
     const TB_ROWS = [
@@ -2331,7 +2331,7 @@ async function main() {
           : (a.sidebarOpen && a.toggleExpanded === 'true' ? null
             : '必須把抽屜打開、並且讓 .sidebar-toggle 說自己 expanded，got ' +
               a.sidebarOpen + ' / ' + a.toggleExpanded) },
-      // v3.24.0: the two panels. The press opens the panel (focus in 尋找 /
+      // v3.25.0: the two panels. The press opens the panel (focus in 尋找 /
       // on the sheet's ✕, the button pressed); afterPress records that and
       // closes it with Esc, which puts the caret back where it was.
       { id: 'find',         state: 'sel',  answer: 'caret',
@@ -2446,7 +2446,7 @@ async function main() {
       //   答案，也是 Backspace 併行的落點）；刪掉的是文件第一個 block 時落到
       //   移上來的那一個。實測本列（V2_SEL_MD 刪 block 1）：游標落在標題上，
       //   activeElement 是 H1.heading-with-anchor ed-wys-armed、工具列 15 顆。
-      // v3.24.0 (8): 上移 / 下移 land the caret on the moved block's end
+      // v3.25.0 (8): 上移 / 下移 land the caret on the moved block's end
       // (moveBlockViaMenu(): found again by its source, as after 建立副本).
       { label: '上移',        answer: 'caret' },
       { label: '下移',        answer: 'caret' },
@@ -3297,7 +3297,7 @@ async function main() {
     // 即收掉（client.js 的 scroll 監聽直接 hideImageToolbar）；由 editor-click
     // 的 image-toolbar 檢查斷言位置與可點。
     { sel: '.ed-imgtb',                after: 'gone' },
-    // v3.24.0：尋找列（右上角，捲動不變的視窗座標；它的標記畫在文件座標的
+    // v3.25.0：尋找列（右上角，捲動不變的視窗座標；它的標記畫在文件座標的
     // .ed-find-layer 裡，跟著文字走）與快捷鍵表（modal，連同它的遮罩）。由
     // 下面的「V3 find bar and shortcut sheet stay live across a scroll」驅動。
     { sel: '.ed-find',                 after: 'live' },
@@ -6866,7 +6866,7 @@ async function main() {
   // pointer-events: none，所以 hit test 落在按鈕、不落在槽上。因此【被槽蓋住
   // 也算拿得到】。那條 pointer-events 規則的承重性由 lib/md2doc.js 裡
   // .ed-toolbar-status 自己的註解記下的驅動量測守著，不在這一列。
-  // v3.24.0 (9): at 600px and under the buttons that do not fit leave the row
+  // v3.25.0 (9): at 600px and under the buttons that do not fit leave the row
   // for ⋯ (layoutToolbar()), so the bar no longer scrolls there; 420 is
   // checked that way below, and the scrolling rows of this group moved from
   // 420 to 640, the narrowest width that still scrolls.
@@ -7158,8 +7158,8 @@ async function main() {
   }
   if (seg.also()) console.log('journey: the toolbar is reachable from the keyboard and gives the caret back — OK');
 
-  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除；v3.24.0 起是
-  // ⌨ shortcuts）。640 寬時（v3.24.0 前是 420：600 以下改收進 ⋯，不再捲動）
+  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除；v3.25.0 起是
+  // ⌨ shortcuts）。640 寬時（v3.25.0 前是 420：600 以下改收進 ⋯，不再捲動）
   // 它在靜止位置根本不在畫面上 —— 這一列斷的是
   // 游標每一站都被捲進「按鈕真正站得住」的那條帶子裡（畫面內，且不在模式槽
   // 底下），而不只是「屬性寫對了」。
@@ -14023,7 +14023,7 @@ async function main() {
       await ctx.page.close(); ctx.srv.close();
     }
     if (seg.also()) {
-      // …and a block this editor genuinely cannot edit says so. v3.24.0 (7):
+      // …and a block this editor genuinely cannot edit says so. v3.25.0 (7):
       // it is not offered at all now — on a register (`reg:`) diagram the hover
       // button reads MD 原始碼 and opens the block's raw box (the notice that
       // used to explain the empty editor named exactly that way out).
@@ -14048,7 +14048,7 @@ async function main() {
       await ctx.page.mouse.move(box.x, box.y);
       await ctx.page.waitForSelector('.ed-wave-edit-btn:not([hidden])');
       const label = await ctx.page.$eval('.ed-wave-edit-btn', (b) => b.textContent);
-      assert.strictEqual(label, 'MD 原始碼', 'T8j (v3.24.0): 暫存器圖不提供「編輯波形」，按鈕是 MD 原始碼。Got ' + JSON.stringify(label));
+      assert.strictEqual(label, 'MD 原始碼', 'T8j (v3.25.0): 暫存器圖不提供「編輯波形」，按鈕是 MD 原始碼。Got ' + JSON.stringify(label));
       await pressClick(ctx.page, '.ed-wave-edit-btn');
       await new Promise((r) => setTimeout(r, 600));
       const opened = await ctx.page.evaluate(() => ({
@@ -14056,7 +14056,7 @@ async function main() {
         raw: (document.querySelector('textarea.ed-raw') || {}).value || null,
       }));
       assert.deepStrictEqual(opened, { overlay: 0, raw: REG_MD.split('\n').slice(2, 8).join('\n') },
-        'T8j (v3.24.0): 打開的是這一塊的原始碼框，不是波形編輯器。Got ' + JSON.stringify(opened));
+        'T8j (v3.25.0): 打開的是這一塊的原始碼框，不是波形編輯器。Got ' + JSON.stringify(opened));
       assert.strictEqual(ctx.errs.length, 0, 'T8j: 不得有 pageerror: ' + ctx.errs.join(' | '));
       await ctx.page.close(); ctx.srv.close();
       console.log('journey: wave/T8j the dialog says what to do next and that closing keeps, and a block with no editable lanes says so — OK');
@@ -16188,10 +16188,10 @@ async function main() {
   }
 
 
-  // ══ v3.24.0: the editor UI batch ═══════════════════════════════════════
+  // ══ v3.25.0: the editor UI batch ═══════════════════════════════════════
   // 尋找與取代: 全部取代 writes every block it touches as ONE undo step and
   // keeps the Markdown around each match (code span, bold, link label).
-  if (seg.scenario('v3.24.0 find & replace: 全部取代 is one undo step and keeps the markers')) {
+  if (seg.scenario('v3.25.0 find & replace: 全部取代 is one undo step and keeps the markers')) {
     const MD = '# Doc\n\nSee `tx_ready` and **tx_ready**.\n\n- [tx_ready](http://h/tx_ready)\n\n| a |\n|---|\n| tx_ready |\n';
     const ctx = await newPage(MD);
     await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyH'); await ctx.page.keyboard.up('Control');
@@ -16218,11 +16218,11 @@ async function main() {
     assert.strictEqual(disk, MD, 'find: one Ctrl+Z takes back the whole 全部取代, got:\n' + disk);
     assert.strictEqual(ctx.errs.length, 0, 'find: 不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.24.0 find & replace: 全部取代 is one undo step and keeps the markers — OK');
+    console.log('journey: v3.25.0 find & replace: 全部取代 is one undo step and keeps the markers — OK');
   }
 
   // ⠿ 上移 / 下移 move one block a step (one op each), 建立副本 still copies.
-  if (seg.scenario('v3.24.0 ⠿ 上移 / 下移 / 建立副本')) {
+  if (seg.scenario('v3.25.0 ⠿ 上移 / 下移 / 建立副本')) {
     const ctx = await newPage('# Doc\n\nAlpha.\n\nBravo.\n\nCharlie.\n');
     const item = async (text, label) => {
       const sel = await ctx.page.evaluate((t) => {
@@ -16254,11 +16254,11 @@ async function main() {
     assert.strictEqual(await saveAndRead(ctx), '# Doc\n\nAlpha.\n\nCharlie.\n\nCharlie.\n\nBravo.\n');
     assert.strictEqual(ctx.errs.length, 0, '⠿: 不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.24.0 ⠿ 上移 / 下移 / 建立副本 — OK');
+    console.log('journey: v3.25.0 ⠿ 上移 / 下移 / 建立副本 — OK');
   }
 
   // The "/" menu's new items land their skeletons.
-  if (seg.scenario('v3.24.0 "/" inserts 標題 4 and a callout')) {
+  if (seg.scenario('v3.25.0 "/" inserts 標題 4 and a callout')) {
     const ctx = await newPage('# Doc\n\nAlpha.\n');
     const slash = async (query) => {
       const lastSel = await ctx.page.evaluate(() => {
@@ -16286,7 +16286,7 @@ async function main() {
     assert.strictEqual(disk, '# Doc\n\nAlpha.\n\n#### Four\n\n> [!TIP]\n> Hint\n', '"/": 標題 4 and 提示, got:\n' + disk);
     assert.strictEqual(ctx.errs.length, 0, '"/": 不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.24.0 "/" inserts 標題 4 and a callout — OK');
+    console.log('journey: v3.25.0 "/" inserts 標題 4 and a callout — OK');
   }
 
   await seg.done();

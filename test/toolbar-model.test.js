@@ -16,7 +16,7 @@ function ok(cond, msg) {
 // --- BUTTONS roster ----------------------------------------------------------
 
 ok(Array.isArray(tm.BUTTONS), 'BUTTONS is an array');
-eq(tm.BUTTONS.length, 24, '24 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.24.0 加尋找與取代、鍵盤快捷鍵）');
+eq(tm.BUTTONS.length, 24, '24 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.25.0 加尋找與取代、鍵盤快捷鍵）');
 ok(!tm.BUTTONS.some((b) => b.id === 'capture'), 'v3.21.3: the camera lives in the outline header, not the toolbar');
 ok(!tm.BUTTONS.some((b) => b.id === 'preview'), 'the source-mode button is gone');
 
@@ -194,7 +194,7 @@ function baseCtx(overrides) {
 
 {
   const state = tm.deriveState(baseCtx({ blockType: null }));
-  // v3.24.0: + the two panels (find, shortcuts), which touch no block.
+  // v3.25.0: + the two panels (find, shortcuts), which touch no block.
   const allowed = new Set(['undo', 'redo', 'outline', 'find', 'shortcuts']);
   for (const id of ids) {
     if (allowed.has(id)) {
@@ -205,7 +205,7 @@ function baseCtx(overrides) {
   }
 }
 
-// v3.24.0: 尋找與取代 and 鍵盤快捷鍵 are pressed while their panel is open,
+// v3.25.0: 尋找與取代 and 鍵盤快捷鍵 are pressed while their panel is open,
 // and only then; both sit in the view group, find left of outline, shortcuts last.
 {
   const closed = tm.deriveState(baseCtx({}));
@@ -328,7 +328,7 @@ function baseCtx(overrides) {
           for (const indent of [0, 1, 2]) {
             for (const headingDepth of [1, 2, 3, 4, 5, 6]) {
               for (const hasSelection of [false, true]) {
-                // v3.24.0: the two panels' open flags join the sweep.
+                // v3.25.0: the two panels' open flags join the sweep.
                 for (const panels of [false, true]) {
                   combos++;
                   const st = tm.deriveState({ blockType, indent, headingDepth,

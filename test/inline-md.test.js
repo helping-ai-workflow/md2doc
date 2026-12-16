@@ -494,7 +494,7 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   }
   assert.strictEqual(rw('![a](x.png)  ', { alt: 'b\\c' }), '![b&#92;c](x.png)  ');
   assert.strictEqual(rw('![a](x.png)', {}), '![a](x.png)');
-  // v3.24.0 (10A): the title as the figure's caption — written in double
+  // v3.25.0 (10A): the title as the figure's caption — written in double
   // quotes (a quote or a backslash escaped), replaced in place, taken away
   // with its space by '', and read back as typed.
   assert.strictEqual(rw('![a](x.png)', { title: '圖 1：A' }), '![a](x.png "圖 1：A")');
@@ -1057,6 +1057,42 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   // the reader reads them back as the text typed (marked core; md2doc's own
   // extensions see an escaped ^ / $ as text, checked in md2doc.test.js)
   assert.strictEqual(marked.parseInline(md('x^2^')), 'x^2^');
+}
+
+// v3.24.0: typedInlineMark() — the text before the caret, ending in the
+// character just typed, and whether it closes an inline construct. Positions
+// and texts are pinned, not just a match.
+{
+  const t = require('../lib/editor/inline-md.js').typedInlineMark;
+  const eq = (before, want, why) => assert.deepStrictEqual(t(before), want, 'v3240 typed: ' + why + ' ' + JSON.stringify(before));
+  eq('a **b**', { start: 2, tag: 'STRONG', text: 'b' }, 'bold');
+  eq('**two words**', { start: 0, tag: 'STRONG', text: 'two words' }, 'bold at the start, a space inside');
+  eq('a *b*', { start: 2, tag: 'EM', text: 'b' }, 'italic');
+  eq('x ~~gone~~', { start: 2, tag: 'DEL', text: 'gone' }, 'strike');
+  eq('x `co de`', { start: 2, tag: 'CODE', text: 'co de' }, 'code');
+  eq('x `*not* em`', { start: 2, tag: 'CODE', text: '*not* em' }, 'code holds delimiters');
+  eq('see [the site](https://e.com/a?b=1)', { start: 4, tag: 'A', text: 'the site', href: 'https://e.com/a?b=1' }, 'link');
+  eq('中文**粗體**', { start: 2, tag: 'STRONG', text: '粗體' }, 'CJK with no space before');
+  eq('a **「重要」**', { start: 2, tag: 'STRONG', text: '「重要」' }, 'CJK punctuation inside');
+  eq('2*3*', { start: 1, tag: 'EM', text: '3' }, 'between digits, as CommonMark reads it');
+  for (const [before, why] of [
+    ['**b*', 'the first closing star of a bold'],
+    ['***b**', 'a third star'],
+    ['a * b *', 'whitespace inside the pair'],
+    ['**b **', 'whitespace before the closing run'],
+    ['\\**b**', 'an escaped opening star'],
+    ['~s~', 'one tilde'],
+    ['``', 'an empty code span'],
+    ['```', 'a fence'],
+    ['` `', 'a blank code span'],
+    ['`a` and `', 'a backtick left open before'],
+    ['![alt](pic.png)', 'an image'],
+    ['[ ](x)', 'blank link text'],
+    ['[a](b c)', 'a space in the destination'],
+    ['[a]()', 'an empty destination'],
+    ['plain text)', 'no construct'],
+    ['', 'nothing'],
+  ]) eq(before, null, why);
 }
 
 console.log('inline-md.test.js OK');

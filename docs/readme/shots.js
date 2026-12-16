@@ -31,7 +31,7 @@ const PHONE = { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, isM
 
 // caret: 'initial' — Playwright hides the caret by injecting a <style>, and the
 // edit page counts that DOM change as an edit (the status turns to unsaved).
-// A shot whose content grew (v3.24.0: the edit page's toolbar gained a file
+// A shot whose content grew (v3.25.0: the edit page's toolbar gained a file
 // name and two buttons) takes a lower quality so its file stays at or under
 // the one it replaces; the others keep QUALITY and come out byte-identical.
 const QUALITY_FOR = { 'editor.jpg': 76, 'wave-editor.jpg': 76 };
