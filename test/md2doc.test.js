@@ -64,7 +64,7 @@ assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Sect
 assert.match(
   html,
   /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="Link to this section">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
-  'expected inline heading markdown to render as HTML (v3.24.0: 複製此節 right after the #)'
+  'expected inline heading markdown to render as HTML (v3.25.0: 複製此節 right after the #)'
 );
 
 // Task 1 — reader shell assertions
@@ -584,6 +584,12 @@ console.log('md2doc dot WASM test passed');
   assert.ok(/<li class="task-item is-checked"><input[^>]*checked[^>]*>\s*<span class="task-text">done<\/span>\s*<ul>/.test(html), 'checked task wraps only its own text: ' + html);
   assert.ok(/<li class="task-item"><input[^>]*>\s*<span class="task-text">child<\/span><\/li>/.test(html), 'unchecked child');
   assert.ok(/<li>plain<\/li>/.test(html), 'plain items untouched');
+  // v3.24.0: each checkbox is named by its item's own text (a screen reader
+  // said "checkbox, not checked" with no word of what).
+  assert.ok(/<input[^>]*checked[^>]*aria-label="done">/.test(html) && /<input[^>]*aria-label="child">/.test(html) &&
+    /<input[^>]*aria-label="open">/.test(html), 'checkboxes are named by their text: ' + html);
+  const named = await render('- [ ] see **the** `a<b` & [link](https://x.y) "q"\n');
+  assert.ok(named.includes('aria-label="see the a&lt;b &amp; link &quot;q&quot;"'), 'the name is plain text: ' + named);
   const loose = await render('- [x] a\n\n- [ ] b\n');
   assert.ok(loose.includes('<span class="task-text">a</span></p>'), 'loose task item: ' + loose);
   // A block child ends the item's own text too (review finding: the span used
@@ -1060,7 +1066,7 @@ console.log('md2doc dot WASM test passed');
   console.log('md2doc v3188 code-span pairing test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
 
-// v3.24.0 (15 / 17A / 18): front matter, callouts, footnotes, 複製此節.
+// v3.25.0 (15 / 17A / 18): front matter, callouts, footnotes, 複製此節.
 (async () => {
   const { renderMarkdown } = require('../lib/md2doc.js');
   const { buildBlockMap } = require('../lib/editor/blockmap.js');
@@ -1096,9 +1102,15 @@ console.log('md2doc dot WASM test passed');
   const ed = await renderMarkdown(FM + '# Spec\n', P, { editMode: true });
   assert.ok(ed.bodyHtml.startsWith('<div class="ed-block" data-block-id="0" data-block-type="frontMatter"><div class="ed-front-matter"><div class="ed-fm-caption">文件資訊</div><dl class="doc-meta" data-front-matter><dt>版本</dt>'),
     'v324 fm: edit block: ' + ed.bodyHtml.slice(0, 300));
+  // The edit page's live outline (/api/render's `toc`, v3.24.0) has the
+  // headings only: nothing of the front matter, not as an entry nor in search.
+  const live = (await renderMarkdown(FM + '# Spec\n\n## 1. One\n', P, { editMode: true })).toc;
+  assert.ok(/1\. One/.test(live.html), 'guard: the live TOC was built: ' + live.html);
+  assert.ok(!/version|0\.3|Hidden|tags/.test(live.html + JSON.stringify(live.sections)),
+    'v325 fm: the live TOC carries nothing of the front matter: ' + live.html + JSON.stringify(live.sections));
   const bm = buildBlockMap(FM + '# Spec\n').blocks;
   assert.deepStrictEqual(bm.map((b) => [b.type, b.startLine, b.endLine]), [['frontMatter', 1, 11], ['heading', 12, 12]]);
-  console.log('md2doc v3.24.0 front matter test passed');
+  console.log('md2doc v3.25.0 front matter test passed');
 
   // 17A callouts: five kinds, marker line gone, class + title row; a plain
   // quote and an unknown marker stay quotes.
@@ -1115,7 +1127,7 @@ console.log('md2doc dot WASM test passed');
   // Edit mode: still a blockquote block, drawn as the callout.
   const edc = await renderMarkdown('> [!WARNING]\n> careful\n', P, { editMode: true });
   assert.match(edc.bodyHtml, /data-block-type="blockquote"><blockquote class="callout co-warning">/, 'v324 callout: edit page draws it');
-  console.log('md2doc v3.24.0 callout test passed');
+  console.log('md2doc v3.25.0 callout test passed');
 
   // 17A footnotes: numbered by FIRST reference (not definition order), a
   // repeat reuses its number, an undefined reference stays text, definitions
@@ -1135,7 +1147,7 @@ console.log('md2doc dot WASM test passed');
   assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def"><sup class="fn-def-n">\[unused\]<\/sup> never cited<\/div>/);
   assert.deepStrictEqual(buildBlockMap(fmd).blocks.map((b) => [b.type, b.startLine, b.endLine]),
     [['paragraph', 1, 1], ['footnoteDef', 3, 3], ['footnoteDef', 4, 5], ['footnoteDef', 6, 6]]);
-  console.log('md2doc v3.24.0 footnote test passed');
+  console.log('md2doc v3.25.0 footnote test passed');
 
   // 18: 複製此節 on every top-level heading of the reader, with the section's
   // source carried in the page; never in edit mode's markup.
@@ -1148,5 +1160,5 @@ console.log('md2doc dot WASM test passed');
   assert.deepStrictEqual(src.sections[1][2], [0], 'v324 sec: the cited note outside the section is carried');
   const edh = await renderMarkdown('# T\n\n## A\n', P, { editMode: true });
   assert.ok(!/sec-copy/.test(edh.bodyHtml) && !/md2doc-section-source/.test(edh.html), 'v324 sec: edit markup has none');
-  console.log('md2doc v3.24.0 copy-section render test passed');
+  console.log('md2doc v3.25.0 copy-section render test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });

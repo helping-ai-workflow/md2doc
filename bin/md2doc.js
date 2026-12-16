@@ -266,7 +266,7 @@ const { inputNotFoundMessage } = require('../lib/wsl-path.js');
 function main() {
     const args = parseArgs(process.argv.slice(2));
 
-    // v3.24.0 (19): a new spec from the template, then the editor on it.
+    // v3.25.0 (19): a new spec from the template, then the editor on it.
     if (args.newFile) {
         const target = args.newFile;
         if (fs.existsSync(target)) {

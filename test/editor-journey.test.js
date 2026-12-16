@@ -2383,7 +2383,7 @@ async function main() {
       { label: '建立副本',     answer: 'caret' },
       { label: '刪除',        answer: 'caret' },
       { label: 'MD 原始碼',    answer: 'caret' },
-      // v3.24.0 (16): a heading's own row. It only raises a notice (the
+      // v3.25.0 (16): a heading's own row. It only raises a notice (the
       // confirm, or 「標題編號都已正確」 here), so the caret stays put.
       { label: '重新編號標題',   answer: 'caret' },
       { label: '文字',        answer: 'caret',    convert: true },
@@ -3215,7 +3215,7 @@ async function main() {
     // 幾何捲動不變、2 秒後自己移除；由 reader-click.test.js 的 screenshot
     // mode 檢查斷言（2 秒後捲動時沒有任何東西停在原地）。
     { sel: '.capture-toast',           after: 'reader-only' },
-    // v3.24.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
+    // v3.25.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
     // 的 notice），4 秒後自己移除；由 reader-click.test.js 的 複製此節 檢查斷言。
     { sel: '.md2doc-toast',            after: 'reader-only' },
     // v3.17.0 T3：程式碼區塊的語言／複製 chip 與語言選單。chip 的座標是從
@@ -16067,11 +16067,11 @@ async function main() {
     }
   }
 
-  // ── v3.24.0 (16): 重新編號標題 from a heading's ⠿ ─────────────────────
+  // ── v3.25.0 (16): 重新編號標題 from a heading's ⠿ ─────────────────────
   // The confirm notice names the count and the first two pairs and stays up
   // until answered; 重新編號 writes every changed heading line and nothing
   // else; the done notice's 復原 takes ALL of them back in one step.
-  if (seg.scenario('v3.24.0 重新編號標題: confirm, one write, one undo step')) {
+  if (seg.scenario('v3.25.0 重新編號標題: confirm, one write, one undo step')) {
     const doc = '# T\n\n## 1. A\n\nbody a\n\n### 1.2 a\n\n## 3. B\n\n## Notes\n\n### 3.1 under notes\n\n## 7. C\n';
     const want = '# T\n\n## 1. A\n\nbody a\n\n### 1.1 a\n\n## 2. B\n\n## Notes\n\n### 2.1 under notes\n\n## 3. C\n';
     const ctx = await newPage(doc);
@@ -16122,14 +16122,14 @@ async function main() {
     assert.strictEqual(await saveAndRead(ctx), doc, 'one undo step restores all of them');
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.24.0 重新編號標題: confirm, one write, one undo step — OK');
+    console.log('journey: v3.25.0 重新編號標題: confirm, one write, one undo step — OK');
   }
 
-  // ── v3.24.0 (15 / 17A): front matter, callouts and footnotes survive an
+  // ── v3.25.0 (15 / 17A): front matter, callouts and footnotes survive an
   // edit elsewhere byte for byte; the front matter opens as source; a
   // paragraph holding a footnote reference stays editable and writes the
   // reference back as it was.
-  if (seg.scenario('v3.24.0 front matter, callouts, footnotes: byte-stable around an edit')) {
+  if (seg.scenario('v3.25.0 front matter, callouts, footnotes: byte-stable around an edit')) {
     const doc = '---\r\nversion: 0.3\r\nauthor: "A B"\r\n---\r\n# Spec\r\n\r\nSee note[^n] here.\r\n\r\n> [!WARNING]\r\n> careful **now**\r\n\r\n[^n]: The note\r\n    continued.\r\n';
     const ctx = await newPage(doc);
     const info = await ctx.page.evaluate(() => {
@@ -16164,7 +16164,7 @@ async function main() {
       'only the typed text changed; the front matter, callout and definition are byte-identical (CRLF kept)');
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.24.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
+    console.log('journey: v3.25.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
   }
 
   await seg.done();

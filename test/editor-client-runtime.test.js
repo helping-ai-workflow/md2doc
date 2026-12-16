@@ -2396,7 +2396,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             flexDir: getComputedStyle(menu).flexDirection,
           };
         });
-        // v3.24.0 (16): a heading's ⠿ adds 重新編號標題 after a separator.
+        // v3.25.0 (16): a heading's ⠿ adds 重新編號標題 after a separator.
         assert.deepStrictEqual(items.labels, ['轉換成 ›', '建立副本', '刪除', 'MD 原始碼', '重新編號標題'],
           'spec 3.7 names these four, in this order, and no ✕ (plus a heading\'s 重新編號標題)');
         assert.strictEqual(items.lefts.length, 1,
@@ -20291,7 +20291,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         { label: '建立副本', hidden: false },
         { label: '刪除', hidden: false },
         { label: 'MD 原始碼', hidden: mdHidden },
-        // v3.24.0 (16): a heading's own row, in the DOM and hidden on a paragraph.
+        // v3.25.0 (16): a heading's own row, in the DOM and hidden on a paragraph.
         { label: '重新編號標題', hidden: true },
       ];
       const t9CloseMenu = async (page) => {
@@ -25670,11 +25670,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     }
   }
 
-  // v3.24.0 (15): the front matter is one block, edited through its source.
+  // v3.25.0 (15): the front matter is one block, edited through its source.
   // ⠿ 轉換成 is withheld for it; MD 原始碼 edits exactly its lines; the
   // commit re-renders it as the block it was; the rest of the file is the
   // file's, byte for byte.
-  if (seg.scenario('v3.24.0: the front matter block round-trips through MD 原始碼')) {
+  if (seg.scenario('v3.25.0: the front matter block round-trips through MD 原始碼')) {
     const doc = ['---', 'title: X', 'version: 0.3', 'status: 草稿', '---', '# Spec', '', 'Body[^a].', '', '[^a]: note', ''];
     const { srv, url, mdPath, original } = await setupTableDoc(doc);
     try {
@@ -25702,7 +25702,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const out = await saveAndRead(page, mdPath);
       assert.strictEqual(out, original.replace('version: 0.3', 'version: 0.4'), 'only the edited line changed');
       await page.close();
-      console.log('v3.24.0: the front matter block round-trips through MD 原始碼 — OK');
+      console.log('v3.25.0: the front matter block round-trips through MD 原始碼 — OK');
     } finally {
       srv.close();
     }
