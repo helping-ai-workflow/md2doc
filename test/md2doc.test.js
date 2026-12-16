@@ -63,8 +63,8 @@ assert.match(
 assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Section<\/a>/, 'expected deeper heading to appear in TOC');
 assert.match(
   html,
-  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="Link to this section">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
-  'expected inline heading markdown to render as HTML (v3.25.0: 複製此節 right after the #)'
+  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="連到這一節">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
+  'expected inline heading markdown to render as HTML (v3.26.0: 複製此節 right after the #)'
 );
 
 // Task 1 — reader shell assertions
@@ -230,7 +230,7 @@ assert.match(
 
 // Task 6 (layout) — A2: TOC collapse toggle + persistence
 assert.match(html, /<button[^>]+id="toc-collapse-toggle"[^>]*>/, 'expected collapse toggle button');
-assert.match(html, /aria-label="Collapse table of contents"/, 'expected accessible label');
+assert.match(html, /aria-label="收合目錄"/, 'expected accessible label');
 // v3.19.0 (issue 92): the collapsed rail is 32px and its flex-basis stays
 // auto (a 36px flex-basis could not be interpolated, so collapse snapped).
 assert.match(
@@ -257,7 +257,7 @@ assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Sect
 assert.match(html, /<div class="toc-breadcrumb" data-toc-breadcrumb/, 'expected breadcrumb container');
 // v3.8.0 (design review item 7+8): the "Contents" title row is back; the
 // breadcrumb stays in the DOM (hidden) and the TOC highlights the active path.
-assert.match(html, /<span class="toc-title">Contents<\/span>/, 'Contents title row');
+assert.match(html, /<span class="toc-title">目錄<\/span>/, 'Contents title row');
 assert.match(html, /\.toc-breadcrumb \{/, 'expected breadcrumb CSS block');
 assert.match(html, /\.toc-breadcrumb a \{/, 'expected breadcrumb anchor CSS');
 // runtime population driven by scroll-sync
@@ -621,7 +621,7 @@ console.log('md2doc dot WASM test passed');
   const fake = path.join(tmpDir, 'copy.md');
   const md = '```js\nconst a = 1;\n```\n\n```\nplain <b>\n```\n\n```x" onmouseover="y\nq\n```\n\n```math\nx^2\n```\n\n```mermaid\ngraph TD; A-->B\n```\n';
   const { html, bodyHtml } = await renderMarkdown(md, fake, {});
-  const blocks = bodyHtml.match(/<div class="code-block"><pre><code class="language-[^"]*"[^>]*>[\s\S]*?<\/code><\/pre><button class="code-copy" type="button" aria-label="Copy code" title="Copy code"><svg[\s\S]*?<\/svg><\/button><\/div>/g) || [];
+  const blocks = bodyHtml.match(/<div class="code-block"><pre><code class="language-[^"]*"[^>]*>[\s\S]*?<\/code><\/pre><button class="code-copy" type="button" aria-label="複製程式碼" title="複製程式碼"><svg[\s\S]*?<\/svg><\/button><\/div>/g) || [];
   assert.strictEqual(blocks.length, 3, 'js, unlabelled and odd-info-string fences each get a wrapper + button: ' + bodyHtml);
   assert.ok(blocks[1].includes('<code class="language-">plain &lt;b&gt;</code>'), 'unlabelled block text still escaped: ' + blocks[1]);
   assert.ok(blocks[2].includes('class="language-x&quot; onmouseover=&quot;y"'), 'info string still escaped inside the wrapper: ' + blocks[2]);
@@ -802,14 +802,14 @@ console.log('md2doc dot WASM test passed');
   const order = ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle', 'toc-collapse-toggle'].map((id) => html.indexOf('<button id="' + id + '"'));
   assert.ok(order.every((at) => at > 0), 'all four header buttons present: ' + order);
   assert.deepStrictEqual([...order].sort((a, b) => a - b), order, 'button order in the header: ' + order);
-  assert.match(html, /<button id="capture-mode-toggle" type="button" aria-label="Screenshot mode" title="[^"]*Esc[^"]*"><svg/);
+  assert.match(html, /<button id="capture-mode-toggle" type="button" aria-label="截圖模式" title="[^"]*Esc[^"]*"><svg/);
   // v3.21.3: the edit page has the same button in the same place, marked for
   // lib/editor/client.js (the reader runtime leaves its click alone there).
   const edit = await renderMarkdown(md, fake, { editMode: true });
   const editOrder = ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle', 'toc-collapse-toggle'].map((id) => edit.html.indexOf('<button id="' + id + '"'));
   assert.ok(editOrder.every((at) => at > 0), 'edit mode: all four header buttons present: ' + editOrder);
   assert.deepStrictEqual([...editOrder].sort((a, b) => a - b), editOrder, 'edit mode: button order in the header: ' + editOrder);
-  assert.match(edit.html, /<button id="capture-mode-toggle" type="button" data-edit-capture aria-label="Screenshot mode"/);
+  assert.match(edit.html, /<button id="capture-mode-toggle" type="button" data-edit-capture aria-label="截圖模式"/);
   assert.ok(!/<button id="capture-mode-toggle"[^>]*data-edit-capture/.test(html), 'the reader page keeps its own click handler');
   console.log('md2doc screenshot mode button render test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
@@ -1066,7 +1066,7 @@ console.log('md2doc dot WASM test passed');
   console.log('md2doc v3188 code-span pairing test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
 
-// v3.25.0 (15 / 17A / 18): front matter, callouts, footnotes, 複製此節.
+// v3.26.0 (15 / 17A / 18): front matter, callouts, footnotes, 複製此節.
 (async () => {
   const { renderMarkdown } = require('../lib/md2doc.js');
   const { buildBlockMap } = require('../lib/editor/blockmap.js');
@@ -1110,7 +1110,7 @@ console.log('md2doc dot WASM test passed');
     'v325 fm: the live TOC carries nothing of the front matter: ' + live.html + JSON.stringify(live.sections));
   const bm = buildBlockMap(FM + '# Spec\n').blocks;
   assert.deepStrictEqual(bm.map((b) => [b.type, b.startLine, b.endLine]), [['frontMatter', 1, 11], ['heading', 12, 12]]);
-  console.log('md2doc v3.25.0 front matter test passed');
+  console.log('md2doc v3.26.0 front matter test passed');
 
   // 17A callouts: five kinds, marker line gone, class + title row; a plain
   // quote and an unknown marker stay quotes.
@@ -1127,7 +1127,7 @@ console.log('md2doc dot WASM test passed');
   // Edit mode: still a blockquote block, drawn as the callout.
   const edc = await renderMarkdown('> [!WARNING]\n> careful\n', P, { editMode: true });
   assert.match(edc.bodyHtml, /data-block-type="blockquote"><blockquote class="callout co-warning">/, 'v324 callout: edit page draws it');
-  console.log('md2doc v3.25.0 callout test passed');
+  console.log('md2doc v3.26.0 callout test passed');
 
   // 17A footnotes: numbered by FIRST reference (not definition order), a
   // repeat reuses its number, an undefined reference stays text, definitions
@@ -1136,7 +1136,7 @@ console.log('md2doc dot WASM test passed');
   r = await renderMarkdown(fmd, P, {});
   assert.match(r.bodyHtml, /<p>A<sup class="fn" id="fnref-1"><a href="#fn-1">\[1\]<\/a><\/sup> b<sup class="fn" id="fnref-2"><a href="#fn-2">\[2\]<\/a><\/sup> c<sup class="fn" id="fnref-1-2"><a href="#fn-1">\[1\]<\/a><\/sup> d\[\^nope\]\.<\/p>/,
     'v324 fn refs: ' + r.bodyHtml);
-  assert.match(r.bodyHtml, /<section class="footnotes" data-footnotes><b>註腳<\/b><ol><li id="fn-1">Zed\nmore zed <a href="#fnref-1" class="fn-back" aria-label="Back to reference">↩<\/a><\/li><li id="fn-2">Alpha <strong>bold<\/strong>\. <a href="#fnref-2"/,
+  assert.match(r.bodyHtml, /<section class="footnotes" data-footnotes><b>註腳<\/b><ol><li id="fn-1">Zed\nmore zed <a href="#fnref-1" class="fn-back" aria-label="回到引用處">↩<\/a><\/li><li id="fn-2">Alpha <strong>bold<\/strong>\. <a href="#fnref-2"/,
     'v324 fn section: ' + r.bodyHtml);
   assert.ok(!/never cited/.test(r.bodyHtml), 'v324 fn: an unreferenced definition is not listed');
   assert.ok(!/\[\^a\]:/.test(r.bodyHtml), 'v324 fn: definitions left the flow');
@@ -1147,7 +1147,7 @@ console.log('md2doc dot WASM test passed');
   assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def"><sup class="fn-def-n">\[unused\]<\/sup> never cited<\/div>/);
   assert.deepStrictEqual(buildBlockMap(fmd).blocks.map((b) => [b.type, b.startLine, b.endLine]),
     [['paragraph', 1, 1], ['footnoteDef', 3, 3], ['footnoteDef', 4, 5], ['footnoteDef', 6, 6]]);
-  console.log('md2doc v3.25.0 footnote test passed');
+  console.log('md2doc v3.26.0 footnote test passed');
 
   // 18: 複製此節 on every top-level heading of the reader, with the section's
   // source carried in the page; never in edit mode's markup.
@@ -1160,5 +1160,5 @@ console.log('md2doc dot WASM test passed');
   assert.deepStrictEqual(src.sections[1][2], [0], 'v324 sec: the cited note outside the section is carried');
   const edh = await renderMarkdown('# T\n\n## A\n', P, { editMode: true });
   assert.ok(!/sec-copy/.test(edh.bodyHtml) && !/md2doc-section-source/.test(edh.html), 'v324 sec: edit markup has none');
-  console.log('md2doc v3.25.0 copy-section render test passed');
+  console.log('md2doc v3.26.0 copy-section render test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
