@@ -12903,6 +12903,12 @@ check('export: one error card at a time, each with its way out', DESKTOP, async 
   assert.deepStrictEqual(b, { level: 'error', text: '找不到 Microsoft Edge 或 Chrome，無法產生 PDF。可以先匯出 HTML，再用瀏覽器列印成 PDF。',
     buttons: ['匯出 HTML'], x: true, count: 1 });
   assert.ok(!fs.existsSync(path.join(dir, 'doc.pdf')), 'no PDF written');
+  const oneLine = await page.evaluate(() => {
+    const btn = document.querySelector('.ed-conflict[data-export-banner] button:not(.ed-msg-x)');
+    const r = document.createRange(); r.selectNodeContents(btn);
+    return r.getClientRects().length;
+  });
+  assert.strictEqual(oneLine, 1, '匯出 HTML stays on one line beside the long message');
   await page.locator('.ed-conflict[data-export-banner] button', { hasText: '匯出 HTML' }).click();
   await page.waitForFunction(() => /已匯出 doc\.html/.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 60000 });
   assert.ok(fs.existsSync(path.join(dir, 'doc.html')), '匯出 HTML wrote doc.html');
