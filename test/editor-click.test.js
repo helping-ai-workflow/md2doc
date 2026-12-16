@@ -16378,3 +16378,410 @@ for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after',
   }, { md: '# Doc\n\nAlpha&nbsp;one.\n\nOmega.\n', engines: ['chromium'] });
 }
 
+
+// ══ v3.24.0: the editor UI batch (file name, ⋯, shortcut sheet, Esc in raw
+// boxes, find & replace, "/" items, ⠿ 上移／下移, captions) ══
+const V24_MD = '# D\n\nAlpha tx_ready one.\n\nBravo **tx_ready** and `tx_ready`.\n\nOmega.\n';
+// The toolbar, as the eye sees it: each visible button's id and box, the
+// status slot's parts, ⋯ and the file name.
+const v24Bar = (page) => page.evaluate(() => {
+  const bar = document.querySelector('.ed-toolbar');
+  const vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
+  const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
+  const btns = [...bar.querySelectorAll('.ed-toolbar-btn')];
+  const st = bar.querySelector('.ed-toolbar-status');
+  const fname = st.querySelector('.ed-fname');
+  const more = bar.querySelector('.ed-toolbar-more');
+  const text = st.querySelector('.ed-status-text');
+  return {
+    shown: btns.filter(vis).map((b) => b.getAttribute('data-ed-tb')),
+    overflowed: btns.filter((b) => b.hasAttribute('data-ed-tb-overflowed')).map((b) => b.getAttribute('data-ed-tb')),
+    lastRight: Math.max(...btns.filter(vis).map((b) => b.getBoundingClientRect().right)),
+    scrolls: bar.scrollWidth > bar.clientWidth + 1,
+    more: vis(more) ? box(more) : null,
+    morePressed: more.getAttribute('aria-pressed'),
+    fname: vis(fname) ? Object.assign(box(fname), { text: fname.textContent, title: fname.title,
+      color: getComputedStyle(fname).color, maxW: getComputedStyle(fname).maxWidth, ellipsis: getComputedStyle(fname).textOverflow,
+      pe: getComputedStyle(fname).pointerEvents }) : null,
+    sep: vis(st.querySelector('.ed-fname-sep')) ? st.querySelector('.ed-fname-sep').textContent : null,
+    stateText: vis(text) ? text.textContent : null,
+    status: Object.assign(box(st), { title: st.title, label: st.getAttribute('aria-label'), font: getComputedStyle(st).fontSize }),
+    strong: getComputedStyle(document.documentElement).getPropertyValue('--md-strong').trim(),
+  };
+});
+
+check('v324 file name: the status slot shows the file name, the whole path in its tooltip', DESKTOP, async (page, boot) => {
+  const b = await v24Bar(page);
+  assert.ok(b.fname, 'the name is shown at 1440px');
+  assert.deepStrictEqual({ text: b.fname.text, title: b.fname.title, sep: b.sep, state: b.stateText, maxW: b.fname.maxW, ellipsis: b.fname.ellipsis, pe: b.fname.pe, font: b.status.font },
+    { text: 'doc.md', title: boot.mdPath, sep: '·', state: '已儲存', maxW: '220px', ellipsis: 'ellipsis', pe: 'auto', font: '13px' });
+  const order = await page.evaluate(() => [...document.querySelector('.ed-toolbar-status').children].map((c) => c.className.baseVal !== undefined ? 'svg' : c.className));
+  assert.deepStrictEqual(order, ['ed-fname', 'ed-fname-sep', 'svg', 'ed-status-text'], 'name, dot, then the state');
+  const hit = await page.evaluate(() => { const r = document.querySelector('.ed-fname').getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return h && h.className; });
+  assert.strictEqual(hit, 'ed-fname', 'the name takes the pointer (its tooltip)');
+});
+for (const w of [1080, 1280]) {
+  check('v324 file name: at ' + w + 'px the name sits clear of every toolbar button and every button still takes its press', { width: w, height: 900 }, async (page) => {
+    const b = await v24Bar(page);
+    assert.strictEqual(b.more, null, 'no ⋯ above 600px');
+    if (b.fname) assert.ok(b.fname.l >= b.lastRight + 8, 'the name starts right of the last button: ' + JSON.stringify({ name: b.fname, last: b.lastRight }));
+    const missed = await page.evaluate(() => [...document.querySelectorAll('.ed-toolbar-btn')].filter((x) => {
+      const r = x.getBoundingClientRect(); if (r.right > innerWidth) return false;
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== x && !x.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }).map((x) => x.getAttribute('data-ed-tb')));
+    assert.deepStrictEqual(missed, [], 'every on-screen button is what its centre hits');
+    // Dirty: the longer state text must not push the name over the buttons either.
+    await focusSurface(page, 'Alpha tx_ready one.', 5); await page.keyboard.type('x');
+    await page.locator('.ed-block', { hasText: 'Omega.' }).click(); await renderIdle(page); await wait(200);
+    const d = await v24Bar(page);
+    assert.ok(/有未儲存的變更/.test(d.stateText || ''), 'dirty: ' + d.stateText);
+    if (d.fname) assert.ok(d.fname.l >= d.lastRight + 8, 'dirty: the name starts right of the last button: ' + JSON.stringify({ name: d.fname, last: d.lastRight }));
+  }, { md: V24_MD });
+}
+check('v324 file name: hidden below 1080px', { width: 1079, height: 900 }, async (page) => {
+  assert.strictEqual((await v24Bar(page)).fname, null);
+});
+
+// ── 9: the narrow toolbar ──
+for (const vp of [{ width: 600, height: 900 }, PHONE]) {
+  check('v324 narrow toolbar: at ' + vp.width + 'px the buttons that do not fit go under ⋯, and its menu runs them', vp, async (page) => {
+    const b = await v24Bar(page);
+    assert.ok(b.more, '⋯ is shown');
+    assert.strictEqual(b.scrolls, false, 'the row no longer scrolls');
+    assert.ok(b.overflowed.length > 0, 'some buttons moved');
+    assert.ok(b.lastRight <= b.more.l + 0.5 && b.more.r <= b.status.l + 0.5, 'buttons, then ⋯, then the slot: ' + JSON.stringify(b));
+    assert.deepStrictEqual(b.shown.concat(b.overflowed), require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => x.id), 'the cut keeps the order, the tail moves');
+    assert.strictEqual(b.stateText, null, 'the slot shows only its icon');
+    assert.deepStrictEqual([b.status.title, b.status.label], ['已儲存', 'doc.md · 已儲存'], 'its words are in its title and label');
+    await page.click('.ed-toolbar-more'); await wait(200);
+    const m = await page.evaluate(() => {
+      const menu = document.querySelector('.ed-toolbar-more-menu');
+      const r = menu.getBoundingClientRect(); const mr = document.querySelector('.ed-toolbar-more').getBoundingClientRect();
+      return { w: r.width, right: Math.round(r.right), btnRight: Math.round(mr.right), maxH: getComputedStyle(menu).maxHeight, overflowY: getComputedStyle(menu).overflowY,
+        rows: [...menu.querySelectorAll('.ed-toolbar-menu-btn')].map((x) => ({ id: x.getAttribute('data-ed-tb-more'), label: x.textContent, icon: !!x.querySelector('svg') })),
+        pressed: document.querySelector('.ed-toolbar-more').getAttribute('aria-pressed') };
+    });
+    assert.strictEqual(m.w, 200);
+    assert.ok(Math.abs(m.right - m.btnRight) <= 1 || m.right <= vp.width - 4, 'right-aligned to ⋯ (or held inside the viewport): ' + JSON.stringify(m));
+    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['270px', 'auto', 'true']);
+    const titles = Object.fromEntries(require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => [x.id, x.title]));
+    assert.deepStrictEqual(m.rows, b.overflowed.map((id) => ({ id, label: titles[id], icon: true })), 'one row per moved button: its icon and title');
+    // A row runs its button: the last moved one is 鍵盤快捷鍵 (the row's end).
+    assert.strictEqual(b.overflowed[b.overflowed.length - 1], 'shortcuts');
+    await page.locator('.ed-toolbar-more-menu .ed-toolbar-menu-btn', { hasText: '鍵盤快捷鍵' }).click(); await wait(300);
+    assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-shortcuts') && !document.querySelector('.ed-toolbar-more-menu')), true, 'the sheet opened, the menu closed');
+    await page.keyboard.press('Escape'); await wait(200);
+    assert.strictEqual((await v24Bar(page)).morePressed, 'false');
+  });
+}
+check('v324 narrow toolbar: back above 600px every button returns to the row', { width: 600, height: 900 }, async (page) => {
+  assert.ok((await v24Bar(page)).overflowed.length > 0, 'guard: cut at 600px');
+  await page.setViewportSize({ width: 1440, height: 900 }); await wait(300);
+  const b = await v24Bar(page);
+  assert.deepStrictEqual([b.overflowed, b.more], [[], null]);
+  assert.strictEqual(b.stateText, '已儲存', 'the words are back');
+});
+check('v324 narrow toolbar: the keyboard cursor walks onto ⋯ and Enter opens it', { width: 600, height: 900 }, async (page) => {
+  await focusSurface(page, 'Alpha.', 3);
+  await page.keyboard.press('Alt+F10'); await wait(150);
+  await page.keyboard.press('End'); await wait(100);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'more');
+  await page.keyboard.press('Enter'); await wait(200);
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-toolbar-more-menu')), true);
+}, { md: BASE_MD });
+
+// ── 3: the keyboard shortcut sheet ──
+const V24_SHEET_ROWS = [
+  '文字', '粗體:Ctrl B', '斜體:Ctrl I', '底線:Ctrl U', '連結:Ctrl K', '行內程式碼:Ctrl E', '換行（同一段）:Shift Enter', '貼上純文字:Ctrl Shift V',
+  '區塊', '插入選單:/', '縮排／取消縮排:Tab', '套用原始碼:Ctrl Enter', '離開編輯:Esc', '上移／下移區塊:Ctrl Shift ↑/↓', '建立副本:Ctrl D', '轉成文字／標題 1–3:Ctrl Alt 0–3', '在上方插入:Alt ＋點 ＋',
+  '文件', '儲存:Ctrl S', '復原:Ctrl Z', '重做:Ctrl Y', '尋找／取代:Ctrl F/H', '列印:Ctrl P', '移到工具列:Alt F10', '這張表:?',
+];
+const v24Sheet = (page) => page.evaluate(() => {
+  const p = document.querySelector('.ed-shortcuts');
+  if (!p) return null;
+  const r = p.getBoundingClientRect(); const cs = getComputedStyle(p);
+  const scrim = document.querySelector('.ed-shortcuts-scrim');
+  return {
+    w: r.width, top: r.top, centred: Math.abs((r.left + r.right) / 2 - innerWidth / 2) <= 1, z: cs.zIndex, scrimZ: scrim ? getComputedStyle(scrim).zIndex : null,
+    title: p.querySelector('.ed-shortcuts-head').textContent, focusClose: document.activeElement === p.querySelector('.ed-shortcuts-close'),
+    rows: [...p.querySelectorAll('.ed-shortcuts-group, .ed-shortcuts-row')].map((x) => x.classList.contains('ed-shortcuts-group') ? x.textContent
+      : x.querySelector('.ed-shortcuts-label').textContent + ':' + [...x.querySelector('.ed-shortcuts-keys').children].map((k) => k.textContent).join(' ')),
+    kbd: (() => { const k = getComputedStyle(p.querySelector('kbd')); return [k.fontSize, k.borderBottomWidth, k.borderTopWidth, k.borderRadius]; })(),
+    cols: getComputedStyle(p.querySelector('.ed-shortcuts-body')).gridTemplateColumns.split(' ').length,
+    foot: p.querySelector('.ed-shortcuts-foot').textContent,
+    pressed: document.querySelector('[data-ed-tb="shortcuts"]').getAttribute('aria-pressed'),
+  };
+});
+check('v324 shortcut sheet: 「?」 outside the text opens it as approved', DESKTOP, async (page, boot) => {
+  await page.mouse.click(1300, 600); await wait(150); // nothing editable holds the focus
+  await page.keyboard.press('?'); await wait(300);
+  const s = await v24Sheet(page);
+  assert.ok(s, 'the sheet opened');
+  assert.deepStrictEqual({ w: s.w, top: s.top, centred: s.centred, z: s.z, scrimZ: s.scrimZ, title: s.title, focusClose: s.focusClose, cols: s.cols, foot: s.foot, pressed: s.pressed, kbd: s.kbd },
+    { w: 560, top: 70, centred: true, z: '1001', scrimZ: '1000', title: '鍵盤快捷鍵', focusClose: true, cols: 2, foot: 'Mac 上 Ctrl 換成 ⌘。', pressed: 'true', kbd: ['12px', '2px', '1px', '4px'] });
+  assert.deepStrictEqual(s.rows, V24_SHEET_ROWS);
+  await page.keyboard.press('?'); await wait(200);
+  assert.strictEqual(await v24Sheet(page), null, '「?」 again closes it');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD);
+}, { md: BASE_MD });
+check('v324 shortcut sheet: keys typed behind it go nowhere; Esc, ✕ and the scrim close it', DESKTOP, async (page, boot) => {
+  await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
+  assert.ok(await v24Sheet(page), 'the toolbar button opens it');
+  await page.keyboard.type('zz'); await page.keyboard.press('Control+z'); await wait(200);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD);
+  assert.strictEqual(await page.evaluate(() => document.body.textContent.indexOf('zz')), -1, 'nothing typed');
+  await page.keyboard.press('Escape'); await wait(200);
+  assert.strictEqual(await v24Sheet(page), null, 'Esc');
+  await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
+  await page.click('.ed-shortcuts-close'); await wait(200);
+  assert.strictEqual(await v24Sheet(page), null, '✕');
+  await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
+  await page.mouse.click(20, 800); await wait(200);
+  assert.strictEqual(await v24Sheet(page), null, 'the scrim');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('[data-ed-tb="shortcuts"]').getAttribute('aria-pressed')), 'false');
+}, { md: BASE_MD });
+check('v324 shortcut sheet: 「?」 typed in a paragraph is text, not the sheet; the caret returns after the sheet', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('?'); await wait(150);
+  assert.strictEqual(await v24Sheet(page), null);
+  await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
+  await page.keyboard.press('Escape'); await wait(300);
+  await page.keyboard.type('!');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.?!\n\nOmega.\n', 'the caret came back after the ?');
+}, { md: BASE_MD });
+
+// ── 5: find & replace ──
+const v24Find = (page) => page.evaluate(() => {
+  const bar = document.querySelector('.ed-find');
+  if (!bar) return null;
+  const r = bar.getBoundingClientRect();
+  const hl = window.CSS && CSS.highlights ? CSS.highlights.get('md2doc-find') : null;
+  const cur = window.CSS && CSS.highlights ? CSS.highlights.get('md2doc-find-current') : null;
+  const curBox = document.querySelector('.ed-find-layer .ed-find-cur');
+  return {
+    w: r.width, right: Math.round(innerWidth - r.right), top: Math.round(r.top), toolbarH: Math.round(document.querySelector('.ed-toolbar').getBoundingClientRect().bottom),
+    count: bar.querySelector('.ed-find-count').textContent, none: bar.querySelector('.ed-find-count').hasAttribute('data-none'),
+    countColor: getComputedStyle(bar.querySelector('.ed-find-count')).color,
+    focus: document.activeElement === bar.querySelector('.ed-find-input') ? 'find' : document.activeElement === bar.querySelector('.ed-find-replace') ? 'replace' : null,
+    placeholders: [bar.querySelector('.ed-find-input').placeholder, bar.querySelector('.ed-find-replace').placeholder],
+    titles: [...bar.querySelectorAll('.ed-find-btn')].map((b) => b.title),
+    texts: [...bar.querySelectorAll('.ed-find-text-btn')].map((b) => b.textContent),
+    marks: hl ? [...hl].map((x) => x.toString()) : null,
+    current: cur ? [...cur].map((x) => x.toString()) : null,
+    curOutline: curBox ? getComputedStyle(curBox).outlineWidth + ' ' + getComputedStyle(curBox).outlineStyle : null,
+    curInView: curBox ? (() => { const b = curBox.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; })() : null,
+    pressed: document.querySelector('[data-ed-tb="find"]').getAttribute('aria-pressed'),
+  };
+});
+check('v324 find: Ctrl+F opens the bar as approved, marks every match and the current one', DESKTOP, async (page) => {
+  await focusSurface(page, 'Alpha tx_ready one.', 2);
+  await page.keyboard.press('Control+f'); await wait(200);
+  await page.keyboard.type('tx_ready'); await wait(300);
+  const f = await v24Find(page);
+  assert.deepStrictEqual({ w: f.w, right: f.right, top: f.top - f.toolbarH, count: f.count, focus: f.focus, placeholders: f.placeholders, titles: f.titles, texts: f.texts, pressed: f.pressed },
+    { w: 380, right: 16, top: 8, count: '1 / 3', focus: 'find', placeholders: ['尋找', '取代為'],
+      titles: ['大小寫須相符', '全字拼寫須相符', '上一個 (Shift+Enter)', '下一個 (Enter)', '關閉'], texts: ['取代', '全部取代'], pressed: 'true' });
+  if (f.marks) {
+    assert.deepStrictEqual([f.marks, f.current], [['tx_ready', 'tx_ready'], ['tx_ready']], 'two marks and the current one');
+  }
+  assert.deepStrictEqual([f.curOutline, f.curInView], ['2px solid', true]);
+  await page.keyboard.press('Enter'); await wait(150);
+  assert.strictEqual((await v24Find(page)).count, '2 / 3', 'Enter: next');
+  await page.keyboard.press('Shift+Enter'); await wait(150);
+  assert.strictEqual((await v24Find(page)).count, '1 / 3', 'Shift+Enter: previous');
+  await page.keyboard.press('Shift+Enter'); await wait(150);
+  assert.strictEqual((await v24Find(page)).count, '3 / 3', 'round the ends');
+  await page.keyboard.press('Escape'); await wait(200);
+  assert.deepStrictEqual(await page.evaluate(() => ({ bar: !!document.querySelector('.ed-find'), marks: window.CSS && CSS.highlights ? (CSS.highlights.get('md2doc-find') || { size: 0 }).size : 0,
+    layer: document.querySelectorAll('.ed-find-layer div').length, pressed: document.querySelector('[data-ed-tb="find"]').getAttribute('aria-pressed') })),
+  { bar: false, marks: 0, layer: 0, pressed: 'false' }, 'Esc closes the bar and clears the marks');
+}, { md: V24_MD });
+check('v324 find: no match says 沒有結果 in the error colour; the two toggles narrow the search', DESKTOP, async (page) => {
+  await page.click('[data-ed-tb="find"]'); await wait(200);
+  await page.keyboard.type('zzz'); await wait(200);
+  let f = await v24Find(page);
+  assert.deepStrictEqual([f.count, f.none], ['沒有結果', true]);
+  await page.keyboard.press('Control+a'); await page.keyboard.type('TX_READY'); await wait(200);
+  assert.strictEqual((await v24Find(page)).count, '1 / 3', 'case-insensitive by default');
+  await page.click('[data-ed-find="case"]'); await wait(200);
+  f = await v24Find(page);
+  assert.deepStrictEqual([f.count, await page.evaluate(() => document.querySelector('[data-ed-find="case"]').getAttribute('aria-pressed'))], ['沒有結果', 'true']);
+  await page.click('[data-ed-find="case"]');
+  await page.fill('.ed-find-input', 'tx'); await wait(200);
+  assert.strictEqual((await v24Find(page)).count, '1 / 3', 'a part of a word matches');
+  await page.click('[data-ed-find="word"]'); await wait(200);
+  assert.strictEqual((await v24Find(page)).count, '沒有結果', 'whole word: tx is not a word of tx_ready');
+  await page.click('[data-ed-find="close"]'); await wait(200);
+  assert.strictEqual(await v24Find(page), null, '✕ closes');
+}, { md: V24_MD });
+check('v324 find: Ctrl+H focuses 取代為; 取代 writes the current one; 全部取代 writes the rest as ONE undo step', DESKTOP, async (page, boot) => {
+  await page.keyboard.press('Control+h'); await wait(200);
+  assert.strictEqual((await v24Find(page)).focus, 'replace');
+  await page.fill('.ed-find-input', 'tx_ready'); await page.dispatchEvent('.ed-find-input', 'input'); await wait(200);
+  await page.fill('.ed-find-replace', 'rdy');
+  await page.click('[data-ed-find="replace"]'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha rdy one.\n\nBravo **tx_ready** and `tx_ready`.\n\nOmega.\n', 'the first one, nothing else');
+  assert.strictEqual((await v24Find(page)).count, '1 / 2', 'the current moved on');
+  await page.click('[data-ed-find="replace-all"]'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await noticeText(page), '已取代 2 處');
+  assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-conflict button') || {}).textContent), '復原');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha rdy one.\n\nBravo **rdy** and `rdy`.\n\nOmega.\n', 'the markers are kept');
+  assert.strictEqual((await v24Find(page)).count, '沒有結果');
+  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Control+z'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha rdy one.\n\nBravo **tx_ready** and `tx_ready`.\n\nOmega.\n', 'one Ctrl+Z takes back the whole 全部取代');
+}, { md: V24_MD });
+check('v324 find: the notice\'s 復原 takes the 全部取代 back', DESKTOP, async (page, boot) => {
+  await page.keyboard.press('Control+h'); await wait(200);
+  await page.fill('.ed-find-input', 'tx_ready'); await page.dispatchEvent('.ed-find-input', 'input'); await wait(200);
+  await page.fill('.ed-find-replace', 'Z');
+  await page.click('[data-ed-find="replace-all"]'); await renderIdle(page); await wait(300);
+  await page.click('.ed-conflict button'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await saveAndRead(page, boot), V24_MD);
+}, { md: V24_MD });
+check('v324 find: a match inside a code block and a diagram source is found and replaced; a match across a marker is not', DESKTOP, async (page, boot) => {
+  await page.keyboard.press('Control+h'); await wait(200);
+  await page.fill('.ed-find-input', 'ab'); await page.dispatchEvent('.ed-find-input', 'input'); await wait(300);
+  assert.strictEqual((await v24Find(page)).count, '1 / 4', 'a*b*, the code line and the two in the diagram');
+  await page.fill('.ed-find-replace', 'XY');
+  await page.click('[data-ed-find="replace-all"]'); await renderIdle(page); await wait(400);
+  assert.strictEqual(await noticeText(page), '已取代 3 處');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nThe a*b* stays.\n\n```js\nconst XY = 1;\n```\n\n```mermaid\ngraph LR\n  XY --> XY2\n```\n');
+}, { md: '# D\n\nThe a*b* stays.\n\n```js\nconst ab = 1;\n```\n\n```mermaid\ngraph LR\n  ab --> ab2\n```\n' });
+
+// ── 4A: Esc in the math / HTML raw box applies too ──
+check('v324 raw box: Esc applies a math box', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-block-type="paragraph"]', { hasText: 'Omega.' }).waitFor();
+  const sel = await page.evaluate(() => { const b = [...document.querySelectorAll('.ed-block')].find((x) => x.querySelector('.katex')); return b ? '.ed-block[data-block-id="' + b.getAttribute('data-block-id') + '"]' : null; });
+  assert.ok(sel, 'guard: a math block');
+  await gutterMenu(page, sel, 'MD 原始碼');
+  await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+End'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('End');
+  await page.keyboard.type('+1'); await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n$$\nx^2+1\n$$\n\nOmega.\n');
+}, { md: '# D\n\n$$\nx^2\n$$\n\nOmega.\n' });
+
+// ── 7: the "/" menu's new items ──
+check('v324 slash: groups, hints, the callout colours and the scroll of the 25-item menu', DESKTOP, async (page) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('/'); await wait(200);
+  const m = await page.evaluate(() => {
+    const menu = document.querySelector('.ed-slash-menu');
+    const r = menu.getBoundingClientRect(); const list = menu.querySelector('.ed-slash-list');
+    const item = (id) => menu.querySelector('[data-ed-slash-id="' + id + '"]');
+    return { w: r.width, h: r.height, scrolls: list.scrollHeight > list.clientHeight,
+      groups: [...menu.querySelectorAll('.ed-slash-group')].map((g) => g.textContent),
+      hints: ['h4', 'details', 'note', 'tip', 'important', 'warning', 'caution', 'reg', 'drawio'].map((id) => item(id).querySelector('.ed-slash-hint') ? item(id).querySelector('.ed-slash-hint').textContent : ''),
+      colors: ['note', 'tip', 'important', 'warning', 'caution'].map((id) => getComputedStyle(item(id).querySelector('svg')).color),
+      icons: ['h4', 'details', 'reg', 'drawio'].map((id) => !!item(id).querySelector('svg')) };
+  });
+  assert.deepStrictEqual({ w: m.w, h: m.h, scrolls: m.scrolls, groups: m.groups, hints: m.hints, icons: m.icons },
+    { w: 280, h: 360, scrolls: true, groups: ['基本', '清單', '區塊', '提示框', '圖表'],
+      hints: ['####', '▸', '[!NOTE]', '[!TIP]', '[!IMPORTANT]', '[!WARNING]', '[!CAUTION]', 'reg', ''], icons: [true, true, true, true] });
+  assert.deepStrictEqual(m.colors, ['rgb(9, 105, 218)', 'rgb(26, 127, 55)', 'rgb(130, 80, 223)', 'rgb(154, 103, 0)', 'rgb(207, 34, 46)'], 'light callout colours');
+  await page.locator('#md2doc-theme-toggle').click(); await wait(300);
+  const dark = await page.evaluate(() => ['note', 'tip', 'important', 'warning', 'caution'].map((id) => getComputedStyle(document.querySelector('[data-ed-slash-id="' + id + '"] svg')).color));
+  assert.deepStrictEqual(dark, ['rgb(110, 168, 245)', 'rgb(111, 221, 139)', 'rgb(210, 168, 255)', 'rgb(227, 179, 65)', 'rgb(255, 138, 138)'], 'dark callout colours');
+}, { md: BASE_MD });
+for (const [q, label, want, kind] of [
+  ['h4', '標題 4', '#### Four', 'type'],
+  ['note', '備註', '> [!NOTE]\n> Four', 'raw'],
+  ['caution', '注意', '> [!CAUTION]\n> Four', 'raw'],
+  ['折疊', '折疊區塊', '<details>\n<summary>Four</summary>\n…\n</details>', 'raw'],
+]) {
+  check('v324 slash: "/' + q + '" inserts ' + label, DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+    await page.keyboard.type('/' + q); await wait(150);
+    await slashPick(page, label);
+    if (kind === 'raw') assert.strictEqual((await rawBox(page) || {}).focused, true, 'its raw box opens');
+    await page.keyboard.type('Four');
+    if (kind === 'raw') { await page.keyboard.press('Escape'); await renderIdle(page); }
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n' + want + '\n\nOmega.\n');
+  }, { md: BASE_MD });
+}
+check('v324 slash: 暫存器欄位 inserts a 32-bit register that draws, with MD 原始碼 instead of 編輯波形', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('/reg'); await wait(150);
+  await slashPick(page, '暫存器欄位'); await wait(1200);
+  const disk = await saveAndRead(page, boot);
+  assert.ok(disk.indexOf('```wavedrom\n{ reg: [') !== -1, disk);
+  const svg = page.locator('.ed-block[data-block-type="code"] svg').first();
+  await svg.hover(); await wait(300);
+  const btn = await page.evaluate(() => { const b = document.querySelector('.ed-wave-edit-btn'); return b && !b.hidden ? b.textContent : null; });
+  assert.strictEqual(btn, 'MD 原始碼', 'the hover button opens the source');
+  await page.click('.ed-wave-edit-btn'); await wait(500);
+  assert.strictEqual(await page.evaluate(() => ({ overlay: !!document.querySelector('.ed-wave-overlay'), raw: !!document.querySelector('textarea.ed-raw') })).then((x) => x.overlay + '/' + x.raw), 'false/true');
+}, { md: BASE_MD });
+check('v324 slash: draw.io 圖 writes assets/diagram.drawio and draws it', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('/draw'); await wait(150);
+  await uploadThenRender(page, 'diagram', () => slashPick(page, 'draw.io 圖'));
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![](assets/diagram.drawio)\n\nOmega.\n');
+  const file = path.join(path.dirname(boot.mdPath), 'assets', 'diagram.drawio');
+  assert.ok(/<mxfile[\s>]/.test(fs.readFileSync(file, 'utf8')), 'a draw.io file');
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.content .drawio svg, .content [data-drawio] svg, .content svg')), true, 'drawn');
+}, { md: BASE_MD });
+
+// ── 8: ⠿ 上移／下移 ──
+const v24Menu = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu > .ed-handle-menu-btn')].filter((b) => !b.hidden)
+  .map((b) => b.textContent + (b.disabled ? '[off]' : '') + (b.getAttribute('data-hint') ? '|' + getComputedStyle(b, '::after').content.replace(/"/g, '') : '')));
+check('v324 ⠿: 上移／下移 before 建立副本, the keys as hints, off at the ends, and each a move', DESKTOP, async (page, boot) => {
+  const mod = process.platform === 'darwin' ? '⌘' : 'Ctrl+';
+  await gutterMenu(page, await blockByText(page, 'Bravo'), []);
+  assert.deepStrictEqual(await v24Menu(page), ['轉換成 ›', '上移|' + mod + 'Shift+↑', '下移|' + mod + 'Shift+↓', '建立副本|' + mod + 'D', '刪除|Del', 'MD 原始碼']);
+  const hint = await page.evaluate(() => { const cs = getComputedStyle(document.querySelector('.ed-handle-menu-btn[data-hint]'), '::after'); return [cs.fontSize, cs.marginLeft === 'auto' || parseFloat(cs.marginLeft) > 0, cs.paddingLeft]; });
+  assert.deepStrictEqual(hint, ['11px', true, '16px']);
+  await page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent === '上移').click()); await renderIdle(page); await wait(300);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nBravo.\n\nAlpha.\n\nOmega.\n', '上移');
+  await gutterMenu(page, await blockByText(page, 'Alpha.'), '下移'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nBravo.\n\nOmega.\n\nAlpha.\n', '下移');
+  await gutterMenu(page, await blockByText(page, 'Alpha.'), []);
+  assert.ok((await v24Menu(page)).indexOf('下移[off]|' + mod + 'Shift+↓') !== -1, '下移 off on the last block');
+  await page.keyboard.press('Escape'); await wait(200);
+  await gutterMenu(page, '.ed-block[data-block-id="0"]', []);
+  assert.ok((await v24Menu(page)).indexOf('上移[off]|' + mod + 'Shift+↑') !== -1, '上移 off on the first block');
+  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Control+z'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nBravo.\n\nAlpha.\n\nOmega.\n', 'one Ctrl+Z undoes one move');
+}, { md: '# D\n\nAlpha.\n\nBravo.\n\nOmega.\n' });
+
+// ── 10A: captions ──
+const CAP_MD = '# D\n\nAlpha.\n\n![chip](assets/a.png "圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行")\n\nOmega.\n';
+const CAP_OPTS = { md: CAP_MD, assets: { 'assets/a.png': (() => { const zlib = require('zlib');
+  const w = 160, h = 100; const raw = Buffer.alloc((w * 3 + 1) * h); const crc = (b) => { let c, t = []; for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } let x = 0xffffffff; for (const v of b) x = t[(x ^ v) & 0xff] ^ (x >>> 8); return (x ^ 0xffffffff) >>> 0; };
+  const chunk = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64'); })() } };
+const v24Caption = (page) => page.evaluate(() => {
+  const cap = document.querySelector('.md-figcaption, figure.md-figure > figcaption');
+  const img = document.querySelector('.content img');
+  if (!cap || !img) return null;
+  const c = cap.getBoundingClientRect(); const i = img.getBoundingClientRect(); const cs = getComputedStyle(cap);
+  return { text: cap.textContent, font: cs.fontSize, align: cs.textAlign, gap: Math.round(c.top - i.bottom),
+    sameWidth: Math.abs(c.width - i.width) <= 1, sameLeft: Math.abs(c.left - i.left) <= 1, wraps: c.height > parseFloat(cs.lineHeight) * 1.5, muted: cs.color };
+});
+check('v324 caption: the image title is drawn under it, centred on the image width, and 圖說 edits it', DESKTOP, async (page, boot) => {
+  const c = await v24Caption(page);
+  assert.ok(c, 'a caption');
+  assert.deepStrictEqual({ text: c.text, font: c.font, align: c.align, sameWidth: c.sameWidth, sameLeft: c.sameLeft, wraps: c.wraps },
+    { text: '圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', font: '13px', align: 'center', sameWidth: true, sameLeft: true, wraps: true });
+  assert.ok(c.gap >= 4 && c.gap <= 12, 'about 6px under the image: ' + c.gap);
+  await page.hover('.content img'); await wait(300);
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-imgtb-btn')].map((b) => b.textContent)), ['替換', '替代文字', '圖說', '刪除']);
+  await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await wait(300);
+  assert.deepStrictEqual(await page.evaluate(() => { const i = document.querySelector('.ed-imgtb-input'); return [i.value, i.placeholder, document.activeElement === i]; }),
+    ['圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', '圖說', true]);
+  await page.keyboard.press('Control+a'); await page.keyboard.type('圖 2：新'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), CAP_MD.replace('圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', '圖 2：新'));
+  assert.strictEqual((await v24Caption(page)).text, '圖 2：新');
+  await page.hover('.content img'); await wait(300);
+  await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await wait(300);
+  await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), CAP_MD.replace(' "圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行"', ''), 'an empty caption takes the title away');
+  assert.strictEqual(await v24Caption(page), null);
+}, CAP_OPTS);
+check('v324 caption: 圖說 left unchanged writes nothing', DESKTOP, async (page, boot) => {
+  await page.hover('.content img'); await wait(300);
+  await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await wait(300);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), CAP_MD, 'byte-exact');
+}, CAP_OPTS);

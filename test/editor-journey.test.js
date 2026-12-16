@@ -3297,6 +3297,12 @@ async function main() {
     // 即收掉（client.js 的 scroll 監聽直接 hideImageToolbar）；由 editor-click
     // 的 image-toolbar 檢查斷言位置與可點。
     { sel: '.ed-imgtb',                after: 'gone' },
+    // v3.24.0：尋找列（右上角，捲動不變的視窗座標；它的標記畫在文件座標的
+    // .ed-find-layer 裡，跟著文字走）與快捷鍵表（modal，連同它的遮罩）。由
+    // 下面的「V3 find bar and shortcut sheet stay live across a scroll」驅動。
+    { sel: '.ed-find',                 after: 'live' },
+    { sel: '.ed-shortcuts-scrim',      after: 'live' },
+    { sel: '.ed-shortcuts',            after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
@@ -3398,6 +3404,42 @@ async function main() {
     }
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: V3 .ed-toolbar / .ed-toolbar-status stay live across a scroll — OK');
+  }
+  if (seg.scenario('V3 find bar and shortcut sheet stay live across a scroll')) {
+    const ctx = await newPage('# H\n\nfindme first.\n\n' + V3_FILL + '\n\nfindme last.\n');
+    await setViewportSettled(ctx.page, { width: 1400, height: 800 });
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyF'); await ctx.page.keyboard.up('Control');
+    await ctx.page.waitForSelector('.ed-find');
+    await ctx.page.keyboard.type('findme');
+    await new Promise((r) => setTimeout(r, 300));
+    const before = await overlayState(ctx.page, '.ed-find');
+    assertRaised(before, '.ed-find');
+    const curDoc = () => ctx.page.evaluate(() => {
+      const c = document.querySelector('.ed-find-layer .ed-find-cur');
+      return c ? Math.round(c.getBoundingClientRect().top + window.scrollY) : null;
+    });
+    const cur0 = await curDoc();
+    await scrollBy(ctx.page, 1500);
+    const after = await overlayState(ctx.page, '.ed-find');
+    assert.ok(isLive(after), '.ed-find 捲動後必須仍然可見，got ' + JSON.stringify(after));
+    assert.strictEqual(after.top, before.top, '.ed-find 捲動後必須留在同一個視窗座標');
+    assert.strictEqual(await curDoc(), cur0, '目前那一處的外框跟著文字走（文件座標不變）');
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    await pressClick(ctx.page, '[data-ed-tb="shortcuts"]', 60);
+    await new Promise((r) => setTimeout(r, 300));
+    for (const sel of ['.ed-shortcuts', '.ed-shortcuts-scrim']) {
+      const b = await overlayState(ctx.page, sel);
+      assertRaised(b, sel);
+      await ctx.page.evaluate(() => window.scrollBy(0, 600));
+      await new Promise((r) => setTimeout(r, 200));
+      const a = await overlayState(ctx.page, sel);
+      assert.ok(isLive(a), sel + ' 捲動後必須仍然可見，got ' + JSON.stringify(a));
+      assert.strictEqual(a.top, b.top, sel + ' 捲動後必須留在同一個視窗座標');
+    }
+    assert.strictEqual(ctx.errs.length, 0, 'V3 find/sheet：不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: V3 find bar and shortcut sheet stay live across a scroll — OK');
   }
 
   // ── T11-2: .sidebar-toggle survives in reader, is gone in edit ──────
@@ -6824,7 +6866,11 @@ async function main() {
   // pointer-events: none，所以 hit test 落在按鈕、不落在槽上。因此【被槽蓋住
   // 也算拿得到】。那條 pointer-events 規則的承重性由 lib/md2doc.js 裡
   // .ed-toolbar-status 自己的註解記下的驅動量測守著，不在這一列。
-  if (seg.scenario('every toolbar button is reachable at 820/640/420')) for (const w of [820, 640, 420]) {
+  // v3.24.0 (9): at 600px and under the buttons that do not fit leave the row
+  // for ⋯ (layoutToolbar()), so the bar no longer scrolls there; 420 is
+  // checked that way below, and the scrolling rows of this group moved from
+  // 420 to 640, the narrowest width that still scrolls.
+  if (seg.scenario('every toolbar button is reachable at 820/640/420')) for (const w of [820, 640]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -6864,7 +6910,7 @@ async function main() {
     });
     // 前提：這一列在「工具列沒有任何按鈕」時會自動空過 —— btns 是空的、
     // 兩個差集也都是空的。先把數量釘住，前提倒了就要大聲紅。
-    assert.strictEqual(shape.count, 22,   // v3.10.0: 23 -> 22, the source-mode button is gone
+    assert.strictEqual(shape.count, require('../lib/editor/toolbar-model.js').BUTTONS.length,   // the roster (toolbar-model.test.js pins it)
       w + '×900 F12 前提失敗：工具列必須真的有按鈕可掃，got ' + shape.count);
     assert.deepStrictEqual(shape.unreachable, [],
       w + '×900：這些按鈕在整個捲動範圍內都拿不到: ' + JSON.stringify(shape.unreachable));
@@ -6876,6 +6922,29 @@ async function main() {
       JSON.stringify(shape.neverClear));
     assert.strictEqual(ctx.errs.length, 0,
       w + '×900 F12：不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+  }
+  // 420: every button is on the row (on screen, clear of the slot) or a row of ⋯'s menu.
+  if (seg.also()) {
+    const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
+    await setViewportSettled(ctx.page, { width: 420, height: 900 });
+    await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
+    await new Promise((r) => setTimeout(r, 200));
+    await ctx.page.click('.ed-toolbar-more');
+    await new Promise((r) => setTimeout(r, 200));
+    const r420 = await ctx.page.evaluate(() => {
+      const slot = document.querySelector('.ed-toolbar-status').getBoundingClientRect();
+      const onRow = [...document.querySelectorAll('.ed-toolbar-btn')].filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.left >= 0 && r.right <= slot.left + 0.5;
+      }).map((b) => b.getAttribute('data-ed-tb'));
+      const inMenu = [...document.querySelectorAll('.ed-toolbar-more-menu [data-ed-tb-more]')].map((b) => b.getAttribute('data-ed-tb-more'));
+      const bar = document.querySelector('.ed-toolbar');
+      return { all: onRow.concat(inMenu), scrolls: bar.scrollWidth > bar.clientWidth + 1 };
+    });
+    assert.deepStrictEqual(r420, { all: require('../lib/editor/toolbar-model.js').BUTTONS.map((b) => b.id), scrolls: false },
+      '420×900：每一顆按鈕要嘛在列上、要嘛在 ⋯ 的選單裡，而且列不捲動，got ' + JSON.stringify(r420));
+    assert.strictEqual(ctx.errs.length, 0, '420×900 ⋯：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
   if (seg.also()) console.log('journey: every toolbar button is reachable at 820/640/420 — OK');
@@ -6905,7 +6974,7 @@ async function main() {
   // runner 沒有，按鈕寬度跟著機器上裝的字型走，所以 420 不再釘 max 的精確值：
   // 只釘 at 圖案，再加下限 max ≥ 200 —— 那才是 max 原本要守的東西，讓中間
   // 取樣點 Math.round(max/2) 離 1 與 max - 1 都夠遠（不是薄冰）。1400 仍釘 0。
-  if (seg.scenario('the toolbar says which end still has buttons behind it')) for (const w of [1400, 420]) {
+  if (seg.scenario('the toolbar says which end still has buttons behind it')) for (const w of [1400, 640]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -6936,9 +7005,9 @@ async function main() {
       : { max: seen.max, at: [{ attr: 'right', left: false, right: true },
                               { attr: 'left right', left: true, right: true },
                               { attr: 'left', left: true, right: false }] };
-    if (w === 420) {
+    if (w === 640) {
       assert.ok(seen.max >= 200,
-        '420×900：工具列要真的溢出夠多，中間取樣點才離兩端夠遠，got max ' + seen.max);
+        '640×900：工具列要真的溢出夠多，中間取樣點才離兩端夠遠，got max ' + seen.max);
     }
     assert.deepStrictEqual(seen, want,
       w + '×900：捲動提示必須只在那一側還有藏著的按鈕時亮，got ' + JSON.stringify(seen));
@@ -6953,7 +7022,7 @@ async function main() {
   // 監聽器能把它熄掉 —— 拿掉那個監聽器這一列就紅。
   if (seg.scenario('widening the window puts the scroll hint out')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
-    await setViewportSettled(ctx.page, { width: 420, height: 900 });
+    await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     const before = await ctx.page.evaluate(
@@ -6963,7 +7032,7 @@ async function main() {
     const after = await ctx.page.evaluate(
       () => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-overflow'));
     assert.strictEqual(before, 'right',
-      '前提失敗：420 寬、捲到最左時右側提示必須是亮的，got ' + JSON.stringify(before));
+      '前提失敗：640 寬、捲到最左時右側提示必須是亮的，got ' + JSON.stringify(before));
     assert.strictEqual(after, '',
       '視窗變寬到裝得下整列之後，捲動提示必須熄掉，got ' + JSON.stringify(after));
     assert.strictEqual(ctx.errs.length, 0,
@@ -7017,7 +7086,7 @@ async function main() {
   // 帶了 Alt 但不是 F10 的鍵也不得進去。
   if (seg.scenario('the toolbar is reachable from the keyboard and gives the caret back')) {
     const ctx = await newPage(F12_MD);
-    await setViewportSettled(ctx.page, { width: 420, height: 900 });
+    await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await ctx.page.keyboard.type(' typed');
@@ -7089,13 +7158,14 @@ async function main() {
   }
   if (seg.also()) console.log('journey: the toolbar is reachable from the keyboard and gives the caret back — OK');
 
-  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除）。420 寬時
+  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除；v3.24.0 起是
+  // ⌨ shortcuts）。640 寬時（v3.24.0 前是 420：600 以下改收進 ⋯，不再捲動）
   // 它在靜止位置根本不在畫面上 —— 這一列斷的是
   // 游標每一站都被捲進「按鈕真正站得住」的那條帶子裡（畫面內，且不在模式槽
   // 底下），而不只是「屬性寫對了」。
   if (seg.scenario('the keyboard cursor scrolls the bar to the button it lands on')) {
     const ctx = await newPage(F12_MD);
-    await setViewportSettled(ctx.page, { width: 420, height: 900 });
+    await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
@@ -7106,7 +7176,7 @@ async function main() {
     for (let i = 0; i < walkCap; i++) {
       const s = await f12Snap(ctx.page);
       stops.push(s);
-      if (s.at === 'outline') break;
+      if (s.at === 'shortcuts') break;
       await ctx.page.keyboard.press('ArrowRight');
       await new Promise((r) => setTimeout(r, 90));
     }
@@ -7130,7 +7200,7 @@ async function main() {
       '往左走必須走得回列首，got ' + JSON.stringify(backStops.map((x) => x.at)));
     assert.deepStrictEqual(
       { at: last.at, scrolled: last.scrolled, who: last.who },
-      { at: 'outline', scrolled: true, who: 'P.ed-wys-armed' },
+      { at: 'shortcuts', scrolled: true, who: 'P.ed-wys-armed' },
       '往右走必須真的走到列尾那顆，而且工具列必須為了它捲動過，got ' +
       JSON.stringify(last));
     assert.strictEqual(ctx.errs.length, 0,
@@ -16129,6 +16199,108 @@ async function main() {
       await ctx.page.close(); ctx.srv.close();
       console.log('journey: Alt+↑↓ 搬 lane 與圓點常駐時的轉態間跳躍 — OK');
     }
+  }
+
+
+  // ══ v3.24.0: the editor UI batch ═══════════════════════════════════════
+  // 尋找與取代: 全部取代 writes every block it touches as ONE undo step and
+  // keeps the Markdown around each match (code span, bold, link label).
+  if (seg.scenario('v3.24.0 find & replace: 全部取代 is one undo step and keeps the markers')) {
+    const MD = '# Doc\n\nSee `tx_ready` and **tx_ready**.\n\n- [tx_ready](http://h/tx_ready)\n\n| a |\n|---|\n| tx_ready |\n';
+    const ctx = await newPage(MD);
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyH'); await ctx.page.keyboard.up('Control');
+    await ctx.page.waitForSelector('.ed-find');
+    await ctx.page.focus('.ed-find-input');
+    await ctx.page.keyboard.type('tx_ready');
+    await ctx.page.focus('.ed-find-replace');
+    await ctx.page.keyboard.type('rdy');
+    await new Promise((r) => setTimeout(r, 300));
+    const count = await ctx.page.evaluate(() => document.querySelector('.ed-find-count').textContent);
+    assert.strictEqual(count, '1 / 4', 'find: four matches, got ' + count);
+    await ctx.page.click('[data-ed-find="replace-all"]');
+    await new Promise((r) => setTimeout(r, 900));
+    const notice = await ctx.page.evaluate(() => (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || null);
+    assert.strictEqual(notice, '已取代 4 處');
+    let disk = await saveAndRead(ctx);
+    assert.strictEqual(disk, '# Doc\n\nSee `rdy` and **rdy**.\n\n- [rdy](http://h/tx_ready)\n\n| a |\n|---|\n| rdy |\n',
+      'find: the URL is not text a reader sees, so it is kept; got:\n' + disk);
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyZ'); await ctx.page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 900));
+    disk = await saveAndRead(ctx);
+    assert.strictEqual(disk, MD, 'find: one Ctrl+Z takes back the whole 全部取代, got:\n' + disk);
+    assert.strictEqual(ctx.errs.length, 0, 'find: 不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.24.0 find & replace: 全部取代 is one undo step and keeps the markers — OK');
+  }
+
+  // ⠿ 上移 / 下移 move one block a step (one op each), 建立副本 still copies.
+  if (seg.scenario('v3.24.0 ⠿ 上移 / 下移 / 建立副本')) {
+    const ctx = await newPage('# Doc\n\nAlpha.\n\nBravo.\n\nCharlie.\n');
+    const item = async (text, label) => {
+      const sel = await ctx.page.evaluate((t) => {
+        const b = [...document.querySelectorAll('.ed-block')].find((x) => x.textContent.indexOf(t) !== -1);
+        return '.ed-block[data-block-id="' + b.getAttribute('data-block-id') + '"]';
+      }, text);
+      await ctx.page.hover(sel);
+      await pressClick(ctx.page, sel + ' .ed-handle', 80);
+      await ctx.page.waitForSelector('.ed-handle-menu-btn');
+      const off = await ctx.page.evaluate((l) => {
+        const b = [...document.querySelectorAll('.ed-handle-menu-btn')].find((x) => x.textContent === l);
+        if (b.disabled) return true;
+        b.click();
+        return false;
+      }, label);
+      await new Promise((r) => setTimeout(r, 900));
+      return off;
+    };
+    assert.strictEqual(await item('Bravo.', '下移'), false);
+    assert.strictEqual(await saveAndRead(ctx), '# Doc\n\nAlpha.\n\nCharlie.\n\nBravo.\n');
+    assert.strictEqual(await item('Bravo.', '下移'), true, '下移 is off on the last block');
+    await ctx.page.keyboard.press('Escape');
+    assert.strictEqual(await item('Alpha.', '上移'), false);
+    assert.strictEqual(await saveAndRead(ctx), 'Alpha.\n\n# Doc\n\nCharlie.\n\nBravo.\n');
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyZ'); await ctx.page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 900));
+    assert.strictEqual(await saveAndRead(ctx), '# Doc\n\nAlpha.\n\nCharlie.\n\nBravo.\n', 'one Ctrl+Z, one move');
+    assert.strictEqual(await item('Charlie.', '建立副本'), false);
+    assert.strictEqual(await saveAndRead(ctx), '# Doc\n\nAlpha.\n\nCharlie.\n\nCharlie.\n\nBravo.\n');
+    assert.strictEqual(ctx.errs.length, 0, '⠿: 不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.24.0 ⠿ 上移 / 下移 / 建立副本 — OK');
+  }
+
+  // The "/" menu's new items land their skeletons.
+  if (seg.scenario('v3.24.0 "/" inserts 標題 4 and a callout')) {
+    const ctx = await newPage('# Doc\n\nAlpha.\n');
+    const slash = async (query) => {
+      const lastSel = await ctx.page.evaluate(() => {
+        const all = [...document.querySelectorAll('.ed-block')];
+        return '.ed-block[data-block-id="' + all[all.length - 1].getAttribute('data-block-id') + '"] .ed-wys-armed';
+      });
+      await ctx.page.click(lastSel);
+      await ctx.page.keyboard.press('End');
+      await ctx.page.keyboard.press('Enter');
+      await new Promise((r) => setTimeout(r, 400));
+      await ctx.page.keyboard.type('/' + query);
+      await new Promise((r) => setTimeout(r, 250));
+      await ctx.page.keyboard.press('Enter');
+      await new Promise((r) => setTimeout(r, 900));
+    };
+    await slash('h4');
+    await ctx.page.keyboard.type('Four');
+    await slash('tip');
+    await ctx.page.keyboard.type('Hint');
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 700));
+    await ctx.page.click('.ed-block[data-block-type="heading"] .ed-wys-armed');
+    await new Promise((r) => setTimeout(r, 300));
+    let disk = await saveAndRead(ctx);
+    assert.strictEqual(disk, '# Doc\n\nAlpha.\n\n#### Four\n\n> [!TIP]\n> Hint\n', '"/": 標題 4 and 提示, got:\n' + disk);
+    assert.strictEqual(ctx.errs.length, 0, '"/": 不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.24.0 "/" inserts 標題 4 and a callout — OK');
   }
 
   await seg.done();
