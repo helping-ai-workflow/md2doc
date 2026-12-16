@@ -529,6 +529,21 @@ async function openCodeRawViaGutter(page, sel) {
 }
 
 async function pressClick(page, selector, holdMs, opts) {
+  // v3.25.0 (9): a toolbar button that does not fit the row (puppeteer's
+  // default 800px viewport cuts several) is under ⋯; a user presses ⋯, then
+  // the button's row in its menu, so this does the same.
+  const moved = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    return el && el.matches('.ed-toolbar-btn[data-ed-tb-overflowed]') ? el.getAttribute('data-ed-tb') : null;
+  }, selector);
+  if (moved) {
+    const open = await page.evaluate(() => !!document.querySelector('.ed-toolbar-more-menu'));
+    if (!open) {
+      await pressClick(page, '.ed-toolbar-more', 40);
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    selector = '.ed-toolbar-more-menu [data-ed-tb-more="' + moved + '"]';
+  }
   const box = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
     if (!el) return null;
@@ -6866,88 +6881,50 @@ async function main() {
   // pointer-events: none，所以 hit test 落在按鈕、不落在槽上。因此【被槽蓋住
   // 也算拿得到】。那條 pointer-events 規則的承重性由 lib/md2doc.js 裡
   // .ed-toolbar-status 自己的註解記下的驅動量測守著，不在這一列。
-  // v3.25.0 (9): at 600px and under the buttons that do not fit leave the row
-  // for ⋯ (layoutToolbar()), so the bar no longer scrolls there; 420 is
-  // checked that way below, and the scrolling rows of this group moved from
-  // 420 to 640, the narrowest width that still scrolls.
-  if (seg.scenario('every toolbar button is reachable at 820/640/420')) for (const w of [820, 640]) {
+  // v3.25.0 (9): at any width the buttons that do not fit the row leave it
+  // for ⋯ (layoutToolbar()), so the bar never scrolls; 大綱 always stays on
+  // the row. "Reachable" is now: on the row, inside the viewport, clear of
+  // the slot and what its own centre hits (elementFromPoint), or a row of ⋯'s
+  // menu that is what ITS centre hits.
+  if (seg.scenario('every toolbar button is reachable at 1280/1080/900/820/640/420')) for (const w of [1280, 1080, 900, 820, 640, 420]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
-    const shape = await ctx.page.evaluate(() => {
-      const bar = document.querySelector('.ed-toolbar');
-      const btns = Array.from(bar.querySelectorAll('.ed-toolbar-btn'));
-      const slot = document.querySelector('.ed-toolbar-status');
-      const max = bar.scrollWidth - bar.clientWidth;
-      const seen = new Set();
-      const clear = new Set();
-      const look = () => {
-        const sr = slot.getBoundingClientRect();
-        for (const b of btns) {
-          const r = b.getBoundingClientRect();
-          const onScreen = r.left >= 0 && r.right <= window.innerWidth;
-          if (onScreen) seen.add(b.getAttribute('data-ed-tb'));
-          // 半像素的鬆度，不是隨手放的：捲到底時最後一顆按鈕的右緣量到剛好
-          // 越過槽的左緣 0.109px，820／640／420 三個寬度都一樣 —— 那正是按鈕列
-          // 自身寬度的小數部分，而 scrollWidth 只回整數，所以永遠有這麼一截
-          // 捲不掉。0.109 在 dpr 1 上連一個裝置像素都不到；鬆度取 0.5 是為了
-          // 不把它算成「被蓋住」，同時仍然擋得住任何一個像素起跳的真重疊。
-          if (onScreen && (r.right <= sr.left + 0.5 || r.left >= sr.right - 0.5)) {
-            clear.add(b.getAttribute('data-ed-tb'));
-          }
-        }
-      };
-      for (let sl = 0; sl <= max; sl += 8) { bar.scrollLeft = sl; look(); }
-      bar.scrollLeft = max; look();
-      bar.scrollLeft = 0;
-      const ids = btns.map((b) => b.getAttribute('data-ed-tb'));
-      return {
-        count: btns.length,
-        unreachable: ids.filter((id) => !seen.has(id)),
-        neverClear: ids.filter((id) => !clear.has(id)),
-      };
+    const hits = (sel, attr) => ctx.page.evaluate((q, a) => {
+      const slot = document.querySelector('.ed-toolbar-status').getBoundingClientRect();
+      return [...document.querySelectorAll(q)].filter((b) => {
+        // A menu row below the menu's max-height is reached by scrolling the
+        // MENU (vertically); the bar itself never scrolls.
+        if (a === 'data-ed-tb-more') b.scrollIntoView({ block: 'nearest' });
+        const r = b.getBoundingClientRect();
+        if (!(r.width > 0 && r.left >= 0 && r.right <= window.innerWidth)) return false;
+        if (a === 'data-ed-tb' && !(r.right <= slot.left + 0.5 || r.left >= slot.right - 0.5)) return false;
+        const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !!h && (h === b || b.contains(h));
+      }).map((b) => b.getAttribute(a));
+    }, sel, attr);
+    const onRow = await hits('.ed-toolbar .ed-toolbar-btn', 'data-ed-tb');
+    const bar = await ctx.page.evaluate(() => {
+      const b = document.querySelector('.ed-toolbar');
+      return { scrolls: b.scrollWidth > b.clientWidth + 1, more: !document.querySelector('.ed-toolbar-more').hidden };
     });
-    // 前提：這一列在「工具列沒有任何按鈕」時會自動空過 —— btns 是空的、
-    // 兩個差集也都是空的。先把數量釘住，前提倒了就要大聲紅。
-    assert.strictEqual(shape.count, require('../lib/editor/toolbar-model.js').BUTTONS.length,   // the roster (toolbar-model.test.js pins it)
-      w + '×900 F12 前提失敗：工具列必須真的有按鈕可掃，got ' + shape.count);
-    assert.deepStrictEqual(shape.unreachable, [],
-      w + '×900：這些按鈕在整個捲動範圍內都拿不到: ' + JSON.stringify(shape.unreachable));
-    // padding-right 自己的釘子。只改 justify-content 就能讓上一列綠，所以
-    // 若沒有這一列，padding-right 是沒有人看著的。它承諾的不是「永不重疊」，
-    // 而是「存在一個捲動位置，讓這顆按鈕完全不在槽下面」。
-    assert.deepStrictEqual(shape.neverClear, [],
-      w + '×900：這些按鈕找不到任何一個捲動位置能逃出模式槽的足跡: ' +
-      JSON.stringify(shape.neverClear));
+    let inMenu = [];
+    if (bar.more) {
+      await ctx.page.click('.ed-toolbar-more');
+      await new Promise((r) => setTimeout(r, 200));
+      inMenu = await hits('.ed-toolbar-more-menu [data-ed-tb-more]', 'data-ed-tb-more');
+    }
+    const roster = require('../lib/editor/toolbar-model.js').BUTTONS.map((b) => b.id);
+    assert.deepStrictEqual({ all: onRow.concat(inMenu).sort(), scrolls: bar.scrolls, outline: onRow.includes('outline') },
+      { all: roster.slice().sort(), scrolls: false, outline: true },
+      w + '×900：每一顆按鈕要嘛在列上按得到、要嘛在 ⋯ 的選單裡按得到，列不捲動，大綱留在列上，got ' +
+      JSON.stringify({ onRow, inMenu, bar }));
     assert.strictEqual(ctx.errs.length, 0,
       w + '×900 F12：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  // 420: every button is on the row (on screen, clear of the slot) or a row of ⋯'s menu.
-  if (seg.also()) {
-    const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
-    await setViewportSettled(ctx.page, { width: 420, height: 900 });
-    await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
-    await new Promise((r) => setTimeout(r, 200));
-    await ctx.page.click('.ed-toolbar-more');
-    await new Promise((r) => setTimeout(r, 200));
-    const r420 = await ctx.page.evaluate(() => {
-      const slot = document.querySelector('.ed-toolbar-status').getBoundingClientRect();
-      const onRow = [...document.querySelectorAll('.ed-toolbar-btn')].filter((b) => {
-        const r = b.getBoundingClientRect();
-        return r.width > 0 && r.left >= 0 && r.right <= slot.left + 0.5;
-      }).map((b) => b.getAttribute('data-ed-tb'));
-      const inMenu = [...document.querySelectorAll('.ed-toolbar-more-menu [data-ed-tb-more]')].map((b) => b.getAttribute('data-ed-tb-more'));
-      const bar = document.querySelector('.ed-toolbar');
-      return { all: onRow.concat(inMenu), scrolls: bar.scrollWidth > bar.clientWidth + 1 };
-    });
-    assert.deepStrictEqual(r420, { all: require('../lib/editor/toolbar-model.js').BUTTONS.map((b) => b.id), scrolls: false },
-      '420×900：每一顆按鈕要嘛在列上、要嘛在 ⋯ 的選單裡，而且列不捲動，got ' + JSON.stringify(r420));
-    assert.strictEqual(ctx.errs.length, 0, '420×900 ⋯：不得有 pageerror: ' + ctx.errs.join(' | '));
-    await ctx.page.close(); ctx.srv.close();
-  }
-  if (seg.also()) console.log('journey: every toolbar button is reachable at 820/640/420 — OK');
+  if (seg.also()) console.log('journey: every toolbar button is reachable at 1280/1080/900/820/640/420 — OK');
 
   // 捲動提示：兩端的漸層只在那一側真的還藏著東西時亮。斷的是 computed
   // background-image，不是屬性也不是那兩個 custom property —— 那是整條鏈的
@@ -6974,11 +6951,26 @@ async function main() {
   // runner 沒有，按鈕寬度跟著機器上裝的字型走，所以 420 不再釘 max 的精確值：
   // 只釘 at 圖案，再加下限 max ≥ 200 —— 那才是 max 原本要守的東西，讓中間
   // 取樣點 Math.round(max/2) 離 1 與 max - 1 都夠遠（不是薄冰）。1400 仍釘 0。
+  //
+  // v3.25.0 (9): the row no longer overflows at any width (⋯ takes what does
+  // not fit), so the hint is a safety net for a row that overflows anyway. At
+  // 640 this row forces that: a style puts the buttons ⋯ took back on the row
+  // and a resize runs layoutToolbar() and paintToolbarOverflow() again.
   if (seg.scenario('the toolbar says which end still has buttons behind it')) for (const w of [1400, 640]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
+    if (w === 640) {
+      await ctx.page.evaluate(() => {
+        const st = document.createElement('style');
+        st.textContent = '.ed-toolbar .ed-toolbar-btn[data-ed-tb-overflowed] { display: inline-grid !important; }' +
+          ' .ed-toolbar .ed-toolbar-sep[data-ed-tb-overflowed] { display: block !important; }';
+        document.head.appendChild(st);
+        window.dispatchEvent(new Event('resize'));
+      });
+      await new Promise((r) => setTimeout(r, 200));
+    }
     const seen = await ctx.page.evaluate(async () => {
       const bar = document.querySelector('.ed-toolbar');
       const max = bar.scrollWidth - bar.clientWidth;
@@ -7017,29 +7009,32 @@ async function main() {
   }
   if (seg.also()) console.log('journey: the toolbar says which end still has buttons behind it — OK');
 
-  // 視窗變寬把藏起來的按鈕全還回來了，提示就必須熄掉。這一段不捲、也不動
-  // 任何會讓 deriveState() 改變的東西（游標留在原地），所以只有 resize
-  // 監聽器能把它熄掉 —— 拿掉那個監聽器這一列就紅。
-  if (seg.scenario('widening the window puts the scroll hint out')) {
+  // 視窗變寬把 ⋯ 收走的按鈕全還回列上（v3.25.0 (9)：之前這一列量的是捲動
+  // 提示熄掉；列不再捲動之後，同一個 resize 監聽器要做的事是把按鈕還回來、
+  // 把 ⋯ 收起來）。游標留在原地，所以只有 resize 監聽器能做到 —— 拿掉它這一列就紅。
+  if (seg.scenario('widening the window brings the buttons under ⋯ back to the row')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
-    const before = await ctx.page.evaluate(
-      () => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-overflow'));
+    const read = () => ctx.page.evaluate(() => {
+      const bar = document.querySelector('.ed-toolbar');
+      return { moved: bar.querySelectorAll('[data-ed-tb-overflowed]').length > 0,
+        more: !bar.querySelector('.ed-toolbar-more').hidden, hint: bar.getAttribute('data-ed-tb-overflow') };
+    });
+    const before = await read();
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     await new Promise((r) => setTimeout(r, 300));
-    const after = await ctx.page.evaluate(
-      () => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-overflow'));
-    assert.strictEqual(before, 'right',
-      '前提失敗：640 寬、捲到最左時右側提示必須是亮的，got ' + JSON.stringify(before));
-    assert.strictEqual(after, '',
-      '視窗變寬到裝得下整列之後，捲動提示必須熄掉，got ' + JSON.stringify(after));
+    const after = await read();
+    assert.deepStrictEqual(before, { moved: true, more: true, hint: '' },
+      '前提失敗：640 寬時要有按鈕收進 ⋯、而且列不捲動，got ' + JSON.stringify(before));
+    assert.deepStrictEqual(after, { moved: false, more: false, hint: '' },
+      '視窗變寬到裝得下整列之後，按鈕必須全回到列上、⋯ 收起，got ' + JSON.stringify(after));
     assert.strictEqual(ctx.errs.length, 0,
-      '捲動提示 resize：不得有 pageerror: ' + ctx.errs.join(' | '));
+      '⋯ resize：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  if (seg.also()) console.log('journey: widening the window puts the scroll hint out — OK');
+  if (seg.also()) console.log('journey: widening the window brings the buttons under ⋯ back to the row — OK');
 
   // v3.10.0 B 外觀: the "a wider button label lights the scroll hint back up"
   // scenario is retired. It needed the H key's label growing H -> H1 to open
@@ -7065,12 +7060,12 @@ async function main() {
   };
   const f12Snap = (page) => page.evaluate(() => {
     const bar = document.querySelector('.ed-toolbar');
-    const cur = bar.querySelector('.ed-toolbar-btn[data-ed-tb-cursor]');
+    const cur = bar.querySelector('.ed-toolbar-btn[data-ed-tb-cursor], .ed-toolbar-more[data-ed-tb-cursor]');
     const slot = bar.querySelector('.ed-toolbar-status').getBoundingClientRect();
     const r = cur ? cur.getBoundingClientRect() : null;
     return {
       at: bar.getAttribute('data-ed-tb-keynav'),
-      cursors: Array.from(bar.querySelectorAll('.ed-toolbar-btn[data-ed-tb-cursor]'))
+      cursors: Array.from(bar.querySelectorAll('.ed-toolbar-btn[data-ed-tb-cursor], .ed-toolbar-more[data-ed-tb-cursor]'))
         .map((b) => b.getAttribute('data-ed-tb')),
       who: document.activeElement
         ? document.activeElement.tagName + '.' + (document.activeElement.className || '') : 'null',
@@ -7158,12 +7153,11 @@ async function main() {
   }
   if (seg.also()) console.log('journey: the toolbar is reachable from the keyboard and gives the caret back — OK');
 
-  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除；v3.25.0 起是
-  // ⌨ shortcuts）。640 寬時（v3.25.0 前是 420：600 以下改收進 ⋯，不再捲動）
-  // 它在靜止位置根本不在畫面上 —— 這一列斷的是
-  // 游標每一站都被捲進「按鈕真正站得住」的那條帶子裡（畫面內，且不在模式槽
-  // 底下），而不只是「屬性寫對了」。
-  if (seg.scenario('the keyboard cursor scrolls the bar to the button it lands on')) {
+  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除）。
+  // v3.25.0 (9) 起列不再捲動：放不下的按鈕收進 ⋯，所以 640 寬時列尾是 ⋯
+  // （data-ed-tb-keynav="more"）。這一列斷的是游標每一站都在「按鈕真正站得住」
+  // 的那條帶子裡（畫面內，且不在模式槽底下），而工具列從頭到尾沒有捲動過。
+  if (seg.scenario('the keyboard cursor walks the row to ⋯ without scrolling it')) {
     const ctx = await newPage(F12_MD);
     await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
@@ -7176,7 +7170,7 @@ async function main() {
     for (let i = 0; i < walkCap; i++) {
       const s = await f12Snap(ctx.page);
       stops.push(s);
-      if (s.at === 'shortcuts') break;
+      if (s.at === 'more') break;
       await ctx.page.keyboard.press('ArrowRight');
       await new Promise((r) => setTimeout(r, 90));
     }
@@ -7199,15 +7193,15 @@ async function main() {
     assert.strictEqual(backStops[backStops.length - 1].at, 'undo',
       '往左走必須走得回列首，got ' + JSON.stringify(backStops.map((x) => x.at)));
     assert.deepStrictEqual(
-      { at: last.at, scrolled: last.scrolled, who: last.who },
-      { at: 'shortcuts', scrolled: true, who: 'P.ed-wys-armed' },
-      '往右走必須真的走到列尾那顆，而且工具列必須為了它捲動過，got ' +
+      { at: last.at, scrolled: stops.concat(backStops).some((x) => x.scrolled), who: last.who },
+      { at: 'more', scrolled: false, who: 'P.ed-wys-armed' },
+      '往右走必須真的走到列尾的 ⋯，而且工具列一次都不捲動，got ' +
       JSON.stringify(last));
     assert.strictEqual(ctx.errs.length, 0,
       'F12 K2：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  if (seg.also()) console.log('journey: the keyboard cursor scrolls the bar to the button it lands on — OK');
+  if (seg.also()) console.log('journey: the keyboard cursor walks the row to ⋯ without scrolling it — OK');
 
   // K3：鍵盤按下去跟滑鼠按下去要是同一件事。
   if (seg.scenario('Enter on the keyboard cursor does what pressing the button does')) {

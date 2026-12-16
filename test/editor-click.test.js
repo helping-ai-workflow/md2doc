@@ -281,8 +281,8 @@ async function captureState(page) {
     return out;
   }, CAPTURE_CHROME);
 }
-// A toolbar button by id, as a user reaches it: on the row, or (600px and
-// under, v3.25.0) through ⋯ when it was moved there.
+// A toolbar button by id, as a user reaches it: on the row, or (v3.25.0)
+// through ⋯ when it did not fit the row and was moved there.
 async function pressToolbar(page, id) {
   const moved = await page.evaluate((i) => {
     const b = document.querySelector('.ed-toolbar [data-ed-tb="' + i + '"]');
@@ -16507,7 +16507,7 @@ check('v324 file name: the status slot shows the file name, the whole path in it
 for (const w of [1080, 1280]) {
   check('v324 file name: at ' + w + 'px the name sits clear of every toolbar button and every button still takes its press', { width: w, height: 900 }, async (page) => {
     const b = await v24Bar(page);
-    assert.strictEqual(b.more, null, 'no ⋯ above 600px');
+    assert.strictEqual(b.more, null, 'the whole row fits at ' + w + 'px: no ⋯');
     if (b.fname) assert.ok(b.fname.l >= b.lastRight + 8, 'the name starts right of the last button: ' + JSON.stringify({ name: b.fname, last: b.lastRight }));
     const missed = await page.evaluate(() => [...document.querySelectorAll('.ed-toolbar-btn')].filter((x) => {
       const r = x.getBoundingClientRect(); if (r.right > innerWidth) return false;
@@ -16534,7 +16534,11 @@ for (const vp of [{ width: 600, height: 900 }, PHONE]) {
     assert.strictEqual(b.scrolls, false, 'the row no longer scrolls');
     assert.ok(b.overflowed.length > 0, 'some buttons moved');
     assert.ok(b.lastRight <= b.more.l + 0.5 && b.more.r <= b.status.l + 0.5, 'buttons, then ⋯, then the slot: ' + JSON.stringify(b));
-    assert.deepStrictEqual(b.shown.concat(b.overflowed), require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => x.id), 'the cut keeps the order, the tail moves');
+    const roster = require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => x.id);
+    assert.deepStrictEqual(b.shown, roster.filter((id) => !b.overflowed.includes(id)), 'the row keeps the roster order');
+    assert.deepStrictEqual(b.overflowed, roster.slice(roster.indexOf(b.overflowed[0])).filter((id) => id !== 'outline'),
+      'the tail from the cut moves, all but 大綱, which stays on the row');
+    assert.ok(b.shown.includes('outline'), '大綱 stays on the row');
     assert.strictEqual(b.stateText, null, 'the slot shows only its icon');
     assert.deepStrictEqual([b.status.title, b.status.label], ['已儲存', 'doc.md · 已儲存'], 'its words are in its title and label');
     await page.click('.ed-toolbar-more'); await wait(200);
@@ -16565,6 +16569,43 @@ check('v324 narrow toolbar: back above 600px every button returns to the row', {
   assert.deepStrictEqual([b.overflowed, b.more], [[], null]);
   assert.strictEqual(b.stateText, '已儲存', 'the words are back');
 });
+// The commander's rule for item 9 (any width): every toolbar action is
+// reachable without a sideways scroll. On the row: inside the viewport and
+// what its own centre hits; or a row of ⋯'s menu, what ITS centre hits. 大綱
+// is always on the row (the edit page's only way into the outline drawer
+// below 1080px). Pressed for real at the end: the last action in ⋯ (or on the
+// row when nothing moved) runs.
+for (const w of [1280, 1080, 900, 800, 600, 390]) {
+  check('v325 toolbar: at ' + w + 'px every toolbar action is reachable without scrolling the bar', { width: w, height: 900 }, async (page) => {
+    // A menu row below the menu's max-height is reached by scrolling the
+    // MENU (vertically); the bar itself never scrolls.
+    const hits = (sel, attr) => page.evaluate(([q, a]) => [...document.querySelectorAll(q)].filter((b) => {
+      if (a === 'data-ed-tb-more') b.scrollIntoView({ block: 'nearest' });
+      const r = b.getBoundingClientRect();
+      if (!(r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight)) return false;
+      const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!h && (h === b || b.contains(h));
+    }).map((b) => b.getAttribute(a)), [sel, attr]);
+    const roster = require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => x.id);
+    const onRow = await hits('.ed-toolbar .ed-toolbar-btn', 'data-ed-tb');
+    const b = await v24Bar(page);
+    assert.strictEqual(b.scrolls, false, 'the bar does not scroll');
+    assert.ok(onRow.includes('outline'), '大綱 is on the row: ' + JSON.stringify(onRow));
+    let inMenu = [];
+    if (b.more) {
+      await page.click('.ed-toolbar-more'); await wait(200);
+      inMenu = await hits('.ed-toolbar-more-menu [data-ed-tb-more]', 'data-ed-tb-more');
+    }
+    assert.deepStrictEqual(onRow.concat(inMenu).sort(), roster.slice().sort(),
+      'every action is on the row or in ⋯: ' + JSON.stringify({ onRow, inMenu }));
+    assert.deepStrictEqual(inMenu, b.overflowed, 'the menu lists exactly the moved buttons, in order');
+    // The row's last action is 鍵盤快捷鍵; it opens the sheet from wherever it is.
+    if (inMenu.includes('shortcuts')) await page.click('.ed-toolbar-more-menu [data-ed-tb-more="shortcuts"]');
+    else await page.click('.ed-toolbar [data-ed-tb="shortcuts"]');
+    await wait(300);
+    assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-shortcuts')), true, '鍵盤快捷鍵 ran');
+  });
+}
 check('v324 narrow toolbar: the keyboard cursor walks onto ⋯ and Enter opens it', { width: 600, height: 900 }, async (page) => {
   await focusSurface(page, 'Alpha.', 3);
   await page.keyboard.press('Alt+F10'); await wait(150);
