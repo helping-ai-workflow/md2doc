@@ -9928,7 +9928,8 @@ async function main() {
         'F5：背景刷新不得把磁碟衝突 banner（連同它的 Reload 按鈕）換掉，got ' + JSON.stringify(stillConflict));
       const reloadBtns = await ctx.page.evaluate(() =>
         Array.from(document.querySelectorAll('.ed-conflict button')).map((b) => b.textContent).join('|'));
-      assert.strictEqual(reloadBtns.indexOf('重新載入') !== -1, true,
+      // v3.22.1 (#i6): the reload button is 「載入新版本」 now.
+      assert.strictEqual(reloadBtns.indexOf('載入新版本') !== -1, true,
         'F5：Reload 按鈕必須還在 —— 那是使用者解衝突的唯一入口，got ' + reloadBtns);
       // And the DOM update itself still happened underneath it.
       const landed = await shownPage(ctx.page);
@@ -11855,7 +11856,7 @@ async function main() {
       });
       assert.ok(banner.text.indexOf('這個檔案剛在別處被修改') !== -1,
         'T6l: 那必須是磁碟衝突那條 banner。Got ' + JSON.stringify(banner.text));
-      assert.ok(banner.buttons.indexOf('重新載入') !== -1,
+      assert.ok(banner.buttons.indexOf('載入新版本') !== -1, // v3.22.1 (#i6): renamed
         'T6l: banner 上要有 Reload 可以按。Got ' + JSON.stringify(banner.buttons));
       assert.strictEqual(banner.overlayStillUp, true,
         'T6l: banner 升起來不得把使用者手上的波形編輯器無預警關掉');
@@ -12110,21 +12111,21 @@ async function main() {
         seen = await ctx.page.evaluate(() => {
           const el = document.querySelector('.ed-conflict');
           if (el === null) return null;
-          const reload = [...el.querySelectorAll('button')].some((b) => b.textContent === '重新載入');
+          const reload = [...el.querySelectorAll('button')].some((b) => b.textContent === '載入新版本'); // v3.22.1 (#i6)
           return { text: el.textContent, reload: reload };
         });
         if (seen !== null && seen.reload) break;
         await new Promise((r) => setTimeout(r, 100));
       }
       assert.ok(seen !== null && seen.reload,
-        'raiseConflict 前提失敗：存檔要升起有「重新載入」的磁碟衝突 banner。Got ' + JSON.stringify(seen));
+        'raiseConflict 前提失敗：存檔要升起有「載入新版本」的磁碟衝突 banner。Got ' + JSON.stringify(seen));
     };
     const pressReload = async (ctx) => {
       // 按的是 banner 上那顆真的按鈕，不是直接呼叫 location.reload()：這一列
       // 的主詞就是那顆按鈕。
       await ctx.page.evaluate(() => {
         const bs = document.querySelectorAll('.ed-conflict button');
-        for (const b of bs) if (b.textContent === '重新載入') { b.click(); return; }
+        for (const b of bs) if (b.textContent === '載入新版本') { b.click(); return; }
         throw new Error('no Reload button on the banner');
       }).catch(() => {});
       await new Promise((r) => setTimeout(r, 1200));

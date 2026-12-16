@@ -427,6 +427,52 @@ console.log('Task 9 — inference guardrails OK');
         + ' test files are in the test script OK');
 }
 
+// --- v3.22.1 (batch 1): no browser for a PDF is one plain line, not a stack ---
+{
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-nobrowser-'));
+    try {
+        const src = path.join(dir, 'a.md');
+        fs.writeFileSync(src, '# A\n');
+        const r = run([src, '--pdf', '--out', path.join(dir, 'a.pdf')],
+            { env: { PUPPETEER_EXECUTABLE_PATH: path.join(dir, 'no-such-browser') } });
+        assert.notStrictEqual(r.status, 0, 'no browser: the PDF export fails');
+        const errLines = r.stderr.split('\n').filter((l) => l.trim() !== '');
+        const msg = errLines.filter((l) => l.startsWith('[ERROR] PDF export needs a browser and none could be started — '));
+        assert.strictEqual(msg.length, 1, 'one [ERROR] line naming the remedy: ' + r.stderr);
+        assert.ok(/PUPPETEER_EXECUTABLE_PATH/.test(msg[0]), msg[0]);
+        assert.ok(!/^\s+at /m.test(r.stderr), 'no stack trace: ' + r.stderr);
+        assert.ok(!fs.existsSync(path.join(dir, 'a.pdf')) && !fs.existsSync(path.join(dir, 'a._tmp.html')), 'nothing left behind');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+    const { sandboxOff, launchArgs, launchChromium, noBrowserMessage } = require(path.join(REPO, 'lib', 'chromium.js'));
+    // The sandbox stays on unless root on Linux or MD2DOC_NO_SANDBOX=1.
+    assert.strictEqual(sandboxOff({ env: {}, platform: 'linux', uid: 1000 }), false);
+    assert.strictEqual(sandboxOff({ env: {}, platform: 'linux', uid: 0 }), true);
+    assert.strictEqual(sandboxOff({ env: {}, platform: 'darwin', uid: 0 }), false);
+    assert.strictEqual(sandboxOff({ env: {}, platform: 'win32', uid: -1 }), false);
+    assert.strictEqual(sandboxOff({ env: { MD2DOC_NO_SANDBOX: '1' }, platform: 'win32', uid: -1 }), true);
+    assert.ok(!launchArgs(false).includes('--no-sandbox'));
+    assert.ok(launchArgs(true).includes('--no-sandbox'));
+    // A sandboxed launch that fails on Linux is retried once without it; elsewhere it fails.
+    const fake = (failFirst) => {
+        const calls = [];
+        return { calls, launch: async (o) => { calls.push(o.args.includes('--no-sandbox')); if (failFirst && calls.length === 1) throw new Error('No usable sandbox!'); return 'browser'; } };
+    };
+    (async () => {
+        const a = fake(true);
+        assert.strictEqual(await launchChromium(a, { env: {}, platform: 'linux', uid: 1000 }), 'browser');
+        assert.deepStrictEqual(a.calls, [false, true], 'linux: sandboxed first, then without');
+        const b = fake(true);
+        await assert.rejects(launchChromium(b, { env: {}, platform: 'win32', uid: -1 }), /No usable sandbox/);
+        assert.deepStrictEqual(b.calls, [false], 'windows: no retry without the sandbox');
+        const c = fake(false);
+        await launchChromium(c, { env: {}, platform: 'darwin', uid: 501 });
+        assert.deepStrictEqual(c.calls, [false], 'macOS: sandboxed');
+        assert.ok(/Microsoft Edge/.test(noBrowserMessage(new Error('x'), 'win32')));
+        console.log('v3.22.1 — no browser for PDF is one [ERROR] line; the Chromium sandbox stays on where it works OK');
+    })().catch((e) => { console.error(e); process.exit(1); });
+
 // --- v3.25.0 (19): --new <file.md> writes the spec template, then edits it ---
 {
     const { specTemplate, localDate } = require(path.join(REPO, 'lib', 'spec-template.js'));

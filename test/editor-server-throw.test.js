@@ -39,14 +39,15 @@ require.cache[md2docPath] = {
   },
 };
 
-const { createEditorServer } = require('../lib/editor/server.js');
+// v3.22.1: every route needs the session cookie; the helpers send it.
+const { createEditorServer, sessionCookieFor } = require('../lib/editor/server.js');
 
 function post(port, p, body) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
     const r = http.request(
       { host: '127.0.0.1', port, method: 'POST', path: p,
-        headers: { 'content-type': 'application/json' } },
+        headers: { 'content-type': 'application/json', cookie: sessionCookieFor(port) } },
       (res) => {
         let buf = '';
         res.on('data', (c) => (buf += c));
@@ -61,7 +62,7 @@ function post(port, p, body) {
 function get(port, p) {
   return new Promise((resolve, reject) => {
     const r = http.request(
-      { host: '127.0.0.1', port, method: 'GET', path: p }, (res) => {
+      { host: '127.0.0.1', port, method: 'GET', path: p, headers: { cookie: sessionCookieFor(port) } }, (res) => {
         let buf = '';
         res.on('data', (c) => (buf += c));
         res.on('end', () => resolve({ status: res.statusCode, body: buf }));

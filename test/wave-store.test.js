@@ -728,9 +728,11 @@ const clone = function (doc) { return JSON.parse(JSON.stringify(doc)); };
     assert.strictEqual(prologue(read(f)), true,
       f + ' 的第一件事必須是 strict prologue（凍結的牙齒靠它）');
   }
-  // server 把 client 原樣塞進 <script>，中間不准夾任何東西——夾了就不是 prologue 了
-  assert.ok(read('server.js').includes('<script>${clientJs}</script>'),
+  // server 把 client 原樣塞進 <script>，中間不准夾任何東西——夾了就不是 prologue 了。
+  // v3.22.1 起標籤帶 CSP 的 nonce 屬性（`${N}`，只是屬性），標籤的 `>` 之後仍然緊接 client。
+  assert.ok(read('server.js').includes('<script${N}>${clientJs}</script>'),
     'client.js 必須原樣內嵌，prologue 才會留在最前面');
+  assert.ok(read('server.js').includes("const N = nonceAttr(nonce);"), 'N 是 nonce 屬性');
 
   // 守衛自己的牙齒：這幾種「看起來有 strict、其實不是 prologue」都必須被抓到
   for (const bite of ['/* md2doc */\n\'use strict\';\n',

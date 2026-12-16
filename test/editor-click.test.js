@@ -16464,6 +16464,235 @@ for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after',
 }
 
 
+// ── v3.22.1 (batch 1): the edit page's Content-Security-Policy ──
+// Before, a document's raw HTML ran with the editor's rights: an <img onerror>
+// in evil.md POSTed /api/save and overwrote the open file. Scripts now run only
+// with the page's nonce (lib/editor/server.js editPageCsp), and a wavedrom
+// fence is parsed, never eval'd. Each attack below would set a window flag and
+// rewrite the file; the page is reloaded with a listener installed first, so
+// every violation of the load is counted.
+const CSP_ATTACK_MD = [
+  '# Evil', '',
+  '<img src="missing.png" onerror="window.pwnedImg = 1; fetch(\'/api/save\', { method: \'POST\', headers: { \'content-type\': \'application/json\' }, body: JSON.stringify({ fileId: 0, content: \'pwned\\n\', baseMtimeMs: window.__ED__.mtimeMs }) })">', '',
+  '<script>window.pwnedScript = 1;</script>', '',
+  '<a href="javascript:window.pwnedHref = 1" id="evil-link">click</a>', '',
+  '\x60\x60\x60wavedrom', '(window.pwnedWave = 1, { signal: [{ name: "a", wave: "01" }] })', '\x60\x60\x60', '',
+  'After.', '',
+].join('\n');
+async function cspReload(page) {
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push({ directive: e.effectiveDirective || e.violatedDirective, blocked: e.blockedURI });
+    });
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.ed-toolbar');
+  await wait(800);
+}
+check('csp: a document\'s raw HTML and wavedrom code do not run on the edit page, and the file is unchanged', DESKTOP, async (page, boot) => {
+  await cspReload(page);
+  await page.locator('#evil-link').click({ force: true }).catch(() => {});
+  await wait(800);
+  const r = await page.evaluate(() => ({
+    flags: [window.pwnedImg, window.pwnedScript, window.pwnedHref, window.pwnedWave].map((v) => v === undefined ? 'unset' : v),
+    violations: window.__cspViolations,
+    search: location.search,
+    waveError: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent.indexOf('Error') !== -1,
+  }));
+  assert.deepStrictEqual(r.flags, ['unset', 'unset', 'unset', 'unset'], 'nothing the document wrote ran');
+  assert.ok(r.violations.length >= 2, 'the browser blocked the handler and the script: ' + JSON.stringify(r.violations));
+  for (const v of r.violations) assert.ok(/^script-src/.test(v.directive), 'only script was blocked: ' + JSON.stringify(v));
+  assert.strictEqual(r.search, '', 'the token left the address bar (302 to the clean URL)');
+  assert.ok(r.waveError, 'the wavedrom fence that is code shows the engine\'s error lane');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), CSP_ATTACK_MD, 'the file on disk is unchanged');
+}, { md: CSP_ATTACK_MD });
+
+const CSP_ENGINES_MD = [
+  '# Engines', '',
+  '\x60\x60\x60mermaid', 'graph LR', '  A --> B', '\x60\x60\x60', '',
+  '\x60\x60\x60wavedrom', '{ signal: [{ name: "clk", wave: "p..." }, { name: "d", wave: "x=.x", data: ["a"] }] }', '\x60\x60\x60', '',
+  '$$x^2 + y^2$$', '',
+  '\x60\x60\x60js', 'const a = 1;', '\x60\x60\x60', '',
+  '\x60\x60\x60dot', 'digraph { a -> b }', '\x60\x60\x60', '',
+].join('\n');
+check('csp: every engine draws on the edit page with no CSP violation', DESKTOP, async (page) => {
+  await cspReload(page);
+  const r = await page.evaluate(() => ({
+    violations: window.__cspViolations,
+    mermaid: document.querySelectorAll('.mermaid svg').length,
+    wave: document.querySelectorAll('.wavedrom-diagram svg').length,
+    waveText: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent,
+    katex: document.querySelectorAll('.katex').length,
+    hl: document.querySelectorAll('pre code [class^="hljs-"]').length,
+    dot: document.querySelectorAll('.graphviz svg').length,
+  }));
+  assert.deepStrictEqual(r.violations, [], 'no violation');
+  assert.strictEqual(r.mermaid, 1, 'mermaid drew');
+  assert.strictEqual(r.wave, 1, 'wavedrom drew');
+  assert.ok(r.waveText.indexOf('clk') !== -1 && r.waveText.indexOf('Error') === -1, 'the wave drew its lanes, not an error: ' + r.waveText.slice(0, 80));
+  assert.ok(r.katex >= 1 && r.hl >= 1 && r.dot === 1, JSON.stringify(r));
+  // An engine the page did not load at open comes through /api/lib under 'strict-dynamic'.
+  const loaded = await page.evaluate(() => new Promise((resolve) => {
+    const sc = document.createElement('script');
+    sc.src = '/api/lib/highlight.js';
+    sc.onload = () => resolve('loaded');
+    sc.onerror = () => resolve('error');
+    document.head.appendChild(sc);
+  }));
+  assert.strictEqual(loaded, 'loaded', 'a script a nonced script appends still loads');
+  assert.deepStrictEqual(await page.evaluate(() => window.__cspViolations), []);
+}, { md: CSP_ENGINES_MD });
+
+// ── v3.22.1 (batch 1): a dead edit server is noticed without a save ──
+// Plumbing only (the notice waits for the owner's preview): the page's state
+// flips through window.__md2docServerAlive() and a md2doc-server-state event.
+check('server state: the page notices the edit server stopped, within seconds and without Ctrl+S', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await page.evaluate(() => window.__md2docServerAlive()), true);
+  await page.evaluate(() => {
+    window.__serverStates = [];
+    window.addEventListener('md2doc-server-state', (e) => window.__serverStates.push(e.detail.alive));
+  });
+  const t0 = Date.now();
+  boot.srv.close();
+  let state = true;
+  while (Date.now() - t0 < 8000) {
+    state = await page.evaluate(() => window.__md2docServerAlive());
+    if (state === false) break;
+    await wait(100);
+  }
+  const ms = Date.now() - t0;
+  assert.strictEqual(state, false, 'the page knows the server is gone (waited ' + ms + ' ms)');
+  assert.deepStrictEqual(await page.evaluate(() => window.__serverStates), [false], 'one event, alive: false');
+});
+
+// ── v3.22.1 (batch 1): the owner-approved safety cards (preview #i6 6A, #i20 20B, #i21, #i22) ──
+const CARDS_MD = '# Doc\n\nAlpha paragraph.\n\nOmega.\n';
+const cardInfo = (page) => page.evaluate(() => {
+  const c = document.querySelector('.ed-conflict[data-level="error"]');
+  if (!c) return null;
+  return {
+    text: c.querySelector('.ed-msg-text').textContent,
+    buttons: [...c.querySelectorAll('button')].map((b) => (b.getAttribute('aria-label') || b.textContent) + (b.classList.contains('alt') ? '(alt)' : '')),
+    note: (() => { const n = c.querySelector('.ed-conflict-note'); return n ? (n.hidden ? null : n.textContent) : undefined; })(),
+  };
+});
+async function typeIntoAlpha(page, text) {
+  await page.locator('.ed-block[data-block-type="paragraph"] .ed-wys-armed').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(text);
+}
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  let v;
+  while (Date.now() < end) { v = await fn(); if (v) return v; await wait(100); }
+  throw new Error('timed out waiting for ' + what + ' (last: ' + JSON.stringify(v) + ')');
+}
+check('cards 6A: unsaved work + an outside edit — save my version, reload, overwrite on the second press', DESKTOP, async (page, boot) => {
+  await typeIntoAlpha(page, ' local');
+  const outside = CARDS_MD + '\nAppended outside.\n';
+  fs.writeFileSync(boot.mdPath, outside);
+  await page.waitForSelector('.ed-conflict[data-conflict]', { timeout: 15000 });
+  const c = await cardInfo(page);
+  assert.ok(c.text.startsWith('這個檔案剛在別處被修改，你這裡還有沒儲存的變更。'), c.text);
+  assert.deepStrictEqual(c.buttons, ['另存我的版本…', '載入新版本(alt)', '仍要覆寫(alt)', '關閉']);
+  assert.ok(/^「另存我的版本」寫成 doc\.conflict-\d{8}-\d{4}\.md，原檔不動。$/.test(c.note), c.note);
+  // Esc on the card (Esc in the paragraph would discard the typing).
+  await page.locator('.ed-conflict button', { hasText: '載入新版本' }).focus();
+  await page.keyboard.press('Escape'); await wait(200);
+  assert.ok(await cardInfo(page), 'Esc does not take the card down');
+  // 另存我的版本… : a copy beside the file, the file untouched.
+  const dir = path.dirname(boot.mdPath);
+  await page.locator('.ed-conflict button', { hasText: '另存我的版本…' }).click();
+  // Waits for the note to name the copy: the reply has landed, the file is whole.
+  const copy = await waitFor(async () => { const n = (await cardInfo(page)).note; const m = /寫成 (\S+)，/.exec(n || ''); return m && fs.existsSync(path.join(dir, m[1])) && m[1]; }, 8000, 'the conflict copy');
+  assert.ok(/^doc\.conflict-\d{8}-\d{4}(-\d+)?\.md$/.test(copy), copy);
+  const copyText = fs.readFileSync(path.join(dir, copy), 'utf8');
+  assert.ok(copyText.includes('Alpha paragraph. local'), 'the copy holds the page: ' + JSON.stringify(copyText));
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), outside, 'the file is untouched');
+  assert.strictEqual((await cardInfo(page)).note, '「另存我的版本」寫成 ' + copy + '，原檔不動。', 'the note names the file written');
+  // 仍要覆寫 : the first press only arms it.
+  await page.locator('.ed-conflict button', { hasText: '仍要覆寫' }).click(); await wait(300);
+  const armed = await cardInfo(page);
+  assert.deepStrictEqual(armed.buttons, ['另存我的版本…', '載入新版本(alt)', '再按一次確認覆寫', '關閉']);
+  assert.strictEqual(armed.note, null, 'the note goes');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), outside, 'one press writes nothing');
+  await page.locator('.ed-conflict button', { hasText: '再按一次確認覆寫' }).click();
+  await waitFor(() => fs.readFileSync(boot.mdPath, 'utf8').includes('Alpha paragraph. local'), 8000, 'the overwrite');
+  const disk = fs.readFileSync(boot.mdPath, 'utf8');
+  assert.ok(!disk.includes('Appended outside'), 'the second press saved the page over the disk: ' + disk);
+}, { md: CARDS_MD });
+check('cards 6A: with nothing unsaved the card keeps one button, 載入新版本', DESKTOP, async (page) => {
+  await page.route('**/api/save', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'mtime-conflict', mtimeMs: 1 }) }));
+  await page.locator('.ed-block[data-block-type="paragraph"] .ed-wys-armed').first().click();
+  await page.keyboard.press('Control+s');
+  await page.waitForSelector('.ed-conflict[data-level="error"]', { timeout: 8000 });
+  const c = await cardInfo(page);
+  assert.strictEqual(c.text, '這個檔案剛在別處被修改。重新載入會帶入新內容，並捨棄你在這裡還沒儲存的變更。');
+  assert.deepStrictEqual(c.buttons, ['載入新版本', '關閉']);
+}, { md: CARDS_MD });
+check('cards 21: a read-only file — the card, and 另存新檔… downloads the page as the file name', DESKTOP, async (page, boot) => {
+  fs.chmodSync(boot.mdPath, 0o444);
+  try {
+    await typeIntoAlpha(page, ' RO');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.ed-conflict[data-level="error"]', { timeout: 8000 });
+    const c = await cardInfo(page);
+    assert.strictEqual(c.text, '這個檔案是唯讀的，無法儲存。請在檔案總管取消「唯讀」，或另存一份。');
+    assert.deepStrictEqual(c.buttons, ['另存新檔…', '關閉']);
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('.ed-conflict button', { hasText: '另存新檔…' }).click()]);
+    assert.strictEqual(dl.suggestedFilename(), 'doc.md');
+    assert.strictEqual(fs.readFileSync(await dl.path(), 'utf8'), '# Doc\n\nAlpha paragraph. RO\n\nOmega.\n', 'the download is the page');
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), CARDS_MD, 'the file is untouched');
+  } finally { fs.chmodSync(boot.mdPath, 0o644); }
+}, { md: CARDS_MD });
+check('cards 22: the server stops — the card, and 下載 .md saves the screen, typing in progress included', DESKTOP, async (page, boot) => {
+  await typeIntoAlpha(page, ' unsaved');
+  boot.srv.close();
+  await page.waitForSelector('.ed-conflict[data-server-stopped]', { timeout: 8000 });
+  const c = await cardInfo(page);
+  assert.strictEqual(c.text, '編輯伺服器已停止，變更尚未儲存。');
+  assert.deepStrictEqual(c.buttons, ['下載 .md', '關閉']);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('.ed-conflict button', { hasText: '下載 .md' }).click()]);
+  assert.strictEqual(dl.suggestedFilename(), 'doc.md');
+  assert.strictEqual(fs.readFileSync(await dl.path(), 'utf8'), '# Doc\n\nAlpha paragraph. unsaved\n\nOmega.\n');
+  await wait(1500);
+  const after = await page.evaluate(() => [...document.querySelectorAll('.ed-conflict')].map((x) => x.getAttribute('data-server-stopped') + ':' + x.textContent));
+  assert.deepStrictEqual(after, ['1:編輯伺服器已停止，變更尚未儲存。下載 .md'], 'the card is back after the download');
+}, { md: CARDS_MD });
+check('cards 20B: a Big5 file — the card, 轉成 UTF-8 keeps the original as .bak and opens the editor; 關閉 writes nothing', DESKTOP, async (page) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-big5click-'));
+  const bytes = Buffer.concat([Buffer.from('# '), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]), Buffer.from('\n\ntext\n')]);
+  const a = path.join(dir, 'spec.md');
+  const b = path.join(dir, 'other.md');
+  fs.writeFileSync(a, bytes);
+  fs.writeFileSync(b, bytes);
+  const srv = await createEditorServer({ files: [a], clientJs: CLIENT_SRC });
+  const srv2 = await createEditorServer({ files: [b], clientJs: CLIENT_SRC });
+  try {
+    await page.goto(srv2.urlFor(b), { waitUntil: 'load' });
+    const card = await page.evaluate(() => {
+      const g = document.querySelector('.ed-gate');
+      return { title: g.querySelector('.ed-gate-title').textContent, p: g.querySelector('p').textContent,
+        buttons: [...g.querySelectorAll('button')].map((x) => x.textContent), editor: !!document.querySelector('.ed-toolbar') };
+    });
+    assert.deepStrictEqual(card, { title: '無法編輯 other.md', p: '這個檔案不是 UTF-8 編碼（可能是 Big5），直接編輯會損毀中文。',
+      buttons: ['轉成 UTF-8 並開啟（原檔另存 .bak）', '關閉'], editor: false });
+    const closed = new Promise((resolve) => srv2.server.once('md2doc-auto-close', resolve));
+    await page.locator('.ed-gate button', { hasText: '關閉' }).click();
+    assert.strictEqual(await closed, 'closed', '關閉 ends the session');
+    assert.ok(fs.readFileSync(b).equals(bytes) && !fs.existsSync(b + '.bak'), '關閉 writes nothing');
+    await page.goto(srv.urlFor(a), { waitUntil: 'load' });
+    await page.locator('.ed-gate button', { hasText: '轉成 UTF-8' }).click();
+    await page.waitForSelector('.ed-toolbar', { timeout: 15000 });
+    assert.ok(fs.readFileSync(a + '.bak').equals(bytes), '.bak holds the original bytes');
+    assert.strictEqual(fs.readFileSync(a, 'utf8'), '# 中文\n\ntext\n', 'the file is UTF-8 now');
+    assert.ok(await page.evaluate(() => document.querySelector('.content h1').textContent.includes('中文')), 'the editor shows it');
+  } finally {
+    srv.close(); srv2.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 // ── v3.24.0 batch 3: live outline, TOC jump, Markdown paste, inline shortcuts,
 // block keys, checkbox names ──
 const V323_LONG = (() => {
