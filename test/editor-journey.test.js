@@ -3458,6 +3458,13 @@ async function main() {
     const outlineHit = await ctx.page.evaluate(() => {
       const b = document.querySelector('[data-ed-tb="outline"]');
       if (!b) return { present: false };
+      // v3.24.0: with 匯出 the row is 1086px, so at 800px ☰ sits past the
+      // right edge until the bar is scrolled (it was at x 794 before; the
+      // bar's own overflow hint shows there is more). Scrolled to its end, as
+      // a user drags or wheels it ("every toolbar button is reachable" pins
+      // that every button can be reached this way), then hit-tested.
+      const bar = document.querySelector('.ed-toolbar');
+      bar.scrollLeft = bar.scrollWidth;
       const r = b.getBoundingClientRect();
       const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return { present: true, disabled: b.disabled, hit: el === b || b.contains(el) };

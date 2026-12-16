@@ -69,7 +69,7 @@ phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, 
 `data-edit-capture`: the reader runtime skips its own click listener for a button with that
 attribute, and `client.js`'s delegated `isCaptureToggle(` click listener (its mousedown is
 `preventDefault`ed like a toolbar button's, so the caret stays put) calls `enterCaptureMode(`: one
-path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons). `enterCaptureMode(` resolves the open session
+path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons; 23 since v3.24.0's `export`). `enterCaptureMode(` resolves the open session
 (`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
 CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
 `window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
@@ -140,6 +140,27 @@ paths since v3.21.5, from its measured 101 files / 72 characters with modest hea
 4,000 / 140 over a pruned 3,503 / 109) fails the build via `censusProblems(`, `windows/smoke.js`
 checks the unzipped folder against the same limits on Windows, and `test/windows-package.test.js`
 pins both numbers.
+
+**匯出 (v3.24.0).** The toolbar's `export` button (right after `save`, before the first separator;
+`toggleToolbarExportMenu(` in `client.js`, the H▾ menu's own `toolbarMenuEl` machinery) posts the
+page's text, as `/api/render` does, to `POST /api/export` `{ fileId, format: 'pdf'|'html', text, temp? }`.
+An open edit commits first and nothing is saved. `lib/editor/export.js` (`function runExport(`) renders
+it in a CHILD process, `node lib/md2doc.js <doc.md> <tmp out> --stdin` (the CLI's own render and
+`printPdf(`), so a long PDF never blocks the server's event loop, then copies the result beside the
+.md (or into `<tmpdir>/md2doc-export/` with `temp: true`) and classifies the copy's fs error:
+`busy` (EBUSY; EPERM / EACCES on an existing file on Windows: a PDF reader holds it, 409),
+`unwritable` (403), a child exit 3 (`EXIT_NO_BROWSER`, `printPdf` could not start a browser) is
+`no-browser` (503). `POST /api/export-open` `{ id, what: 'file'|'folder' }` opens only a file this
+server exported (by the id `/api/export` answered): `openViewer` / `revealInFolder` (`lib/editor/open.js`,
+Explorer `/select,` on Windows). `exportHooks` on `createEditorServer` are the test seams (copyFile,
+spawnChild, tempRoot, openFile, reveal). The PDF itself (CLI and 匯出 alike): `printPdf(` runs
+`PRINT_EXTRAS_FN` in the page first (inserts the contents page `nav.ptoc` for ≥ 3 H2–H4, reads the
+footer's title and 版本), then prints with `pdfFooterTemplate(` (`#57606a` literal: Chromium's
+header/footer page reads no stylesheet). `<title>` is `firstH1Text(` of the body, else the file stem.
+The edit page's `@media print` hides `CAPTURE_HIDE_READER` + `CAPTURE_HIDE_EDITOR`, the same two
+lists the screenshot-mode rules are generated from (`captureHideRule(`): add a control to the list,
+not to one of the rules. `test/cli-pdf.test.js` reads PDFs with `pdftotext` / `pdfinfo`
+(poppler-utils; `ci.yml` installs it for the `main` group).
 
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
