@@ -2847,7 +2847,7 @@ check('source mode: gone from the page', DESKTOP, async (page) => {
     ta: !!document.querySelector('textarea.ed-source'),
     count: document.querySelectorAll('.ed-toolbar-btn').length,
   }));
-  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 23 });   // v3.21.1: + capture; v3.21.3: capture moved to the outline header; v3.24.0: + export
+  assert.deepStrictEqual(r, { btn: false, attr: false, ta: false, count: 23 });   // v3.21.1: + capture; v3.21.3: capture moved to the outline header; v3.25.0: + export
 });
 
 check('save status: clean, dirty with save lit, then saved after Ctrl+S', DESKTOP, async (page, boot) => {
@@ -12816,7 +12816,7 @@ check('v31712: Enter in an emptied paragraph holding a space and a comment opens
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\nPrev.\n\nW\n\n<!-- k -->\n\nNext.\n', 'the bytes on disk');
 }, { md: '# Doc\n\nPrev.\n\nAlpha </span> <!-- k -->\n\nNext.\n' });
 
-// ── v3.24.0: 匯出 (the toolbar's export button and menu) and Ctrl+P ─────────
+// ── v3.25.0: 匯出 (the toolbar's export button and menu) and Ctrl+P ─────────
 // One hooks object per check (lib/editor/export.js's seams): `mode` makes the
 // copy to the destination fail the way Windows does when a PDF reader holds
 // the file (EBUSY) or the folder cannot be written (EACCES); `browser:
@@ -16649,3 +16649,450 @@ for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after',
   }, { md: '# Doc\n\nAlpha&nbsp;one.\n\nOmega.\n', engines: ['chromium'] });
 }
 
+
+// ── v3.22.1 (batch 1): the edit page's Content-Security-Policy ──
+// Before, a document's raw HTML ran with the editor's rights: an <img onerror>
+// in evil.md POSTed /api/save and overwrote the open file. Scripts now run only
+// with the page's nonce (lib/editor/server.js editPageCsp), and a wavedrom
+// fence is parsed, never eval'd. Each attack below would set a window flag and
+// rewrite the file; the page is reloaded with a listener installed first, so
+// every violation of the load is counted.
+const CSP_ATTACK_MD = [
+  '# Evil', '',
+  '<img src="missing.png" onerror="window.pwnedImg = 1; fetch(\'/api/save\', { method: \'POST\', headers: { \'content-type\': \'application/json\' }, body: JSON.stringify({ fileId: 0, content: \'pwned\\n\', baseMtimeMs: window.__ED__.mtimeMs }) })">', '',
+  '<script>window.pwnedScript = 1;</script>', '',
+  '<a href="javascript:window.pwnedHref = 1" id="evil-link">click</a>', '',
+  '\x60\x60\x60wavedrom', '(window.pwnedWave = 1, { signal: [{ name: "a", wave: "01" }] })', '\x60\x60\x60', '',
+  'After.', '',
+].join('\n');
+async function cspReload(page) {
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push({ directive: e.effectiveDirective || e.violatedDirective, blocked: e.blockedURI });
+    });
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.ed-toolbar');
+  await wait(800);
+}
+check('csp: a document\'s raw HTML and wavedrom code do not run on the edit page, and the file is unchanged', DESKTOP, async (page, boot) => {
+  await cspReload(page);
+  await page.locator('#evil-link').click({ force: true }).catch(() => {});
+  await wait(800);
+  const r = await page.evaluate(() => ({
+    flags: [window.pwnedImg, window.pwnedScript, window.pwnedHref, window.pwnedWave].map((v) => v === undefined ? 'unset' : v),
+    violations: window.__cspViolations,
+    search: location.search,
+    waveError: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent.indexOf('Error') !== -1,
+  }));
+  assert.deepStrictEqual(r.flags, ['unset', 'unset', 'unset', 'unset'], 'nothing the document wrote ran');
+  assert.ok(r.violations.length >= 2, 'the browser blocked the handler and the script: ' + JSON.stringify(r.violations));
+  for (const v of r.violations) assert.ok(/^script-src/.test(v.directive), 'only script was blocked: ' + JSON.stringify(v));
+  assert.strictEqual(r.search, '', 'the token left the address bar (302 to the clean URL)');
+  assert.ok(r.waveError, 'the wavedrom fence that is code shows the engine\'s error lane');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), CSP_ATTACK_MD, 'the file on disk is unchanged');
+}, { md: CSP_ATTACK_MD });
+
+const CSP_ENGINES_MD = [
+  '# Engines', '',
+  '\x60\x60\x60mermaid', 'graph LR', '  A --> B', '\x60\x60\x60', '',
+  '\x60\x60\x60wavedrom', '{ signal: [{ name: "clk", wave: "p..." }, { name: "d", wave: "x=.x", data: ["a"] }] }', '\x60\x60\x60', '',
+  '$$x^2 + y^2$$', '',
+  '\x60\x60\x60js', 'const a = 1;', '\x60\x60\x60', '',
+  '\x60\x60\x60dot', 'digraph { a -> b }', '\x60\x60\x60', '',
+].join('\n');
+check('csp: every engine draws on the edit page with no CSP violation', DESKTOP, async (page) => {
+  await cspReload(page);
+  const r = await page.evaluate(() => ({
+    violations: window.__cspViolations,
+    mermaid: document.querySelectorAll('.mermaid svg').length,
+    wave: document.querySelectorAll('.wavedrom-diagram svg').length,
+    waveText: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent,
+    katex: document.querySelectorAll('.katex').length,
+    hl: document.querySelectorAll('pre code [class^="hljs-"]').length,
+    dot: document.querySelectorAll('.graphviz svg').length,
+  }));
+  assert.deepStrictEqual(r.violations, [], 'no violation');
+  assert.strictEqual(r.mermaid, 1, 'mermaid drew');
+  assert.strictEqual(r.wave, 1, 'wavedrom drew');
+  assert.ok(r.waveText.indexOf('clk') !== -1 && r.waveText.indexOf('Error') === -1, 'the wave drew its lanes, not an error: ' + r.waveText.slice(0, 80));
+  assert.ok(r.katex >= 1 && r.hl >= 1 && r.dot === 1, JSON.stringify(r));
+  // An engine the page did not load at open comes through /api/lib under 'strict-dynamic'.
+  const loaded = await page.evaluate(() => new Promise((resolve) => {
+    const sc = document.createElement('script');
+    sc.src = '/api/lib/highlight.js';
+    sc.onload = () => resolve('loaded');
+    sc.onerror = () => resolve('error');
+    document.head.appendChild(sc);
+  }));
+  assert.strictEqual(loaded, 'loaded', 'a script a nonced script appends still loads');
+  assert.deepStrictEqual(await page.evaluate(() => window.__cspViolations), []);
+}, { md: CSP_ENGINES_MD });
+
+// ── v3.22.1 (batch 1): a dead edit server is noticed without a save ──
+// Plumbing only (the notice waits for the owner's preview): the page's state
+// flips through window.__md2docServerAlive() and a md2doc-server-state event.
+check('server state: the page notices the edit server stopped, within seconds and without Ctrl+S', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await page.evaluate(() => window.__md2docServerAlive()), true);
+  await page.evaluate(() => {
+    window.__serverStates = [];
+    window.addEventListener('md2doc-server-state', (e) => window.__serverStates.push(e.detail.alive));
+  });
+  const t0 = Date.now();
+  boot.srv.close();
+  let state = true;
+  while (Date.now() - t0 < 8000) {
+    state = await page.evaluate(() => window.__md2docServerAlive());
+    if (state === false) break;
+    await wait(100);
+  }
+  const ms = Date.now() - t0;
+  assert.strictEqual(state, false, 'the page knows the server is gone (waited ' + ms + ' ms)');
+  assert.deepStrictEqual(await page.evaluate(() => window.__serverStates), [false], 'one event, alive: false');
+});
+
+// ── v3.22.1 (batch 1): the owner-approved safety cards (preview #i6 6A, #i20 20B, #i21, #i22) ──
+const CARDS_MD = '# Doc\n\nAlpha paragraph.\n\nOmega.\n';
+const cardInfo = (page) => page.evaluate(() => {
+  const c = document.querySelector('.ed-conflict[data-level="error"]');
+  if (!c) return null;
+  return {
+    text: c.querySelector('.ed-msg-text').textContent,
+    buttons: [...c.querySelectorAll('button')].map((b) => (b.getAttribute('aria-label') || b.textContent) + (b.classList.contains('alt') ? '(alt)' : '')),
+    note: (() => { const n = c.querySelector('.ed-conflict-note'); return n ? (n.hidden ? null : n.textContent) : undefined; })(),
+  };
+});
+async function typeIntoAlpha(page, text) {
+  await page.locator('.ed-block[data-block-type="paragraph"] .ed-wys-armed').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(text);
+}
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  let v;
+  while (Date.now() < end) { v = await fn(); if (v) return v; await wait(100); }
+  throw new Error('timed out waiting for ' + what + ' (last: ' + JSON.stringify(v) + ')');
+}
+check('cards 6A: unsaved work + an outside edit — save my version, reload, overwrite on the second press', DESKTOP, async (page, boot) => {
+  await typeIntoAlpha(page, ' local');
+  const outside = CARDS_MD + '\nAppended outside.\n';
+  fs.writeFileSync(boot.mdPath, outside);
+  await page.waitForSelector('.ed-conflict[data-conflict]', { timeout: 15000 });
+  const c = await cardInfo(page);
+  assert.ok(c.text.startsWith('這個檔案剛在別處被修改，你這裡還有沒儲存的變更。'), c.text);
+  assert.deepStrictEqual(c.buttons, ['另存我的版本…', '載入新版本(alt)', '仍要覆寫(alt)', '關閉']);
+  assert.ok(/^「另存我的版本」寫成 doc\.conflict-\d{8}-\d{4}\.md，原檔不動。$/.test(c.note), c.note);
+  // Esc on the card (Esc in the paragraph would discard the typing).
+  await page.locator('.ed-conflict button', { hasText: '載入新版本' }).focus();
+  await page.keyboard.press('Escape'); await wait(200);
+  assert.ok(await cardInfo(page), 'Esc does not take the card down');
+  // 另存我的版本… : a copy beside the file, the file untouched.
+  const dir = path.dirname(boot.mdPath);
+  await page.locator('.ed-conflict button', { hasText: '另存我的版本…' }).click();
+  // Waits for the note to name the copy: the reply has landed, the file is whole.
+  const copy = await waitFor(async () => { const n = (await cardInfo(page)).note; const m = /寫成 (\S+)，/.exec(n || ''); return m && fs.existsSync(path.join(dir, m[1])) && m[1]; }, 8000, 'the conflict copy');
+  assert.ok(/^doc\.conflict-\d{8}-\d{4}(-\d+)?\.md$/.test(copy), copy);
+  const copyText = fs.readFileSync(path.join(dir, copy), 'utf8');
+  assert.ok(copyText.includes('Alpha paragraph. local'), 'the copy holds the page: ' + JSON.stringify(copyText));
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), outside, 'the file is untouched');
+  assert.strictEqual((await cardInfo(page)).note, '「另存我的版本」寫成 ' + copy + '，原檔不動。', 'the note names the file written');
+  // 仍要覆寫 : the first press only arms it.
+  await page.locator('.ed-conflict button', { hasText: '仍要覆寫' }).click(); await wait(300);
+  const armed = await cardInfo(page);
+  assert.deepStrictEqual(armed.buttons, ['另存我的版本…', '載入新版本(alt)', '再按一次確認覆寫', '關閉']);
+  assert.strictEqual(armed.note, null, 'the note goes');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), outside, 'one press writes nothing');
+  await page.locator('.ed-conflict button', { hasText: '再按一次確認覆寫' }).click();
+  await waitFor(() => fs.readFileSync(boot.mdPath, 'utf8').includes('Alpha paragraph. local'), 8000, 'the overwrite');
+  const disk = fs.readFileSync(boot.mdPath, 'utf8');
+  assert.ok(!disk.includes('Appended outside'), 'the second press saved the page over the disk: ' + disk);
+}, { md: CARDS_MD });
+check('cards 6A: with nothing unsaved the card keeps one button, 載入新版本', DESKTOP, async (page) => {
+  await page.route('**/api/save', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'mtime-conflict', mtimeMs: 1 }) }));
+  await page.locator('.ed-block[data-block-type="paragraph"] .ed-wys-armed').first().click();
+  await page.keyboard.press('Control+s');
+  await page.waitForSelector('.ed-conflict[data-level="error"]', { timeout: 8000 });
+  const c = await cardInfo(page);
+  assert.strictEqual(c.text, '這個檔案剛在別處被修改。重新載入會帶入新內容，並捨棄你在這裡還沒儲存的變更。');
+  assert.deepStrictEqual(c.buttons, ['載入新版本', '關閉']);
+}, { md: CARDS_MD });
+check('cards 21: a read-only file — the card, and 另存新檔… downloads the page as the file name', DESKTOP, async (page, boot) => {
+  fs.chmodSync(boot.mdPath, 0o444);
+  try {
+    await typeIntoAlpha(page, ' RO');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('.ed-conflict[data-level="error"]', { timeout: 8000 });
+    const c = await cardInfo(page);
+    assert.strictEqual(c.text, '這個檔案是唯讀的，無法儲存。請在檔案總管取消「唯讀」，或另存一份。');
+    assert.deepStrictEqual(c.buttons, ['另存新檔…', '關閉']);
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('.ed-conflict button', { hasText: '另存新檔…' }).click()]);
+    assert.strictEqual(dl.suggestedFilename(), 'doc.md');
+    assert.strictEqual(fs.readFileSync(await dl.path(), 'utf8'), '# Doc\n\nAlpha paragraph. RO\n\nOmega.\n', 'the download is the page');
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), CARDS_MD, 'the file is untouched');
+  } finally { fs.chmodSync(boot.mdPath, 0o644); }
+}, { md: CARDS_MD });
+check('cards 22: the server stops — the card, and 下載 .md saves the screen, typing in progress included', DESKTOP, async (page, boot) => {
+  await typeIntoAlpha(page, ' unsaved');
+  boot.srv.close();
+  await page.waitForSelector('.ed-conflict[data-server-stopped]', { timeout: 8000 });
+  const c = await cardInfo(page);
+  assert.strictEqual(c.text, '編輯伺服器已停止，變更尚未儲存。');
+  assert.deepStrictEqual(c.buttons, ['下載 .md', '關閉']);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('.ed-conflict button', { hasText: '下載 .md' }).click()]);
+  assert.strictEqual(dl.suggestedFilename(), 'doc.md');
+  assert.strictEqual(fs.readFileSync(await dl.path(), 'utf8'), '# Doc\n\nAlpha paragraph. unsaved\n\nOmega.\n');
+  await wait(1500);
+  const after = await page.evaluate(() => [...document.querySelectorAll('.ed-conflict')].map((x) => x.getAttribute('data-server-stopped') + ':' + x.textContent));
+  assert.deepStrictEqual(after, ['1:編輯伺服器已停止，變更尚未儲存。下載 .md'], 'the card is back after the download');
+}, { md: CARDS_MD });
+check('cards 20B: a Big5 file — the card, 轉成 UTF-8 keeps the original as .bak and opens the editor; 關閉 writes nothing', DESKTOP, async (page) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-big5click-'));
+  const bytes = Buffer.concat([Buffer.from('# '), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]), Buffer.from('\n\ntext\n')]);
+  const a = path.join(dir, 'spec.md');
+  const b = path.join(dir, 'other.md');
+  fs.writeFileSync(a, bytes);
+  fs.writeFileSync(b, bytes);
+  const srv = await createEditorServer({ files: [a], clientJs: CLIENT_SRC });
+  const srv2 = await createEditorServer({ files: [b], clientJs: CLIENT_SRC });
+  try {
+    await page.goto(srv2.urlFor(b), { waitUntil: 'load' });
+    const card = await page.evaluate(() => {
+      const g = document.querySelector('.ed-gate');
+      return { title: g.querySelector('.ed-gate-title').textContent, p: g.querySelector('p').textContent,
+        buttons: [...g.querySelectorAll('button')].map((x) => x.textContent), editor: !!document.querySelector('.ed-toolbar') };
+    });
+    assert.deepStrictEqual(card, { title: '無法編輯 other.md', p: '這個檔案不是 UTF-8 編碼（可能是 Big5），直接編輯會損毀中文。',
+      buttons: ['轉成 UTF-8 並開啟（原檔另存 .bak）', '關閉'], editor: false });
+    const closed = new Promise((resolve) => srv2.server.once('md2doc-auto-close', resolve));
+    await page.locator('.ed-gate button', { hasText: '關閉' }).click();
+    assert.strictEqual(await closed, 'closed', '關閉 ends the session');
+    assert.ok(fs.readFileSync(b).equals(bytes) && !fs.existsSync(b + '.bak'), '關閉 writes nothing');
+    await page.goto(srv.urlFor(a), { waitUntil: 'load' });
+    await page.locator('.ed-gate button', { hasText: '轉成 UTF-8' }).click();
+    await page.waitForSelector('.ed-toolbar', { timeout: 15000 });
+    assert.ok(fs.readFileSync(a + '.bak').equals(bytes), '.bak holds the original bytes');
+    assert.strictEqual(fs.readFileSync(a, 'utf8'), '# 中文\n\ntext\n', 'the file is UTF-8 now');
+    assert.ok(await page.evaluate(() => document.querySelector('.content h1').textContent.includes('中文')), 'the editor shows it');
+  } finally {
+    srv.close(); srv2.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+// ── v3.24.0 batch 3: live outline, TOC jump, Markdown paste, inline shortcuts,
+// block keys, checkbox names ──
+const V323_LONG = (() => {
+  const out = ['# Doc', ''];
+  for (let i = 1; i <= 8; i++) out.push('## Sec ' + i, '', ('Para ' + i + ' text here. ').repeat(50).trim(), '');
+  // Tail room: a heading near the end must be able to scroll up to the
+  // toolbar in any font. The runner's fonts set the text tighter than this
+  // container's Inter, and Sec 6 then sat at 112px with the page at its end.
+  for (let i = 0; i < 40; i++) out.push('Tail ' + i + '.', '');
+  return out.join('\n');
+})();
+// What sits at the heading's own left edge, its middle row: the heading or
+// one of its own pieces, never the toolbar. The press a reader makes.
+async function v323HeadingHit(page, id) {
+  return page.evaluate((hid) => {
+    const h = document.getElementById(hid);
+    const r = h.getBoundingClientRect();
+    const tb = document.querySelector('.ed-toolbar').getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + 4, r.top + Math.min(r.height / 2, 10));
+    return { top: Math.round(r.top), toolbarBottom: Math.round(tb.bottom), onHeading: !!hit && h.contains(hit),
+      underToolbar: !!hit && !!hit.closest('.ed-toolbar'), active: document.activeElement.textContent.slice(0, 12) };
+  }, id);
+}
+for (const vp of [DESKTOP, { width: 1280, height: 720 }]) {
+  check('v3240 outline: a TOC jump lands the heading below the toolbar and keeps the caret (' + vp.width + 'x' + vp.height + ')', vp, async (page, boot) => {
+    await focusSurface(page, ('Para 1 text here. ').repeat(50).trim(), 4);
+    await page.locator('.toc a[href="#sec-6"]').click(); await wait(400);
+    const h = await v323HeadingHit(page, 'sec-6');
+    assert.ok(h.onHeading && !h.underToolbar, 'the heading is hit, not the toolbar: ' + JSON.stringify(h));
+    assert.ok(h.top >= h.toolbarBottom && h.top <= h.toolbarBottom + 24, 'just below the toolbar: ' + JSON.stringify(h));
+    assert.strictEqual(h.active, 'Para 1 text ', 'the caret stayed in the paragraph: ' + JSON.stringify(h));
+    await page.keyboard.type('Q'); await renderIdle(page);
+    const disk = await commitAndRead(page, boot);
+    assert.ok(disk.includes('ParaQ 1 text here.') && disk.includes('## Sec 6\n'), 'typing went where the caret was: ' + disk.slice(0, 80));
+  }, { md: V323_LONG });
+}
+// Screenshot mode takes the toolbar away (--ed-toolbar-h 0) and every press
+// with it, so the margin is read rather than jumped to.
+check('v3240 outline: a heading\'s jump margin follows the toolbar, 12px in screenshot mode', DESKTOP, async (page) => {
+  const margin = () => page.evaluate(() => getComputedStyle(document.getElementById('sec-5')).scrollMarginTop);
+  assert.strictEqual(await margin(), '56px', 'the 44px toolbar and 12px');
+  await page.locator('#capture-mode-toggle').click(); await wait(300);
+  assert.strictEqual(await margin(), '12px');
+}, { md: V323_LONG });
+check('v3240 outline: a renamed heading and a new one show in the TOC, and their rows jump', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Sec 2', 5);
+  await page.keyboard.type(' renamed'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
+  const para2 = ('Para 2 text here. ').repeat(50).trim();
+  await focusSurface(page, para2, para2.length);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('## Brand new'); await renderIdle(page);
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page); await wait(400);
+  const rows = await page.evaluate(() => Array.from(document.querySelectorAll('.toc > .toc-list a')).map((a) => a.textContent));
+  assert.deepStrictEqual(rows, ['Sec 1', 'Sec 2 renamed', 'Brand new', 'Sec 3', 'Sec 4', 'Sec 5', 'Sec 6', 'Sec 7', 'Sec 8']);
+  await page.locator('.toc a', { hasText: 'Brand new' }).click(); await wait(400);
+  const h = await v323HeadingHit(page, 'brand-new');
+  assert.ok(h.onHeading && !h.underToolbar && h.top >= h.toolbarBottom, JSON.stringify(h));
+  // The search reads the same live sections.
+  await page.fill('#doc-search-input', 'renamed'); await page.press('#doc-search-input', 'Enter'); await wait(300);
+  const hits = await page.evaluate(() => Array.from(document.querySelectorAll('.search-result-item')).map((e) => e.textContent));
+  assert.ok(hits.length === 1 && hits[0].includes('Sec 2 renamed'), 'search finds the renamed heading: ' + JSON.stringify(hits));
+  const disk = await saveAndRead(page, boot);
+  assert.ok(disk.includes('## Sec 2 renamed\n') && disk.includes('## Brand new\n'), disk.slice(0, 200));
+}, { md: V323_LONG });
+check('v3240 outline: a collapsed row stays collapsed and the active row stays lit across a render', DESKTOP, async (page) => {
+  await page.locator('.toc a[href="#sec-3"]').click(); await wait(500);
+  await focusSurface(page, ('Para 3 text here. ').repeat(50).trim(), 2);
+  await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(400);
+  const st = await page.evaluate(() => ({ active: Array.from(document.querySelectorAll('.toc a.is-active')).map((a) => a.textContent),
+    links: document.querySelectorAll('.toc > .toc-list a[href="#sec-3"]').length }));
+  assert.deepStrictEqual(st, { active: ['Sec 3'], links: 1 });
+}, { md: '# Doc\n\n## Sec 1\n\n### Sub 1\n\nText.\n\n## Sec 2\n\nText.\n\n## Sec 3\n\n' + ('Para 3 text here. ').repeat(50).trim() + '\n\n## Sec 4\n\n' + 'Filler. '.repeat(400) + '\n' });
+
+// Plain-text paste (a text/plain-only clipboard) of Markdown blocks or TSV.
+async function v323PastePlain(page, text, plain) {
+  if (plain) {
+    // The user path, as 'baseline paste: Ctrl+Shift+V' takes it: a real
+    // Ctrl+C with a capture-phase copy listener putting `text` (text/plain
+    // only) on the clipboard, then a real Ctrl+Shift+V, whose native paste
+    // reads it. A bare Ctrl+Shift+V pastes whatever an earlier check left on
+    // the worker browser's clipboard.
+    await page.evaluate((t) => {
+      window.__v323Copy = (e) => { e.clipboardData.setData('text/plain', t); e.preventDefault(); e.stopImmediatePropagation(); };
+      window.addEventListener('copy', window.__v323Copy, true);
+    }, text);
+    await page.keyboard.press('Control+c');
+    await page.evaluate(() => window.removeEventListener('copy', window.__v323Copy, true));
+    await page.keyboard.press('Control+Shift+V');
+    await renderIdle(page);
+    return;
+  }
+  await page.evaluate((t) => {
+    const dt = new DataTransfer(); dt.setData('text/plain', t);
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, text);
+  await renderIdle(page);
+}
+for (const [what, text, plain, want] of [
+  ['Markdown blocks become blocks below the paragraph', '## Notes\n\n- one\n- two\n\n```js\nx = 1;\n```', false,
+    '# Doc\n\nAlpha.\n\n## Notes\n\n- one\n- two\n\n```js\nx = 1;\n```\n\nOmega.\n'],
+  ['TSV rows become a table', 'Name\tWidth\nclk\t1\nrst_n\t1', false,
+    '# Doc\n\nAlpha.\n\n| Name | Width |\n| --- | --- |\n| clk | 1 |\n| rst_n | 1 |\n\nOmega.\n'],
+  ['two lines of prose stay text at the caret', 'first line\nsecond line', false, null],
+  ['a single Markdown line stays inline', '## not a heading', false, '# Doc\n\nAlph## not a headinga.\n\nOmega.\n'],
+  ['Ctrl+Shift+V keeps Markdown literal', '## T\n\n- a\n- b', true, null],
+]) {
+  check('v3240 paste: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha.', 4);
+    await v323PastePlain(page, text, plain);
+    const disk = await commitAndRead(page, boot);
+    if (want !== null) assert.strictEqual(disk, want);
+    else {
+      assert.ok(!/\n## |\n- a\n/.test(disk.replace('# Doc\n', '')), 'no block was made: ' + JSON.stringify(disk));
+      assert.ok(disk.startsWith('# Doc\n\nAlph') && disk.endsWith('a.\n\nOmega.\n'), 'landed in the paragraph: ' + JSON.stringify(disk));
+    }
+  }, { md: '# Doc\n\nAlpha.\n\nOmega.\n' });
+}
+
+// Inline Markdown while typing: the closing delimiter makes the mark, the next
+// character is plain, one Ctrl+Z gives the characters back.
+for (const [what, typed, want] of [
+  ['bold', ' x **bold** y', 'Alpha. x **bold** y'],
+  ['italic', ' x *it* y', 'Alpha. x *it* y'],
+  ['strike', ' x ~~gone~~ y', 'Alpha. x ~~gone~~ y'],
+  ['code', ' x `co de` y', 'Alpha. x `co de` y'],
+  ['a link', ' see [site](https://e.com) y', 'Alpha. see [site](https://e.com) y'],
+  ['bold in CJK text with no spaces', '中文**粗體**後文', 'Alpha.中文**粗體**後文'],
+  // The serializer's flank guard (needsFlankSeparator()) writes a mark whose
+  // inside starts or ends with punctuation next to a letter so it reads back.
+  ['bold around CJK punctuation', '的**「重要」**後', 'Alpha.的<!-- -->**「重要」**<!-- -->後'],
+]) {
+  check('v3240 inline: typing ' + what + ' makes the mark and the next character is plain', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha.', 6);
+    await page.keyboard.type(typed); await renderIdle(page);
+    assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], want);
+  }, { md: '# Doc\n\nAlpha.\n\nOmega.\n' });
+}
+check('v3240 inline: one Ctrl+Z after the swap gives the typed characters back', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type(' **bold**'); await wait(100);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.querySelectorAll('strong').length), 1, 'guard: swapped');
+  await page.keyboard.press('Control+z'); await wait(200);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Alpha. **bold**');
+  assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha. \\*\\*bold\\*\\*');
+}, { md: '# Doc\n\nAlpha.\n\nOmega.\n' });
+check('v3240 inline: nothing is swapped inside a code span', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha a*b.', 7);
+  await page.keyboard.type('*x*'); await renderIdle(page);
+  assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha `a*x**b`.');
+}, { md: '# Doc\n\nAlpha `a*b`.\n\nOmega.\n' });
+check('v3240 inline: a mark typed in a table cell is written in the cell', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'v1', 2);
+  await page.keyboard.type(' **b** z'); await renderIdle(page);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n| k | v |\n|---|---|\n| a | v1 **b** z |\n\nOmega.\n');
+}, { md: '# Doc\n\n| k | v |\n|---|---|\n| a | v1 |\n\nOmega.\n' });
+check('v3240 inline: an IME character composed right after the swap is plain', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('**粗**');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: '你' });
+  await renderIdle(page); await wait(100);
+  assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha.**粗**你');
+}, { md: '# Doc\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
+check('v3240 inline: Ctrl+E makes the selection inline code', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha beta.', 6);
+  await page.keyboard.down('Shift');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Control+e'); await wait(100);
+  assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha `beta`.');
+}, { md: '# Doc\n\nAlpha beta.\n\nOmega.\n' });
+
+// Block keys: the ⠿ menu's and the ⠿ drag's operations from the keyboard.
+const V323_BLOCKS = '# Doc\n\nAlpha.\n\nBravo.\n\nCharlie.\n';
+for (const [what, text, at, keys, want, md] of [
+  ['Ctrl+Shift+Down moves the block down, the caret with it', 'Alpha.', 2, ['Control+Shift+ArrowDown', 'X'], '# Doc\n\nBravo.\n\nAlXpha.\n\nCharlie.\n'],
+  ['two Ctrl+Shift+Down in a row move it twice', 'Alpha.', 2, ['Control+Shift+ArrowDown', 'Control+Shift+ArrowDown', 'X'], '# Doc\n\nBravo.\n\nCharlie.\n\nAlXpha.\n'],
+  ['Ctrl+Shift+Up moves the block up', 'Charlie.', 2, ['Control+Shift+ArrowUp', 'X'], '# Doc\n\nAlpha.\n\nChXarlie.\n\nBravo.\n'],
+  ['Ctrl+Shift+Up on the first block moves nothing', 'Doc', 0, ['Control+Shift+ArrowUp', 'Control+Shift+ArrowUp'], '# Doc\n\nAlpha.\n\nBravo.\n\nCharlie.\n'],
+  ['Ctrl+Shift+Down on the last block moves nothing', 'Charlie.', 0, ['Control+Shift+ArrowDown'], '# Doc\n\nAlpha.\n\nBravo.\n\nCharlie.\n'],
+  ['typing before the move is kept', 'Alpha.', 5, ['Q', 'Control+Shift+ArrowDown', 'Z'], '# Doc\n\nBravo.\n\nAlphaQZ.\n\nCharlie.\n'],
+  ['one Ctrl+Z undoes a move', 'Alpha.', 2, ['Control+Shift+ArrowDown', 'Control+z'], V323_BLOCKS],
+  ['a list item moves down within its list', 'two', 1, ['Control+Shift+ArrowDown'], '# Doc\n\n- one\n- three\n- two\n', '# Doc\n\n- one\n- two\n- three\n'],
+  ['Ctrl+D duplicates the block', 'Bravo.', 2, ['Control+d'], '# Doc\n\nAlpha.\n\nBravo.\n\nBravo.\n\nCharlie.\n'],
+  ['Ctrl+Alt+2 makes a heading 2', 'Bravo.', 2, ['Control+Alt+2'], '# Doc\n\nAlpha.\n\n## Bravo.\n\nCharlie.\n'],
+  ['Ctrl+Alt+1 / 3 / 4 make headings 1, 3 and 4', 'Bravo.', 2, ['Control+Alt+1', 'Control+Alt+3', 'Control+Alt+4'], '# Doc\n\nAlpha.\n\n#### Bravo.\n\nCharlie.\n'],
+  ['Ctrl+Alt+0 makes a heading a paragraph again', 'Bravo.', 2, ['Control+Alt+0'], V323_BLOCKS, '# Doc\n\nAlpha.\n\n### Bravo.\n\nCharlie.\n'],
+]) {
+  check('v3240 block keys: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    for (const k of keys) {
+      if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k);
+      await renderIdle(page); await wait(150); await renderIdle(page);
+    }
+    assert.strictEqual(await commitAndRead(page, boot), want);
+    assert.strictEqual(await noticeText(page), null, 'no notice');
+  }, { md: md || V323_BLOCKS });
+}
+
+// Accessible names: every task checkbox is named by its item.
+check('v3240 a11y: the edit page names each task checkbox by its item', DESKTOP, async (page) => {
+  const names = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-li-check[role="checkbox"]')).map((c) => c.getAttribute('aria-label')));
+  assert.deepStrictEqual(names, ['done item', 'open child', 'open item']);
+});
+// One axe-core scan of the edit page (the README demo document): no serious or
+// critical violation. axe-core is a pinned devDependency.
+const AXE_SRC = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+check('v3240 a11y: axe finds no serious or critical issue on the edit page', DESKTOP, async (page) => {
+  await page.addScriptTag({ content: AXE_SRC });
+  const bad = await page.evaluate(async () => {
+    const res = await window.axe.run(document, { resultTypes: ['violations'] });
+    return res.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => v.impact + ' ' + v.id + ': ' + v.nodes.slice(0, 5).map((n) => n.target.join(' ')).join(', '));
+  });
+  assert.deepStrictEqual(bad, []);
+}, { md: fs.readFileSync(path.join(__dirname, '..', 'docs', 'readme', 'demo.md'), 'utf8') });

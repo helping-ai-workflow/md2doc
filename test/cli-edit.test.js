@@ -10,9 +10,18 @@ const { spawn, spawnSync } = require('child_process');
 const BIN = path.resolve(__dirname, '..', 'bin', 'md2doc.js');
 const CLI_PATH = path.resolve(__dirname, '..', 'lib', 'editor', 'cli.js');
 
+// v3.22.1: the printed URL carries the session token (`?t=`), which a
+// browser trades for the cookie `md2doc-<port>`. These helpers send that
+// cookie themselves (the exchange is test/editor-server.test.js's).
+function cookieOf(url) {
+  const u = new URL(url);
+  return 'md2doc-' + u.port + '=' + u.searchParams.get('t');
+}
+
 function get(url) {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
+    const u = new URL(url);
+    http.get({ host: u.hostname, port: u.port, path: u.pathname, headers: { cookie: cookieOf(url) } }, (res) => {
       let buf = '';
       res.on('data', (c) => (buf += c));
       res.on('end', () => resolve({ status: res.statusCode, body: buf }));
@@ -30,7 +39,7 @@ function ping(url) {
     const u = new URL(url);
     const r = http.request(
       { host: u.hostname, port: u.port, method: 'POST', path: '/api/ping',
-        headers: { 'content-type': 'application/json' } },
+        headers: { 'content-type': 'application/json', cookie: cookieOf(url) } },
       (res) => { res.resume(); res.on('end', resolve); });
     r.on('error', reject);
     r.end('{}');
@@ -49,7 +58,8 @@ function openAlive(url, clientId) {
     const fileId = u.pathname.match(/\/edit\/(\d+)/)[1];
     const r = http.request(
       { host: u.hostname, port: u.port, method: 'GET',
-        path: '/api/alive?fileId=' + fileId + '&clientId=' + encodeURIComponent(clientId) },
+        path: '/api/alive?fileId=' + fileId + '&clientId=' + encodeURIComponent(clientId),
+        headers: { cookie: cookieOf(url) } },
       (res) => {
         res.on('data', () => {}); // drain keepalive comments
         resolve({ status: res.statusCode, close: () => req.destroy() });
@@ -139,8 +149,8 @@ function spawnDirect(files, extraOpts) {
 }
 
 async function waitForUrl(state, timeoutMs) {
-  await waitFor(() => /http:\/\/127\.0\.0\.1:\d+\/edit\/\d+/.test(state.out), timeoutMs, 'edit URL on stdout');
-  return state.out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+/)[0];
+  await waitFor(() => /http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+/.test(state.out), timeoutMs, 'edit URL on stdout');
+  return state.out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+/)[0];
 }
 
 (async () => {
@@ -166,10 +176,10 @@ async function waitForUrl(state, timeoutMs) {
     const state = { out: '' };
     child.stdout.on('data', (c) => { state.out += c; });
     await waitFor(() => {
-      const m = state.out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+/g);
+      const m = state.out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+/g);
       return m && m.length >= 2 ? m.slice(0, 2) : null;
     }, 15000, 'two edit URLs on stdout');
-    const urls = state.out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+/g).slice(0, 2);
+    const urls = state.out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+/g).slice(0, 2);
     const p0 = await get(urls[0]);
     assert.strictEqual(p0.status, 200);
     assert.ok(p0.body.includes('window.__ED__'));

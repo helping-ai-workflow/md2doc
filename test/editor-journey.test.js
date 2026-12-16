@@ -1964,7 +1964,7 @@ async function main() {
     // ctx.dirty, which would otherwise let a dirty-but-genuinely-collapsed
     // toolbar read as 5 and slip every `<= 4` / `> 4` sentinel this
     // function feeds — TB_ROWS' checkLeverage() among them).
-    // v3.24.0: `export` too — never disabled (NO_BLOCK_ALLOWED, off only
+    // v3.25.0: `export` too — never disabled (NO_BLOCK_ALLOWED, off only
     // while an export runs), so it adds a constant 1 that would move the
     // no-block floor from 3 to 4 and every sentinel built on it.
     enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
@@ -2095,7 +2095,7 @@ async function main() {
       return r;
     })();
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
-    // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。v3.24.0 加了匯出：23 顆。
+    // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。v3.25.0 加了匯出：23 顆。
     assert.strictEqual(ids.length, 23, '工具列應為 23 顆，got ' + ids.length);
 
     const TB_ROWS = [
@@ -2163,7 +2163,7 @@ async function main() {
       { id: 'headings',     state: 'sel',  answer: 'caret',
         effect: (b, a) => !a.toolbarMenu ? 'H▾ 必須開出 .ed-toolbar-menu'
           : (same(b, a) ? null : '只開選單不得動到文件，got ' + a.types + ' / ' + a.text) },
-      // v3.24.0: 匯出 opens its menu (the same .ed-toolbar-menu) and touches
+      // v3.25.0: 匯出 opens its menu (the same .ed-toolbar-menu) and touches
       // neither the document nor the file; the exports themselves are
       // test/editor-click.test.js's and test/editor-server.test.js's rows.
       { id: 'export',       state: 'sel',  answer: 'caret',
@@ -3458,7 +3458,7 @@ async function main() {
     const outlineHit = await ctx.page.evaluate(() => {
       const b = document.querySelector('[data-ed-tb="outline"]');
       if (!b) return { present: false };
-      // v3.24.0: with 匯出 the row is 1086px, so at 800px ☰ sits past the
+      // v3.25.0: with 匯出 the row is 1086px, so at 800px ☰ sits past the
       // right edge until the bar is scrolled (it was at x 794 before; the
       // bar's own overflow hint shows there is more). Scrolled to its end, as
       // a user drags or wheels it ("every toolbar button is reachable" pins
@@ -6810,7 +6810,7 @@ async function main() {
     });
     // 前提：這一列在「工具列沒有任何按鈕」時會自動空過 —— btns 是空的、
     // 兩個差集也都是空的。先把數量釘住，前提倒了就要大聲紅。
-    assert.strictEqual(shape.count, 23,   // v3.10.0: 23 -> 22, the source-mode button is gone; v3.24.0: + export
+    assert.strictEqual(shape.count, 23,   // v3.10.0: 23 -> 22, the source-mode button is gone; v3.25.0: + export
       w + '×900 F12 前提失敗：工具列必須真的有按鈕可掃，got ' + shape.count);
     assert.deepStrictEqual(shape.unreachable, [],
       w + '×900：這些按鈕在整個捲動範圍內都拿不到: ' + JSON.stringify(shape.unreachable));
@@ -6981,7 +6981,7 @@ async function main() {
     // v3.4.0 §3: 4 hops, not 3 — the document is dirty here (' typed' is
     // still an uncommitted burst edit), so `save` (BUTTON_DEFS' new first
     // button) is enabled and is where entry now lands; undo/redo/headings/
-    // quote follow it in that order, one hop each. v3.24.0: 5 — `export`
+    // quote follow it in that order, one hop each. v3.25.0: 5 — `export`
     // sits between save and undo.
     for (let i = 0; i < 5; i++) {
       await ctx.page.keyboard.press('ArrowRight');
@@ -7047,7 +7047,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
     // A traversal bound, derived from the bar itself (CLAUDE.md, "A Traversal
-    // Bound Is Not a Count"): the roster went 22 → 23 (v3.21.1) → 22 (v3.21.3) → 23 (v3.24.0).
+    // Bound Is Not a Count"): the roster went 22 → 23 (v3.21.1) → 22 (v3.21.3) → 23 (v3.25.0).
     const walkCap = await ctx.page.evaluate(() => document.querySelectorAll('.ed-toolbar .ed-toolbar-btn').length);
     const stops = [];
     for (let i = 0; i < walkCap; i++) {
@@ -7066,7 +7066,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 90));
       const s2 = await f12Snap(ctx.page);
       backStops.push(s2);
-      if (s2.at === 'export') break;   // v3.24.0: the row's first lit button
+      if (s2.at === 'export') break;   // v3.25.0: the row's first lit button
     }
     const bad = stops.concat(backStops).filter((s) => !s.onScreen || !s.clearOfSlot)
       .map((s) => s.at);
@@ -7092,7 +7092,7 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // Clean document: entry lands on `export` (v3.24.0; `undo` before it),
+    // Clean document: entry lands on `export` (v3.25.0; `undo` before it),
     // then undo / redo / headings / quote.
     for (let i = 0; i < 4; i++) {
       await ctx.page.keyboard.press('ArrowRight');
@@ -7174,7 +7174,7 @@ async function main() {
     // uncommitted burst edit), so entry now lands on `save` (BUTTON_DEFS'
     // new first button) instead of `undo`; one more hop reaches `redo`,
     // which is what this scenario actually needs to be "somewhere on the
-    // bar" for its own assertion below. v3.24.0: 3 hops — `export` sits
+    // bar" for its own assertion below. v3.25.0: 3 hops — `export` sits
     // between save and undo.
     await ctx.page.keyboard.press('ArrowRight');
     await new Promise((r) => setTimeout(r, 90));
@@ -7223,7 +7223,7 @@ async function main() {
     // still an uncommitted burst edit), so entry now lands on `save`
     // (BUTTON_DEFS' new first button); undo then redo then headings follow
     // it one hop each, so one more ArrowRight than before reaches `headings`.
-    // v3.24.0: one more again — `export` sits between save and undo.
+    // v3.25.0: one more again — `export` sits between save and undo.
     await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
@@ -7373,7 +7373,7 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // Clean document: entry lands on `export` (v3.24.0; `undo` before it),
+    // Clean document: entry lands on `export` (v3.25.0; `undo` before it),
     // then undo / redo / headings / quote.
     for (let i = 0; i < 4; i++) {
       await ctx.page.keyboard.press('ArrowRight');
@@ -7404,7 +7404,7 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // v3.24.0: 3 hops from `export` (export, undo, redo, headings).
+    // v3.25.0: 3 hops from `export` (export, undo, redo, headings).
     await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
     await ctx.page.keyboard.press('ArrowRight');
@@ -7460,7 +7460,7 @@ async function main() {
       at: document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav'),
       sel: window.__edTestGetSelection(),
     }));
-    assert.deepStrictEqual(after, { at: 'undo', sel: null },   // v3.24.0: one step from `export`
+    assert.deepStrictEqual(after, { at: 'undo', sel: null },   // v3.25.0: one step from `export`
       'Shift+方向鍵在模式裡走的是工具列游標，而且不得生出區塊選取，got ' +
       JSON.stringify(after));
     assert.strictEqual(ctx.errs.length, 0,
@@ -7505,7 +7505,7 @@ async function main() {
       'K11 前提失敗：裸按修飾鍵必須真的派送 keydown，否則下面整串斷言是空的，' +
       'got ' + JSON.stringify(dispatched));
     assert.deepStrictEqual(record, [
-      // v3.24.0: entry lands on `export`, the first lit button of a clean page.
+      // v3.25.0: entry lands on `export`, the first lit button of a clean page.
       { mod: 'Control', held: 'export', released: 'export' },
       { mod: 'Meta', held: 'export', released: 'export' },
       { mod: 'Shift', held: 'export', released: 'export' },
@@ -7535,7 +7535,7 @@ async function main() {
     const clean = await f12Snap(ctx.page);
     assert.notStrictEqual(clean.at, 'save',
       '乾淨文件上，Alt+F10 的游標不得落在灰掉的 save 按鈕上，got ' + JSON.stringify(clean));
-    // v3.24.0: `export` (never disabled) is that first lit button now.
+    // v3.25.0: `export` (never disabled) is that first lit button now.
     assert.strictEqual(clean.at, 'export',
       '乾淨文件上，Alt+F10 的游標必須落在第一顆還亮著的按鈕（export）上，got ' +
       JSON.stringify(clean));
@@ -9952,7 +9952,8 @@ async function main() {
         'F5：背景刷新不得把磁碟衝突 banner（連同它的 Reload 按鈕）換掉，got ' + JSON.stringify(stillConflict));
       const reloadBtns = await ctx.page.evaluate(() =>
         Array.from(document.querySelectorAll('.ed-conflict button')).map((b) => b.textContent).join('|'));
-      assert.strictEqual(reloadBtns.indexOf('重新載入') !== -1, true,
+      // v3.22.1 (#i6): the reload button is 「載入新版本」 now.
+      assert.strictEqual(reloadBtns.indexOf('載入新版本') !== -1, true,
         'F5：Reload 按鈕必須還在 —— 那是使用者解衝突的唯一入口，got ' + reloadBtns);
       // And the DOM update itself still happened underneath it.
       const landed = await shownPage(ctx.page);
@@ -11879,7 +11880,7 @@ async function main() {
       });
       assert.ok(banner.text.indexOf('這個檔案剛在別處被修改') !== -1,
         'T6l: 那必須是磁碟衝突那條 banner。Got ' + JSON.stringify(banner.text));
-      assert.ok(banner.buttons.indexOf('重新載入') !== -1,
+      assert.ok(banner.buttons.indexOf('載入新版本') !== -1, // v3.22.1 (#i6): renamed
         'T6l: banner 上要有 Reload 可以按。Got ' + JSON.stringify(banner.buttons));
       assert.strictEqual(banner.overlayStillUp, true,
         'T6l: banner 升起來不得把使用者手上的波形編輯器無預警關掉');
@@ -12134,21 +12135,21 @@ async function main() {
         seen = await ctx.page.evaluate(() => {
           const el = document.querySelector('.ed-conflict');
           if (el === null) return null;
-          const reload = [...el.querySelectorAll('button')].some((b) => b.textContent === '重新載入');
+          const reload = [...el.querySelectorAll('button')].some((b) => b.textContent === '載入新版本'); // v3.22.1 (#i6)
           return { text: el.textContent, reload: reload };
         });
         if (seen !== null && seen.reload) break;
         await new Promise((r) => setTimeout(r, 100));
       }
       assert.ok(seen !== null && seen.reload,
-        'raiseConflict 前提失敗：存檔要升起有「重新載入」的磁碟衝突 banner。Got ' + JSON.stringify(seen));
+        'raiseConflict 前提失敗：存檔要升起有「載入新版本」的磁碟衝突 banner。Got ' + JSON.stringify(seen));
     };
     const pressReload = async (ctx) => {
       // 按的是 banner 上那顆真的按鈕，不是直接呼叫 location.reload()：這一列
       // 的主詞就是那顆按鈕。
       await ctx.page.evaluate(() => {
         const bs = document.querySelectorAll('.ed-conflict button');
-        for (const b of bs) if (b.textContent === '重新載入') { b.click(); return; }
+        for (const b of bs) if (b.textContent === '載入新版本') { b.click(); return; }
         throw new Error('no Reload button on the banner');
       }).catch(() => {});
       await new Promise((r) => setTimeout(r, 1200));

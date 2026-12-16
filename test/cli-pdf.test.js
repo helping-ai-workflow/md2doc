@@ -46,7 +46,7 @@ function pdfStable(buf) {
 }
 
 // The pre-v3.23.0 print: load, sleep waitMs, page.pdf() with the CLI's options
-// (since v3.24.0 those include the contents page printPdf() inserts and the
+// (since v3.25.0 those include the contents page printPdf() inserts and the
 // footer, so the comparison is still about the wait alone).
 async function printOld(browser, htmlPath, pdfPath, waitMs) {
   const { PRINT_EXTRAS_FN, pdfFooterTemplate } = require('../lib/md2doc.js');
@@ -67,7 +67,7 @@ async function printOld(browser, htmlPath, pdfPath, waitMs) {
   return fs.readFileSync(pdfPath);
 }
 
-// v3.24.0: pdftotext (poppler-utils; ci.yml installs it for this job) reads
+// v3.25.0: pdftotext (poppler-utils; ci.yml installs it for this job) reads
 // each page's text, pages separated by form feeds.
 function pdfPages(pdfPath) {
   const r = spawnSync('pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8' });
@@ -83,7 +83,7 @@ function pdfInfo(pdfPath) {
   return out;
 }
 
-// v3.24.0 (12A / 13A / 14): the printed contents page, the footer, the
+// v3.25.0 (12A / 13A / 14): the printed contents page, the footer, the
 // document Title, and no page that ends with a heading.
 async function pdfLayoutChecks(tmp) {
   // A spec long enough for many page breaks: sections whose bodies vary in

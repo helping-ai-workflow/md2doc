@@ -65,7 +65,7 @@ jobs:
           node-version: '20'
       - name: Install
         run: npm ci || npm install
-      # v3.24.0: test/cli-pdf.test.js reads the PDF's pages and metadata with
+      # v3.25.0: test/cli-pdf.test.js reads the PDF's pages and metadata with
       # pdftotext / pdfinfo (the footer, the contents page, no page ending
       # with a heading).
       - name: Install poppler-utils
