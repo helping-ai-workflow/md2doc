@@ -215,9 +215,20 @@ async function captureState(page) {
     return out;
   }, CAPTURE_CHROME);
 }
+// A toolbar button by id, as a user reaches it: on the row, or (600px and
+// under, v3.24.0) through ⋯ when it was moved there.
+async function pressToolbar(page, id) {
+  const moved = await page.evaluate((i) => {
+    const b = document.querySelector('.ed-toolbar [data-ed-tb="' + i + '"]');
+    return !!b && b.hasAttribute('data-ed-tb-overflowed');
+  }, id);
+  if (!moved) { await page.locator('.ed-toolbar [data-ed-tb="' + id + '"]').click(); return; }
+  await page.locator('.ed-toolbar-more').click();
+  await page.locator('.ed-toolbar-more-menu [data-ed-tb-more="' + id + '"]').click();
+}
 async function pressCamera(page) {
   if (page.viewportSize().width <= 1080) {
-    await page.locator('.ed-toolbar [data-ed-tb="outline"]').click();
+    await pressToolbar(page, 'outline');
     await page.waitForFunction(() => document.body.hasAttribute('data-sidebar-open'));
     await wait(300);   // the drawer's slide-in
   }
@@ -5971,7 +5982,8 @@ check('slash: ↑↓ cycle, Esc closes and keeps the text, Enter after Esc split
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/');
   await page.keyboard.press('ArrowUp');
-  assert.strictEqual((await slashMenu(page)).cursor, '數學公式', 'wraps to the last');
+  // The catalogue's last item (v3.24.0: draw.io 圖; 數學公式 before).
+  assert.strictEqual((await slashMenu(page)).cursor, require('../lib/editor/block-catalog.js').SLASH_ITEMS.slice(-1)[0].label, 'wraps to the last');
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
   assert.strictEqual((await slashMenu(page)).cursor, '標題 1');
   await page.keyboard.press('Escape');
@@ -6176,7 +6188,7 @@ check('plus: ＋ opens an empty paragraph below with the menu on it', DESKTOP, a
   await plusClick(page, 'Alpha.');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
   const m = await slashMenu(page);
-  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 16, '文字', true]);
+  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 25, '文字', true]);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
 }, { md: BASE_MD });
 check('plus: typing after ＋ filters, Enter inserts', DESKTOP, async (page, boot) => {
@@ -8305,7 +8317,8 @@ const focusAfterLeave = (page) => page.evaluate(() => {
   return { tag: a ? a.tagName : null, armed: !!a && !!a.classList && a.classList.contains('ed-wys-armed'),
     transient: !!b && b.hasAttribute('data-ed-transient'), text: b ? a.textContent : null };
 });
-for (const [key, want] of [['Escape', '>'], ['Control+Enter', '> Q']]) {
+// v3.24.0 (4A): Esc applies the box like Ctrl+Enter (it used to discard: '>').
+for (const [key, want] of [['Escape', '> Q'], ['Control+Enter', '> Q']]) {
   check('raw-box: ' + (key === 'Escape' ? 'Esc' : 'Ctrl+Enter') + ' out of a quote box leaves the caret in the next paragraph (M-f)', DESKTOP, async (page, boot) => {
     await newParaBelowAlpha(page);
     await page.keyboard.type('> '); await renderIdle(page);
@@ -8526,7 +8539,7 @@ check('slash: ＋\'s menu stays open through an IME composition and filters on i
   await wait(300);
   const m3 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length], m2: [m2.open, m2.labels.length], m3: [m3.open, m3.labels] },
-    { m1: [true, 16], m2: [true, 16], m3: [true, ['表格']] });
+    { m1: [true, 25], m2: [true, 25], m3: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 check('slash: after "/" an IME composition keeps the list until its commit, which filters it (R96)', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -8539,7 +8552,7 @@ check('slash: after "/" an IME composition keeps the list until its commit, whic
   await wait(300);
   const m2 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length, m1.empty], m2: [m2.open, m2.labels] },
-    { m1: [true, 16, null], m2: [true, ['表格']] });
+    { m1: [true, 25, null], m2: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 
 // R97 (I5, R75): the bottom add bar stops above the block under the table:
@@ -10051,9 +10064,11 @@ check('degraded-press: a lost click on the first of two identical code blocks op
 
 // v3.17.0 T10 (ER 'Esc out of a raw editor is recoverable', surfaced by T9a's
 // hand-on): the caret an Esc hands to a transient above a code block must not
-// swallow the Ctrl+Z that follows. v3.24.0 (4A): that Esc applies the box, so
-// the Ctrl+Z takes the applied text back out.
-check('raw-box: Esc out of a quote box above a code block applies it, and Ctrl+Z from the handed-on caret takes it back (4A, M-f, T10)', DESKTOP, async (page, boot) => {
+// swallow the Ctrl+Z that follows. v3.24.0 (4A): that Esc applies the box, as
+// Ctrl+Enter does, and the history steps back the way it does after Ctrl+Enter
+// (measured, both keys alike): the first Ctrl+Z takes the empty paragraph the
+// caret was handed to, the second the applied text.
+check('raw-box: Esc out of a quote box above a code block applies it, and Ctrl+Z from the handed-on caret steps back as after Ctrl+Enter (4A, M-f, T10)', DESKTOP, async (page, boot) => {
   const MD = '# D\n\nAlpha.\n\n> Quote line.\n\n```\nc\n```\n\nOmega.\n';
   await page.locator('blockquote').click(); await renderIdle(page);
   assert.strictEqual((await rawBox(page) || {}).focused, true, 'guard: the box is open');
@@ -10061,7 +10076,10 @@ check('raw-box: Esc out of a quote box above a code block applies it, and Ctrl+Z
   assert.deepStrictEqual({ box: await rawBox(page), transients: await transientCount(page) }, { box: null, transients: 1 }, 'Esc applied the box and left a transient with the caret');
   assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote').textContent.trim()), 'Quote line. KEPT', 'the quote shows the applied text');
   await page.keyboard.press('Control+z'); await renderIdle(page); await wait(300);
-  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote').textContent.trim()), 'Quote line.', 'Ctrl+Z took it back');
+  assert.deepStrictEqual({ transients: await transientCount(page), quote: await page.evaluate(() => document.querySelector('blockquote').textContent.trim()) },
+    { transients: 0, quote: 'Quote line. KEPT' }, 'the first Ctrl+Z takes the empty paragraph');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await wait(300);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote').textContent.trim()), 'Quote line.', 'the second takes the applied text back');
   assert.strictEqual(await saveAndRead(page, boot), MD, 'the file is as it was');
 }, { md: '# D\n\nAlpha.\n\n> Quote line.\n\n```\nc\n```\n\nOmega.\n' });
 // v3.17.0 T10 (M1): the release path takes the click router's gutter-band
@@ -14579,7 +14597,7 @@ check('v3180 para: a rich paste with markdown characters in P is refused, Ctrl+S
 // a heading after the list is made from ＋ on the top-level item.
 check('v3180 slash: ＋ on the top-level item of a list ending in a nested item, 標題 2, H, writes the heading after the list (final review M1)', DESKTOP, async (page, boot) => {
   await plusClick(page, 'alpha');
-  assert.strictEqual((await slashMenu(page)).labels.length, 16, 'the whole menu');
+  assert.strictEqual((await slashMenu(page)).labels.length, 25, 'the whole menu');
   await slashPick(page, '標題 2'); await renderIdle(page); await wait(200);
   await page.keyboard.type('H'); await wait(100);
   assert.strictEqual(await noticeText(page), null, 'no notice');

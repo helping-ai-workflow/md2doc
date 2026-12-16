@@ -69,7 +69,7 @@ phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, 
 `data-edit-capture`: the reader runtime skips its own click listener for a button with that
 attribute, and `client.js`'s delegated `isCaptureToggle(` click listener (its mousedown is
 `preventDefault`ed like a toolbar button's, so the caret stays put) calls `enterCaptureMode(`: one
-path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons). `enterCaptureMode(` resolves the open session
+path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons then; 24 since v3.24.0 added 尋找與取代 and 鍵盤快捷鍵). `enterCaptureMode(` resolves the open session
 (`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
 CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
 `window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
