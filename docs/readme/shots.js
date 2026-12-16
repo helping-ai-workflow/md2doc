@@ -27,12 +27,15 @@ const DESKTOP = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5
 // JPEG quality: the owner keeps the repo small, so every shot stays at or under
 // the size of the one it replaces (v3.14.1's set came to about 830 KB).
 const QUALITY = 78;
+// v3.24.0: the edit page's toolbar gained 匯出, and at 78 the two edit-page shots
+// came out ~270 bytes over the files they replace; 77 keeps them under.
+const QUALITY_OF = { 'editor.jpg': 77, 'wave-editor.jpg': 77 };
 const PHONE = { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 
 // caret: 'initial' — Playwright hides the caret by injecting a <style>, and the
 // edit page counts that DOM change as an edit (the status turns to unsaved).
 async function shot(page, name, clip) {
-  await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality: QUALITY, clip, caret: 'initial' });
+  await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality: QUALITY_OF[name] || QUALITY, clip, caret: 'initial' });
   console.log('wrote docs/images/readme/' + name);
 }
 
