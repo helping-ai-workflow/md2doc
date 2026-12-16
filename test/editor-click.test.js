@@ -5326,6 +5326,79 @@ check('toolbar-transient: 清單 on a transient with text commits it as a list i
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n- Item\n\nOmega.\n');
 }, { md: BASE_MD });
 
+// ── toolbar-race (v3.26.1) ──
+// A toolbar press that commits an open edit first and then changes the block
+// is two renders with an await between them (settledGestureBlock()'s poll):
+// the commit's flight ends, the press's own change has not started, and no
+// render is out. Before v3.26.1 a Ctrl+S in that gap saved the half-done
+// document (`Item` instead of `- Item`) and the change landed after it, dot
+// up; the original row above went red ~1 run in 4 under load. Made
+// deterministic here: the commit's render is held 600 ms, so the Ctrl+S
+// pressed right after the press is held by the flight and replays the moment
+// the flight ends, which is inside that gap. Each row's `want` is what the
+// same gesture writes with no Ctrl+S racing it (measured, renderIdle between
+// the press and the save).
+const TB_RACE_LIST_MD = '# D\n\n- one\n  - two\n\nOmega.\n';
+const TB_RACE_SETUPS = {
+  // A transient paragraph with typed text: the press commits it first.
+  transient: async (page) => {
+    await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+    await page.keyboard.type('Item');
+  },
+  // An ordinary paragraph with typing not committed yet.
+  paragraph: async (page) => {
+    await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
+  },
+  // A nested list item with typing not committed yet.
+  item: async (page) => {
+    await liText(page, 'two').click(); await page.keyboard.press('End'); await renderIdle(page);
+    await page.keyboard.type('X');
+  },
+};
+const TB_RACE_PRESS = {
+  h2: async (page) => {
+    await page.click('[data-ed-tb="headings"]');
+    await page.locator('.ed-toolbar-menu-btn', { hasText: '標題 2' }).click();
+  },
+};
+const TB_RACE_CASES = [
+  ['transient', 'list', '# D\n\nAlpha.\n\n- Item\n\nOmega.\n'],
+  ['transient', 'ordered-list', '# D\n\nAlpha.\n\n1. Item\n\nOmega.\n'],
+  ['transient', 'check', '# D\n\nAlpha.\n\n- [ ] Item\n\nOmega.\n'],
+  ['transient', 'quote', '# D\n\nAlpha.\n\n> Item\n\nOmega.\n'],
+  ['transient', 'code', '# D\n\nAlpha.\n\n```\nItem\n```\n\nOmega.\n'],
+  ['transient', 'h2', '# D\n\nAlpha.\n\n## Item\n\nOmega.\n'],
+  ['transient', 'table', '# D\n\nAlpha.\n\nItem\n\n| A | B | C |\n|---|---|---|\n|  |  |  |\n|  |  |  |\n\nOmega.\n'],
+  ['transient', 'line', '# D\n\nAlpha.\n\nItem\n\n---\n\nOmega.\n'],
+  ['paragraph', 'list', '# D\n\n- Alpha.X\n\nOmega.\n'],
+  ['paragraph', 'quote', '# D\n\n> Alpha.X\n\nOmega.\n'],
+  ['paragraph', 'code', '# D\n\n```\nAlpha.X\n```\n\nOmega.\n'],
+  ['paragraph', 'h2', '# D\n\n## Alpha.X\n\nOmega.\n'],
+  ['item', 'indent', '# D\n\n- one\n  - twoX\n\nOmega.\n'],
+  ['item', 'outdent', '# D\n\n- one\n- twoX\n\nOmega.\n'],
+  ['item', 'check', '# D\n\n- one\n  - [ ] twoX\n\nOmega.\n'],
+];
+for (const [setup, id, want] of TB_RACE_CASES) {
+  check('toolbar-race: Ctrl+S right after ' + id + ' on a ' + setup + ' saves what the press made', DESKTOP, async (page, boot) => {
+    await TB_RACE_SETUPS[setup](page);
+    await delayRender(page, 600);
+    const press = TB_RACE_PRESS[id] ? () => TB_RACE_PRESS[id](page) : () => page.click('[data-ed-tb="' + id + '"]');
+    // On a transient the race is real only once the commit's render has been
+    // sent (it is then held for 600 ms): waited for by the request itself,
+    // not by renderCounters, whose count follows Playwright's request event
+    // and could still read 0 here (1 run in 300, measured). A paragraph's or
+    // an item's press renders after asynchronous steps of its own; those rows
+    // were never red and pin that they stay so.
+    if (setup === 'transient') {
+      await Promise.all([page.waitForRequest((r) => new URL(r.url()).pathname === '/api/render', { timeout: 5000 }), press()]);
+    } else await press();
+    await page.keyboard.press('Control+s');
+    await renderIdle(page); await wait(900); await renderIdle(page);
+    const st = await page.evaluate(() => document.querySelector('.ed-toolbar-status').getAttribute('data-state'));
+    assert.deepStrictEqual({ disk: fs.readFileSync(boot.mdPath, 'utf8'), status: st }, { disk: want, status: 'clean' });
+  }, { md: setup === 'item' ? TB_RACE_LIST_MD : BASE_MD });
+}
+
 check('toolbar-transient: an empty one keeps a line of height', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   assert.strictEqual(await page.evaluate(() => document.querySelector('[data-ed-transient] .ed-wys-armed').offsetHeight >= 20), true);
