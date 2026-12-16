@@ -16418,7 +16418,22 @@ check('v3230 outline: a collapsed row stays collapsed and the active row stays l
 
 // Plain-text paste (a text/plain-only clipboard) of Markdown blocks or TSV.
 async function v323PastePlain(page, text, plain) {
-  if (plain) await page.keyboard.press('Control+Shift+v');
+  if (plain) {
+    // The user path, as 'baseline paste: Ctrl+Shift+V' takes it: a real
+    // Ctrl+C with a capture-phase copy listener putting `text` (text/plain
+    // only) on the clipboard, then a real Ctrl+Shift+V, whose native paste
+    // reads it. A bare Ctrl+Shift+V pastes whatever an earlier check left on
+    // the worker browser's clipboard.
+    await page.evaluate((t) => {
+      window.__v323Copy = (e) => { e.clipboardData.setData('text/plain', t); e.preventDefault(); e.stopImmediatePropagation(); };
+      window.addEventListener('copy', window.__v323Copy, true);
+    }, text);
+    await page.keyboard.press('Control+c');
+    await page.evaluate(() => window.removeEventListener('copy', window.__v323Copy, true));
+    await page.keyboard.press('Control+Shift+V');
+    await renderIdle(page);
+    return;
+  }
   await page.evaluate((t) => {
     const dt = new DataTransfer(); dt.setData('text/plain', t);
     document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
