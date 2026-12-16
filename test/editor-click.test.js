@@ -130,6 +130,72 @@ check('theme: the edit page has a theme toggle and it turns the toolbar dark', D
   assert.strictEqual(r.attr, 'dark');
   assert.strictEqual(r.bodyBg, 'rgb(27, 27, 29)');
 });
+// ── The outline at the very bottom of the page (owner report, v3.23.1) ──
+// The reader's sticky sidebar, as the edit page draws it under the toolbar:
+// the last 24px of scroll used to push it up 24px, under the bar, and a
+// document too short to scroll left it flush under the bar. Each check reads
+// the sidebar at the top of the page, scrolls to the very bottom, and asks the
+// browser what is painted just inside and just outside the box it read first.
+// reader-click.test.js carries the classic-scrollbar and theme / resize rows.
+const LONG_DOC = ['# Long Doc', ''];
+for (let s = 1; s <= 6; s++) {
+  LONG_DOC.push('## ' + s + '. Section ' + s, '');
+  for (let i = 0; i < 6; i++) LONG_DOC.push(('Paragraph ' + i + ' of section ' + s + ' keeps the sideband aligned. ').repeat(4), '');
+}
+async function edSidebarBox(page) {
+  return page.evaluate(() => {
+    const r = document.querySelector('.reader-sidebar').getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, x: r.left + Math.min(16, r.width / 2) };
+  });
+}
+async function edAssertSidebarHeld(page, at0, how) {
+  const now = await page.evaluate(() => ({ y: scrollY, max: document.documentElement.scrollHeight - innerHeight }));
+  assert.ok(Math.abs(now.y - now.max) <= 1, how + ': reached the very bottom, scrollY=' + now.y + ' of ' + now.max);
+  const b = await edSidebarBox(page);
+  assert.ok(Math.abs(b.top - at0.top) <= 0.5 && Math.abs(b.bottom - at0.bottom) <= 0.5,
+    how + ': the sidebar stays at ' + at0.top + '..' + at0.bottom + ', got ' + b.top + '..' + b.bottom);
+  const hits = await page.evaluate((a) => {
+    const inSb = (y) => { const e = document.elementFromPoint(a.x, y); return !!(e && e.closest('.reader-sidebar')); };
+    return { aboveTop: inSb(a.top - 4), insideTop: inSb(a.top + 4), insideBottom: inSb(a.bottom - 4), belowBottom: inSb(a.bottom + 4) };
+  }, at0);
+  assert.deepStrictEqual(hits, { aboveTop: false, insideTop: true, insideBottom: true, belowBottom: false },
+    how + ': what is painted at the sidebar\'s top-of-page edges');
+}
+async function edScrollToBottom(page, how) {
+  if (how === 'wheel') {
+    await page.mouse.move(Math.round((await page.viewportSize()).width * 0.6), 400);
+    for (let i = 0; i < 60; i++) {
+      await page.mouse.wheel(0, 600);
+      if (await page.evaluate(() => scrollY >= document.documentElement.scrollHeight - innerHeight - 1)) break;
+    }
+  } else await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await wait(400);
+}
+for (const vp of [DESKTOP, { width: 1280, height: 600 }]) {
+  check('outline: the sidebar stays put at the very bottom of the page, open and as the rail, ' + vp.width + 'x' + vp.height, vp, async (page) => {
+    for (const rail of [false, true]) {
+      if (rail) { await page.click('#toc-collapse-toggle'); await wait(700); }
+      await page.evaluate(() => window.scrollTo(0, 0)); await wait(150);
+      const at0 = await edSidebarBox(page);
+      const bar = await page.$eval('.ed-toolbar', (t) => t.getBoundingClientRect().bottom);
+      assert.ok(Math.abs(at0.top - (bar + 24)) <= 0.5, 'the sidebar starts 24px below the toolbar, top=' + at0.top + ' bar=' + bar);
+      for (const how of ['wheel', 'scrollTo']) {
+        await page.evaluate(() => window.scrollTo(0, 0)); await wait(150);
+        await edScrollToBottom(page, how);
+        await edAssertSidebarHeld(page, at0, (rail ? 'rail' : 'open') + ', ' + how);
+      }
+    }
+  }, { md: LONG_DOC.join('\n') });
+}
+check('outline: a document shorter than the window puts the sidebar 24px below the toolbar and it stays put', DESKTOP, async (page) => {
+  const max = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  assert.strictEqual(max, 0, 'nothing to scroll');
+  const at0 = await edSidebarBox(page);
+  const bar = await page.$eval('.ed-toolbar', (t) => t.getBoundingClientRect().bottom);
+  assert.ok(Math.abs(at0.top - (bar + 24)) <= 0.5, 'the sidebar starts 24px below the toolbar, top=' + at0.top + ' bar=' + bar);
+  await edScrollToBottom(page, 'wheel');
+  await edAssertSidebarHeld(page, at0, 'short document, wheel');
+}, { md: '# Short\n\n## A\n\nText.\n\n## B\n\nMore text.\n' });
 check('theme: on a phone the toggle stays visible in edit mode', PHONE, async (page) => {
   const box = await page.locator('#md2doc-theme-toggle').boundingBox();
   assert.ok(box && box.width > 0 && box.y + box.height <= 844, 'toggle on screen: ' + JSON.stringify(box));
