@@ -171,6 +171,7 @@ template anchors), and the document's own HTML never does. So a new inline `<scr
 must go through the inject list or the template (outside `<main>`), never an inline `on…=` attribute,
 and nothing may `eval`: edit mode draws WaveDrom with `md2docWaveNoEval` (the codec's
 `parseSource`) instead of `ProcessAll`. `test/editor-click.test.js`'s `csp:` checks count the violations.
+
 **匯出 (v3.25.0).** The toolbar's `export` button (right after `save`, before the first separator;
 `toggleToolbarExportMenu(` in `client.js`, the H▾ menu's own `toolbarMenuEl` machinery) posts the
 page's text, as `/api/render` does, to `POST /api/export` `{ fileId, format: 'pdf'|'html', text, temp? }`.

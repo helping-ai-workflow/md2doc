@@ -1943,6 +1943,8 @@ function assertNoAutoCloseFor(server, ms) {
       fs.rmSync(kdir, { recursive: true, force: true });
     }
     console.log('server: POST /api/save-conflict writes <name>.conflict-<stamp>.md beside the document only — OK');
+  }
+
   // v3.25.0: POST /api/export (the edit page's 匯出) and /api/export-open.
   {
     const { spawnSync } = require('child_process');
