@@ -20291,6 +20291,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         { label: '建立副本', hidden: false },
         { label: '刪除', hidden: false },
         { label: 'MD 原始碼', hidden: mdHidden },
+        // v3.24.0 (16): a heading's own row, in the DOM and hidden on a paragraph.
+        { label: '重新編號標題', hidden: true },
       ];
       const t9CloseMenu = async (page) => {
         // Escape closes the menu and — per Task 3's ordered prologue, one rung
