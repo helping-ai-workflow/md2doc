@@ -37,7 +37,9 @@ function printHelp() {
         '                      fell back to in-browser drawing, so the HTML carries no diagram JavaScript.',
         '                      HTML output only (ignored for PDF); needs Chromium.',
         '  --edit              Serve listed .md files in the browser editor (localhost).',
-        '  --port <n>          Pin the editor server port (only with --edit).',
+        '  --port <n>          Pin the editor server port (only with --edit / --new).',
+        '  --new <file.md>     Write a new design-spec template to <file.md> (never over an existing',
+        '                      file), then open it in the browser editor like --edit.',
         '  --version, -v       Print version.',
         '  --help, -h          Print this help.',
         ''
@@ -55,6 +57,7 @@ function parseArgs(argv) {
     let edit = false;
     let port = null;
     let lang = null;
+    let newFile = null;
 
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
@@ -73,6 +76,19 @@ function parseArgs(argv) {
         if (a === '--quiet') { quiet = true; continue; }
         if (a === '--bake-svg') { bakeSvg = true; continue; }
         if (a === '--edit') { edit = true; continue; }
+        if (a === '--new') {
+            i++;
+            if (i >= argv.length || argv[i].startsWith('-')) {
+                process.stderr.write('error: --new requires a file name\n');
+                process.exit(2);
+            }
+            if (newFile !== null) {
+                process.stderr.write('error: --new specified more than once\n');
+                process.exit(2);
+            }
+            newFile = argv[i];
+            continue;
+        }
         if (a === '--port') {
             i++;
             if (i >= argv.length) {
@@ -118,6 +134,14 @@ function parseArgs(argv) {
             process.exit(2);
         }
         inputs.push(a);
+    }
+
+    if (newFile !== null) {
+        if (inputs.length || edit || html || pdf || out !== null || bakeSvg || lang !== null) {
+            process.stderr.write('error: --new takes one file name and cannot be combined with other inputs or --edit/--html/--pdf/--out/--bake-svg/--lang\n');
+            process.exit(2);
+        }
+        return { newFile, port, quiet, open: openExplicit !== false };
     }
 
     if (inputs.length === 0) {
@@ -241,6 +265,32 @@ const { inputNotFoundMessage } = require('../lib/wsl-path.js');
 
 function main() {
     const args = parseArgs(process.argv.slice(2));
+
+    // v3.24.0 (19): a new spec from the template, then the editor on it.
+    if (args.newFile) {
+        const target = args.newFile;
+        if (fs.existsSync(target)) {
+            process.stderr.write('error: ' + target + ' already exists; --new never overwrites a file\n');
+            process.exit(1);
+        }
+        const dir = path.dirname(path.resolve(target));
+        if (!fs.existsSync(dir)) {
+            process.stderr.write('error: folder not found: ' + dir + '\n');
+            process.exit(1);
+        }
+        const { specTemplate } = require('../lib/spec-template.js');
+        try {
+            fs.writeFileSync(target, specTemplate(), { encoding: 'utf8', flag: 'wx' });
+        } catch (e) {
+            process.stderr.write('error: cannot write ' + target + ': ' + e.message + '\n');
+            process.exit(1);
+        }
+        if (!args.quiet) process.stdout.write('[NEW] ' + target + '\n');
+        const { startEditSession } = require('../lib/editor/cli.js');
+        startEditSession({ files: [target], port: args.port, open: args.open, quiet: args.quiet })
+            .catch((e) => { process.stderr.write('error: ' + e.message + '\n'); process.exit(1); });
+        return;
+    }
 
     for (const input of args.inputs) {
         if (!fs.existsSync(input)) {

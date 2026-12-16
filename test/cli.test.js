@@ -426,3 +426,74 @@ console.log('Task 9 — inference guardrails OK');
     console.log('spec §5.3 item 15 — all ' + onDisk.length
         + ' test files are in the test script OK');
 }
+
+// --- v3.24.0 (19): --new <file.md> writes the spec template, then edits it ---
+{
+    const { specTemplate, localDate } = require(path.join(REPO, 'lib', 'spec-template.js'));
+    const tpl = specTemplate('2026-12-16');
+    // The approved content: the bold-key metadata (not front matter), the
+    // nine sections in order, the two diagrams as real fences.
+    assert.ok(tpl.startsWith('# <模組名稱>設計規格書\n\n**版本:** 0.1\n**作者:** <姓名>\n**狀態:** 草稿\n**日期:** 2026-12-16\n'),
+        'template head');
+    assert.ok(!tpl.startsWith('---'), 'metadata are bold-key lines, not front matter');
+    const heads = tpl.split('\n').filter((l) => /^#{2,3} /.test(l));
+    assert.deepStrictEqual(heads, ['## 修訂紀錄', '## 1. 概述', '### 1.1 目的', '### 1.2 範圍', '## 2. 名詞定義',
+        '## 3. 介面訊號', '## 4. 功能描述', '## 5. 時序', '## 6. 暫存器', '## 7. 驗證計畫', '## 8. 待決事項']);
+    assert.ok(tpl.includes('| 0.1 | 2026-12-16 | <姓名> | 初稿 |'), 'revision row carries the date');
+    assert.ok(tpl.includes('\x60\x60\x60mermaid\nflowchart LR\n  A[輸入] --> B[處理] --> C[輸出]\n\x60\x60\x60'), 'mermaid fence');
+    assert.ok(tpl.includes('\x60\x60\x60wavedrom\n{ "signal": [\n'), 'wavedrom fence');
+    assert.match(localDate(new Date(2026, 0, 5)), /^2026-01-05$/, 'local date, zero padded');
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-new-'));
+    const existing = path.join(dir, 'old.md');
+    fs.writeFileSync(existing, 'keep me\n');
+    let r = run(['--new', existing, '--no-open']);
+    assert.strictEqual(r.status, 1, '--new on an existing file exits 1');
+    assert.match(r.stderr, /already exists/, 'and says why');
+    assert.strictEqual(fs.readFileSync(existing, 'utf8'), 'keep me\n', 'the existing file is untouched');
+    r = run(['--new', path.join(dir, 'x.md'), 'other.md']);
+    assert.strictEqual(r.status, 2, '--new takes no other input');
+    r = run(['--new']);
+    assert.strictEqual(r.status, 2, '--new needs a file name');
+    assert.ok(!fs.existsSync(path.join(dir, 'x.md')), 'a refused --new writes nothing');
+
+    // The template renders cleanly: every diagram drawn at render time.
+    const tplMd = path.join(dir, 'tpl.md');
+    fs.writeFileSync(tplMd, specTemplate());
+    r = run([tplMd, '--out', path.join(dir, 'tpl.html')]);
+    assert.strictEqual(r.status, 0, 'template renders: ' + r.stderr);
+    const html = fs.readFileSync(path.join(dir, 'tpl.html'), 'utf8');
+    assert.ok(/class="wavedrom[^"]*"[^>]*>\s*<svg|<svg[^>]*id="svgcontent_0/.test(html) || /WaveDrom_Display_0/.test(html), 'wavedrom drawn');
+    assert.ok(!/data-md2doc-diagram-engine="wavedrom"/.test(html), 'no wavedrom engine left to draw it in the browser');
+    assert.ok(!/data-md2doc-diagram-engine="mermaid"/.test(html), 'mermaid drawn at render time (no engine shipped)');
+    assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd>/, 'the metadata grid');
+    console.log('v3.24.0 --new: template content, refusals and render OK');
+
+    // --new writes the file and serves it in the editor like --edit.
+    const fresh = path.join(dir, 'fresh.md');
+    const { spawn } = require('child_process');
+    const http = require('http');
+    const child = spawn(process.execPath, [BIN, '--new', fresh, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (c) => { out += c; });
+    const deadline = Date.now() + 20000;
+    (async () => {
+        let url = null;
+        while (!url && Date.now() < deadline) {
+            const m = out.match(/http:\/\/127\.0\.0\.1:\d+\/edit\/\d+/);
+            if (m) url = m[0]; else await new Promise((res) => setTimeout(res, 100));
+        }
+        try {
+            assert.ok(url, '--new printed an edit URL: ' + out);
+            assert.strictEqual(fs.readFileSync(fresh, 'utf8').split('\n')[0], '# <模組名稱>設計規格書', 'the template was written');
+            const body = await new Promise((resolve, reject) => {
+                http.get(url, (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => resolve(b)); }).on('error', reject);
+            });
+            assert.ok(body.includes('window.__ED__'), 'the edit page is served');
+            assert.ok(body.includes('設計規格書'), 'for the new file');
+            console.log('v3.24.0 --new: opens the editor on the new file OK');
+        } finally {
+            child.kill('SIGTERM');
+        }
+    })().catch((e) => { console.error(e); process.exitCode = 1; child.kill('SIGKILL'); });
+}

@@ -2396,8 +2396,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             flexDir: getComputedStyle(menu).flexDirection,
           };
         });
-        assert.deepStrictEqual(items.labels, ['轉換成 ›', '建立副本', '刪除', 'MD 原始碼'],
-          'spec 3.7 names these four, in this order, and no ✕');
+        // v3.24.0 (16): a heading's ⠿ adds 重新編號標題 after a separator.
+        assert.deepStrictEqual(items.labels, ['轉換成 ›', '建立副本', '刪除', 'MD 原始碼', '重新編號標題'],
+          'spec 3.7 names these four, in this order, and no ✕ (plus a heading\'s 重新編號標題)');
         assert.strictEqual(items.lefts.length, 1,
           'a vertical menu has one left edge, got ' + JSON.stringify(items.lefts));
         assert.strictEqual(items.monotonicTop, true, 'each item must sit below the previous one');

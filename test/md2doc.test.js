@@ -1059,3 +1059,94 @@ console.log('md2doc dot WASM test passed');
   assert.ok(/<strong>356<\/strong> C \(<code>lib\/\*\.js<\/code>, <code>x<\/code>\) D\./.test(html), 'v3188 B3: ' + html);
   console.log('md2doc v3188 code-span pairing test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
+
+// v3.24.0 (15 / 17A / 18): front matter, callouts, footnotes, 複製此節.
+(async () => {
+  const { renderMarkdown } = require('../lib/md2doc.js');
+  const { buildBlockMap } = require('../lib/editor/blockmap.js');
+  const { parseFrontMatter } = require('../lib/spec-syntax.js');
+  const FM = '---\ntitle: "Hidden Title"\nversion: 0.3\nauthor: \'O\'\'Neil\'\nstatus: 草稿\ndate: 2026-12-16\nowner: <b>x</b>\ntags:\n  - a\n  - b\n---\n';
+  const P = path.join(tmpDir, 'v324.md');
+
+  // 15: the block becomes the <dl> right after the first H1, labels mapped,
+  // other keys as written, file order, title not a row, nested shown raw.
+  let r = await renderMarkdown(FM + '# Spec\n\n## 1. One\n\nText.\n', P, {});
+  const dl = r.bodyHtml.match(/<\/h1>\n<dl class="doc-meta" data-front-matter>([\s\S]*?)<\/dl>/);
+  assert.ok(dl, 'v324 fm: the grid follows the H1: ' + r.bodyHtml.slice(0, 400));
+  assert.deepStrictEqual([...dl[1].matchAll(/<dt>([\s\S]*?)<\/dt><dd>([\s\S]*?)<\/dd>/g)].map((m) => [m[1], m[2]]),
+    [['版本', '0.3'], ['作者', 'O\'Neil'], ['狀態', '草稿'], ['日期', '2026-12-16'], ['owner', '&lt;b&gt;x&lt;/b&gt;'],
+      ['tags', '<span class="doc-meta-raw">  - a\n  - b</span>']]);
+  assert.ok(!/<hr>/.test(r.bodyHtml) && !/version: 0\.3/.test(r.bodyHtml), 'v324 fm: no hr, no raw lines in the body');
+  assert.ok(!/<title>Hidden Title/.test(r.html) && !/Hidden Title/.test(r.bodyHtml), 'v324 fm: title ignored when the document has an H1');
+  const tocNav = (r.html.match(/<nav class="toc"[\s\S]*?<\/nav>/) || [''])[0];
+  assert.ok(/1\. One/.test(tocNav), 'guard: the TOC was found');
+  assert.ok(!/version|0\.3|Hidden|k: v/.test(tocNav), 'v324 fm: nothing of it in the TOC: ' + tocNav);
+  // No H1: the grid leads the body and `title` names the page.
+  r = await renderMarkdown(FM + '## 1. One\n', P, {});
+  assert.ok(r.bodyHtml.startsWith('<dl class="doc-meta" data-front-matter>'), 'v324 fm: no H1 -> grid first');
+  assert.match(r.html, /<title>Hidden Title<\/title>/, 'v324 fm: title names the page without an H1');
+  // Not front matter: not at byte 0, or a line that is no key.
+  assert.strictEqual(parseFrontMatter('\n' + FM), null);
+  assert.strictEqual(parseFrontMatter('---\nJust a sentence\n---\n'), null);
+  assert.strictEqual(parseFrontMatter('---\na: b\n'), null, 'unclosed');
+  assert.strictEqual(parseFrontMatter('---\r\na: b\r\n---\r\nx').raw, '---\r\na: b\r\n---\r\n', 'CRLF raw kept');
+  r = await renderMarkdown('# T\n\n---\nk: v\n---\n', P, {});
+  assert.ok(!/data-front-matter/.test(r.bodyHtml), 'v324 fm: a --- block below the top is untouched');
+  // Edit mode: ONE block of its own, caption above the reader's grid, lines 1..11.
+  const ed = await renderMarkdown(FM + '# Spec\n', P, { editMode: true });
+  assert.ok(ed.bodyHtml.startsWith('<div class="ed-block" data-block-id="0" data-block-type="frontMatter"><div class="ed-front-matter"><div class="ed-fm-caption">文件資訊</div><dl class="doc-meta" data-front-matter><dt>版本</dt>'),
+    'v324 fm: edit block: ' + ed.bodyHtml.slice(0, 300));
+  const bm = buildBlockMap(FM + '# Spec\n').blocks;
+  assert.deepStrictEqual(bm.map((b) => [b.type, b.startLine, b.endLine]), [['frontMatter', 1, 11], ['heading', 12, 12]]);
+  console.log('md2doc v3.24.0 front matter test passed');
+
+  // 17A callouts: five kinds, marker line gone, class + title row; a plain
+  // quote and an unknown marker stay quotes.
+  const kinds = [['NOTE', 'note', '備註'], ['TIP', 'tip', '提示'], ['IMPORTANT', 'important', '重要'], ['WARNING', 'warning', '警告'], ['caution', 'caution', '注意']];
+  const cmd = kinds.map((k) => '> [!' + k[0] + ']\n> body ' + k[1] + '\n').join('\n') + '\n> plain\n\n> [!FOO]\n> x\n';
+  r = await renderMarkdown(cmd, P, {});
+  kinds.forEach((k) => {
+    assert.match(r.bodyHtml, new RegExp('<blockquote class="callout co-' + k[1] + '"><div class="t"><svg[^>]*>[\\s\\S]*?</svg>' + k[2] + '</div>\\n<p>body ' + k[1] + '</p>\\n</blockquote>'),
+      'v324 callout ' + k[1]);
+  });
+  assert.ok(!/\[!NOTE\]/.test(r.bodyHtml), 'v324 callout: marker removed');
+  assert.match(r.bodyHtml, /<blockquote>\n<p>plain<\/p>/, 'v324 callout: a plain quote is a quote');
+  assert.match(r.bodyHtml, /<blockquote>\n<p>\[!FOO\]/, 'v324 callout: an unknown marker is text');
+  // Edit mode: still a blockquote block, drawn as the callout.
+  const edc = await renderMarkdown('> [!WARNING]\n> careful\n', P, { editMode: true });
+  assert.match(edc.bodyHtml, /data-block-type="blockquote"><blockquote class="callout co-warning">/, 'v324 callout: edit page draws it');
+  console.log('md2doc v3.24.0 callout test passed');
+
+  // 17A footnotes: numbered by FIRST reference (not definition order), a
+  // repeat reuses its number, an undefined reference stays text, definitions
+  // leave the flow and are listed at the end with a back link.
+  const fmd = 'A[^z] b[^a] c[^z] d[^nope].\n\n[^a]: Alpha **bold**.\n[^z]: Zed\n    more zed\n[^unused]: never cited\n';
+  r = await renderMarkdown(fmd, P, {});
+  assert.match(r.bodyHtml, /<p>A<sup class="fn" id="fnref-1"><a href="#fn-1">\[1\]<\/a><\/sup> b<sup class="fn" id="fnref-2"><a href="#fn-2">\[2\]<\/a><\/sup> c<sup class="fn" id="fnref-1-2"><a href="#fn-1">\[1\]<\/a><\/sup> d\[\^nope\]\.<\/p>/,
+    'v324 fn refs: ' + r.bodyHtml);
+  assert.match(r.bodyHtml, /<section class="footnotes" data-footnotes><b>註腳<\/b><ol><li id="fn-1">Zed\nmore zed <a href="#fnref-1" class="fn-back" aria-label="Back to reference">↩<\/a><\/li><li id="fn-2">Alpha <strong>bold<\/strong>\. <a href="#fnref-2"/,
+    'v324 fn section: ' + r.bodyHtml);
+  assert.ok(!/never cited/.test(r.bodyHtml), 'v324 fn: an unreferenced definition is not listed');
+  assert.ok(!/\[\^a\]:/.test(r.bodyHtml), 'v324 fn: definitions left the flow');
+  // Edit mode: definitions stay where they are, numbered; references carry their id.
+  const edf = await renderMarkdown(fmd, P, { editMode: true });
+  assert.match(edf.bodyHtml, /<sup class="fn" id="fnref-1" data-md2doc-fn="z" contenteditable="false"><a href="#fn-1">\[1\]<\/a><\/sup>/);
+  assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def"><sup class="fn-def-n">\[2\]<\/sup> Alpha <strong>bold<\/strong>\.<\/div>/);
+  assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def"><sup class="fn-def-n">\[unused\]<\/sup> never cited<\/div>/);
+  assert.deepStrictEqual(buildBlockMap(fmd).blocks.map((b) => [b.type, b.startLine, b.endLine]),
+    [['paragraph', 1, 1], ['footnoteDef', 3, 3], ['footnoteDef', 4, 5], ['footnoteDef', 6, 6]]);
+  console.log('md2doc v3.24.0 footnote test passed');
+
+  // 18: 複製此節 on every top-level heading of the reader, with the section's
+  // source carried in the page; never in edit mode's markup.
+  r = await renderMarkdown('# T\n\n## 1. A\n\nx[^n]\n\n### 1.1 B\n\ny\n\n## 2. C\n\n[^n]: note\n', P, {});
+  assert.strictEqual((r.html.match(/<button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節">/g) || []).length, 4);
+  const src = JSON.parse(r.html.match(/<script id="md2doc-section-source" type="application\/json">([^<]*)<\/script>/)[1]);
+  const sec = (i) => src.text.slice(src.sections[i][0], src.sections[i][1]).replace(/\n+$/, '');
+  assert.strictEqual(sec(1), '## 1. A\n\nx[^n]\n\n### 1.1 B\n\ny', 'v324 sec: an H2 runs to the next H2');
+  assert.strictEqual(sec(2), '### 1.1 B\n\ny');
+  assert.deepStrictEqual(src.sections[1][2], [0], 'v324 sec: the cited note outside the section is carried');
+  const edh = await renderMarkdown('# T\n\n## A\n', P, { editMode: true });
+  assert.ok(!/sec-copy/.test(edh.bodyHtml) && !/md2doc-section-source/.test(edh.html), 'v324 sec: edit markup has none');
+  console.log('md2doc v3.24.0 copy-section render test passed');
+})().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
