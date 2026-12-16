@@ -28,6 +28,37 @@ All notable changes to this project will be documented here. This project adhere
   以前 Esc 會不出聲地丟掉打的字。框下方寫著「Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消」。
 - `<details>` 折疊區塊在 PDF 與列印時一律展開。
 
+## v3.24.1 — 2026-12-16
+
+### Fixed
+
+- **不是 UTF-8 的檔案（Big5 等）不會再被存檔毀掉。** 編輯頁以前把檔案當 UTF-8 讀，Big5 的中文字全變成 U+FFFD，
+  第一次存檔就把亂碼寫回去。現在編輯頁拒絕打開這種檔案（422），`/api/save` 也拒絕覆蓋（磁碟上的位元組不是 UTF-8 就回 422 `not-utf8`，
+  不寫任何東西）；轉 HTML／PDF 照常，但印一行 `[WARN] … is not UTF-8 text`。看得出是 Big5 時，頁面上的
+  「轉成 UTF-8 並開啟（原檔另存 .bak）」把原檔逐位元組留成 `.bak`（已有就 `.bak2`…）、轉檔後直接進編輯頁；「關閉」什麼都不寫。
+- **存檔不再拆掉符號連結、蓋掉唯讀檔、或讓硬連結分家。** 透過 symlink 打開的檔案，存回連結指向的檔案（以前連結被換成一般檔案，
+  原檔留在舊版本）；唯讀檔案存檔回 403 `read-only`、不寫入（以前改名就蓋過去了）；有多個硬連結的檔案改成原地寫入，
+  每個名字都看得到新內容。唯讀檔的提示卡有「另存新檔…」，把畫面上的內容下載成檔案。暫存檔在改名前 fsync，改名後 fsync 資料夾（Linux／macOS），斷電不會留下空檔或半個檔。
+- **編輯伺服器只聽這次打開的分頁。** 以前同一台電腦上任何程式都能對編輯伺服器 POST `/api/save`（第一次的 409 還會把需要的
+  mtime 交出去）。現在每次啟動產生一個密鑰：印出並打開的網址帶 `?t=<密鑰>`，瀏覽器第一次載入時換成 HttpOnly、SameSite=Strict
+  的 cookie 並轉到乾淨的 `/edit/<n>`；沒有 cookie 的請求一律 403，什麼都不透露（頁面顯示「這個編輯頁需要用 md2doc 開啟時的連結」）。Windows 免安裝版、`--no-open` 印出的網址照常可用。
+- **文件裡的 HTML 不能在編輯頁執行。** 以前 `evil.md` 裡一個 `<img onerror>` 就能用編輯頁的權限覆蓋另一個開著的檔案。
+  編輯頁現在帶 nonce 式的 Content-Security-Policy（`script-src 'nonce-…' 'strict-dynamic'`，沒有 `unsafe-inline`、`unsafe-eval`）：
+  只有 md2doc 自己放的腳本能跑；`wavedrom` 區塊改用編輯器的解析器讀，不再 `eval`（寫成程式的區塊顯示 WaveDrom 的錯誤列）。
+  閱讀頁行為不變（文件裡的 HTML 照常有效），README 寫明風險。
+- **轉 PDF 找不到瀏覽器時，印一行說明而不是一整段堆疊。** `[ERROR] PDF export needs a browser and none could be started — …`，
+  附上解法（裝 Chrome／Chromium、設 `PUPPETEER_EXECUTABLE_PATH`，Windows 可指向 Edge）。
+
+### Changed
+
+- **Chromium 的沙箱開著。** PDF、Mermaid、draw.io 以前一律用 `--no-sandbox` 啟動 Chromium；現在只有 Linux 以 root 執行、
+  設了 `MD2DOC_NO_SANDBOX=1`、或 Linux 不允許沙箱（啟動失敗後重試一次）時才關掉（`lib/chromium.js`）。
+- **編輯伺服器停了，頁面馬上說。** `/api/alive` 斷線後立刻 ping 一次，連不上就顯示「編輯伺服器已停止，變更尚未儲存。」與
+  「下載 .md」（畫面上的內容、包括正在打的那段，直接在瀏覽器存成檔案）。以前要到按 Ctrl+S 才知道。
+- **檔案衝突時有三個選擇。** 別處改了檔案、你這裡也有沒存的修改時，提示卡從只有「重新載入」改成「另存我的版本…」
+  （存成旁邊的 `<檔名>.conflict-<YYYYMMDD-HHMM>.md`，原檔不動）、「載入新版本」、「仍要覆寫」（按第二次才寫入）。
+  沒有未存修改時仍是一顆按鈕，改名「載入新版本」。
+
 ## v3.24.0 — 2026-12-16
 
 ### Added
