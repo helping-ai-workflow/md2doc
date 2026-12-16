@@ -394,6 +394,25 @@ async function main(argv) {
         if (lx('test -e "$1" && echo there || echo gone', [`${dir}/assets/pasted.png`]).trim() !== 'gone') fail('still there');
     });
 
+    // v3.24.0: the edit page's 匯出 writes beside the .md, i.e. into the
+    // distro through \\wsl.localhost; checked from inside the distro.
+    await check('匯出 writes a PDF and an HTML into the distro beside the .md', async () => {
+        if (!sess) fail('no session');
+        const { state: s } = await editState(sess.url);
+        const text = '# WSL export\n\n## One\n\na\n\n## Two\n\nb\n\n## Three\n\nc\n';
+        for (const format of ['pdf', 'html']) {
+            const r = await request('POST', new URL('/api/export', sess.url).href, { fileId: s.fileId, format, text });
+            if (r.status !== 200) fail(`POST /api/export ${format} → ${r.status} ${r.body}`);
+            const j = JSON.parse(r.body);
+            if (j.name !== 'edit.' + format) fail(`export name ${j.name}`);
+            const bytes = lxBytes(`${dir}/edit.${format}`);
+            const ok = format === 'pdf' ? bytes.subarray(0, 5).toString('latin1') === '%PDF-'
+                : bytes.toString('utf8').includes('<title>WSL export</title>');
+            if (!ok) fail(`edit.${format} in the distro is not the export (${bytes.length} bytes)`);
+            facts['export_' + format] = { bytes: bytes.length, stat: lxStat(`${dir}/edit.${format}`) };
+        }
+    });
+
     await check('a Graphviz preview is drawn in the worker', async () => {
         if (!sess) fail('no session');
         const p = await request('POST', new URL('/api/preview', sess.url).href,

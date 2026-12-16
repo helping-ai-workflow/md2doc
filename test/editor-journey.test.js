@@ -996,7 +996,7 @@ async function main() {
       // ("did the toolbar collapse to its structural no-block floor")
       // this count has always pinned.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
     }));
     assert.notStrictEqual(b.active, 'BODY', 'B 態轉換後焦點不得掉到 BODY');
     assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 3 顆，got ' + b.enabled);
@@ -1049,7 +1049,7 @@ async function main() {
       // Review I2: `save` excluded — see the identical comment on the
       // conversion scenario above for why.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
     }));
     assert.notStrictEqual(h.active, 'BODY', 'H▾ 改既有標題層級後焦點不得掉到 BODY');
     assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 3 顆，got ' + h.enabled);
@@ -1964,8 +1964,11 @@ async function main() {
     // ctx.dirty, which would otherwise let a dirty-but-genuinely-collapsed
     // toolbar read as 5 and slip every `<= 4` / `> 4` sentinel this
     // function feeds — TB_ROWS' checkLeverage() among them).
+    // v3.24.0: `export` too — never disabled (NO_BLOCK_ALLOWED, off only
+    // while an export runs), so it adds a constant 1 that would move the
+    // no-block floor from 3 to 4 and every sentinel built on it.
     enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-      .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+      .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
   }));
 
   // v3.3.0 Task 19（Ruling T19-4）：這張表原本的 oracle 只讀「游標在哪／工具列
@@ -2913,7 +2916,7 @@ async function main() {
         // what the C1 primed variant needs), which would otherwise light
         // `save` and hide a real collapse-to-no-block behind a count of 5.
         enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-          .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+          .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
         banner: (document.querySelector('.ed-conflict') || {}).textContent || '',
       }));
       assertRoute(await patchRoutes(ctx), primed, 'V2h(' + name + ')');
@@ -6800,7 +6803,7 @@ async function main() {
     });
     // 前提：這一列在「工具列沒有任何按鈕」時會自動空過 —— btns 是空的、
     // 兩個差集也都是空的。先把數量釘住，前提倒了就要大聲紅。
-    assert.strictEqual(shape.count, 22,   // v3.10.0: 23 -> 22, the source-mode button is gone
+    assert.strictEqual(shape.count, 23,   // v3.10.0: 23 -> 22, the source-mode button is gone; v3.24.0: + export
       w + '×900 F12 前提失敗：工具列必須真的有按鈕可掃，got ' + shape.count);
     assert.deepStrictEqual(shape.unreachable, [],
       w + '×900：這些按鈕在整個捲動範圍內都拿不到: ' + JSON.stringify(shape.unreachable));
@@ -7495,12 +7498,13 @@ async function main() {
       'K11 前提失敗：裸按修飾鍵必須真的派送 keydown，否則下面整串斷言是空的，' +
       'got ' + JSON.stringify(dispatched));
     assert.deepStrictEqual(record, [
-      { mod: 'Control', held: 'undo', released: 'undo' },
-      { mod: 'Meta', held: 'undo', released: 'undo' },
-      { mod: 'Shift', held: 'undo', released: 'undo' },
-      { mod: 'Alt', held: 'undo', released: 'undo' },
+      // v3.24.0: entry lands on `export`, the first lit button of a clean page.
+      { mod: 'Control', held: 'export', released: 'export' },
+      { mod: 'Meta', held: 'export', released: 'export' },
+      { mod: 'Shift', held: 'export', released: 'export' },
+      { mod: 'Alt', held: 'export', released: 'export' },
     ], '單獨按一顆修飾鍵不得把工具列的鍵盤游標收掉，got ' + JSON.stringify(record));
-    assert.strictEqual(steered, 'redo',
+    assert.strictEqual(steered, 'undo',
       '四發裸按之後模式必須還開著、還走得動，got ' + JSON.stringify(steered));
     assert.strictEqual(ctx.errs.length, 0,
       'F12 K11：不得有 pageerror: ' + ctx.errs.join(' | '));
