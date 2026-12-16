@@ -16061,6 +16061,106 @@ async function main() {
     }
   }
 
+  // ── v3.24.0 (16): 重新編號標題 from a heading's ⠿ ─────────────────────
+  // The confirm notice names the count and the first two pairs and stays up
+  // until answered; 重新編號 writes every changed heading line and nothing
+  // else; the done notice's 復原 takes ALL of them back in one step.
+  if (seg.scenario('v3.24.0 重新編號標題: confirm, one write, one undo step')) {
+    const doc = '# T\n\n## 1. A\n\nbody a\n\n### 1.2 a\n\n## 3. B\n\n## Notes\n\n### 3.1 under notes\n\n## 7. C\n';
+    const want = '# T\n\n## 1. A\n\nbody a\n\n### 1.1 a\n\n## 2. B\n\n## Notes\n\n### 2.1 under notes\n\n## 3. C\n';
+    const ctx = await newPage(doc);
+    const banner = () => ctx.page.evaluate(() => {
+      const b = document.querySelector('.ed-conflict');
+      return b ? { text: b.querySelector('.ed-msg-text').textContent,
+        buttons: Array.from(b.querySelectorAll('button')).map((x) => x.textContent) } : null;
+    });
+    const headSel = await ctx.page.evaluate(() => {
+      const el = Array.from(document.querySelectorAll('.ed-block[data-block-type="heading"]'))
+        .find((b) => b.textContent.indexOf('1. A') === 0);
+      return '.ed-block[data-block-id="' + el.getAttribute('data-block-id') + '"]';
+    });
+    await ctx.page.hover(headSel);
+    await ctx.page.click(headSel + ' .ed-handle');
+    const labels = await ctx.page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu > .ed-handle-menu-btn'))
+      .filter((b) => !b.hidden).map((b) => b.textContent));
+    assert.deepStrictEqual(labels.slice(-1), ['重新編號標題'], 'the heading ⠿ ends with 重新編號標題: ' + JSON.stringify(labels));
+    await ctx.page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+      .find((b) => b.textContent === '重新編號標題').click());
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepStrictEqual(await banner(),
+      { text: '將更新 4 個標題的編號（1.2 → 1.1、3 → 2 …）。', buttons: ['重新編號', '取消'] });
+    // No fade: still there well past the 4 s a notice lives.
+    await new Promise((r) => setTimeout(r, 4600));
+    assert.ok(await banner(), 'the confirm notice stays until answered');
+    assert.strictEqual(fs.readFileSync(ctx.mdPath, 'utf8'), doc, 'nothing written before 重新編號');
+    await ctx.page.evaluate(() => Array.from(document.querySelectorAll('.ed-conflict button'))
+      .find((b) => b.textContent === '重新編號').click());
+    let done = null;
+    for (let i = 0; i < 50 && !(done && /已更新/.test(done.text)); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      done = await banner();
+    }
+    assert.deepStrictEqual(done, { text: '已更新 4 個標題，Ctrl+Z 可復原', buttons: ['復原'] });
+    assert.strictEqual(await saveAndRead(ctx), want, 'every numbered heading renumbered, nothing else touched');
+    // 復原 on the done notice (Ctrl+Z when the notice has already faded):
+    // one press brings back every heading.
+    const viaButton = await ctx.page.evaluate(() => {
+      const b = Array.from(document.querySelectorAll('.ed-conflict button')).find((x) => x.textContent === '復原');
+      if (b) b.click();
+      return !!b;
+    });
+    if (!viaButton) {
+      await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyZ'); await ctx.page.keyboard.up('Control');
+    }
+    await new Promise((r) => setTimeout(r, 600));
+    assert.strictEqual(await saveAndRead(ctx), doc, 'one undo step restores all of them');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.24.0 重新編號標題: confirm, one write, one undo step — OK');
+  }
+
+  // ── v3.24.0 (15 / 17A): front matter, callouts and footnotes survive an
+  // edit elsewhere byte for byte; the front matter opens as source; a
+  // paragraph holding a footnote reference stays editable and writes the
+  // reference back as it was.
+  if (seg.scenario('v3.24.0 front matter, callouts, footnotes: byte-stable around an edit')) {
+    const doc = '---\r\nversion: 0.3\r\nauthor: "A B"\r\n---\r\n# Spec\r\n\r\nSee note[^n] here.\r\n\r\n> [!WARNING]\r\n> careful **now**\r\n\r\n[^n]: The note\r\n    continued.\r\n';
+    const ctx = await newPage(doc);
+    const info = await ctx.page.evaluate(() => {
+      const fm = document.querySelector('.ed-block[data-block-type="frontMatter"]');
+      const para = Array.from(document.querySelectorAll('.ed-block[data-block-type="paragraph"]')).find((b) => /See note/.test(b.textContent));
+      return {
+        caption: fm && fm.querySelector('.ed-fm-caption').textContent,
+        rows: fm && Array.from(fm.querySelectorAll('dt')).map((d) => d.textContent + '=' + d.nextElementSibling.textContent),
+        fmArmed: !!(fm && fm.querySelector('[contenteditable="true"]')),
+        paraArmed: !!(para && para.querySelector('p[contenteditable="true"]')),
+        ref: para && para.querySelector('sup.fn').getAttribute('data-md2doc-fn'),
+        callout: !!document.querySelector('.ed-block[data-block-type="blockquote"] blockquote.callout.co-warning'),
+        def: !!document.querySelector('.ed-block[data-block-type="footnoteDef"] .fn-def'),
+      };
+    });
+    assert.deepStrictEqual(info, { caption: '文件資訊', rows: ['版本=0.3', '作者=A B'], fmArmed: false,
+      paraArmed: true, ref: 'n', callout: true, def: true });
+    // A click on the front matter opens its source (MD 原始碼), nothing else.
+    await ctx.page.click('.ed-block[data-block-type="frontMatter"] dl');
+    await ctx.page.waitForSelector('textarea.ed-raw', { timeout: 5000 });
+    assert.strictEqual(await ctx.page.$eval('textarea.ed-raw', (t) => t.value), '---\nversion: 0.3\nauthor: "A B"\n---');
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 400));
+    // Type at the end of the paragraph that holds the reference.
+    const paraSel = await ctx.page.evaluate(() => '.ed-block[data-block-id="' + Array.from(document.querySelectorAll('.ed-block[data-block-type="paragraph"]'))
+      .find((b) => /See note/.test(b.textContent)).getAttribute('data-block-id') + '"]');
+    await ctx.page.click(paraSel + ' p');
+    await ctx.page.keyboard.press('End');
+    await ctx.page.keyboard.type(' Z');
+    const out = await saveAndRead(ctx);
+    assert.strictEqual(out, doc.replace('See note[^n] here.', 'See note[^n] here. Z'),
+      'only the typed text changed; the front matter, callout and definition are byte-identical (CRLF kept)');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.24.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
+  }
+
   await seg.done();
   await browser.close();
 }

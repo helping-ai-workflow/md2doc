@@ -25668,6 +25668,44 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     }
   }
 
+  // v3.24.0 (15): the front matter is one block, edited through its source.
+  // ⠿ 轉換成 is withheld for it; MD 原始碼 edits exactly its lines; the
+  // commit re-renders it as the block it was; the rest of the file is the
+  // file's, byte for byte.
+  if (seg.scenario('v3.24.0: the front matter block round-trips through MD 原始碼')) {
+    const doc = ['---', 'title: X', 'version: 0.3', 'status: 草稿', '---', '# Spec', '', 'Body[^a].', '', '[^a]: note', ''];
+    const { srv, url, mdPath, original } = await setupTableDoc(doc);
+    try {
+      const page = await newPage(browser);
+      await page.goto(url, { waitUntil: 'networkidle2' });
+      const sel = '.ed-block[data-block-type="frontMatter"]';
+      await openGutterMenu(page, sel);
+      const labels = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+        .filter((b) => !b.hidden).map((b) => b.textContent));
+      assert.deepStrictEqual(labels, ['建立副本', '刪除', 'MD 原始碼'], 'no 轉換成 on the front matter: ' + JSON.stringify(labels));
+      await page.keyboard.press('Escape');
+      await openBlockEditor(page, sel);
+      await page.waitForSelector(sel + ' textarea.ed-raw');
+      assert.strictEqual(await page.$eval(sel + ' textarea.ed-raw', (t) => t.value), doc.slice(0, 5).join('\n'));
+      await page.$eval(sel + ' textarea.ed-raw', (t) => {
+        t.value = t.value.replace('version: 0.3', 'version: 0.4');
+        t.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await page.keyboard.down('Control');
+      await page.keyboard.press('Enter');
+      await page.keyboard.up('Control');
+      await page.waitForFunction((s) => !document.querySelector(s + ' textarea.ed-raw'), {}, sel);
+      const rows = await page.$$eval(sel + ' dd', (dds) => dds.map((d) => d.textContent));
+      assert.deepStrictEqual(rows, ['0.4', '草稿'], 'the block re-renders as the front matter it still is');
+      const out = await saveAndRead(page, mdPath);
+      assert.strictEqual(out, original.replace('version: 0.3', 'version: 0.4'), 'only the edited line changed');
+      await page.close();
+      console.log('v3.24.0: the front matter block round-trips through MD 原始碼 — OK');
+    } finally {
+      srv.close();
+    }
+  }
+
   await seg.done();
   console.log('editor-client-runtime.test.js OK');
   } finally {

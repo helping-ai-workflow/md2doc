@@ -2251,6 +2251,57 @@ check('wave export: png is 2x', DESKTOP, async (page) => {
   const png = pngSize(fs.readFileSync(await dl.path()));
   assert.deepStrictEqual(png, { w: svg.w * 2, h: svg.h * 2 }, 'decoded size is twice the engine svg');
 }, { md: WAVE_CANVAS_MD, ctx: { acceptDownloads: true } });
+// v3.24.0 (18): 複製此節 on the edit page — beside the heading's surface (never
+// inside it), where the reader draws it (right after the text and a #), and
+// the same copy: the section's Markdown plus its HTML, then a notice.
+const SEC_EDIT_MD = ['# Spec', '', '## 1. Intro', '', 'Text **b**.', '', '- a', '  - a1', '- b', '', '## 2. Next', '', 'x', ''].join('\n');
+check('複製此節: the edit page shows it after the heading text and copies the section', DESKTOP, async (page) => {
+  const engine = page.context().browser().browserType().name();
+  if (engine === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const sel = await page.evaluate(() => '.ed-block[data-block-id="' + Array.from(document.querySelectorAll('.ed-block[data-block-type="heading"]'))
+    .find((b) => /^1\. Intro/.test(b.textContent)).getAttribute('data-block-id') + '"]');
+  await page.mouse.move(5, 500); await wait(150);
+  assert.strictEqual(await page.$eval(sel + ' .ed-sec-tools', (t) => getComputedStyle(t).display), 'none', 'hidden at rest');
+  await page.hover(sel + ' h2'); await wait(200);
+  const g = await page.evaluate((s) => {
+    const blk = document.querySelector(s);
+    const h = blk.querySelector('h2');
+    const b = blk.querySelector('.ed-sec-tools .sec-copy');
+    const r = document.createRange(); r.selectNodeContents(h);
+    const tr = r.getBoundingClientRect(), br = b.getBoundingClientRect(), hr = h.getBoundingClientRect();
+    return { inside: h.contains(b), w: Math.round(br.width), h: Math.round(br.height),
+      gap: Math.round(br.left - tr.right), mid: Math.abs((br.top + br.bottom) / 2 - (tr.top + tr.bottom) / 2) < 6,
+      inHeading: br.top >= hr.top - 2 && br.bottom <= hr.bottom + 2,
+      hit: document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2) === b ||
+        b.contains(document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2)) };
+  }, sel);
+  assert.strictEqual(g.inside, false, 'the button is never inside the editable heading');
+  assert.deepStrictEqual([g.w, g.h, g.mid, g.inHeading, g.hit], [26, 26, true, true, true], JSON.stringify(g));
+  assert.ok(g.gap > 8 && g.gap < 40, 'right after the text, past the # (gap ' + g.gap + ')');
+  await page.click(sel + ' .ed-sec-tools .sec-copy');
+  let note = null;
+  for (let i = 0; i < 40 && !note; i++) {
+    await wait(100);
+    note = await page.evaluate(() => { const n = document.querySelector('.ed-conflict[data-level="notice"] .ed-msg-text'); return n ? n.textContent : null; });
+  }
+  if (engine === 'chromium') {
+    assert.strictEqual(note, '已複製 1. Intro', 'the notice names the section');
+    const clip = await page.evaluate(async () => {
+      const it = (await navigator.clipboard.read())[0];
+      return { plain: await (await it.getType('text/plain')).text(), html: await (await it.getType('text/html')).text() };
+    });
+    assert.strictEqual(clip.plain, '## 1. Intro\n\nText **b**.\n\n- a\n  - a1\n- b');
+    assert.ok(/<ul[^>]*><li[^>]*>a<ul[^>]*><li[^>]*>a1<\/li><\/ul><\/li><li[^>]*>b<\/li><\/ul>/.test(clip.html.replace(/ style="[^"]*"/g, '')),
+      'the flat edit-page items are a nested list again: ' + clip.html.replace(/ style="[^"]*"/g, '').slice(0, 600));
+    assert.ok(!/ed-handle|ed-insert|sec-copy|contenteditable/.test(clip.html), 'no editor chrome in the copy');
+  } else {
+    // WebKit's headless clipboard needs a permission tests cannot grant: the
+    // button and its notice (copied, or the refusal) are what is checked.
+    assert.ok(note === '已複製 1. Intro' || note === '無法複製（瀏覽器拒絕存取剪貼簿）', 'a notice either way: ' + note);
+  }
+  // The caret never moved into the heading, and its text is still its own.
+  assert.strictEqual(await page.$eval(sel + ' h2', (h) => h.textContent), '1. Intro');
+}, { md: SEC_EDIT_MD });
 check('wave export: copy image', DESKTOP, async (page) => {
   const engine = page.context().browser().browserType().name();
   // Chromium lets a test read the clipboard back; WebKit has no such permission.
