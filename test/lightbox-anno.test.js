@@ -84,6 +84,14 @@ async function drag(page, x1, y1, x2, y2) {
     }));
     assert.deepStrictEqual(bar.tools, ['f', 'e', 'r', 'l', 'a', 'm'], 'tool buttons f/e/r/l/a/m present');
     assert.ok(bar.clear, 'Clear button present');
+    // v3.25.0: every labelled button keeps its text on one line (符合 and 清除
+    // once wrapped to two in a shrinking flex item). A text range over a label
+    // has one client rect per line it occupies.
+    const wrapped = await page.evaluate(() => Array.from(document.querySelectorAll('.lightbox-bar button'))
+      .filter((b) => b.textContent.trim().length > 1)
+      .map((b) => { const r = document.createRange(); r.selectNodeContents(b); return [b.textContent, r.getClientRects().length]; })
+      .filter(([, n]) => n !== 1));
+    assert.deepStrictEqual(wrapped, [], 'lightbox button labels on one line');
 
     const base = await page.evaluate(annoState);
     assert.ok(base.present, 'annotation overlay svg present');

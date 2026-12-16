@@ -29,6 +29,8 @@ enum Command {
     Dialog,
     /// Explorer's `"%1"`: open each file in md2doc's editor.
     Files(Vec<OsString>),
+    /// The right-click 「用 md2doc 轉成 PDF」 (`--pdf "%1"`): a PDF beside each file.
+    Pdf(Vec<OsString>),
     /// Hidden flags for CI and scripts; they never show a dialog.
     /// `--register` also makes md2doc the default; `--unregister` clears the default.
     Register,
@@ -44,6 +46,13 @@ fn parse_args(args: Vec<OsString>) -> Command {
     match first.to_str() {
         Some("--register") if it.len() == 0 => Command::Register,
         Some("--unregister") if it.len() == 0 => Command::Unregister,
+        Some("--pdf") => {
+            let mut files: Vec<OsString> = it.collect();
+            if files.first().is_some_and(|f| f == "--") {
+                files.remove(0);
+            }
+            if files.is_empty() { Command::Usage } else { Command::Pdf(files) }
+        }
         Some("--status-json") => match (it.next(), it.next()) {
             (Some(p), None) => Command::StatusJson(p.into()),
             _ => Command::Usage,
@@ -110,7 +119,8 @@ fn run(cmd: Command) -> i32 {
             );
             std::fs::write(path, json).map_or(1, |_| 0)
         }
-        Command::Files(files) => launch::run_files(&files),
+        Command::Files(files) => launch::run_files(&files, launch::Mode::Edit),
+        Command::Pdf(files) => launch::run_files(&files, launch::Mode::Pdf),
         Command::Dialog => {
             // Development and CI never open a window (owner rule).
             if !launch::env_flag("MD2DOC_LAUNCHER_NO_DIALOG") {
@@ -144,6 +154,17 @@ mod tests {
         assert_eq!(parse_args(os(&["--status-json", r"C:\s.json"])), Command::StatusJson(r"C:\s.json".into()));
         assert_eq!(parse_args(os(&["--status-json"])), Command::Usage);
         assert_eq!(parse_args(os(&["--bogus"])), Command::Usage);
+    }
+
+    #[test]
+    fn parse_pdf() {
+        assert_eq!(parse_args(os(&["--pdf", r"C:\a b.md"])), Command::Pdf(os(&[r"C:\a b.md"])));
+        assert_eq!(parse_args(os(&["--pdf", r"C:\a.md", r"C:\b.md"])), Command::Pdf(os(&[r"C:\a.md", r"C:\b.md"])));
+        assert_eq!(parse_args(os(&["--pdf", "--", "--x.md"])), Command::Pdf(os(&["--x.md"])));
+        assert_eq!(parse_args(os(&["--pdf"])), Command::Usage);
+        assert_eq!(parse_args(os(&["--pdf", "--"])), Command::Usage);
+        // A file named --pdf is still a file after a "--" separator.
+        assert_eq!(parse_args(os(&["--", "--pdf"])), Command::Files(os(&["--pdf"])));
     }
 
     #[test]
