@@ -16169,17 +16169,22 @@ async function main() {
       return {
         caption: fm && fm.querySelector('.ed-fm-caption').textContent,
         rows: fm && Array.from(fm.querySelectorAll('dt')).map((d) => d.textContent + '=' + d.nextElementSibling.textContent),
-        fmArmed: !!(fm && fm.querySelector('[contenteditable="true"]')),
+        // v3.28.0 (1): the card's values are edited in place.
+        fmArmed: !!(fm && fm.querySelector('.ed-fm-field[contenteditable]')),
         paraArmed: !!(para && para.querySelector('p[contenteditable="true"]')),
         ref: para && para.querySelector('sup.fn').getAttribute('data-md2doc-fn'),
         callout: !!document.querySelector('.ed-block[data-block-type="blockquote"] blockquote.callout.co-warning'),
         def: !!document.querySelector('.ed-block[data-block-type="footnoteDef"] .fn-def'),
       };
     });
-    assert.deepStrictEqual(info, { caption: '文件資訊', rows: ['版本=0.3', '作者=A B'], fmArmed: false,
+    assert.deepStrictEqual(info, { caption: '文件資訊', rows: ['版本=0.3', '作者=A B'], fmArmed: true,
       paraArmed: true, ref: 'n', callout: true, def: true });
-    // A click on the front matter opens its source (MD 原始碼), nothing else.
-    await ctx.page.click('.ed-block[data-block-type="frontMatter"] dl');
+    // Its source still opens through the ⠿ menu's MD 原始碼 (since v3.28.0 a
+    // press on the card edits a value in place: the scenario below).
+    await ctx.page.hover('.ed-block[data-block-type="frontMatter"]');
+    await ctx.page.click('.ed-block[data-block-type="frontMatter"] .ed-handle');
+    await ctx.page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+      .find((b) => b.textContent === 'MD 原始碼').click());
     await ctx.page.waitForSelector('textarea.ed-raw', { timeout: 5000 });
     assert.strictEqual(await ctx.page.$eval('textarea.ed-raw', (t) => t.value), '---\nversion: 0.3\nauthor: "A B"\n---');
     await ctx.page.keyboard.press('Escape');
@@ -16196,6 +16201,45 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: v3.27.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
+  }
+
+  // ── v3.28.0: 文件資訊, footnote text and formulas edited in place ─────
+  // (approved preview X94XUfMDx519XZ6gWXeLY7) on one CRLF document: each edit
+  // writes only its own line, CRLF kept, and every other line is untouched.
+  if (seg.scenario('v3.28.0 in place: 文件資訊, footnote text, formulas on a CRLF document')) {
+    const doc = '---\r\ntitle: Spec\r\nversion: 0.3\r\n# keep\r\nauthor: "A B"\r\n---\r\n# Spec\r\n\r\nWidth $W$ per note[^n].\r\n\r\n$$\r\nR = a + b\r\n$$\r\n\r\n[^n]: The note.\r\n';
+    const ctx = await newPage(doc);
+    const p = ctx.page;
+    const settle = () => new Promise((r) => setTimeout(r, 700));
+    // 文件資訊: the version, then Enter (the next field), Esc there.
+    await p.click('.ed-fm-field[data-fm-key="version"]');
+    await p.keyboard.press('End'); await p.keyboard.type('.1'); await p.keyboard.press('Enter'); await settle();
+    assert.strictEqual(await p.evaluate(() => document.activeElement.getAttribute('data-fm-key')), 'author');
+    await p.keyboard.press('Escape'); await settle();
+    // The footnote's text.
+    await p.click('.ed-block[data-block-type="footnoteDef"] .fn-def-t');
+    await p.keyboard.press('End'); await p.keyboard.type(' Two.');
+    // The inline formula, from its chip.
+    await p.click('.ed-block .ed-math'); await settle();
+    await p.keyboard.press('End'); await p.keyboard.type('_0'); await p.keyboard.press('Enter'); await settle();
+    // The display formula.
+    await p.click('.ed-block[data-block-type="blockKatex"] .katex-display'); await settle();
+    await p.keyboard.press('End'); await p.keyboard.type(' + c'); await p.keyboard.press('Escape'); await settle();
+    const want = doc.replace('version: 0.3', 'version: 0.3.1').replace('The note.', 'The note. Two.')
+      .replace('$W$', '$W_0$').replace('R = a + b', 'R = a + b + c');
+    assert.strictEqual(await saveAndRead(ctx), want, 'four edits, four lines, nothing else');
+    // One undo step each, newest first.
+    for (const back of [
+      want.replace('R = a + b + c', 'R = a + b'),
+      want.replace('R = a + b + c', 'R = a + b').replace('$W_0$', '$W$'),
+    ]) {
+      await p.keyboard.down('Control'); await p.keyboard.press('KeyZ'); await p.keyboard.up('Control');
+      await settle();
+      assert.strictEqual(await saveAndRead(ctx), back);
+    }
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await p.close(); ctx.srv.close();
+    console.log('journey: v3.28.0 in place: 文件資訊, footnote text, formulas on a CRLF document — OK');
   }
 
   await seg.done();

@@ -17425,3 +17425,11 @@ check('v3280 文件資訊: the fields line up with their labels inside the card'
     assert.ok(r.gap > 0, 'the value is right of its label');
   }
 }, { md: V3280_FM });
+check('v3280 inline math: a formula pressed while another edit is still being written keeps both edits', DESKTOP, async (page, boot) => {
+  await delayRender(page, 700);
+  await page.locator('.ed-block[data-block-type="paragraph"] p', { hasText: 'Omega.' }).click();
+  await page.keyboard.press('End'); await page.keyboard.type('Q');
+  await v3280Chip(page).click(); await wait(1200);
+  await page.keyboard.press('End'); await page.keyboard.type('_1'); await page.keyboard.press('Enter'); await wait(150);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W_1$ 為寬度。\n\nOmega.Q\n');
+}, { md: V3280_MATH });

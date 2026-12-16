@@ -25686,7 +25686,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         .filter((b) => !b.hidden).map((b) => b.textContent));
       assert.deepStrictEqual(labels, ['建立副本', '刪除', 'MD 原始碼'], 'no 轉換成 on the front matter: ' + JSON.stringify(labels));
       await page.keyboard.press('Escape');
-      await openBlockEditor(page, sel);
+      // v3.28.0 (1): a press on the card edits a value in place, so the raw
+      // box is reached the way it is offered, ⠿ → MD 原始碼.
+      await clickGutterMenuItem(page, sel, 'MD 原始碼');
       await page.waitForSelector(sel + ' textarea.ed-raw');
       assert.strictEqual(await page.$eval(sel + ' textarea.ed-raw', (t) => t.value), doc.slice(0, 5).join('\n'));
       await page.$eval(sel + ' textarea.ed-raw', (t) => {
@@ -25698,7 +25700,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await page.keyboard.up('Control');
       await page.waitForFunction((s) => !document.querySelector(s + ' textarea.ed-raw'), {}, sel);
       const rows = await page.$$eval(sel + ' dd', (dds) => dds.map((d) => d.textContent));
-      assert.deepStrictEqual(rows, ['0.4', '草稿'], 'the block re-renders as the front matter it still is');
+      // v3.28.0 (1): the edit page's card lists 標題 too (its values are
+      // edited in place; the reader still leaves the title out).
+      assert.deepStrictEqual(rows, ['X', '0.4', '草稿'], 'the block re-renders as the front matter it still is');
       const out = await saveAndRead(page, mdPath);
       assert.strictEqual(out, original.replace('version: 0.3', 'version: 0.4'), 'only the edited line changed');
       await page.close();
