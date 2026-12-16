@@ -1,0 +1,92 @@
+﻿# Opens md2doc.exe's status dialog on the CI runner (never on a desktop of the
+# owner's: windows.yml only), checks its command links through UI Automation,
+# saves a screenshot, then closes it with WM_CLOSE (the dialog's ✕ / Esc path).
+#
+#   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered>
+#
+# MD2DOC_REG_ROOT must be set: the dialog reads the registry test root, and
+# its buttons are never pressed here. Windows PowerShell 5.1 (UIAutomationClient).
+param(
+  [Parameter(Mandatory = $true)][string]$Exe,
+  [Parameter(Mandatory = $true)][string]$Out,
+  [Parameter(Mandatory = $true)][ValidateSet('registered', 'unregistered')][string]$State
+)
+$ErrorActionPreference = 'Stop'
+if (-not $env:MD2DOC_REG_ROOT) { throw 'MD2DOC_REG_ROOT is not set: refusing to show a dialog over the real HKCU' }
+Remove-Item Env:MD2DOC_LAUNCHER_NO_DIALOG -ErrorAction SilentlyContinue
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+Add-Type -Namespace Md2doc -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+
+# Top to bottom, as dialog.rs's BUTTONS lists them.
+$want = @('設為 .md 的預設程式', '取消登記', '開啟 Windows 預設應用程式設定', '關閉')
+$proc = Start-Process -FilePath $Exe -PassThru
+try {
+  $hwnd = [IntPtr]::Zero
+  $deadline = (Get-Date).AddSeconds(20)
+  while ($hwnd -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 200
+    $proc.Refresh()
+    $hwnd = $proc.MainWindowHandle
+  }
+  if ($hwnd -eq [IntPtr]::Zero) { throw 'the dialog did not open within 20 s' }
+  Start-Sleep -Milliseconds 800 # TDN_CREATED's refresh and the first paint
+  [void][Md2doc.Win]::SetForegroundWindow($hwnd)
+  Start-Sleep -Milliseconds 300
+
+  $win = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  $title = $win.Current.Name
+  if ($title -ne 'md2doc') { throw "window title '$title', expected md2doc" }
+  $isButton = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+  $buttons = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isButton))
+  $links = foreach ($name in $want) {
+    # A command link's name is its main text (its note, if any, follows a newline).
+    $hit = $buttons | Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq $name } | Select-Object -First 1
+    if (-not $hit) { throw "no button '$name'; found: $(($buttons | ForEach-Object { $_.Current.Name }) -join ' | ')" }
+    $hit
+  }
+  $rects = $links | ForEach-Object { $_.Current.BoundingRectangle }
+  for ($i = 1; $i -lt $rects.Count; $i++) {
+    # Stacked: each one wholly below the one before, same left edge, same width.
+    if ($rects[$i].Top -lt $rects[$i - 1].Bottom - 1) { throw "'$($want[$i])' is not below '$($want[$i - 1])': $($rects[$i]) / $($rects[$i - 1])" }
+    if ([math]::Abs($rects[$i].Left - $rects[0].Left) -gt 2) { throw "'$($want[$i])' left edge $($rects[$i].Left) vs $($rects[0].Left)" }
+    if ([math]::Abs($rects[$i].Width - $rects[0].Width) -gt 2) { throw "'$($want[$i])' width $($rects[$i].Width) vs $($rects[0].Width)" }
+  }
+  $unregEnabled = $links[1].Current.IsEnabled
+  if ($State -eq 'registered' -and -not $unregEnabled) { throw '取消登記 is disabled while registered' }
+  if ($State -eq 'unregistered' -and $unregEnabled) { throw '取消登記 is enabled while not registered' }
+  $texts = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+    ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+  $all = $texts -join "`n"
+  $status = if ($State -eq 'registered') { '已登記為 .md 與 .markdown 的開啟程式：' } else { '尚未登記為 .md 的開啟程式。' }
+  foreach ($s in @($status, '取消登記也會清除 .md 與 .markdown 的預設程式')) {
+    if ($all -notlike "*$s*") { throw "the dialog does not show '$s'; it shows: $all" }
+  }
+
+  $r = New-Object Md2doc.Win+RECT
+  [void][Md2doc.Win]::GetWindowRect($hwnd, [ref]$r)
+  $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+  $bmp = New-Object System.Drawing.Bitmap($w, $h)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $hdc = $g.GetHdc()
+  $ok = [Md2doc.Win]::PrintWindow($hwnd, $hdc, 2) # PW_RENDERFULLCONTENT
+  $g.ReleaseHdc($hdc)
+  if (-not $ok) { $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size) }
+  $g.Dispose()
+  $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
+  $bmp.Dispose()
+  Write-Host "$State dialog: ${w}x${h}, links stacked at y = $(($rects | ForEach-Object { [int]$_.Top }) -join ', '), saved $Out"
+
+  [void][Md2doc.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+  if (-not $proc.WaitForExit(10000)) { throw 'the dialog did not close on WM_CLOSE' }
+  if ($proc.ExitCode -ne 0) { throw "md2doc.exe exited $($proc.ExitCode) after the dialog" }
+} finally {
+  if (-not $proc.HasExited) { $proc.Kill() }
+}

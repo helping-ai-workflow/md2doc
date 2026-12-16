@@ -1,5 +1,7 @@
-//! Opening a file: `runtime\node.exe app\bin\md2doc.js --edit <file>`, with
-//! the child's output going straight into the launch's log file.
+//! Opening a file: `runtime\node.exe app\bin\md2doc.js --edit <file>`, or
+//! (v3.24.0, the right-click 「用 md2doc 轉成 PDF」) `--pdf <file> --out <same
+//! folder>\<name>.pdf`, with the child's output going straight into the
+//! launch's log file. Dialog text is zh-TW; log lines stay English.
 use crate::paths::AppLayout;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -27,21 +29,68 @@ pub fn url_timeout(wsl: bool) -> Duration {
 /// The log line for a file inside WSL (v1 refused these with a dialog).
 pub const WSL_NOTE: &str = "file is inside WSL: opened through its \\\\wsl path; the first access may start the distro";
 
-pub fn failure_message(file: &OsStr, log: &Path) -> String {
-    // Split on both separators by hand so the rule is the same on every host.
-    let full = file.to_string_lossy();
-    let name = full.rsplit(['\\', '/']).next().unwrap_or(&full);
-    format!("md2doc couldn't open {name}. Details are in {}.", log.display())
+/// The file's name, split on both separators by hand so the rule is the same on every host.
+fn file_name(full: &str) -> &str {
+    full.rsplit(['\\', '/']).next().unwrap_or(full)
 }
 
-/// `[script, "--edit", file]`, plus `"--no-open"` when asked. The file is
-/// passed through untouched as one argument; std quotes it for the child.
-pub fn child_args(layout: &AppLayout, file: &OsStr, no_open: bool) -> Vec<OsString> {
-    let mut v = vec![layout.script.clone().into_os_string(), OsString::from("--edit"), file.to_os_string()];
-    if no_open {
-        v.push(OsString::from("--no-open"));
+pub fn failure_message(file: &OsStr, log: &Path) -> String {
+    let full = file.to_string_lossy();
+    format!("md2doc 無法開啟 {}。詳細資訊在 {}。", file_name(&full), log.display())
+}
+
+pub fn pdf_failure_message(file: &OsStr, log: &Path) -> String {
+    let full = file.to_string_lossy();
+    format!("md2doc 無法把 {} 轉成 PDF。詳細資訊在 {}。", file_name(&full), log.display())
+}
+
+pub fn no_location_message(e: &dyn std::fmt::Display) -> String {
+    format!("md2doc 找不到自己的位置：{e}")
+}
+
+pub fn no_log_message(e: &dyn std::fmt::Display) -> String {
+    format!("md2doc 無法建立記錄檔：{e}")
+}
+
+/// What one launch does with its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Double-click / 「用 md2doc 開啟」: the editor.
+    Edit,
+    /// 「用 md2doc 轉成 PDF」: a PDF beside the file, then exit.
+    Pdf,
+}
+
+/// The PDF written beside `file`: its extension (the part after the last dot
+/// of the name, if any) replaced by `.pdf`. Split by hand on both separators,
+/// so a dot in a folder name is never taken for the extension on any host.
+pub fn pdf_path(file: &OsStr) -> OsString {
+    let full = file.to_string_lossy();
+    let name = file_name(&full);
+    let dir = &full[..full.len() - name.len()];
+    let stem = match name.rfind('.') {
+        Some(i) if i > 0 => &name[..i],
+        _ => name,
+    };
+    OsString::from(format!("{dir}{stem}.pdf"))
+}
+
+/// Edit: `[script, "--edit", file]`, plus `"--no-open"` when asked.
+/// Pdf: `[script, "--pdf", file, "--out", pdf_path(file)]` (an explicit file,
+/// so md2doc never opens a viewer). The file is passed through untouched as
+/// one argument; std quotes it for the child.
+pub fn child_args(layout: &AppLayout, file: &OsStr, mode: Mode, no_open: bool) -> Vec<OsString> {
+    let script = layout.script.clone().into_os_string();
+    match mode {
+        Mode::Edit => {
+            let mut v = vec![script, OsString::from("--edit"), file.to_os_string()];
+            if no_open {
+                v.push(OsString::from("--no-open"));
+            }
+            v
+        }
+        Mode::Pdf => vec![script, OsString::from("--pdf"), file.to_os_string(), OsString::from("--out"), pdf_path(file)],
     }
-    v
 }
 
 /// The first line that is md2doc's editor URL.
@@ -122,7 +171,7 @@ mod win {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
     use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS};
 
     struct Log {
@@ -176,40 +225,45 @@ mod win {
     fn self_heal(log: &mut Log, exe: &Path) {
         let root = registry::RegRoot::from_env();
         let current = registry::read_command(&root);
-        if registry::needs_heal(current.as_deref(), exe) {
-            // Paths only: a user who unregistered or picked another app keeps that choice (#97).
+        let pdf_verb = registry::read_pdf_verb(&root);
+        if registry::needs_heal(current.as_deref(), pdf_verb.as_deref(), exe) {
+            // Paths and verbs only: a user who unregistered or picked another app keeps that choice (#97).
             match registry::heal(&root, exe) {
-                Ok(()) => log.line(&format!("self-heal: registration moved to {}", exe.display())),
+                Ok(()) => log.line(&format!("self-heal: registration rewritten for {}", exe.display())),
                 Err(e) => log.line(&format!("self-heal failed: {e}")),
             }
         }
     }
 
-    /// Opens every file; the exit code is the worst of their outcomes.
-    pub fn run_files(files: &[OsString]) -> i32 {
+    /// Opens (Edit) or converts (Pdf) every file; the exit code is the worst of their outcomes.
+    pub fn run_files(files: &[OsString], mode: Mode) -> i32 {
         let exe = match std::env::current_exe() {
             Ok(e) => e,
             Err(e) => {
-                crate::dialog::error(&format!("md2doc couldn't find its own location: {e}"));
+                if !env_flag("MD2DOC_LAUNCHER_NO_DIALOG") {
+                    crate::dialog::error(&no_location_message(&e));
+                }
                 return 1;
             }
         };
-        files.iter().enumerate().map(|(i, f)| run_file(&exe, f, i)).max().unwrap_or(0)
+        files.iter().enumerate().map(|(i, f)| run_file(&exe, f, i, mode)).max().unwrap_or(0)
     }
 
-    fn run_file(exe: &Path, file: &OsStr, index: usize) -> i32 {
+    /// The log, self-heal, the child's command line and environment, and the spawn.
+    fn start(exe: &Path, file: &OsStr, index: usize, mode: Mode) -> Result<(Log, Child, OsString, bool), i32> {
         let mut log = match open_log(exe, index) {
             Ok(l) => l,
             Err(e) => {
                 if !env_flag("MD2DOC_LAUNCHER_NO_DIALOG") {
-                    crate::dialog::error(&format!("md2doc couldn't create its log file: {e}"));
+                    crate::dialog::error(&no_log_message(&e));
                 }
-                return 1;
+                return Err(1);
             }
         };
         log.line(&format!("md2doc launcher {}", crate::VERSION));
         log.line(&format!("exe: {}", exe.display()));
         log.line(&format!("file: {}", file.to_string_lossy()));
+        log.line(&format!("mode: {}", if mode == Mode::Pdf { "pdf" } else { "edit" }));
         if index == 0 {
             self_heal(&mut log, exe);
         }
@@ -221,7 +275,7 @@ mod win {
         let file = file_arg.as_os_str();
 
         let layout = AppLayout::from_exe(exe);
-        let args = child_args(&layout, file, env_flag("MD2DOC_LAUNCHER_NO_OPEN"));
+        let args = child_args(&layout, file, mode, env_flag("MD2DOC_LAUNCHER_NO_OPEN"));
         let mut cmd = Command::new(&layout.node);
         cmd.args(&args).creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS).stdin(Stdio::null());
         match edge::locate() {
@@ -229,7 +283,7 @@ mod win {
                 log.line(&format!("browser for draw.io / PDF: {}", p.display()));
                 cmd.env("PUPPETEER_EXECUTABLE_PATH", p);
             }
-            None => log.line("browser for draw.io / PDF: Microsoft Edge not found; draw.io diagrams will not render"),
+            None => log.line("browser for draw.io / PDF: Microsoft Edge not found; draw.io diagrams and PDF will not render"),
         }
         let quoted: Vec<String> = args.iter().map(|a| format!("\"{}\"", a.to_string_lossy())).collect();
         log.line(&format!("child: \"{}\" {}", layout.node.display(), quoted.join(" ")));
@@ -239,16 +293,43 @@ mod win {
             let err = log.file.try_clone()?;
             cmd.stdout(out).stderr(err).spawn()
         })();
-        let mut child = match spawned {
-            Ok(c) => c,
+        match spawned {
+            Ok(c) => {
+                log.line(&format!("child pid: {}", c.id()));
+                Ok((log, c, file.to_os_string(), wsl))
+            }
             Err(e) => {
                 log.line(&format!("could not start node: {e}"));
-                let msg = failure_message(file, &log.path);
+                let msg = match mode {
+                    Mode::Edit => failure_message(file, &log.path),
+                    Mode::Pdf => pdf_failure_message(file, &log.path),
+                };
                 tell(&mut log, &msg);
-                return Outcome::Exited(None).exit_code();
+                Err(Outcome::Exited(None).exit_code())
             }
+        }
+    }
+
+    fn run_file(exe: &Path, file: &OsStr, index: usize, mode: Mode) -> i32 {
+        let (mut log, mut child, file, wsl) = match start(exe, file, index, mode) {
+            Ok(s) => s,
+            Err(code) => return code,
         };
-        log.line(&format!("child pid: {}", child.id()));
+        let file = file.as_os_str();
+        if mode == Mode::Pdf {
+            // No timeout: a long document with many diagrams takes as long as it takes,
+            // and the child always ends (md2doc exits after its one render).
+            let code = child.wait().ok().and_then(|s| s.code());
+            let out = PathBuf::from(pdf_path(file));
+            if code == Some(0) && out.is_file() {
+                log.line(&format!("pdf written: {}", out.display()));
+                return 0;
+            }
+            log.line(&format!("md2doc --pdf failed (exit code {code:?}, pdf exists: {})", out.is_file()));
+            let msg = pdf_failure_message(file, &log.path);
+            tell(&mut log, &msg);
+            return Outcome::Exited(code).exit_code();
+        }
 
         let outcome = wait_for_url(
             &log.path,
@@ -293,17 +374,41 @@ mod tests {
     fn child_args_shape() {
         let l = layout();
         let f = OsStr::new(r"C:\docs\a.md");
-        assert_eq!(child_args(&l, f, false),
+        assert_eq!(child_args(&l, f, Mode::Edit, false),
             vec![l.script.clone().into_os_string(), OsString::from("--edit"), f.to_os_string()]);
-        assert_eq!(child_args(&l, f, true),
+        assert_eq!(child_args(&l, f, Mode::Edit, true),
             vec![l.script.clone().into_os_string(), OsString::from("--edit"), f.to_os_string(), OsString::from("--no-open")]);
+        // --no-open means nothing to a PDF: an explicit --out file never opens a viewer.
+        for no_open in [false, true] {
+            assert_eq!(child_args(&l, f, Mode::Pdf, no_open), vec![
+                l.script.clone().into_os_string(), OsString::from("--pdf"), f.to_os_string(),
+                OsString::from("--out"), OsString::from(r"C:\docs\a.pdf"),
+            ]);
+        }
     }
 
     #[test]
     fn child_args_keep_awkward_path() {
         let l = layout();
         let f = OsStr::new(r"C:\文件 & 100%\a ^b!.md");
-        assert_eq!(child_args(&l, f, false)[2], f);
+        assert_eq!(child_args(&l, f, Mode::Edit, false)[2], f);
+        assert_eq!(child_args(&l, f, Mode::Pdf, false)[2], f);
+        assert_eq!(child_args(&l, f, Mode::Pdf, false)[4], OsStr::new(r"C:\文件 & 100%\a ^b!.pdf"));
+    }
+
+    #[test]
+    fn pdf_beside_the_file() {
+        let p = |s: &str| pdf_path(OsStr::new(s)).into_string().unwrap();
+        assert_eq!(p(r"C:\docs\spec.md"), r"C:\docs\spec.pdf");
+        assert_eq!(p(r"C:\docs\spec.markdown"), r"C:\docs\spec.pdf");
+        assert_eq!(p(r"C:\docs\v1.2 notes.md"), r"C:\docs\v1.2 notes.pdf");
+        // A dot in a folder name is not the extension.
+        assert_eq!(p(r"C:\my.docs\README"), r"C:\my.docs\README.pdf");
+        assert_eq!(p(r"C:\docs\.md"), r"C:\docs\.md.pdf");
+        // WSL, after normalize_file_arg; forward slashes too.
+        assert_eq!(p(r"\\wsl.localhost\Ubuntu\home\u\a.md"), r"\\wsl.localhost\Ubuntu\home\u\a.pdf");
+        assert_eq!(p("/home/u/a.md"), "/home/u/a.pdf");
+        assert_eq!(p("a.md"), "a.pdf");
     }
 
     #[test]
@@ -376,10 +481,17 @@ mod tests {
 
     #[test]
     fn messages() {
+        // A log line: logs stay English.
         assert_eq!(WSL_NOTE,
             r"file is inside WSL: opened through its \\wsl path; the first access may start the distro");
+        // Dialogs are zh-TW.
         assert_eq!(failure_message(OsStr::new(r"C:\docs\My notes.md"), Path::new(r"C:\x\md2doc\logs\md2doc-1.log")),
-            r"md2doc couldn't open My notes.md. Details are in C:\x\md2doc\logs\md2doc-1.log.");
+            r"md2doc 無法開啟 My notes.md。詳細資訊在 C:\x\md2doc\logs\md2doc-1.log。");
+        assert_eq!(pdf_failure_message(OsStr::new(r"C:\docs\My notes.md"), Path::new(r"C:\x\md2doc\logs\md2doc-1.log")),
+            r"md2doc 無法把 My notes.md 轉成 PDF。詳細資訊在 C:\x\md2doc\logs\md2doc-1.log。");
+        let e = std::io::Error::other("拒絕存取。");
+        assert_eq!(no_location_message(&e), "md2doc 找不到自己的位置：拒絕存取。");
+        assert_eq!(no_log_message(&e), "md2doc 無法建立記錄檔：拒絕存取。");
     }
 
     #[test]

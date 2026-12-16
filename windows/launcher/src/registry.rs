@@ -11,6 +11,13 @@
 //!
 //! Unregister removes the app and clears the class default whatever it points
 //! at, plus `UserChoice` / `UserChoiceLatest`, so Windows asks which app to use.
+//!
+//! v3.24.0: `register_app` also writes two Explorer right-click verbs, 「用 md2doc
+//! 開啟」 and 「用 md2doc 轉成 PDF」, under `SystemFileAssociations\<ext>\shell`.
+//! That key applies whatever app is the default, md2doc included, so one copy
+//! serves both cases (a second copy on the ProgID would list each verb twice
+//! while md2doc is the default). Self-heal rewrites them like `DefaultIcon`;
+//! Unregister deletes them. On Windows 11 they sit under 「顯示其他選項」.
 //! Nothing here ever WRITES `UserChoice` (Windows hashes it); it only deletes.
 use std::path::Path;
 
@@ -83,6 +90,10 @@ impl RegRoot {
     fn capabilities_key(&self) -> String {
         format!(r"{}\{APP_NAME}\Capabilities", self.software)
     }
+    /// `Software\Classes\SystemFileAssociations\<ext>\shell\<verb>`.
+    pub fn verb_key(&self, ext: &str, verb: &str) -> String {
+        format!(r"{}\SystemFileAssociations\{ext}\shell\{verb}", self.classes)
+    }
     pub fn command_key(&self) -> String {
         format!(r"{}\shell\open\command", self.progid_key())
     }
@@ -117,9 +128,30 @@ pub fn open_command(exe: &Path) -> String {
     format!(r#""{}" "%1""#, exe.display())
 }
 
+/// `"<exe>" --pdf "%1"`: the right-click 「用 md2doc 轉成 PDF」.
+pub fn pdf_command(exe: &Path) -> String {
+    format!(r#""{}" --pdf "%1""#, exe.display())
+}
+
+/// The right-click verbs: (key name, menu text, command). The key names sort
+/// open before pdf, which is the order Explorer lists them in.
+pub fn verbs(exe: &Path) -> [(&'static str, &'static str, String); 2] {
+    [
+        (VERB_OPEN, "用 md2doc 開啟", open_command(exe)),
+        (VERB_PDF, "用 md2doc 轉成 PDF", pdf_command(exe)),
+    ]
+}
+
+pub const VERB_OPEN: &str = "md2doc.open";
+pub const VERB_PDF: &str = "md2doc.pdf";
+
+/// The menu icon of both verbs: `"<exe>",0`, the app icon.
+pub fn verb_icon(exe: &Path) -> String {
+    format!(r#""{}",{APP_ICON_INDEX}"#, exe.display())
+}
+
 /// The exe's icon resources in order (build.rs embeds them): the app icon,
 /// then the `.md` file icon. A `"<exe>",N` icon location counts from 0.
-#[allow(dead_code)] // the dialog's window icon; Windows only
 pub const APP_ICON_INDEX: u32 = 0;
 pub const FILE_ICON_INDEX: u32 = 1;
 
@@ -153,6 +185,15 @@ pub fn plan(root: &RegRoot, exe: &Path) -> Vec<Entry> {
         e.push(entry(format!(r"{caps}\FileAssociations"), Some(ext), PROGID));
     }
     e.push(entry(&root.registered_apps, Some(APP_NAME), &caps));
+    for ext in EXTENSIONS {
+        for (verb, text, command) in verbs(exe) {
+            let key = root.verb_key(ext, verb);
+            e.push(entry(&key, None, text));
+            e.push(entry(&key, Some("MUIVerb"), text));
+            e.push(entry(&key, Some("Icon"), verb_icon(exe)));
+            e.push(entry(format!(r"{key}\command"), None, command));
+        }
+    }
     e
 }
 
@@ -247,7 +288,11 @@ pub fn default_state(
 
 /// Keys Unregister deletes whole.
 pub fn owned_keys(root: &RegRoot) -> Vec<String> {
-    vec![root.progid_key(), root.app_key(), format!(r"{}\{APP_NAME}", root.software)]
+    let mut v = vec![root.progid_key(), root.app_key(), format!(r"{}\{APP_NAME}", root.software)];
+    for ext in EXTENSIONS {
+        v.extend([VERB_OPEN, VERB_PDF].map(|verb| root.verb_key(ext, verb)));
+    }
+    v
 }
 
 /// `(key, value name)` pairs Unregister deletes without touching sibling values.
@@ -261,13 +306,15 @@ pub fn owned_values(root: &RegRoot) -> Vec<(String, String)> {
 }
 
 /// True when md2doc is registered (`current_command` is Some) with a command
-/// other than this exe's (the folder was moved or the exe renamed). Paths on
-/// Windows are case-insensitive, so the comparison is too. An unregistered
-/// machine is never registered by self-heal.
-pub fn needs_heal(current_command: Option<&str>, exe: &Path) -> bool {
+/// other than this exe's (the folder was moved or the exe renamed), or without
+/// this exe's PDF verb (`pdf_verb`: registered by a release before v3.24.0, or
+/// moved). Paths on Windows are case-insensitive, so the comparison is too. An
+/// unregistered machine is never registered by self-heal.
+pub fn needs_heal(current_command: Option<&str>, pdf_verb: Option<&str>, exe: &Path) -> bool {
+    let differs = |have: Option<&str>, want: String| have.is_none_or(|h| h.to_lowercase() != want.to_lowercase());
     match current_command {
         None => false,
-        Some(cmd) => cmd.to_lowercase() != open_command(exe).to_lowercase(),
+        Some(cmd) => differs(Some(cmd), open_command(exe)) || differs(pdf_verb, pdf_command(exe)),
     }
 }
 
@@ -340,6 +387,12 @@ pub fn read_default_state(root: &RegRoot) -> DefaultState {
 #[cfg(windows)]
 pub fn read_command(root: &RegRoot) -> Option<String> {
     apply::get(&root.command_key(), None)
+}
+
+/// The `.md` right-click PDF verb's command, or None when it is not there.
+#[cfg(windows)]
+pub fn read_pdf_verb(root: &RegRoot) -> Option<String> {
+    apply::get(&format!(r"{}\command", root.verb_key(EXTENSIONS[0], VERB_PDF)), None)
 }
 
 #[cfg(windows)]
@@ -580,6 +633,10 @@ mod tests {
             r"Software\Classes\md2doc.markdown".to_string(),
             r"Software\Classes\Applications\md2doc.exe".to_string(),
             r"Software\md2doc".to_string(),
+            r"Software\Classes\SystemFileAssociations\.md\shell\md2doc.open".to_string(),
+            r"Software\Classes\SystemFileAssociations\.md\shell\md2doc.pdf".to_string(),
+            r"Software\Classes\SystemFileAssociations\.markdown\shell\md2doc.open".to_string(),
+            r"Software\Classes\SystemFileAssociations\.markdown\shell\md2doc.pdf".to_string(),
         ]);
         assert_eq!(owned_values(&r), vec![
             (r"Software\Classes\.md\OpenWithProgids".to_string(), "md2doc.markdown".to_string()),
@@ -600,24 +657,65 @@ mod tests {
             r#""C:\Program Files\md2doc\md2doc.exe" "%1""#);
     }
 
+    const PDF_T: Option<&str> = Some(r#""C:\t\md2doc.exe" --pdf "%1""#);
+
     #[test]
     fn needs_heal_when_moved() {
-        assert!(needs_heal(Some(r#""C:\old\md2doc.exe" "%1""#), Path::new(r"D:\new\md2doc.exe")));
+        assert!(needs_heal(Some(r#""C:\old\md2doc.exe" "%1""#), Some(r#""C:\old\md2doc.exe" --pdf "%1""#),
+            Path::new(r"D:\new\md2doc.exe")));
     }
 
     #[test]
     fn needs_heal_when_renamed() {
-        assert!(needs_heal(Some(r#""C:\t\md2doc.exe" "%1""#), Path::new(r"C:\t\md2doc (1).exe")));
+        assert!(needs_heal(Some(r#""C:\t\md2doc.exe" "%1""#), PDF_T, Path::new(r"C:\t\md2doc (1).exe")));
     }
 
     #[test]
     fn needs_heal_case_insensitive_same_path() {
-        assert!(!needs_heal(Some(r#""c:\T\MD2DOC.exe" "%1""#), Path::new(r"C:\t\md2doc.exe")));
+        assert!(!needs_heal(Some(r#""c:\T\MD2DOC.exe" "%1""#), Some(r#""c:\t\md2doc.EXE" --pdf "%1""#),
+            Path::new(r"C:\t\md2doc.exe")));
     }
 
     #[test]
     fn needs_heal_never_when_unregistered() {
-        assert!(!needs_heal(None, Path::new(r"C:\t\md2doc.exe")));
+        assert!(!needs_heal(None, None, Path::new(r"C:\t\md2doc.exe")));
+        assert!(!needs_heal(None, PDF_T, Path::new(r"C:\t\md2doc.exe")));
+    }
+
+    #[test]
+    fn needs_heal_adds_verbs_to_an_older_registration() {
+        // Registered by v3.23 or earlier at this very path: no right-click verbs yet.
+        assert!(needs_heal(Some(r#""C:\t\md2doc.exe" "%1""#), None, Path::new(r"C:\t\md2doc.exe")));
+        assert!(!needs_heal(Some(r#""C:\t\md2doc.exe" "%1""#), PDF_T, Path::new(r"C:\t\md2doc.exe")));
+    }
+
+    #[test]
+    fn right_click_verbs() {
+        let (r, exe) = (RegRoot::real(), Path::new(r"C:\md2doc test 測試\md2doc.exe"));
+        let e = plan(&r, exe);
+        for ext in [".md", ".markdown"] {
+            let open = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\md2doc.open");
+            let pdf = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\md2doc.pdf");
+            assert!(has(&e, &open, None, "用 md2doc 開啟"), "{open}");
+            assert!(has(&e, &open, Some("MUIVerb"), "用 md2doc 開啟"), "{open}");
+            assert!(has(&e, &open, Some("Icon"), r#""C:\md2doc test 測試\md2doc.exe",0"#), "{open}");
+            assert!(has(&e, &format!(r"{open}\command"), None, r#""C:\md2doc test 測試\md2doc.exe" "%1""#));
+            assert!(has(&e, &pdf, None, "用 md2doc 轉成 PDF"), "{pdf}");
+            assert!(has(&e, &pdf, Some("MUIVerb"), "用 md2doc 轉成 PDF"), "{pdf}");
+            assert!(has(&e, &pdf, Some("Icon"), r#""C:\md2doc test 測試\md2doc.exe",0"#), "{pdf}");
+            assert!(has(&e, &format!(r"{pdf}\command"), None, r#""C:\md2doc test 測試\md2doc.exe" --pdf "%1""#));
+            // Unregister deletes each verb whole; claiming the default never touches them.
+            assert!(unregister_ops(&r).contains(&Op::DeleteTree(open.clone())), "{open}");
+            assert!(unregister_ops(&r).contains(&Op::DeleteTree(pdf.clone())), "{pdf}");
+            assert!(claim_ops(&r).iter().all(|o| !o.key().contains("SystemFileAssociations")));
+        }
+        // Self-heal (app_ops) rewrites them with the new path, like DefaultIcon.
+        let healed = sets(&app_ops(&r, Path::new(r"D:\new\md2doc.exe")));
+        assert!(has(&healed, r"Software\Classes\SystemFileAssociations\.md\shell\md2doc.pdf\command", None,
+            r#""D:\new\md2doc.exe" --pdf "%1""#));
+        // Nothing on the ProgID's own shell but open: a second copy would list each verb twice.
+        assert!(e.iter().all(|x| !x.key.starts_with(r"Software\Classes\md2doc.markdown\shell\md2doc.")));
+        assert_eq!(pdf_command(Path::new(r"C:\t\md2doc.exe")), r#""C:\t\md2doc.exe" --pdf "%1""#);
     }
 
     fn sets(ops: &[Op]) -> Vec<Entry> {
@@ -667,7 +765,7 @@ mod tests {
         for (k, n) in owned_values(&RegRoot::real()) {
             assert!(ops.contains(&Op::DeleteValue(k.clone(), Some(n.clone()))), "{k} {n}");
         }
-        assert_eq!(ops.len(), 3 + 3 + 2 + 4);
+        assert_eq!(ops.len(), 7 + 3 + 2 + 4);
         assert!(ops.iter().all(|o| !matches!(o, Op::Set(_))));
     }
 
@@ -840,13 +938,15 @@ mod tests {
         for ext in EXTENSIONS {
             apply::set(&entry(root.ext_key(ext), None, "Other")).unwrap();
         }
-        assert!(needs_heal(read_command(&root).as_deref(), new));
+        assert!(needs_heal(read_command(&root).as_deref(), read_pdf_verb(&root).as_deref(), new));
         let icon_key = format!(r"{}\DefaultIcon", root.progid_key());
         assert_eq!(apply::get(&icon_key, None).as_deref(), Some(default_icon(old).as_str()));
         heal(&root, new).unwrap();
         assert_eq!(read_command(&root).as_deref(), Some(open_command(new).as_str()));
-        // The .md file icon moves with the exe too.
+        // The .md file icon and the right-click verbs move with the exe too.
         assert_eq!(apply::get(&icon_key, None).as_deref(), Some(default_icon(new).as_str()));
+        assert_eq!(read_pdf_verb(&root).as_deref(), Some(pdf_command(new).as_str()));
+        assert!(!needs_heal(read_command(&root).as_deref(), read_pdf_verb(&root).as_deref(), new));
         for ext in EXTENSIONS {
             assert_eq!(apply::get(&root.ext_key(ext), None).as_deref(), Some("Other"), "{ext}");
             for k in root.user_choice_keys(ext) {

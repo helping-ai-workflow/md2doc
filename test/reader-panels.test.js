@@ -45,7 +45,7 @@ assert.strictEqual(run.status, 0, 'panels fixture renders: ' + run.stderr);
 const html = fs.readFileSync(htmlPath, 'utf8');
 
 // ── Static markup / CSS assertions ──────────────────────────────────────────
-assert.match(html, />Search<\/label>/, 'search label is just "Search"');
+assert.match(html, />搜尋<\/label>/, 'search label is just "搜尋"');
 assert.doesNotMatch(html, /Search this spec/, 'old verbose label removed');
 assert.match(html, /id="sidebar-splitter"/, 'splitter element present');
 assert.match(html, /\.toc a \{[^}]*white-space: nowrap;[^}]*\}/, 'TOC links stay single-line');

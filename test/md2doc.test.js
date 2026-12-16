@@ -63,7 +63,7 @@ assert.match(
 assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Section<\/a>/, 'expected deeper heading to appear in TOC');
 assert.match(
   html,
-  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="Link to this section">#<\/a><\/h2>/,
+  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="連到這一節">#<\/a><\/h2>/,
   'expected inline heading markdown to render as HTML'
 );
 
@@ -230,7 +230,7 @@ assert.match(
 
 // Task 6 (layout) — A2: TOC collapse toggle + persistence
 assert.match(html, /<button[^>]+id="toc-collapse-toggle"[^>]*>/, 'expected collapse toggle button');
-assert.match(html, /aria-label="Collapse table of contents"/, 'expected accessible label');
+assert.match(html, /aria-label="收合目錄"/, 'expected accessible label');
 // v3.19.0 (issue 92): the collapsed rail is 32px and its flex-basis stays
 // auto (a 36px flex-basis could not be interpolated, so collapse snapped).
 assert.match(
@@ -257,7 +257,7 @@ assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Sect
 assert.match(html, /<div class="toc-breadcrumb" data-toc-breadcrumb/, 'expected breadcrumb container');
 // v3.8.0 (design review item 7+8): the "Contents" title row is back; the
 // breadcrumb stays in the DOM (hidden) and the TOC highlights the active path.
-assert.match(html, /<span class="toc-title">Contents<\/span>/, 'Contents title row');
+assert.match(html, /<span class="toc-title">目錄<\/span>/, 'Contents title row');
 assert.match(html, /\.toc-breadcrumb \{/, 'expected breadcrumb CSS block');
 assert.match(html, /\.toc-breadcrumb a \{/, 'expected breadcrumb anchor CSS');
 // runtime population driven by scroll-sync
@@ -615,7 +615,7 @@ console.log('md2doc dot WASM test passed');
   const fake = path.join(tmpDir, 'copy.md');
   const md = '```js\nconst a = 1;\n```\n\n```\nplain <b>\n```\n\n```x" onmouseover="y\nq\n```\n\n```math\nx^2\n```\n\n```mermaid\ngraph TD; A-->B\n```\n';
   const { html, bodyHtml } = await renderMarkdown(md, fake, {});
-  const blocks = bodyHtml.match(/<div class="code-block"><pre><code class="language-[^"]*"[^>]*>[\s\S]*?<\/code><\/pre><button class="code-copy" type="button" aria-label="Copy code" title="Copy code"><svg[\s\S]*?<\/svg><\/button><\/div>/g) || [];
+  const blocks = bodyHtml.match(/<div class="code-block"><pre><code class="language-[^"]*"[^>]*>[\s\S]*?<\/code><\/pre><button class="code-copy" type="button" aria-label="複製程式碼" title="複製程式碼"><svg[\s\S]*?<\/svg><\/button><\/div>/g) || [];
   assert.strictEqual(blocks.length, 3, 'js, unlabelled and odd-info-string fences each get a wrapper + button: ' + bodyHtml);
   assert.ok(blocks[1].includes('<code class="language-">plain &lt;b&gt;</code>'), 'unlabelled block text still escaped: ' + blocks[1]);
   assert.ok(blocks[2].includes('class="language-x&quot; onmouseover=&quot;y"'), 'info string still escaped inside the wrapper: ' + blocks[2]);
@@ -796,14 +796,14 @@ console.log('md2doc dot WASM test passed');
   const order = ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle', 'toc-collapse-toggle'].map((id) => html.indexOf('<button id="' + id + '"'));
   assert.ok(order.every((at) => at > 0), 'all four header buttons present: ' + order);
   assert.deepStrictEqual([...order].sort((a, b) => a - b), order, 'button order in the header: ' + order);
-  assert.match(html, /<button id="capture-mode-toggle" type="button" aria-label="Screenshot mode" title="[^"]*Esc[^"]*"><svg/);
+  assert.match(html, /<button id="capture-mode-toggle" type="button" aria-label="截圖模式" title="[^"]*Esc[^"]*"><svg/);
   // v3.21.3: the edit page has the same button in the same place, marked for
   // lib/editor/client.js (the reader runtime leaves its click alone there).
   const edit = await renderMarkdown(md, fake, { editMode: true });
   const editOrder = ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle', 'toc-collapse-toggle'].map((id) => edit.html.indexOf('<button id="' + id + '"'));
   assert.ok(editOrder.every((at) => at > 0), 'edit mode: all four header buttons present: ' + editOrder);
   assert.deepStrictEqual([...editOrder].sort((a, b) => a - b), editOrder, 'edit mode: button order in the header: ' + editOrder);
-  assert.match(edit.html, /<button id="capture-mode-toggle" type="button" data-edit-capture aria-label="Screenshot mode"/);
+  assert.match(edit.html, /<button id="capture-mode-toggle" type="button" data-edit-capture aria-label="截圖模式"/);
   assert.ok(!/<button id="capture-mode-toggle"[^>]*data-edit-capture/.test(html), 'the reader page keeps its own click handler');
   console.log('md2doc screenshot mode button render test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });

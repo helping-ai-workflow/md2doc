@@ -242,6 +242,24 @@ jobs:
           $icon = Get-Default $iconKey
           if ($icon -ne "`"$exe`",1") { throw "DefaultIcon after --register: '$icon'" }
           Write-Host "DefaultIcon: $icon"
+          # v3.24.0: the right-click verbs, for .md and .markdown whatever the default app.
+          $verbs = @(
+            @{ Key = 'md2doc.open'; Text = '用 md2doc 開啟'; Command = "`"$exe`" `"%1`"" },
+            @{ Key = 'md2doc.pdf'; Text = '用 md2doc 轉成 PDF'; Command = "`"$exe`" --pdf `"%1`"" }
+          )
+          function VerbKey($ext, $verb) { "$base\Classes\SystemFileAssociations\$ext\shell\$verb" }
+          foreach ($ext in $exts) {
+            foreach ($v in $verbs) {
+              $k = VerbKey $ext $v.Key
+              if ((Get-Default $k) -ne $v.Text) { throw "${k}: '$(Get-Default $k)', expected '$($v.Text)'" }
+              $props = Get-ItemProperty -Path $k
+              if ($props.MUIVerb -ne $v.Text) { throw "$k MUIVerb: '$($props.MUIVerb)'" }
+              if ($props.Icon -ne "`"$exe`",0") { throw "$k Icon: '$($props.Icon)'" }
+              $c = Get-Default "$k\command"
+              if ($c -ne $v.Command) { throw "$k\command: '$c', expected '$($v.Command)'" }
+            }
+          }
+          Write-Host "right-click verbs: $((Get-Default (VerbKey '.md' 'md2doc.open'))) / $((Get-Default (VerbKey '.md' 'md2doc.pdf')))"
 
           # 2. Another app's default and choice; --unregister clears both, siblings stay.
           Plant-Choice 'Other'
@@ -256,6 +274,7 @@ jobs:
           }
           Assert-NoChoice
           if (Test-Path $iconKey) { throw "DefaultIcon still there after --unregister: '$(Get-Default $iconKey)'" }
+          foreach ($ext in $exts) { foreach ($v in $verbs) { $k = VerbKey $ext $v.Key; if (Test-Path $k) { throw "$k still there after --unregister" } } }
           $s = Read-Status
           if ($s.registered -or $s.isDefault) { throw "after --unregister: $($s | ConvertTo-Json -Compress)" }
           Write-Host "cleared: $($s | ConvertTo-Json -Compress)"
@@ -270,6 +289,8 @@ jobs:
           $cmdKey = "$base\Classes\md2doc.markdown\shell\open\command"
           Set-Default $cmdKey '"C:\old place\md2doc.exe" "%1"'
           Set-Default $iconKey '"C:\old place\md2doc.exe",1'
+          $pdfKey = "$(VerbKey '.md' 'md2doc.pdf')\command"
+          Set-Default $pdfKey '"C:\old place\md2doc.exe" --pdf "%1"'
           foreach ($ext in $exts) { Set-Default (ClassKey $ext) 'Other' }
           $code = Run-Exe '"C:\md2doc-heal-missing\heal.md"'
           if ($code -ne 3) { throw "launch on a missing file exited $code, expected 3" }
@@ -277,14 +298,95 @@ jobs:
           if ($cmd -ne "`"$exe`" `"%1`"") { throw "self-heal did not rewrite the command: $cmd" }
           $icon = Get-Default $iconKey
           if ($icon -ne "`"$exe`",1") { throw "self-heal did not rewrite DefaultIcon: $icon" }
+          $pdfCmd = Get-Default $pdfKey
+          if ($pdfCmd -ne "`"$exe`" --pdf `"%1`"") { throw "self-heal did not rewrite the PDF verb: $pdfCmd" }
           foreach ($ext in $exts) {
             $d = Get-Default (ClassKey $ext)
             if ($d -ne 'Other') { throw "self-heal changed the $ext class default to '$d'" }
           }
           Assert-NoChoice
           if ((Read-Status).isDefault) { throw 'isDefault after self-heal' }
-          Write-Host "self-heal rewrote the command and DefaultIcon only: $cmd / $icon"
+          Write-Host "self-heal rewrote the command, DefaultIcon and the verbs only: $cmd / $icon / $pdfCmd"
           if ((Run-Exe '--unregister') -ne 0) { throw '--unregister failed' }
+
+      # v3.24.0: the right-click 「用 md2doc 轉成 PDF」, run the way Explorer runs
+      # it: the registered command (test root) with %1 replaced by the file. No
+      # console, no dialog on success; a PDF beside the file. Then a failure:
+      # exit 3, the zh-TW message in the log, no dialog (MD2DOC_LAUNCHER_NO_DIALOG).
+      - name: Right-click PDF verb writes a PDF beside the file (test root)
+        shell: pwsh
+        env:
+          MD2DOC_LAUNCHER_NO_DIALOG: '1'
+        run: |
+          if (-not $env:MD2DOC_REG_ROOT) { throw 'MD2DOC_REG_ROOT is not set: refusing to touch the real HKCU' }
+          $exe = Join-Path $env:RUNNER_TEMP 'pkg\md2doc\md2doc.exe'
+          $base = "HKCU:\Software\md2doc-test\$env:MD2DOC_REG_ROOT\Software"
+          $p = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--register exited $($p.ExitCode)" }
+          $command = (Get-Item "$base\Classes\SystemFileAssociations\.md\shell\md2doc.pdf\command").GetValue('')
+          if ($command -notmatch '^"([^"]+)" (.*)$') { throw "unexpected verb command: $command" }
+          $verbExe = $Matches[1]; $verbArgs = $Matches[2]
+          function Invoke-Verb($file) {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $verbExe
+            $psi.Arguments = $verbArgs.Replace('%1', $file)
+            $psi.UseShellExecute = $false
+            $t = [System.Diagnostics.Stopwatch]::StartNew()
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            if (-not $proc.WaitForExit(300000)) { $proc.Kill(); throw "the PDF verb did not finish in 5 min: $file" }
+            [pscustomobject]@{ Code = $proc.ExitCode; Seconds = [math]::Round($t.Elapsed.TotalSeconds, 1) }
+          }
+          # smoke.md (every diagram kind, draw.io and an image beside it) under a
+          # name and folder with spaces, CJK and an extra dot.
+          $dir = Join-Path $env:RUNNER_TEMP 'verb pdf 測試'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item -Path 'windows/fixtures/*' -Destination $dir -Recurse -Force
+          $md = Join-Path $dir 'spec v1.2 規格.md'
+          Move-Item -Force (Join-Path $dir 'smoke.md') $md
+          $pdf = Join-Path $dir 'spec v1.2 規格.pdf'
+          $r = Invoke-Verb $md
+          if ($r.Code -ne 0) { throw "the PDF verb exited $($r.Code)" }
+          if (-not (Test-Path $pdf)) { throw "no PDF at $pdf" }
+          $head = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($pdf), 0, 5)
+          if ($head -ne '%PDF-') { throw "$pdf does not start with %PDF-: '$head'" }
+          Write-Host "PDF verb: $md -> $pdf ($((Get-Item $pdf).Length) bytes, $($r.Seconds) s)"
+          $missing = Join-Path $dir 'missing.md'
+          $r = Invoke-Verb $missing
+          if ($r.Code -ne 3) { throw "the PDF verb on a missing file exited $($r.Code), expected 3" }
+          if (Test-Path (Join-Path $dir 'missing.pdf')) { throw 'a PDF appeared for a missing file' }
+          $log = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'pkg\md2doc\logs') -Filter '*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
+          $text = Get-Content -Raw -Encoding utf8 $log.FullName
+          if ($text -notlike '*md2doc 無法把 missing.md 轉成 PDF。詳細資訊在*') { throw "the failure message is not in $($log.Name):`n$text" }
+          Write-Host "PDF verb failure logged in $($log.Name)"
+          $p = Start-Process -FilePath $exe -ArgumentList '--unregister' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--unregister exited $($p.ExitCode)" }
+
+      # v3.24.0: the status dialog, opened for real on the runner (never on a
+      # desktop of the owner's), its four command links checked through UI
+      # Automation (stacked, same width, 取消登記 disabled while unregistered)
+      # and screenshotted for review. Uploaded as md2doc-dialog-screenshots.
+      - name: Status dialog (command links, zh-TW) screenshots (test root)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:MD2DOC_REG_ROOT) { throw 'MD2DOC_REG_ROOT is not set: refusing to touch the real HKCU' }
+          $exe = Join-Path $env:RUNNER_TEMP 'pkg\md2doc\md2doc.exe'
+          $shots = Join-Path $env:RUNNER_TEMP 'dialog-shots'
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-unregistered.png') -State unregistered
+          $p = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--register exited $($p.ExitCode)" }
+          & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-registered.png') -State registered
+          $p = Start-Process -FilePath $exe -ArgumentList '--unregister' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--unregister exited $($p.ExitCode)" }
+
+      - name: Upload the dialog screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: md2doc-dialog-screenshots
+          path: ${{ runner.temp }}/dialog-shots/
+          if-no-files-found: warn
 
       - name: Remove the registry test root
         if: always()
