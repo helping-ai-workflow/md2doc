@@ -546,10 +546,10 @@ check('sidebar D1: the toggle shares the pill row, centres equal, aria names the
       ph: document.getElementById('doc-search-input').placeholder };
   });
   assert.ok(look.radius >= 16, 'pill radius, got ' + look.radius);
-  assert.deepStrictEqual({ pad: look.pad, panel: look.panel, ph: look.ph }, { pad: '14px', panel: 'rgba(0, 0, 0, 0)', ph: 'Search' });
-  assert.deepStrictEqual(await page.$eval('#toc-collapse-toggle', (b) => [b.getAttribute('aria-expanded'), b.getAttribute('aria-label')]), ['true', 'Collapse table of contents']);
+  assert.deepStrictEqual({ pad: look.pad, panel: look.panel, ph: look.ph }, { pad: '14px', panel: 'rgba(0, 0, 0, 0)', ph: '搜尋' });
+  assert.deepStrictEqual(await page.$eval('#toc-collapse-toggle', (b) => [b.getAttribute('aria-expanded'), b.getAttribute('aria-label')]), ['true', '收合目錄']);
   await collapseRail(page);
-  assert.deepStrictEqual(await page.$eval('#toc-collapse-toggle', (b) => [b.getAttribute('aria-expanded'), b.getAttribute('aria-label')]), ['false', 'Expand table of contents']);
+  assert.deepStrictEqual(await page.$eval('#toc-collapse-toggle', (b) => [b.getAttribute('aria-expanded'), b.getAttribute('aria-label')]), ['false', '展開目錄']);
 });
 
 check('sidebar D1: the toggle keeps its y in every frame of both animations and slides one way', DESKTOP, async (page) => {
@@ -1425,7 +1425,7 @@ check('desktop: theme starts light even when the OS asks for dark', DESKTOP, asy
   await gotoTheme(page);
   const s = await themeState(page);
   assert.deepStrictEqual([s.attr, s.bg, s.icon], [null, 'rgb(255, 255, 255)', '☀']);
-  assert.strictEqual(s.label, 'Light theme (click for dark)');
+  assert.strictEqual(s.label, '淺色主題（按一下改為深色）');
   assert.strictEqual(s.cursor, 'pointer');
 });
 check('desktop: the bubble toggles dark and back, bottom-right', DESKTOP, async (page) => {
@@ -1434,7 +1434,7 @@ check('desktop: the bubble toggles dark and back, bottom-right', DESKTOP, async 
   assert.deepStrictEqual(r, { right: 20, bottom: 20, w: 40 });
   await page.click('#md2doc-theme-toggle'); await wait(300);
   let s = await themeState(page);
-  assert.deepStrictEqual([s.attr, s.bg, s.icon, s.label], ['dark', 'rgb(27, 27, 29)', '☾', 'Dark theme (click for light)']);
+  assert.deepStrictEqual([s.attr, s.bg, s.icon, s.label], ['dark', 'rgb(27, 27, 29)', '☾', '深色主題（按一下改為淺色）']);
   await page.click('#md2doc-theme-toggle'); await wait(300);
   s = await themeState(page);
   assert.deepStrictEqual([s.attr, s.bg, s.icon], [null, 'rgb(255, 255, 255)', '☀']);
@@ -2375,12 +2375,12 @@ check('desktop: the copy button hides at rest, shows on hover, copies the exact 
   await page.click('.content .code-block .code-copy'); await wait(150);
   const s = await copyState(page);
   assert.strictEqual(s.copied, COPY_SRC.join('\n'), 'clipboard holds the source text, unescaped');
-  assert.strictEqual(s.label, 'Copied'); assert.strictEqual(s.done, true); assert.strictEqual(s.text, 'Copied');
+  assert.strictEqual(s.label, '已複製'); assert.strictEqual(s.done, true); assert.strictEqual(s.text, '已複製');
   await page.mouse.move(5, 5); await wait(250);
   assert.strictEqual((await copyState(page)).opacity, '1', 'the confirmation stays visible after the pointer leaves');
   await wait(2200);
   const back = await copyState(page);
-  assert.deepStrictEqual([back.label, back.done, back.text, back.opacity], ['Copy code', false, '', '0'], 'reverts after two seconds');
+  assert.deepStrictEqual([back.label, back.done, back.text, back.opacity], ['複製程式碼', false, '', '0'], 'reverts after two seconds');
 });
 
 check('desktop: Tab reaches the copy button and shows it', DESKTOP, async (page) => {
@@ -2425,7 +2425,7 @@ check('desktop: when the clipboard is refused the code is selected for Ctrl+C', 
   await page.click('.content .code-block .code-copy'); await wait(200);
   const r = await page.evaluate(() => ({ sel: String(window.getSelection()), label: document.querySelector('.content .code-copy').getAttribute('aria-label') }));
   assert.strictEqual(r.sel.replace(/\n$/, ''), COPY_SRC.join('\n'), 'the whole code is selected');
-  assert.strictEqual(r.label, 'Press Ctrl+C');
+  assert.strictEqual(r.label, '請按 Ctrl+C');
 });
 
 check('desktop: the copy button follows dark mode', DESKTOP, async (page) => {

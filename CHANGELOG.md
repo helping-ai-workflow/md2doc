@@ -3,7 +3,7 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.25.0 — 2026-12-16
+## v3.26.0 — 2026-12-16
 
 ### Added
 
@@ -27,6 +27,24 @@ All notable changes to this project will be documented here. This project adhere
 - **原始碼框（引用、公式、「MD 原始碼」）按 Esc 是套用**，和 Ctrl+Enter、✓、點到別處一樣；按 ✕ 才是取消。
   以前 Esc 會不出聲地丟掉打的字。框下方寫著「Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消」。
 - `<details>` 折疊區塊在 PDF 與列印時一律展開。
+
+## v3.25.0 — 2026-12-16
+
+### Changed
+
+- **介面一律是繁體中文。** 閱讀頁與編輯頁的介面文字（搜尋框、「目錄」、全部展開／全部收合、截圖模式、收合側欄、
+  複製程式碼、點圖放大的工具列與說明、深淺切換鈕，以及這些按鈕給螢幕報讀器的名稱）都改成中文，不看文件本身的語言；
+  `<html lang>` 照舊依內容判斷。命令列的輸出維持英文。
+- **Windows 版的對話框改成中文、選項直排。** 雙擊 `md2doc.exe` 的對話框由上而下列出「設為 .md 的預設程式」「取消登記」
+  「開啟 Windows 預設應用程式設定」「關閉」四個選項（Windows 原生的命令連結）；狀態、說明與錯誤訊息也是中文。
+  `logs\` 裡的紀錄維持英文。
+
+### Added
+
+- **Windows 檔案總管的右鍵選單**：登記後，`.md`／`.markdown` 上按右鍵有「用 md2doc 開啟」與「用 md2doc 轉成 PDF」
+  （在同一個資料夾寫出同名 PDF，成功時不跳視窗；失敗時跳出對話框並寫明 log 檔位置）。預設程式是別的應用程式時也有；
+  Windows 11 要先按「顯示其他選項」。只寫在目前使用者底下（HKCU），取消登記時一併移除，搬移資料夾後自動改成新路徑；
+  已用舊版登記的人，下次開檔時會自動補上。
 
 ## v3.24.1 — 2026-12-16
 

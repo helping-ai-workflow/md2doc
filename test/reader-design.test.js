@@ -271,14 +271,14 @@ check('meta: two-column grid on the metadata panel grey', async () => {
 const SIDE_MD = ['# Doc', '', '## 1. Alpha', '', 'zebrafinch alpha text.', '', '### 1.1 Alpha child', '', 'More zebrafinch.', '', '## 2. Beta', '', 'Beta text.', ''];
 check('sidebar: markup — Contents row, icon buttons, labelled clear, keyboard-only submit', async () => {
   const { html } = render(SIDE_MD);
-  assert.match(html, /<span class="toc-title">Contents<\/span>/);
+  assert.match(html, /<span class="toc-title">目錄<\/span>/);
   // v3.19.0 (issue 92): one word, as the documentation sites it was compared with use;
   // the long form (143px) did not fit a 220px sidebar's pill.
-  assert.match(html, /placeholder="Search"/);
+  assert.match(html, /placeholder="搜尋"/);
   assert.doesNotMatch(html, /Search this document/);
-  assert.match(html, />Search<\/label>/, 'label text kept for screen readers');
-  assert.match(html, /<button id="doc-search-submit" type="button" tabindex="-1">Search<\/button>/);
-  assert.match(html, /<button id="doc-search-clear" type="button" aria-label="Clear search" title="Clear search"><svg/);
+  assert.match(html, />搜尋<\/label>/, 'label text kept for screen readers');
+  assert.match(html, /<button id="doc-search-submit" type="button" tabindex="-1">搜尋<\/button>/);
+  assert.match(html, /<button id="doc-search-clear" type="button" aria-label="清除搜尋" title="清除搜尋"><svg/);
   for (const id of ['toc-expand-all', 'toc-collapse-all', 'toc-collapse-toggle', 'search-prev', 'search-next']) {
     assert.match(html, new RegExp('<button id="' + id + '"[^>]*><svg'), id + ' carries an icon');
   }

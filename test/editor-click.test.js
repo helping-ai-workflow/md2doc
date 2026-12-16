@@ -9136,7 +9136,7 @@ check('code-chips: hovering a code block shows Verilog and copy at its top-right
   assert.ok(s, 'chips shown');
   assert.ok(s.right >= 4 && s.right <= 10, 'right inset: ' + s.right);
   assert.ok(s.top >= 4 && s.top <= 10, 'top inset: ' + s.top);
-  assert.deepStrictEqual({ label: s.label, h: s.h, hit: s.hit, copyLabel: s.copyLabel }, { label: 'Verilog', h: 24, hit: true, copyLabel: 'Copy code' });
+  assert.deepStrictEqual({ label: s.label, h: s.h, hit: s.hit, copyLabel: s.copyLabel }, { label: 'Verilog', h: 24, hit: true, copyLabel: '複製程式碼' });
   await page.mouse.move(5, 5); await wait(200);
   assert.strictEqual(await chipsState(page), null, 'hidden again when the pointer leaves');
 }, { md: CODE_MD });
@@ -9225,11 +9225,11 @@ check('code-chips: copy writes the edit text, uncommitted typing included, and s
   await page.click('.ed-code-copy'); await wait(150);
   const s = await chipsState(page);
   assert.deepStrictEqual({ copied: s.copied, label: s.copyLabel, text: s.copyText },
-    { copied: 'module m;\nendmoduleq', label: 'Copied', text: 'Copied' });
+    { copied: 'module m;\nendmoduleq', label: '已複製', text: '已複製' });
   assert.deepStrictEqual(await codeEdit(page), { text: 'module m;\nendmoduleq', caret: 20, focused: true }, 'the edit keeps focus and text');
   await wait(2200);
   const back = await chipsState(page);
-  assert.deepStrictEqual([back.copyLabel, back.copyText], ['Copy code', ''], 'reverts after two seconds');
+  assert.deepStrictEqual([back.copyLabel, back.copyText], ['複製程式碼', ''], 'reverts after two seconds');
 }, { md: CODE_MD });
 check('code-chips: copy on a block that is not being edited copies its code', DESKTOP, async (page) => {
   await stubClipboard(page);
@@ -9243,7 +9243,7 @@ check('code-chips: a refused clipboard selects the code and says Press Ctrl+C', 
   await clickText(page, 'endmodule'); await page.keyboard.type('q');
   await page.click('.ed-code-copy'); await wait(200);
   const r = await page.evaluate(() => ({ sel: String(window.getSelection()), label: document.querySelector('.ed-code-copy').getAttribute('aria-label'),
-    want: /Mac|iPhone|iPad/.test(navigator.platform || '') ? 'Press Cmd+C' : 'Press Ctrl+C' }));
+    want: /Mac|iPhone|iPad/.test(navigator.platform || '') ? '請按 Cmd+C' : '請按 Ctrl+C' }));
   assert.strictEqual(r.sel.replace(/\n$/, ''), 'module m;\nendmoduleq', 'the whole code is selected');
   assert.strictEqual(r.label, r.want);
   assert.strictEqual((await codeEdit(page)).text, 'module m;\nendmoduleq', 'the edit is untouched');

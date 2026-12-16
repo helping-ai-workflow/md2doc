@@ -31,12 +31,11 @@ const PHONE = { viewport: { width: 390, height: 760 }, deviceScaleFactor: 2, isM
 
 // caret: 'initial' — Playwright hides the caret by injecting a <style>, and the
 // edit page counts that DOM change as an edit (the status turns to unsaved).
-// A shot whose content grew (v3.25.0: the edit page's toolbar gained a file
-// name and two buttons) takes a lower quality so its file stays at or under
-// the one it replaces; the others keep QUALITY and come out byte-identical.
-const QUALITY_FOR = { 'editor.jpg': 76, 'wave-editor.jpg': 76 };
-async function shot(page, name, clip) {
-  const quality = QUALITY_FOR[name] || QUALITY;
+// `quality` overrides QUALITY for one shot: v3.25.0's zh-TW chrome made three
+// of them a few hundred bytes larger at 78, over the file each replaces;
+// v3.26.0 (the toolbar's file name and two more buttons) took editor.jpg
+// and wave-editor.jpg lower again.
+async function shot(page, name, clip, quality = QUALITY) {
   await page.screenshot({ path: path.join(outDir, name), type: 'jpeg', quality, clip, caret: 'initial' });
   console.log('wrote docs/images/readme/' + name);
 }
@@ -81,7 +80,7 @@ async function setDark(page) {
   await page.fill('#doc-search-input', 'tx_ready');
   await page.press('#doc-search-input', 'Enter');
   await wait(800);
-  await shot(page, 'search.jpg');
+  await shot(page, 'search.jpg', undefined, 77);
   await page.context().close();
 
   // Dark: timing diagram and state machine.
@@ -107,7 +106,7 @@ async function setDark(page) {
   await scrollTo(page, '3. 方塊圖', 24);
   await page.click('main.content .graphviz svg');
   await wait(800);
-  await shot(page, 'lightbox.jpg', { x: 0, y: 0, width: 1280, height: 380 });
+  await shot(page, 'lightbox.jpg', { x: 0, y: 0, width: 1280, height: 380 }, 76);
   await page.context().close();
 
   // Phone: page and drawer.
@@ -133,7 +132,7 @@ async function setDark(page) {
   for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft');
   await page.keyboard.up('Shift');
   await wait(500);
-  await shot(page, 'editor.jpg');
+  await shot(page, 'editor.jpg', undefined, 76);
 
   // Waveform editor.
   await page.keyboard.press('Escape');
@@ -145,7 +144,7 @@ async function setDark(page) {
   await wait(300);
   await page.locator('.ed-wave-edit-btn').click();
   await wait(1200);
-  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 });
+  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 }, 76);
   await page.context().close();
 
   await browser.close();
