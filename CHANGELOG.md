@@ -3,6 +3,17 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.27.1 — 2026-12-16
+
+### Fixed
+
+- **工具列按鈕後馬上 Ctrl+S，存到的是做了一半的內容。** 在新段落（還沒存進檔案的空白段落）打了字、按清單／編號／待辦／引用／程式碼／標題／表格／分隔線，
+  這一下其實分兩步：先把段落寫進文件（一次重新繪製），再轉換它（第二次）。兩步之間有一小段空檔，沒有任何繪製在進行，
+  這時按 Ctrl+S（或匯出）會存到「段落還沒轉換」的版本，轉換之後才落地，存檔狀態又變回「有未儲存的變更」。
+  量測（Chromium、WebKit，繪製延遲 600 ms、按完立刻 Ctrl+S）：上面 8 種按鈕全部存成 `Item` 而不是 `- Item` 等。
+  現在這些按鈕（加上縮排／取消縮排與「在上方／下方插入」）跟 Enter、Backspace 這類結構鍵一樣被追蹤：存檔與匯出會等整個動作做完；
+  連按兩個按鈕時，第二個等第一個做完，再作用在第一個留下的區塊上。
+  點擊檢查「清單 on a transient with text」在負載下約每 4 次紅 1 次，就是這個空檔（測試的 `renderIdle` 剛好在空檔裡回傳）。
 ## v3.27.0 — 2026-12-16
 
 ### Added
