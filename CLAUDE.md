@@ -272,12 +272,14 @@ stops at its first throw; see "The Two Long Puppeteer Suites" below for what a n
 the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long suite
 (`PARALLEL_WORKERS`); `main` never sees the split variables.
 
-CI: `browser.yml` runs a `scope` job (docs-only.sh), then `reader-click` per engine,
-`editor-click` per engine × 5 shards (both with `MD2DOC_WORKERS: 3` inside the job), and `perf`
-(the four timing suites plus the edit page's layout count, alone on a runner), then the required `click`, green only when every job
-was. `ci.yml` runs `scope`, then `test (main)`, `test (runtime 1/2|2/2)` with 3 workers each and
-`test (journey 1/2|2/2)` with 4 workers each (one `- { group, shard, workers }` line per job, which
-the partition test parses), then the required `test`. That is 18 jobs at once, under the free
+CI: `browser.yml` runs a `scope` job (docs-only.sh), then `click-checks` per engine × 4 shards
+(each runs shard i/4 of `reader-click` and then of `editor-click`, `MD2DOC_WORKERS: 4` inside the
+job), and `perf` (the four timing suites plus the edit page's layout count, alone on a runner), then
+the required `click`, green only when every job was. `ci.yml` runs `scope`, then two jobs, one
+`- { run: '<part> + <part>' }` matrix line each (`run-suites.js --run`, which the partition test
+parses with the runner's own `parseRun`): `test (main + journey x4)` and `test (runtime x4)`, then the
+required `test`. Until 2026-12-16 it was `reader-click` per engine plus `editor-click` per engine × 5
+shards (3 workers each) and five `ci.yml` jobs: 18 jobs at once, under the free
 plan's 20 concurrent runners. Measured before (v3.21.2, run 48716948358 / 48716948307, from the
 job logs): the click step 2 h 53 min (editor-click 2 h 37 min of it), `npm test` 38 min 35 s
 (runtime 15 min 48 s, journey 18 min 40 s). After PR #105 (runs 48873257830 / 48873257965, wall
@@ -305,6 +307,47 @@ known-red above; diagram-load-perf and theme-toggle-perf, run by hand after it, 
 main at 9151188, idle machine, Chromium medians 15–23 ms against 16 ms (2 of 3 runs red) and WebKit
 26–48 ms against 24 ms (every run red). Do not loosen it from here; CI uses its own CI budgets on
 the `perf` runner.
+
+## CI Minutes Are Paid (2026-12-16)
+
+The organisation pays for Actions minutes. GitHub bills each job's run time **rounded up to whole
+minutes, per job**, and a Windows minute counts twice, so a job's fixed cost (start, checkout,
+`npm install`, browser setup: 30–70 s, measured below) plus its rounding (half a minute on average)
+is paid once per job. Four rules, each already in the workflows:
+
+- **Concurrency cancel.** `ci.yml`, `browser.yml` and `windows.yml` carry
+  `concurrency: { group: <workflow>-<PR number or ref>, cancel-in-progress: true }`: a new push to a
+  PR cancels the run still going for the old head. `publish.yml` keeps its own group with
+  `cancel-in-progress: false` (a release is never cut in half). The aggregates `test` and `click` stay
+  `if: always()`: a superseded run reports them RED on its old commit, never green, and the newest
+  commit's run is never cancelled by an older one. Measured before: 16 CI and 20 browser runs since
+  2026-12-01 were superseded while still running (`batch4-export` alone: four in a row).
+- **Timeouts.** Every job of `ci.yml` and `browser.yml` has `timeout-minutes` (scope / aggregates 5,
+  test jobs 20, perf 15; the measured jobs take 6–8 min), `windows.yml` 20 (was 45, billed ×2).
+  Without one a hung browser runs to GitHub's 6 h default.
+- **Few, full jobs.** Pack work onto a runner's 4 cores rather than spreading it over more runners:
+  `main` is one process that mostly waits (measured on the 4-core container: alone ~300 s, beside
+  journey x4 322 s with journey's own 306 s unchanged), so it shares a runner with a long suite.
+  The wsl legs of `windows.yml` test the zip the `windows` job built (artifact `md2doc-win-zip`,
+  one-day retention) instead of each running `npm install` + cargo + `package.js` again (~85 s a leg,
+  billed ×2). Before adding a job or a matrix leg, count its fixed cost.
+- **No duplicate runs.** Each workflow runs on `pull_request` (and by hand); nothing on `push` to
+  `main` re-runs a suite (`publish.yml` has no `npm test`). Push once, after the green local gate
+  (next section): every push to a PR is a full paid run of all three workflows.
+
+Measured before (run 49824370694 / 49824370698 / 49811432041, PR #116 / #115, billed = each job's
+duration rounded up; jobs API): `CI` 7 jobs **28** min (test steps: main 307 s, runtime 235 / 256 s,
+journey 216 / 156 s; setup per job 25–45 s, poppler 23 s of it in `main`), `browser` 15 jobs
+**94** min (editor-click 37–71 s browser setup + 330–412 s test step each, the WebKit
+`install-deps` alone 41 s), `windows` 3 jobs 11 min = **22** billed: about **144 billed minutes per
+push** to a code PR (windows only when its paths change). Projected after (local timings on the
+4-core container plus the measured setup costs; the PR that made the change reports the real run):
+`CI` ~16, `browser` ~68, `windows` ~16. `npm install` uses `setup-node`'s npm cache keyed on
+`package.json` (`package-lock.json` is gitignored: versions still resolve fresh, only tarballs come
+from the cache); the Playwright browser cache in `.github/actions/browsers` hits (`Cache restored
+from key: playwright-<engines>-Linux-ubuntu24-<version>`). The repository is public, and GitHub's
+standard hosted runners are free for public repositories: if the bill does not move, check what is
+billed before cutting further.
 
 ## Push Once, After a Green Local Gate
 

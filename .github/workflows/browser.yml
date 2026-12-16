@@ -13,12 +13,16 @@ name: browser
 # runs 48642350894 / 48716948358: the click step 2 h 51 min to 3 h 00 min,
 # editor-click alone 2 h 37 min). It is now split over parallel jobs, every
 # check still run once in each engine it ran in:
-#   reader-click   one job per engine
-#   editor-click   one job per engine and shard (test/tools/shard.js:
-#                  MD2DOC_SHARD=i/N, round-robin over the checks)
-#                  Both run MD2DOC_WORKERS shards of their shard side by side
-#                  on the runner's cores (shard.js: child s of K runs
+#   click-checks   one job per engine and shard (test/tools/shard.js:
+#                  MD2DOC_SHARD=i/N, round-robin over the checks), running
+#                  shard i/N of reader-click and then of editor-click, each
+#                  with MD2DOC_WORKERS shards of that shard side by side on
+#                  the runner's cores (shard.js: child s of K runs
 #                  (i + N*(s-1))/(N*K)), each worker with its own browser.
+#                  Until 2026-12-16 reader-click and editor-click were separate
+#                  jobs (2 + 10, 3 workers each); folding them saves a
+#                  checkout + install + browser setup per job (CLAUDE.md,
+#                  "CI minutes are paid").
 #   perf           the four timing suites and the edit page's layout
 #                  count, on a runner of their own so no other work
 #                  shares their CPU
@@ -30,9 +34,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+# CI minutes are paid (CLAUDE.md): a new push to a pull request cancels the
+# run still going for the previous one. publish.yml never cancels.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   scope:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
@@ -45,7 +56,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: .github/docs-only.sh
 
-  reader-click:
+  # One job per engine and shard runs that shard of BOTH click suites, reader
+  # then editor, MD2DOC_WORKERS side by side (shard.js: child s of K runs
+  # (i + N*(s-1))/(N*K)). One checkout + npm install + browser setup per job
+  # instead of per suite: see "CI minutes are paid" in CLAUDE.md for the
+  # measured before/after.
+  click-checks:
     needs: scope
     if: needs.scope.outputs.docs_only != 'true'
     # Pinned, not ubuntu-latest: the label moved to Ubuntu 26.04 in October 2026
@@ -54,54 +70,46 @@ jobs:
     # was also measured on 24.04. Move this on purpose, with the cache key in
     # .github/actions/browsers.
     runs-on: ubuntu-24.04
+    # Measured job length 6-8 min (see CLAUDE.md); a hung browser stops here,
+    # not at GitHub's 6 h default.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         engine: [chromium, webkit]
-        # shards: reader-click=1
-        shard: [1]
-    name: reader-click (${{ matrix.engine }} ${{ matrix.shard }}/1)
+        # shards: reader-click=4
+        # shards: editor-click=4
+        shard: [1, 2, 3, 4]
+    name: click-checks (${{ matrix.engine }} ${{ matrix.shard }}/4)
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/browsers
+        id: browsers
         with:
           engines: ${{ matrix.engine }}
       - name: Reader click checks
         env:
           MD2DOC_ENGINES: ${{ matrix.engine }}
-          MD2DOC_SHARD: ${{ matrix.shard }}/1
-          # workers: reader-click=3
-          MD2DOC_WORKERS: 3
+          MD2DOC_SHARD: ${{ matrix.shard }}/4
+          # workers: reader-click=4
+          MD2DOC_WORKERS: 4
         run: node test/reader-click.test.js
-
-  editor-click:
-    needs: scope
-    if: needs.scope.outputs.docs_only != 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [chromium, webkit]
-        # shards: editor-click=5
-        shard: [1, 2, 3, 4, 5]
-    name: editor-click (${{ matrix.engine }} ${{ matrix.shard }}/5)
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/browsers
-        with:
-          engines: ${{ matrix.engine }}
+      # Runs after a red reader step too, so one run reports every failing
+      # check of both suites (never after a cancel or a failed setup).
       - name: Editor click checks
+        if: (success() || failure()) && steps.browsers.outcome == 'success'
         env:
           MD2DOC_ENGINES: ${{ matrix.engine }}
-          MD2DOC_SHARD: ${{ matrix.shard }}/5
-          # workers: editor-click=3
-          MD2DOC_WORKERS: 3
+          MD2DOC_SHARD: ${{ matrix.shard }}/4
+          # workers: editor-click=4
+          MD2DOC_WORKERS: 4
         run: node test/editor-click.test.js
 
   perf:
     needs: scope
     if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/browsers
@@ -111,9 +119,14 @@ jobs:
         run: npm run test:browser:perf
 
   click:
-    needs: [scope, reader-click, editor-click, perf]
+    needs: [scope, click-checks, perf]
+    # always(), not !cancelled(): a run superseded by a newer push (the
+    # concurrency group above) still reports here, and reports RED, so a
+    # cancelled run can never leave a green `click` behind. The required check
+    # is per commit; the newest commit's run is never cancelled by an older one.
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Every click job passed
         env:

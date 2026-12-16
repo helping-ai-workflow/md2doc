@@ -27,10 +27,17 @@ on:
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
+# CI minutes are paid, Windows ones twice over (CLAUDE.md): a new push to a
+# pull request cancels the run still going for the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    # Measured 2-4 min; Windows minutes bill 2x, so a hang stops at 20.
+    timeout-minutes: 20
     env:
       MD2DOC_REG_ROOT: ci-${{ github.run_id }}
       PUPPETEER_SKIP_DOWNLOAD: '1'
@@ -92,6 +99,19 @@ jobs:
       - name: Package the portable folder
         shell: bash
         run: node windows/package.js --launcher windows/launcher/target/release/md2doc.exe --out "$RUNNER_TEMP/pkg"
+
+      # The wsl legs below test this very zip instead of each building their
+      # own (npm install, cargo, package: about 85 s per leg, billed 2x).
+      # Uploaded before anything runs out of the folder, so it is the zip as
+      # built.
+      - name: Upload the zip for the wsl legs
+        uses: actions/upload-artifact@v4
+        with:
+          name: md2doc-win-zip
+          path: ${{ runner.temp }}/pkg/md2doc-win-x64-v*.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
       - name: Smoke-test the unzipped folder
         shell: bash
@@ -416,15 +436,19 @@ jobs:
   # each leg says which one it got. A distro that cannot be installed fails
   # the leg loudly; it is never skipped into a green.
   wsl:
+    # The zip the windows job built and uploaded (it is the one a colleague
+    # unzips); runs once that job has uploaded it, even if a later windows step
+    # failed, so each leg still reports on its own. No zip: the download fails
+    # the leg.
+    needs: windows
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         wsl-version: [1, 2]
     name: wsl (WSL ${{ matrix.wsl-version }})
-    env:
-      PUPPETEER_SKIP_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v7
 
@@ -432,25 +456,25 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install
-        run: npm install
-
-      - name: Cache cargo
-        uses: actions/cache@v6
+      - name: Download the zip the windows job built
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            windows/launcher/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('windows/launcher/Cargo.toml', 'windows/launcher/Cargo.lock') }}
+          name: md2doc-win-zip
+          path: ${{ runner.temp }}/zip
 
-      - name: Build the launcher
-        working-directory: windows/launcher
-        run: cargo build --release
-
-      - name: Package the portable folder
-        shell: bash
-        run: node windows/package.js --launcher windows/launcher/target/release/md2doc.exe --out "$RUNNER_TEMP/pkg"
+      # tar.exe is the system bsdtar, the same unzip windows/package.js and
+      # Explorer-style extraction produce: md2doc/ at the top of the zip.
+      - name: Unzip the portable folder
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'zip') -Filter 'md2doc-win-x64-v*.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'no md2doc-win-x64-v*.zip in the artifact' }
+          $pkg = Join-Path $env:RUNNER_TEMP 'pkg'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $zip.FullName -C $pkg
+          if ($LASTEXITCODE -ne 0) { throw "tar -xf exited $LASTEXITCODE" }
+          if (-not (Test-Path (Join-Path $pkg 'md2doc\md2doc.exe'))) { throw 'md2doc\md2doc.exe is not in the zip' }
+          Write-Host "unzipped $($zip.Name): $((Get-ChildItem -Recurse -File (Join-Path $pkg 'md2doc') | Measure-Object).Count) files"
 
       # Vampire/setup-wsl v7.2.0, pinned by commit.
       - name: Install a WSL distro (Ubuntu 24.04, WSL ${{ matrix.wsl-version }})

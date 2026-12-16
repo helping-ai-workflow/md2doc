@@ -9,12 +9,17 @@ inputs:
 runs:
   using: composite
   steps:
+    # package-lock.json is gitignored, so the npm download cache is keyed on
+    # package.json: versions still resolve fresh on every run, only the
+    # tarballs come from the cache.
     - uses: actions/setup-node@v7
       with:
         node-version: '20'
+        cache: npm
+        cache-dependency-path: package.json
     - name: Install
       shell: bash
-      run: npm ci || npm install
+      run: npm install --no-audit --no-fund
     - name: Playwright version
       id: pw
       shell: bash
