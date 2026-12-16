@@ -17161,3 +17161,267 @@ check('v3240 a11y: axe finds no serious or critical issue on the edit page', DES
   });
   assert.deepStrictEqual(bad, []);
 }, { md: fs.readFileSync(path.join(__dirname, '..', 'docs', 'readme', 'demo.md'), 'utf8') });
+
+// ── v3.28.0: formulas, footnote text and 文件資訊 edited in place ──────────
+// (approved preview X94XUfMDx519XZ6gWXeLY7). Every row reads the bytes on disk.
+const V3280_MATH = '# Doc\n\n其中 $W$ 為寬度。\n\nOmega.\n';
+const v3280Chip = (page, i) => page.locator('.ed-block .ed-math').nth(i || 0);
+const v3280Pop = (page) => page.evaluate(() => {
+  const p = document.querySelector('.ed-mathpop');
+  if (!p) return null;
+  const ae = document.activeElement;
+  return { value: p.querySelector('input').value, err: p.querySelector('.ed-math-err').textContent,
+    focused: ae === p.querySelector('input'), rect: p.getBoundingClientRect().toJSON() };
+});
+// The chip's source and the TeX KaTeX drew it from (its annotation).
+const v3280ChipState = (page, i) => page.evaluate((k) => {
+  const c = document.querySelectorAll('.ed-block .ed-math')[k || 0];
+  if (!c) return null;
+  const a = c.querySelector('annotation');
+  return { raw: c.getAttribute('data-md2doc-math'), tex: a ? a.textContent : null, open: c.hasAttribute('data-ed-open'),
+    rect: c.getBoundingClientRect().toJSON() };
+}, i);
+
+check('v3280 inline math: a paragraph holding $…$ is edited in place, the formula kept', DESKTOP, async (page, boot) => {
+  const p = page.locator('.ed-block[data-block-type="paragraph"] p').first();
+  assert.strictEqual(await p.getAttribute('contenteditable'), 'true', 'armed');
+  await p.click({ position: { x: 4, y: 8 } }); await page.keyboard.press('End');
+  await page.keyboard.type('X');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W$ 為寬度。X\n\nOmega.\n');
+}, { md: V3280_MATH });
+check('v3280 inline math: a press on the formula opens its LaTeX under it; typing redraws it; Enter puts the caret after it', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  const pop = await v3280Pop(page);
+  const chip = await v3280ChipState(page);
+  assert.ok(pop && pop.focused, 'the field has the focus');
+  assert.strictEqual(pop.value, 'W');
+  assert.ok(chip.open, 'the chip is marked open');
+  assert.ok(pop.rect.top >= chip.rect.bottom && pop.rect.top - chip.rect.bottom <= 12, 'under the chip: ' + JSON.stringify([pop.rect, chip.rect]));
+  assert.ok(Math.abs(pop.rect.left - chip.rect.left) <= 1, 'at the chip\'s left edge');
+  await page.keyboard.type('_{bus}'); await wait(150);
+  assert.deepStrictEqual(await v3280ChipState(page).then((c) => [c.raw, c.tex]), ['$W_{bus}$', 'W_{bus}'], 'redrawn while typing');
+  await page.keyboard.press('Enter'); await wait(150);
+  assert.strictEqual(await v3280Pop(page), null, 'closed');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.tagName), 'P', 'back in the paragraph');
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W_{bus}$ Z 為寬度。\n\nOmega.\n', 'the caret was right after the formula; a space keeps it a formula');
+}, { md: V3280_MATH });
+check('v3280 inline math: LaTeX that does not parse says so in red and keeps the last good drawing', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  await page.keyboard.type('^{2}}'); await wait(150);
+  const pop = await v3280Pop(page);
+  assert.ok(/^LaTeX 有誤：/.test(pop.err), pop.err);
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-math-err')).color), 'rgb(207, 34, 46)');
+  assert.strictEqual((await v3280ChipState(page)).raw, '$W^{2}$', 'the last good source');
+  await page.keyboard.press('Escape'); await wait(150);
+  assert.strictEqual(await v3280Pop(page), null);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W^{2}$ 為寬度。\n\nOmega.\n');
+}, { md: V3280_MATH });
+check('v3280 inline math: a press elsewhere closes the field and writes it; one Ctrl+Z takes it back', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  await page.keyboard.press('End'); await page.keyboard.type('+1'); await wait(100);
+  await page.locator('.ed-block[data-block-type="paragraph"] p', { hasText: 'Omega.' }).click(); await renderIdle(page);
+  assert.strictEqual(await v3280Pop(page), null);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n其中 $W+1$ 為寬度。\n\nOmega.\n');
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_MATH);
+}, { md: V3280_MATH });
+check('v3280 inline math: Backspace right after the formula removes it whole', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('Backspace'); await wait(100);
+  assert.strictEqual(await page.locator('.ed-block .ed-math').count(), 0);
+  // The two spaces left around it: the browser may keep one as U+00A0.
+  assert.strictEqual((await commitAndRead(page, boot)).replace(/\u00a0/g, ' '), '# Doc\n\n其中  為寬度。\n\nOmega.\n');
+}, { md: V3280_MATH });
+check('v3280 inline math: a field left empty removes the formula', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  await page.keyboard.press('Backspace'); await page.keyboard.press('Enter'); await wait(150);
+  assert.strictEqual(await page.locator('.ed-block .ed-math').count(), 0);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中  為寬度。\n\nOmega.\n');
+}, { md: V3280_MATH });
+check('v3280 inline math: a typed $ next to a formula is escaped, so nothing new turns into math', DESKTOP, async (page, boot) => {
+  const p = page.locator('.ed-block[data-block-type="paragraph"] p').first();
+  await p.click({ position: { x: 4, y: 8 } }); await page.keyboard.press('End');
+  await page.keyboard.type(' 約 $5 與 $6 元');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W$ 為寬度。 約 \\$5 與 \\$6 元\n\nOmega.\n');
+}, { md: V3280_MATH });
+check('v3280 inline math: formulas in a list item and a table cell open the same field', DESKTOP, async (page, boot) => {
+  await v3280Chip(page, 0).click(); await wait(300);
+  await page.keyboard.press('End'); await page.keyboard.type('_1'); await page.keyboard.press('Enter'); await wait(150);
+  await v3280Chip(page, 1).click(); await wait(300);
+  assert.strictEqual((await v3280Pop(page)).value, 'y');
+  await page.keyboard.press('End'); await page.keyboard.type('_2'); await page.keyboard.press('Enter'); await wait(150);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n- item $x_1$ here\n\n| k | v |\n|---|---|\n| a | $y_2$ |\n');
+}, { md: '# Doc\n\n- item $x$ here\n\n| k | v |\n|---|---|\n| a | $y$ |\n' });
+check('v3280 inline math: an IME character composed right after the formula lands after it', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  await page.keyboard.press('Enter'); await wait(150);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: '你' });
+  await renderIdle(page); await wait(100);
+  assert.strictEqual(await page.locator('.ed-block .ed-math').count(), 1, 'the formula is still one chip');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W$ 你 為寬度。\n\nOmega.\n');
+}, { md: V3280_MATH, engines: ['chromium'] });
+check('v3280 inline math: an IME composition in the LaTeX field is not taken as Enter', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄅ', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: '寬' });
+  await wait(150);
+  assert.strictEqual((await v3280Pop(page)).value, 'W寬', 'still open');
+  await page.keyboard.press('Enter'); await wait(150);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W寬$ 為寬度。\n\nOmega.\n');
+}, { md: V3280_MATH, engines: ['chromium'] });
+check('v3280 inline math: the caret steps over the formula with the arrow keys', DESKTOP, async (page, boot) => {
+  await v3280Chip(page).click(); await wait(300);
+  await page.keyboard.press('Escape'); await wait(150);
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
+  await page.keyboard.type('Q');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中Q $W$ 為寬度。\n\nOmega.\n');
+}, { md: V3280_MATH });
+
+const V3280_BLOCK = '# Doc\n\n$$\nR = \\frac{a}{b}\n$$\n\nOmega.\n';
+const v3280Block = (page) => page.evaluate(() => {
+  const b = document.querySelector('.ed-block[data-block-type="blockKatex"]');
+  const ta = b.querySelector('textarea.ed-mathblock-src');
+  const k = b.querySelector('.katex-display');
+  const a = k && k.querySelector('annotation');
+  return { open: b.hasAttribute('data-ed-math-edit'), value: ta ? ta.value : null, focused: !!ta && document.activeElement === ta,
+    tex: a ? a.textContent : null, err: (b.querySelector('.ed-math-err') || {}).textContent || '',
+    legend: (b.querySelector('.ed-mathblock-legend') || {}).textContent || '',
+    formula: k ? k.getBoundingClientRect().toJSON() : null, field: ta ? ta.getBoundingClientRect().toJSON() : null };
+});
+check('v3280 block math: a press opens the LaTeX under the formula, which redraws as you type; Esc writes it', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  let st = await v3280Block(page);
+  assert.ok(st.open && st.focused, 'open, the field focused');
+  assert.strictEqual(st.value, 'R = \\frac{a}{b}');
+  assert.ok(st.field.top >= st.formula.bottom, 'the field is under the formula');
+  assert.strictEqual(st.legend, 'Esc 或點外面：完成Ctrl+Enter：完成');
+  await page.keyboard.type(' + c'); await wait(150);
+  st = await v3280Block(page);
+  assert.strictEqual(st.tex, 'R = \\frac{a}{b} + c', 'redrawn');
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual((await v3280Block(page)).open, false);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + c\n$$\n\nOmega.\n');
+}, { md: V3280_BLOCK });
+check('v3280 block math: LaTeX that does not parse keeps the last good formula, red, and that is what is written', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  await page.keyboard.type(' + \\frac{'); await wait(150);
+  const st = await v3280Block(page);
+  assert.ok(/^LaTeX 有誤：/.test(st.err), st.err);
+  // ' + \\' to ' + \\frac{' never parse: ' + ' is the last good LaTeX.
+  assert.strictEqual(st.tex, 'R = \\frac{a}{b} + ', 'the last good drawing');
+  await page.keyboard.press('Control+Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \n$$\n\nOmega.\n');
+}, { md: V3280_BLOCK });
+check('v3280 block math: a press elsewhere writes it; one Ctrl+Z takes it back; a press inside keeps it open', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  await page.keyboard.type('^2');
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(150);
+  assert.ok((await v3280Block(page)).focused, 'a press on the formula keeps the field');
+  await page.locator('.ed-block[data-block-type="paragraph"] p', { hasText: 'Omega.' }).click(); await renderIdle(page);
+  assert.strictEqual((await v3280Block(page)).open, false);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b}^2\n$$\n\nOmega.\n');
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_BLOCK);
+}, { md: V3280_BLOCK });
+check('v3280 block math: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await page.evaluate(() => document.title.startsWith('●')), false, 'clean');
+  assert.strictEqual(await saveAndRead(page, boot), V3280_BLOCK);
+}, { md: V3280_BLOCK });
+
+const V3280_FN = '# Doc\n\nAlpha[^1] text.\n\n[^1]: Note one.\n\nOmega.\n';
+const v3280Fn = (page) => page.locator('.ed-block[data-block-type="footnoteDef"] .fn-def-t').first();
+check('v3280 footnote: its text is edited after the number, which stays', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await v3280Fn(page).getAttribute('contenteditable'), 'true', 'armed');
+  assert.strictEqual(await page.locator('.fn-def-n').first().getAttribute('contenteditable'), 'false');
+  await v3280Fn(page).click(); await page.keyboard.press('End');
+  await page.keyboard.type(' More **bold**.');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha[^1] text.\n\n[^1]: Note one. More **bold**.\n\nOmega.\n');
+  assert.strictEqual(await page.locator('.fn-def-n').first().textContent(), '[1]');
+}, { md: V3280_FN });
+check('v3280 footnote: Enter and Shift+Enter make no new block; Backspace at its start joins nothing', DESKTOP, async (page, boot) => {
+  const n = await page.locator('.ed-block').count();
+  await v3280Fn(page).click(); await page.keyboard.press('End');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Shift+Enter'); await renderIdle(page);
+  await page.keyboard.press('Home'); await page.keyboard.press('Backspace'); await renderIdle(page);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await page.locator('.ed-block').count(), n, 'no block made or joined');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha[^1] text.\n\n[^1]: ZNote one.\n\nOmega.\n');
+}, { md: V3280_FN });
+check('v3280 footnote: a pasted block of text lands on its one line', DESKTOP, async (page, boot) => {
+  await v3280Fn(page).click(); await page.keyboard.press('End');
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', ' a\n\n# b\n- c');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await wait(150);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha[^1] text.\n\n[^1]: Note one. a # b - c\n\nOmega.\n');
+}, { md: V3280_FN });
+check('v3280 footnote: with the caret in a footnote the block buttons are off, the marks are not', DESKTOP, async (page) => {
+  await v3280Fn(page).click(); await page.keyboard.press('End'); await wait(150);
+  const off = await page.evaluate(() => ['headings', 'quote', 'code', 'list', 'ordered-list', 'check', 'table', 'line', 'image']
+    .filter((id) => { const b = document.querySelector('[data-ed-tb="' + id + '"]'); return b && !b.disabled && b.getAttribute('aria-disabled') !== 'true'; }));
+  assert.deepStrictEqual(off, [], 'enabled block buttons');
+  await page.keyboard.press('Shift+Home'); await wait(150);
+  assert.strictEqual(await page.evaluate(() => { const b = document.querySelector('[data-ed-tb="bold"]'); return !b.disabled && b.getAttribute('aria-disabled') !== 'true'; }), true, 'bold is on with a selection');
+}, { md: V3280_FN });
+check('v3280 footnote: a definition with continuation lines keeps the raw box', DESKTOP, async (page) => {
+  assert.strictEqual(await v3280Fn(page).getAttribute('contenteditable'), null, 'not armed');
+  await v3280Fn(page).click(); await wait(400);
+  assert.strictEqual(await page.locator('.ed-block[data-block-type="footnoteDef"] textarea.ed-raw').count(), 1);
+}, { md: '# Doc\n\nAlpha[^1] text.\n\n[^1]: Note one.\n    more.\n\nOmega.\n' });
+
+const V3280_FM = '---\ntitle: 規格\nversion: v4.2\n# kept comment\nauthor: 王小明\nreviewers:\n  - 林\n  - 陳\n---\n\n# Doc\n\nOmega.\n';
+const v3280Field = (page, key) => page.locator('.ed-block[data-ed-fm] .ed-fm-field[data-fm-key="' + key + '"]');
+const v3280Active = (page) => page.evaluate(() => document.activeElement.getAttribute('data-fm-key'));
+check('v3280 文件資訊: a value is edited in the card; Enter writes that one line and goes to the next field', DESKTOP, async (page, boot) => {
+  assert.deepStrictEqual(await page.locator('.ed-block[data-ed-fm] dt').allTextContents(), ['標題', '版本', '作者', 'reviewers']);
+  await v3280Field(page, 'version').click(); await page.keyboard.press('End');
+  await page.keyboard.type('.1'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await v3280Active(page), 'author', 'the next field');
+  await page.keyboard.type('（代）'); await page.keyboard.press('Tab'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM.replace('v4.2', 'v4.2.1').replace('王小明', '王小明（代）'));
+}, { md: V3280_FM });
+check('v3280 文件資訊: Shift+Tab goes back; Esc puts the value back and writes nothing', DESKTOP, async (page, boot) => {
+  await v3280Field(page, 'author').click(); await page.keyboard.press('Shift+Tab'); await renderIdle(page);
+  assert.strictEqual(await v3280Active(page), 'version');
+  await page.keyboard.type('ZZ'); await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await v3280Field(page, 'version').textContent(), 'v4.2');
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM);
+}, { md: V3280_FM });
+check('v3280 文件資訊: a value YAML would misread is quoted; a press on a label edits its value; one Ctrl+Z per field', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block[data-ed-fm] dt', { hasText: '標題' }).click(); await wait(150);
+  assert.strictEqual(await v3280Active(page), 'title');
+  await page.keyboard.press('Control+a'); await page.keyboard.type('A: B #1');
+  await page.locator('.ed-block[data-block-type="paragraph"] p', { hasText: 'Omega.' }).click(); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM.replace('title: 規格', 'title: "A: B #1"'));
+  assert.strictEqual(await v3280Field(page, 'title').textContent(), 'A: B #1', 'shown as typed');
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_FM);
+}, { md: V3280_FM });
+check('v3280 文件資訊: a nested value opens the raw box', DESKTOP, async (page) => {
+  await page.locator('.ed-block[data-ed-fm] .ed-fm-lock').click(); await wait(500);
+  assert.strictEqual(await page.locator('.ed-block[data-block-type="frontMatter"] textarea.ed-raw').count(), 1);
+}, { md: V3280_FM });
+check('v3280 文件資訊: the fields line up with their labels inside the card', DESKTOP, async (page) => {
+  const g = await page.evaluate(() => {
+    const card = document.querySelector('.ed-block[data-ed-fm] dl.doc-meta').getBoundingClientRect();
+    return [...document.querySelectorAll('.ed-block[data-ed-fm] dt')].map((dt) => {
+      const dd = dt.nextElementSibling;
+      const a = dt.getBoundingClientRect(), b = dd.getBoundingClientRect();
+      return { mid: Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2), inside: b.left > card.left && b.right <= card.right + 0.5, gap: b.left - a.right };
+    });
+  });
+  for (const r of g.slice(0, 3)) {
+    assert.ok(r.mid <= 2, 'label and value share a row: ' + JSON.stringify(g));
+    assert.ok(r.inside, 'inside the card: ' + JSON.stringify(g));
+    assert.ok(r.gap > 0, 'the value is right of its label');
+  }
+}, { md: V3280_FM });
