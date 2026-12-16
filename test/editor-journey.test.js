@@ -3194,6 +3194,9 @@ async function main() {
     { sel: '.ed-te-drop-indicator',    after: 'gone-on-drag-end' },
     { sel: '.ed-block-drop-indicator', after: 'gone-on-drag-end' },
     { sel: '.ed-seltb',                after: 'reposition-or-gone' },
+    // v3.28.0 (3b): the inline formula's LaTeX field hangs under its chip; a
+    // scroll carries it along, and it closes once the chip has left the view.
+    { sel: '.ed-mathpop',              after: 'reposition-or-gone' },
     // v3.4.0 batch3 Task 6。兩者都由 `journey: wave/T6j` 這一列驅動（在本檔
     // 尾端的 wave 區塊裡，因為它需要那邊的 fixture 與開啟手勢）。
     //
@@ -4056,6 +4059,29 @@ async function main() {
       '的 `capture: true` 被拿掉了。got ' + JSON.stringify(after));
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: V3b an inner .toc-list scroll still closes the overlays (capture phase) — OK');
+  }
+
+  // ── reposition-or-gone：.ed-mathpop（v3.28.0 3b 的公式欄）─────────────
+  if (seg.scenario('V3 .ed-mathpop follows its formula, then goes')) {
+    for (const dy of [60, 3000]) {
+      const ctx = await newPage('# H\n\nWidth $W$ here.\n\n' + V3_FILL + '\n');
+      await setViewportSettled(ctx.page, { width: 1400, height: 800 });
+      await ctx.page.click('.ed-block .ed-math');
+      await ctx.page.waitForSelector('.ed-mathpop', { timeout: 4000 });
+      const before = await overlayState(ctx.page, '.ed-mathpop');
+      assertRaised(before, '.ed-mathpop');
+      await scrollBy(ctx.page, dy);
+      const after = await overlayState(ctx.page, '.ed-mathpop');
+      if (dy === 60) {
+        assert.ok(isLive(after), '.ed-mathpop 公式仍在視窗內時必須留著，got ' + JSON.stringify(after));
+        assert.strictEqual(after.top, before.top - dy, '.ed-mathpop 必須跟著公式移動 ' + dy + 'px');
+      } else {
+        assert.ok(isGone(after), '.ed-mathpop 公式捲出視窗後必須消失，got ' + JSON.stringify(after));
+        assert.strictEqual(await ctx.page.evaluate(() => document.activeElement.tagName), 'P', 'the caret is back in the paragraph');
+      }
+      await ctx.page.close(); ctx.srv.close();
+    }
+    console.log('journey: V3 .ed-mathpop follows its formula, then goes — OK');
   }
 
   // ── reposition-or-gone：.ed-seltb ───────────────────────────────────
