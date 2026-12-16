@@ -1945,7 +1945,7 @@ function assertNoAutoCloseFor(server, ms) {
     console.log('server: POST /api/save-conflict writes <name>.conflict-<stamp>.md beside the document only — OK');
   }
 
-  // v3.25.0: POST /api/export (the edit page's 匯出) and /api/export-open.
+  // v3.26.0: POST /api/export (the edit page's 匯出) and /api/export-open.
   {
     const { spawnSync } = require('child_process');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-srv-export-'));

@@ -1,10 +1,13 @@
-//! Native dialogs. Copy is English, matching md2doc's UI.
+//! Native dialogs. Copy is Traditional Chinese (zh-TW), matching md2doc's UI
+//! since v3.25.0; the log files stay English (diagnostic).
 //!
-//! The status dialog is a TaskDialog with four custom buttons: the native look
-//! on Windows 10/11 for a few lines of code, and custom buttons (not the common
-//! Close button) so every label is exactly the English copy whatever the
-//! Windows display language. It needs Common Controls v6, which build.rs
-//! embeds through md2doc.exe.manifest.
+//! The status dialog is a TaskDialog whose four custom buttons are command
+//! links (`TDF_USE_COMMAND_LINKS`): stacked vertically, full width, in the
+//! order of `BUTTONS`, Close the last of them (v3.25.0, owner decision; until
+//! then one horizontal row). Custom buttons, not the common Close button, so
+//! every label is exactly this copy whatever the Windows display language.
+//! The text is drawn in the system UI font, which Windows links to a CJK face.
+//! It needs Common Controls v6, which build.rs embeds through md2doc.exe.manifest.
 
 use crate::registry::DefaultState;
 
@@ -16,11 +19,28 @@ const ID_SETTINGS: i32 = 102;
 const ID_CLOSE: i32 = 103;
 
 pub const BUTTONS: [(i32, &str); 4] = [
-    (ID_REGISTER, "Make md2doc the .md app"),
-    (ID_UNREGISTER, "Unregister"),
-    (ID_SETTINGS, "Open Windows default apps settings"),
-    (ID_CLOSE, "Close"),
+    (ID_REGISTER, "設為 .md 的預設程式"),
+    (ID_UNREGISTER, "取消登記"),
+    (ID_SETTINGS, "開啟 Windows 預設應用程式設定"),
+    (ID_CLOSE, "關閉"),
 ];
+
+/// `TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS`: Esc and the title
+/// bar's ✕ still close the dialog, and the buttons stack as command links.
+/// Spelled as numbers so the Linux tests can pin it; the Windows build checks
+/// it against windows-sys's constants.
+pub const DIALOG_FLAGS: i32 = 0x0008 | 0x0010;
+
+/// The error MessageBox's title and the dialog's window title.
+pub const TITLE: &str = "md2doc";
+
+pub fn register_failed(e: &dyn std::fmt::Display) -> String {
+    format!("登記失敗：{e}")
+}
+
+pub fn unregister_failed(e: &dyn std::fmt::Display) -> String {
+    format!("取消登記失敗：{e}")
+}
 
 /// The exe path inside a registered open command (`"<exe>" "%1"`).
 fn exe_of_command(cmd: &str) -> &str {
@@ -33,14 +53,14 @@ fn exe_of_command(cmd: &str) -> &str {
 
 /// Shown under the buttons (the dialog's footer).
 pub const UNREGISTER_NOTE: &str =
-    "Unregistering also clears the default app for .md and .markdown; Windows will ask which app to use.";
+    "取消登記也會清除 .md 與 .markdown 的預設程式，之後 Windows 會再問你要用哪個程式開啟。";
 
 /// Whether a double-click on a `.md` opens md2doc (issue #97).
 pub fn default_line(state: DefaultState) -> &'static str {
     match state {
-        DefaultState::Md2doc => "Double-click opens .md files in md2doc.",
-        DefaultState::Other => "Double-click opens .md files in another app.",
-        DefaultState::NoDefault => ".md files have no default app.",
+        DefaultState::Md2doc => "按兩下 .md 檔會用 md2doc 開啟。",
+        DefaultState::Other => "按兩下 .md 檔會用其他程式開啟。",
+        DefaultState::NoDefault => ".md 檔目前沒有預設程式。",
     }
 }
 
@@ -51,8 +71,8 @@ pub fn full_status(version: &str, command: Option<&str>, state: DefaultState) ->
 
 pub fn status_text(version: &str, command: Option<&str>) -> String {
     match command {
-        None => format!("md2doc {version}\nNot registered as a .md app."),
-        Some(c) => format!("md2doc {version}\nRegistered for .md and .markdown:\n{}", exe_of_command(c)),
+        None => format!("md2doc {version}\n尚未登記為 .md 的開啟程式。"),
+        Some(c) => format!("md2doc {version}\n已登記為 .md 與 .markdown 的開啟程式：\n{}", exe_of_command(c)),
     }
 }
 
@@ -61,7 +81,7 @@ pub fn status_text(version: &str, command: Option<&str>) -> String {
 pub fn error(text: &str) {
     use crate::registry::apply::wide;
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
-    let (text, title) = (wide(text), wide("md2doc"));
+    let (text, title) = (wide(text), wide(TITLE));
     // SAFETY: both buffers are NUL-terminated and outlive the call.
     unsafe {
         MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
@@ -79,9 +99,11 @@ mod win {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, S_FALSE, S_OK, WPARAM};
     use windows_sys::Win32::UI::Controls::{
         TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDE_CONTENT,
-        TDF_ALLOW_DIALOG_CANCELLATION, TDM_ENABLE_BUTTON, TDM_SET_ELEMENT_TEXT, TDN_BUTTON_CLICKED,
-        TDN_CREATED,
+        TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS, TDM_ENABLE_BUTTON, TDM_SET_ELEMENT_TEXT,
+        TDN_BUTTON_CLICKED, TDN_CREATED,
     };
+
+    const _: () = assert!(DIALOG_FLAGS == (TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS));
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, SW_SHOWNORMAL};
     use windows_sys::core::HRESULT;
@@ -158,12 +180,12 @@ mod win {
             }
             TDN_BUTTON_CLICKED => match wparam as i32 {
                 ID_REGISTER => {
-                    let note = registry::register(&state.root, &state.exe).err().map(|e| format!("Registration failed: {e}"));
+                    let note = registry::register(&state.root, &state.exe).err().map(|e| register_failed(&e));
                     state.refresh(hwnd, note);
                     S_FALSE // keep the dialog open
                 }
                 ID_UNREGISTER => {
-                    let note = registry::unregister(&state.root).err().map(|e| format!("Unregister failed: {e}"));
+                    let note = registry::unregister(&state.root).err().map(|e| unregister_failed(&e));
                     state.refresh(hwnd, note);
                     S_FALSE
                 }
@@ -181,13 +203,14 @@ mod win {
         }
     }
 
-    /// The no-argument dialog: status plus Make default / Unregister / settings / Close,
-    /// with what Unregister does to the default app in the footer.
+    /// The no-argument dialog: status, then four stacked command links (make default /
+    /// unregister / settings / close), with what Unregister does to the default app
+    /// in the footer.
     pub fn show_main(root: &RegRoot, exe: &Path) {
         let mut state = State { root: root.clone(), exe: exe.to_path_buf(), content: Vec::new() };
         let (text, _) = state.status(None);
         state.content = wide(&text);
-        let title = wide("md2doc");
+        let title = wide(TITLE);
         let footer = wide(UNREGISTER_NOTE);
         let labels: Vec<Vec<u16>> = BUTTONS.iter().map(|(_, l)| wide(l)).collect();
         let buttons: Vec<TASKDIALOG_BUTTON> = BUTTONS
@@ -198,7 +221,7 @@ mod win {
         // SAFETY: a zeroed TASKDIALOGCONFIG is the documented "all defaults" value.
         let mut cfg: TASKDIALOGCONFIG = unsafe { std::mem::zeroed() };
         cfg.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
-        cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+        cfg.dwFlags = DIALOG_FLAGS;
         cfg.pszWindowTitle = title.as_ptr();
         cfg.pszContent = state.content.as_ptr();
         cfg.pszFooter = footer.as_ptr();
@@ -220,14 +243,14 @@ mod tests {
 
     #[test]
     fn status_unregistered() {
-        assert_eq!(status_text("3.19.0", None), "md2doc 3.19.0\nNot registered as a .md app.");
+        assert_eq!(status_text("3.19.0", None), "md2doc 3.19.0\n尚未登記為 .md 的開啟程式。");
     }
 
     #[test]
     fn status_registered() {
         assert_eq!(
             status_text("3.19.0", Some(r#""C:\t\md2doc.exe" "%1""#)),
-            "md2doc 3.19.0\nRegistered for .md and .markdown:\nC:\\t\\md2doc.exe"
+            "md2doc 3.19.0\n已登記為 .md 與 .markdown 的開啟程式：\nC:\\t\\md2doc.exe"
         );
     }
 
@@ -235,42 +258,58 @@ mod tests {
     fn status_registered_with_spaces_and_unquoted() {
         assert_eq!(
             status_text("1.0.0", Some(r#""C:\My Apps\md2doc\md2doc.exe" "%1""#)),
-            "md2doc 1.0.0\nRegistered for .md and .markdown:\nC:\\My Apps\\md2doc\\md2doc.exe"
+            "md2doc 1.0.0\n已登記為 .md 與 .markdown 的開啟程式：\nC:\\My Apps\\md2doc\\md2doc.exe"
         );
         assert_eq!(
             status_text("1.0.0", Some(r"C:\t\md2doc.exe %1")),
-            "md2doc 1.0.0\nRegistered for .md and .markdown:\nC:\\t\\md2doc.exe"
+            "md2doc 1.0.0\n已登記為 .md 與 .markdown 的開啟程式：\nC:\\t\\md2doc.exe"
         );
     }
 
     #[test]
     fn status_default_line() {
         use crate::registry::DefaultState::*;
-        assert_eq!(default_line(Md2doc), "Double-click opens .md files in md2doc.");
-        assert_eq!(default_line(Other), "Double-click opens .md files in another app.");
-        assert_eq!(default_line(NoDefault), ".md files have no default app.");
+        assert_eq!(default_line(Md2doc), "按兩下 .md 檔會用 md2doc 開啟。");
+        assert_eq!(default_line(Other), "按兩下 .md 檔會用其他程式開啟。");
+        assert_eq!(default_line(NoDefault), ".md 檔目前沒有預設程式。");
         assert_eq!(
             full_status("3.20.1", Some(r#""C:\t\md2doc.exe" "%1""#), Md2doc),
-            "md2doc 3.20.1\nRegistered for .md and .markdown:\nC:\\t\\md2doc.exe\nDouble-click opens .md files in md2doc."
+            "md2doc 3.20.1\n已登記為 .md 與 .markdown 的開啟程式：\nC:\\t\\md2doc.exe\n按兩下 .md 檔會用 md2doc 開啟。"
         );
         assert_eq!(
             full_status("3.20.1", None, NoDefault),
-            "md2doc 3.20.1\nNot registered as a .md app.\n.md files have no default app."
+            "md2doc 3.20.1\n尚未登記為 .md 的開啟程式。\n.md 檔目前沒有預設程式。"
         );
         assert_eq!(
             UNREGISTER_NOTE,
-            "Unregistering also clears the default app for .md and .markdown; Windows will ask which app to use."
+            "取消登記也會清除 .md 與 .markdown 的預設程式，之後 Windows 會再問你要用哪個程式開啟。"
         );
     }
 
     #[test]
     fn button_labels_exact() {
+        // Top to bottom: the dialog stacks them as command links in this order.
         assert_eq!(BUTTONS.map(|(_, l)| l), [
-            "Make md2doc the .md app",
-            "Unregister",
-            "Open Windows default apps settings",
-            "Close",
+            "設為 .md 的預設程式",
+            "取消登記",
+            "開啟 Windows 預設應用程式設定",
+            "關閉",
         ]);
+        assert_eq!(BUTTONS.map(|(id, _)| id), [ID_REGISTER, ID_UNREGISTER, ID_SETTINGS, ID_CLOSE]);
         assert_eq!(SETTINGS_URI, "ms-settings:defaultapps");
+    }
+
+    #[test]
+    fn command_links_and_cancellation() {
+        // TDF_ALLOW_DIALOG_CANCELLATION (0x08): Esc and ✕ close; TDF_USE_COMMAND_LINKS (0x10): vertical.
+        assert_eq!(DIALOG_FLAGS, 0x18);
+        assert_eq!(TITLE, "md2doc");
+    }
+
+    #[test]
+    fn error_texts() {
+        let e = std::io::Error::other("拒絕存取。");
+        assert_eq!(register_failed(&e), "登記失敗：拒絕存取。");
+        assert_eq!(unregister_failed(&e), "取消登記失敗：拒絕存取。");
     }
 }

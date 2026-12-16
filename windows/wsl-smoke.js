@@ -406,7 +406,7 @@ async function main(argv) {
         if (lx('test -e "$1" && echo there || echo gone', [`${dir}/assets/pasted.png`]).trim() !== 'gone') fail('still there');
     });
 
-    // v3.25.0: the edit page's 匯出 writes beside the .md, i.e. into the
+    // v3.26.0: the edit page's 匯出 writes beside the .md, i.e. into the
     // distro through \\wsl.localhost; checked from inside the distro.
     await check('匯出 writes a PDF and an HTML into the distro beside the .md', async () => {
         if (!sess) fail('no session');

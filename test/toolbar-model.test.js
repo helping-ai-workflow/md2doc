@@ -16,7 +16,7 @@ function ok(cond, msg) {
 // --- BUTTONS roster ----------------------------------------------------------
 
 ok(Array.isArray(tm.BUTTONS), 'BUTTONS is an array');
-eq(tm.BUTTONS.length, 23, '23 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.25.0 加了匯出）');
+eq(tm.BUTTONS.length, 23, '23 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出）');
 ok(!tm.BUTTONS.some((b) => b.id === 'capture'), 'v3.21.3: the camera lives in the outline header, not the toolbar');
 ok(!tm.BUTTONS.some((b) => b.id === 'preview'), 'the source-mode button is gone');
 
@@ -70,12 +70,12 @@ for (const g of tm.GROUPS) {
     'group ' + g + ' roster matches spec §4 table');
 }
 
-// v3.25.0: 匯出 sits directly after 存檔, before the first separator.
+// v3.26.0: 匯出 sits directly after 存檔, before the first separator.
 eq(ids.slice(0, 2), ['save', 'export'], 'export is the second button, right after save');
 eq(tm.BUTTONS[1].icon, 'download', 'export draws the Lucide download icon');
 eq(tm.BUTTONS[1].title, '匯出', 'export title / aria-label is 匯出');
 
-// v3.25.0: never disabled except while an export runs — no block, a clean
+// v3.26.0: never disabled except while an export runs — no block, a clean
 // document, a continuation paragraph, an empty transient all leave it on.
 {
   const ctxs = [

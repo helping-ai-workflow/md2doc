@@ -143,7 +143,7 @@ async function checkEditLibs(url, fileId) {
     process.stdout.write(`[smoke] edit page engines served (${EDIT_LIBS.join(', ')}) and a Graphviz preview drawn in the worker\n`);
 }
 
-// v3.25.0: the edit page's 匯出 through the launcher's session (Edge is the
+// v3.26.0: the edit page's 匯出 through the launcher's session (Edge is the
 // browser the launcher hands node): a PDF and a single-file HTML of the page's
 // text, written beside the .md, then the 開啟資料夾 route answering.
 async function checkExport(url, fileId, file, text) {
