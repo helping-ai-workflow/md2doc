@@ -4,15 +4,22 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const assert = require('assert');
-const { createEditorServer, assertBlockRangesFit, writeDocument } = require('../lib/editor/server.js');
+const {
+  createEditorServer, assertBlockRangesFit, writeDocument, writeConflictCopy, conflictCopyName,
+  nonceOwnScripts, sessionCookieFor,
+} = require('../lib/editor/server.js');
 const { isWslUncPath, inputNotFoundMessage } = require('../lib/wsl-path.js');
 
-function req(port, method, p, body) {
+// v3.22.1: sends the server's session cookie (every route needs it) unless
+// `opts.cookie` says otherwise (null: none at all).
+function req(port, method, p, body, opts = {}) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
+    const headers = data ? { 'content-type': 'application/json' } : {};
+    const cookie = opts.cookie === undefined ? sessionCookieFor(port) : opts.cookie;
+    if (cookie) headers.cookie = cookie;
     const r = http.request(
-      { host: '127.0.0.1', port, method, path: p,
-        headers: data ? { 'content-type': 'application/json' } : {} },
+      { host: '127.0.0.1', port, method, path: p, headers },
       (res) => {
         let buf = '';
         res.on('data', (c) => (buf += c));
@@ -49,7 +56,8 @@ function openAlive(port, fileId, clientId) {
   return new Promise((resolve, reject) => {
     const r = http.request(
       { host: '127.0.0.1', port, method: 'GET',
-        path: '/api/alive?fileId=' + fileId + '&clientId=' + encodeURIComponent(clientId) },
+        path: '/api/alive?fileId=' + fileId + '&clientId=' + encodeURIComponent(clientId),
+        headers: { cookie: sessionCookieFor(port) } },
       (res) => {
         res.on('data', () => {}); // drain keepalive comments; never 'end's on its own
         resolve({ status: res.statusCode, headers: res.headers, close: () => req.destroy() });
@@ -248,7 +256,7 @@ function assertNoAutoCloseFor(server, ms) {
     for (const p of ['/api/render', '/api/save', '/api/ping', '/api/preview']) {
       const bare = await new Promise((resolve, reject) => {
         const r = http.request(
-          { host: '127.0.0.1', port: srv.port, method: 'POST', path: p, headers: {} },
+          { host: '127.0.0.1', port: srv.port, method: 'POST', path: p, headers: { cookie: srv.cookie } },
           (res) => {
             let buf = '';
             res.on('data', (c) => (buf += c));
@@ -262,7 +270,7 @@ function assertNoAutoCloseFor(server, ms) {
     const wrongCt = await new Promise((resolve, reject) => {
       const r = http.request(
         { host: '127.0.0.1', port: srv.port, method: 'POST', path: '/api/render',
-          headers: { 'content-type': 'text/plain' } },
+          headers: { 'content-type': 'text/plain', cookie: srv.cookie } },
         (res) => {
           let buf = '';
           res.on('data', (c) => (buf += c));
@@ -313,7 +321,7 @@ function assertNoAutoCloseFor(server, ms) {
     fs.writeFileSync(mdPath, '# H\r\n\r\npara\r\n', 'utf8');
     const srv = await createEditorServer({ files: [mdPath], clientJs: '' });
     try {
-      const html = await (await fetch(srv.urlFor(mdPath))).text();
+      const html = await (await fetch(srv.pageUrlFor(mdPath), { headers: { cookie: srv.cookie } })).text();
       const m = /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(html);
       assert.ok(m, '__ED__ payload must be present');
       const ed = JSON.parse(m[1].replace(/\\u003c/g, '<'));
@@ -331,7 +339,7 @@ function assertNoAutoCloseFor(server, ms) {
     fs.writeFileSync(mdPath, '# H\n\npara\n', 'utf8');
     const srv = await createEditorServer({ files: [mdPath], clientJs: '' });
     try {
-      const html = await (await fetch(srv.urlFor(mdPath))).text();
+      const html = await (await fetch(srv.pageUrlFor(mdPath), { headers: { cookie: srv.cookie } })).text();
       const ed = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(html)[1].replace(/\\u003c/g, '<'));
       assert.strictEqual(ed.eol, '\n');
     } finally { srv.close(); }
@@ -352,7 +360,7 @@ function assertNoAutoCloseFor(server, ms) {
     try {
       const ed = JSON.parse(
         /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(
-          await (await fetch(srv.urlFor(mdPath))).text())[1].replace(/\\u003c/g, '<'));
+          await (await fetch(srv.pageUrlFor(mdPath), { headers: { cookie: srv.cookie } })).text())[1].replace(/\\u003c/g, '<'));
       assert.strictEqual(ed.eol, '\n',
         'a mixed file whose MAJORITY terminator is LF must report eol === LF, got: ' +
         JSON.stringify(ed.eol));
@@ -370,7 +378,7 @@ function assertNoAutoCloseFor(server, ms) {
     try {
       const ed = JSON.parse(
         /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(
-          await (await fetch(srv.urlFor(mdPath))).text())[1].replace(/\\u003c/g, '<'));
+          await (await fetch(srv.pageUrlFor(mdPath), { headers: { cookie: srv.cookie } })).text())[1].replace(/\\u003c/g, '<'));
       assert.strictEqual(ed.eol, '\r\n',
         'a mixed file whose MAJORITY terminator is CRLF must report eol === CRLF, got: ' +
         JSON.stringify(ed.eol));
@@ -391,7 +399,7 @@ function assertNoAutoCloseFor(server, ms) {
     fs.writeFileSync(mdPath, '# H\rpara\r', 'utf8');
     const srv = await createEditorServer({ files: [mdPath], clientJs: '' });
     try {
-      const html = await (await fetch(srv.urlFor(mdPath))).text();
+      const html = await (await fetch(srv.pageUrlFor(mdPath), { headers: { cookie: srv.cookie } })).text();
       const m = /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(html);
       assert.ok(m, '__ED__ payload must be present for a bare-CR file');
       const ed = JSON.parse(m[1].replace(/\\u003c/g, '<'));
@@ -445,7 +453,7 @@ function assertNoAutoCloseFor(server, ms) {
     try {
       const ed = JSON.parse(
         /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(
-          await (await fetch(srv.urlFor(mdPath))).text())[1].replace(/\\u003c/g, '<'));
+          await (await fetch(srv.pageUrlFor(mdPath), { headers: { cookie: srv.cookie } })).text())[1].replace(/\\u003c/g, '<'));
       assert.strictEqual(ed.eol, '\n',
         'a CR/CRLF tie must fall through to LF, as the majority-vote comment says, got: ' +
         JSON.stringify(ed.eol));
@@ -794,11 +802,13 @@ function assertNoAutoCloseFor(server, ms) {
     fs.writeFileSync(drawioPath, v1, 'utf8');
     const md1 = '# Pre\n\nPRE_V1_TEXT\n\n![d](single.drawio)\n\n```dot\ndigraph { a -> b }\n```\n';
     fs.writeFileSync(mdPath, md1, 'utf8');
-    const stripId = (b) => b.replace(/"drawioClientId":"[0-9a-f]+"/, '"drawioClientId":""');
+    // v3.22.1: each page also carries its own CSP nonce.
+    const stripId = (b) => b.replace(/"drawioClientId":"[0-9a-f]+"/, '"drawioClientId":""')
+      .replace(/ nonce="[A-Za-z0-9+/=]+"/g, ' nonce=""');
     // Bytes, decoded once: req() above appends each chunk as a string, which
     // splits a multi-byte character across chunks differently run to run.
     const getPage = (port) => new Promise((resolve, reject) => {
-      http.get({ host: '127.0.0.1', port, path: '/edit/0' }, (res) => {
+      http.get({ host: '127.0.0.1', port, path: '/edit/0', headers: { cookie: sessionCookieFor(port) } }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
@@ -1385,7 +1395,7 @@ function assertNoAutoCloseFor(server, ms) {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
     const del = (p, headers) => new Promise((resolve, reject) => {
       const r = http.request({ host: '127.0.0.1', port: srv.port, method: 'DELETE', path: p,
-        headers: Object.assign({ 'content-type': 'application/json' }, headers || {}) }, (res) => {
+        headers: Object.assign({ 'content-type': 'application/json', cookie: srv.cookie }, headers || {}) }, (res) => {
         let buf = '';
         res.on('data', (c) => (buf += c));
         res.on('end', () => resolve({ status: res.statusCode, body: buf }));
@@ -1512,7 +1522,7 @@ function assertNoAutoCloseFor(server, ms) {
       assert.strictEqual((await req(a.port, 'POST', '/api/theme', { theme: 'purple' })).status, 400);
       const bare = await new Promise((resolve, reject) => {
         const r = http.request({ host: '127.0.0.1', port: a.port, method: 'POST', path: '/api/theme',
-          headers: { 'content-type': 'text/plain' } }, (res) => { res.resume(); resolve(res.statusCode); });
+          headers: { 'content-type': 'text/plain', cookie: a.cookie } }, (res) => { res.resume(); resolve(res.statusCode); });
         r.on('error', reject); r.end('{"theme":"dark"}');
       });
       assert.strictEqual(bare, 415, 'a cross-site simple POST cannot set the theme');
@@ -1587,6 +1597,352 @@ function assertNoAutoCloseFor(server, ms) {
       fs.rmSync(wdir, { recursive: true, force: true });
     }
     console.log('server: writeDocument keeps mode (in place and by rename) and isWslUncPath — OK');
+  }
+
+
+  // v3.22.1 (batch 1): a file that is not UTF-8 (Big5 here) is never opened
+  // for editing and never written: before, GET decoded it with U+FFFD for every
+  // CJK character and the first save wrote those back.
+  {
+    const bdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-big5-'));
+    const big5 = path.join(bdir, 'big5.md');
+    // 「# 中文」 + a paragraph, in Big5: 中 = A4 A4, 文 = A4 E5.
+    const bytes = Buffer.concat([Buffer.from('# '), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]), Buffer.from('\n\ntext\n')]);
+    fs.writeFileSync(big5, bytes);
+    const utf = path.join(bdir, 'utf.md');
+    fs.writeFileSync(utf, '# ok\n');
+    const srv = await createEditorServer({ files: [big5, utf], clientJs: '' });
+    try {
+      const page = await req(srv.port, 'GET', '/edit/0');
+      assert.strictEqual(page.status, 422, 'a Big5 file is refused, not opened');
+      assert.ok(!page.body.includes('window.__ED__'), 'no editor on the refusal page');
+      // #i20 (20B): the owner-approved card.
+      assert.ok(page.body.includes('無法編輯 big5.md'), 'the title names the file: ' + page.body.slice(0, 400));
+      assert.ok(page.body.includes('這個檔案不是 UTF-8 編碼（可能是 Big5），直接編輯會損毀中文。'), 'the body says why');
+      assert.ok(page.body.includes('轉成 UTF-8 並開啟（原檔另存 .bak）') && page.body.includes('>關閉</button>'), 'both buttons');
+      const pageNonce = /script-src 'nonce-([^']+)'/.exec(page.headers['content-security-policy'])[1];
+      assert.strictEqual((page.body.match(/<script\b/g) || []).length, (page.body.match(new RegExp('<script nonce="' + pageNonce.replace(/[+/=]/g, (c) => '\\' + c) + '"', 'g')) || []).length,
+        'every script on the page carries its nonce');
+      const mtimeMs = fs.statSync(big5).mtimeMs;
+      const save = await req(srv.port, 'POST', '/api/save', { fileId: 0, content: '# 中文\n\ntext\n', baseMtimeMs: mtimeMs });
+      assert.strictEqual(save.status, 422, 'a save over a Big5 file is refused: ' + save.body);
+      assert.strictEqual(JSON.parse(save.body).error, 'not-utf8');
+      assert.ok(fs.readFileSync(big5).equals(bytes), 'the Big5 bytes are unchanged');
+      assert.deepStrictEqual(fs.readdirSync(bdir).sort(), ['big5.md', 'utf.md'], 'nothing else was written');
+      // A file that turns into Big5 after its page opened it is refused too.
+      const u = await req(srv.port, 'GET', '/edit/1');
+      assert.strictEqual(u.status, 200);
+      fs.writeFileSync(utf, bytes);
+      const late = await req(srv.port, 'POST', '/api/save', { fileId: 1, content: '# ok\n', baseMtimeMs: fs.statSync(utf).mtimeMs });
+      assert.strictEqual(late.status, 422, 'refused before the mtime compare: ' + late.body);
+      assert.ok(fs.readFileSync(utf).equals(bytes));
+    } finally {
+      srv.close();
+      fs.rmSync(bdir, { recursive: true, force: true });
+    }
+    // The CLI render warns once, on stderr, and still writes the HTML.
+    const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-big5cli-'));
+    try {
+      const src = path.join(cdir, 'b.md');
+      fs.writeFileSync(src, bytes);
+      const r = require('child_process').spawnSync(process.execPath,
+        [path.join(__dirname, '..', 'lib', 'md2doc.js'), src, path.join(cdir, 'b.html')], { encoding: 'utf8' });
+      assert.strictEqual(r.status, 0, r.stderr);
+      const warns = r.stderr.split('\n').filter((l) => /^\[WARN\] .* is not UTF-8 text/.test(l));
+      assert.strictEqual(warns.length, 1, 'one [WARN] line: ' + r.stderr);
+    } finally {
+      fs.rmSync(cdir, { recursive: true, force: true });
+    }
+    // #i20 (20B): the conversion. The original goes byte for byte to .bak, the
+    // file becomes its UTF-8 text, and the editor then opens it.
+    const kdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-big5conv-'));
+    try {
+      const f = path.join(kdir, 'spec.md');
+      fs.writeFileSync(f, bytes);
+      fs.writeFileSync(f + '.bak', 'an older backup\n');
+      const other = path.join(kdir, 'other.md');
+      const otherBytes = Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x80, 0x0a]); // not UTF-8, not Big5
+      fs.writeFileSync(other, otherBytes);
+      const srv = await createEditorServer({ files: [f, other], clientJs: '' });
+      try {
+        const declined = await req(srv.port, 'GET', '/edit/0');
+        assert.strictEqual(declined.status, 422);
+        assert.ok(fs.readFileSync(f).equals(bytes), 'opening the page writes nothing');
+        // Not Big5: no convert button, and the route refuses.
+        const op = await req(srv.port, 'GET', '/edit/1');
+        assert.ok(op.body.includes('這個檔案不是 UTF-8 編碼，直接編輯會損毀中文。') && !op.body.includes('可能是 Big5'), op.body.slice(0, 600));
+        assert.ok(!op.body.includes('轉成 UTF-8'), 'no convert button for a file that is not Big5');
+        const no = await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 1 });
+        assert.strictEqual(no.status, 422);
+        assert.ok(fs.readFileSync(other).equals(otherBytes) && !fs.existsSync(other + '.bak'), 'nothing written for it');
+        assert.strictEqual((await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 0 }, { cookie: null })).status, 403, 'token-protected');
+        const conv = await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 0 });
+        assert.strictEqual(conv.status, 200, conv.body);
+        assert.strictEqual(JSON.parse(conv.body).bak, 'spec.md.bak2', 'an existing .bak is never overwritten');
+        assert.strictEqual(fs.readFileSync(f + '.bak', 'utf8'), 'an older backup\n');
+        assert.ok(fs.readFileSync(f + '.bak2').equals(bytes), 'the .bak2 holds the original bytes');
+        assert.strictEqual(fs.readFileSync(f, 'utf8'), '# 中文\n\ntext\n', 'the file is the Big5 text in UTF-8');
+        assert.strictEqual((await req(srv.port, 'POST', '/api/convert-utf8', { fileId: 0 })).status, 409, 'already UTF-8');
+        const opened = await req(srv.port, 'GET', '/edit/0');
+        assert.strictEqual(opened.status, 200);
+        assert.ok(opened.body.includes('window.__ED__') && opened.body.includes('"fileName":"spec.md"'), 'the editor opens it');
+      } finally { srv.close(); }
+      // 「關閉」: nothing written, and the session ends when no tab of it is open.
+      fs.writeFileSync(f, bytes);
+      const before = fs.readdirSync(kdir).sort();
+      const one = await createEditorServer({ files: [f], clientJs: '' });
+      const ended = new Promise((resolve) => one.server.once('md2doc-auto-close', resolve));
+      const c = await req(one.port, 'POST', '/api/close-session', {});
+      assert.deepStrictEqual(JSON.parse(c.body), { closing: true });
+      assert.strictEqual(await ended, 'closed');
+      assert.ok(fs.readFileSync(f).equals(bytes));
+      assert.deepStrictEqual(fs.readdirSync(kdir).sort(), before, 'nothing written when declined');
+    } finally {
+      fs.rmSync(kdir, { recursive: true, force: true });
+    }
+    console.log('server: a non-UTF-8 (Big5) file is refused on open and on save, bytes unchanged; the CLI warns; 20B converts with a .bak — OK');
+  }
+
+  // v3.22.1 (batch 1): the session token. Any local process could find the
+  // port; now nothing answers without the cookie the launched URL hands out.
+  {
+    const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-token-'));
+    const md = path.join(tdir, 'doc.md');
+    fs.writeFileSync(md, '# T\n\nbody\n');
+    const srv = await createEditorServer({ files: [md], clientJs: '' });
+    const other = await createEditorServer({ files: [md], clientJs: '' });
+    try {
+      const launched = new URL(srv.urlFor(md));
+      assert.strictEqual(launched.pathname, '/edit/0');
+      const token = launched.searchParams.get('t');
+      assert.ok(/^[0-9a-f]{48}$/.test(token), 'the launched URL carries the token: ' + launched.href);
+      assert.strictEqual(srv.pageUrlFor(md), 'http://127.0.0.1:' + srv.port + '/edit/0');
+      // No cookie: every route is 403, and nothing leaks.
+      const mtimeMs = fs.statSync(md).mtimeMs;
+      const none = { cookie: null };
+      const page = await req(srv.port, 'GET', '/edit/0', null, none);
+      assert.strictEqual(page.status, 403);
+      assert.ok(page.body.includes('這個編輯頁需要用 md2doc 開啟時的連結。請從 md2doc 重新開啟檔案。'), 'the 403 page: ' + page.body.slice(-300));
+      assert.ok(!page.body.includes('window.__ED__') && !page.body.includes(String(mtimeMs)), 'no page, no mtime');
+      for (const [m, p, b] of [['POST', '/api/save', { fileId: 0, content: 'pwned\n', baseMtimeMs: 1 }],
+        ['POST', '/api/save', { fileId: 0, content: 'pwned\n', baseMtimeMs: mtimeMs }],
+        ['POST', '/api/render', { fileId: 0, content: 'x' }], ['POST', '/api/ping', { fileId: 0 }],
+        ['POST', '/api/asset', { fileId: 0, data: 'AA==', mime: 'image/png' }], ['POST', '/api/save-conflict', { fileId: 0, content: 'x' }],
+        ['POST', '/api/preview', { fileId: 0, lang: 'dot', source: 'digraph{a}' }], ['GET', '/api/lib/mermaid.js'],
+        ['GET', '/api/alive?fileId=0&clientId=x'], ['DELETE', '/api/asset?path=a.png'], ['GET', '/nothing']]) {
+        const r = await req(srv.port, m, p, b, none);
+        assert.strictEqual(r.status, 403, m + ' ' + p + ' without the cookie: ' + r.status);
+        assert.ok(!r.body.includes(String(mtimeMs)) && r.headers['x-md2doc-mtime'] === undefined, m + ' ' + p + ' leaks no mtime');
+      }
+      assert.strictEqual(fs.readFileSync(md, 'utf8'), '# T\n\nbody\n', 'nothing was saved');
+      // A wrong cookie, and the right token under another server's cookie name.
+      assert.strictEqual((await req(srv.port, 'GET', '/edit/0', null, { cookie: 'md2doc-' + srv.port + '=' + 'f'.repeat(48) })).status, 403);
+      assert.strictEqual((await req(srv.port, 'GET', '/edit/0', null, { cookie: other.cookie })).status, 403, "another session's cookie");
+      assert.strictEqual((await req(srv.port, 'GET', '/edit/0', null, { cookie: 'md2doc-' + other.port + '=' + token })).status, 403);
+      // The exchange: ?t= → 302 to the clean URL with the cookie.
+      const bad = await req(srv.port, 'GET', '/edit/0?t=' + 'f'.repeat(48), null, none);
+      assert.strictEqual(bad.status, 403);
+      assert.strictEqual(bad.headers['set-cookie'], undefined, 'a wrong token gets no cookie');
+      const ex = await req(srv.port, 'GET', launched.pathname + launched.search, null, none);
+      assert.strictEqual(ex.status, 302);
+      assert.strictEqual(ex.headers.location, '/edit/0', 'redirect to the clean URL');
+      const setCookie = ex.headers['set-cookie'][0];
+      assert.ok(/^md2doc-\d+=[0-9a-f]{48}; HttpOnly; SameSite=Strict; Path=\/$/.test(setCookie), setCookie);
+      const cookie = setCookie.split(';')[0];
+      assert.strictEqual(cookie, srv.cookie);
+      const ok = await req(srv.port, 'GET', '/edit/0', null, { cookie });
+      assert.strictEqual(ok.status, 200);
+      const ed = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(ok.body)[1].replace(/\\u003c/g, '<'));
+      // With the cookie (a 409 still hands back the mtime to its own page).
+      const stale = await req(srv.port, 'POST', '/api/save', { fileId: 0, content: 'x\n', baseMtimeMs: 1 }, { cookie });
+      assert.strictEqual(stale.status, 409);
+      const saved = await req(srv.port, 'POST', '/api/save', { fileId: 0, content: '# T\n\nnew\n', baseMtimeMs: ed.mtimeMs }, { cookie });
+      assert.strictEqual(saved.status, 200, saved.body);
+      assert.strictEqual(fs.readFileSync(md, 'utf8'), '# T\n\nnew\n');
+      // The other headers a non-browser client might try.
+      assert.strictEqual((await req(srv.port, 'GET', '/edit/0', null, { cookie: 'x=1; ' + cookie + '; y=2' })).status, 200, 'among other cookies');
+    } finally {
+      srv.close();
+      other.close();
+      fs.rmSync(tdir, { recursive: true, force: true });
+    }
+    console.log('server: every route needs the session token (403 without, 302 + HttpOnly SameSite=Strict cookie, 200 with) — OK');
+  }
+
+  // v3.22.1 (batch 1): the edit page's CSP. Only md2doc's own scripts carry the
+  // nonce; the document's raw HTML (a <script>, an onerror) never does.
+  {
+    const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-csp-'));
+    const md = path.join(cdir, 'evil.md');
+    fs.writeFileSync(md, '# Evil </main>\n\n<img src="x" onerror="fetch(\'/api/save\')">\n\n<script>window.pwned = 1</script>\n\n' +
+      'text `<script>` and </main>\n\n</main>\n</div>\n\n<!-- WaveDrom -->\n<script>window.pwned2 = 1</script>\n\n```wavedrom\n{signal:[{name:"a",wave:"01"}]}\n```\n\n```mermaid\ngraph TD; a-->b;\n```\n');
+    const srv = await createEditorServer({ files: [md], clientJs: '/*client*/', configDir: cdir });
+    try {
+      const page = await req(srv.port, 'GET', '/edit/0');
+      assert.strictEqual(page.status, 200);
+      const csp = page.headers['content-security-policy'];
+      const m = /^script-src 'nonce-([A-Za-z0-9+/=]+)' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'$/.exec(csp || '');
+      assert.ok(m, 'CSP: ' + csp);
+      assert.ok(!/unsafe-inline|unsafe-eval/.test(csp));
+      const nonce = m[1];
+      const body = page.body;
+      const open = body.indexOf('\n<main class="content">\n');
+      const close = body.lastIndexOf('</main>\n</div>\n\n<!-- WaveDrom -->');
+      assert.ok(open > 0 && close > open);
+      // Tags as the browser's tokenizer sees them (script and style bodies skipped).
+      const tags = [];
+      const lower = body.toLowerCase();
+      for (let i = 0; ;) {
+        const lt = lower.indexOf('<script', i);
+        if (lt === -1) break;
+        const gt = lower.indexOf('>', lt);
+        tags.push({ at: lt, tag: body.slice(lt, gt + 1) });
+        i = lower.indexOf('</script', gt);
+        if (i === -1) break;
+      }
+      const inside = tags.filter((t) => t.at > open && t.at < close);
+      const outside = tags.filter((t) => t.at < open || t.at > close);
+      assert.ok(outside.length >= 30, 'md2doc puts its own scripts on the page: ' + outside.length);
+      for (const t of outside) assert.ok(t.tag.startsWith('<script nonce="' + nonce + '"'), 'own script nonced: ' + t.tag);
+      assert.strictEqual(inside.filter((t) => t.tag === '<script>').length, 2, "the document's raw <script>s are there (one after a fake end of content), without a nonce");
+      for (const t of inside) assert.ok(!/nonce/.test(t.tag), 'document script never nonced: ' + t.tag);
+      assert.strictEqual(body.split('nonce="').length - 1, outside.length, 'no nonce anywhere else (an engine body is untouched)');
+      // A second load gets a fresh nonce.
+      const again = await req(srv.port, 'GET', '/edit/0');
+      assert.notStrictEqual(/'nonce-([^']+)'/.exec(again.headers['content-security-policy'])[1], nonce);
+      // The theme the settings folder stores keeps working (its script is nonced too).
+      assert.ok(body.includes('<script nonce="' + nonce + '">window.__md2docThemeStore=\'server\';</script>'));
+    } finally {
+      srv.close();
+      fs.rmSync(cdir, { recursive: true, force: true });
+    }
+    // Fails closed: without the anchors nothing is nonced.
+    assert.strictEqual(nonceOwnScripts('<script>a</script>', 'N'), '<script>a</script>');
+    const own = nonceOwnScripts('<head><script>var s = "<script>";</script><style>/* <script> */</style><!-- <script> --></head>' +
+      '\n<main class="content">\n<script>doc</script></main>\n</div>\n\n<!-- WaveDrom -->\n<script type="x">y</script>', 'N');
+    assert.strictEqual(own, '<head><script nonce="N">var s = "<script>";</script><style>/* <script> */</style><!-- <script> --></head>' +
+      '\n<main class="content">\n<script>doc</script></main>\n</div>\n\n<!-- WaveDrom -->\n<script nonce="N" type="x">y</script>');
+    console.log("server: the edit page's CSP nonces md2doc's scripts only, never the document's — OK");
+  }
+
+  // v3.22.1 (batch 1): writeDocument writes through a symlink, refuses a
+  // read-only file, keeps hard links joined, and fsyncs the copy and the folder.
+  {
+    const wdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-write2-'));
+    try {
+      if (process.platform !== 'win32') {
+        // Symlink: the link stays a link, the target gets the text.
+        fs.mkdirSync(path.join(wdir, 'real'));
+        const real = path.join(wdir, 'real', 'note.md');
+        fs.writeFileSync(real, 'old\n');
+        const link = path.join(wdir, 'link.md');
+        fs.symlinkSync(real, link);
+        const wrote = writeDocument(link, Buffer.from('new through the link\n'));
+        assert.strictEqual(wrote, fs.realpathSync(real));
+        assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the link is still a link');
+        assert.strictEqual(fs.readFileSync(real, 'utf8'), 'new through the link\n', 'the target has the new text');
+        assert.deepStrictEqual(fs.readdirSync(wdir).sort(), ['link.md', 'real']);
+        assert.deepStrictEqual(fs.readdirSync(path.join(wdir, 'real')), ['note.md'], 'the copy went beside the target and is gone');
+        // The same through the server.
+        const srv = await createEditorServer({ files: [link], clientJs: '' });
+        try {
+          const page = await req(srv.port, 'GET', '/edit/0');
+          const ed = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page.body)[1].replace(/\\u003c/g, '<'));
+          const r = await req(srv.port, 'POST', '/api/save', { fileId: 0, content: 'saved via server\n', baseMtimeMs: ed.mtimeMs });
+          assert.strictEqual(r.status, 200, r.body);
+          assert.ok(fs.lstatSync(link).isSymbolicLink());
+          assert.strictEqual(fs.readFileSync(real, 'utf8'), 'saved via server\n');
+        } finally { srv.close(); }
+
+        // Hard link: both names keep showing the same text.
+        const h1 = path.join(wdir, 'h1.md');
+        const h2 = path.join(wdir, 'h2.md');
+        fs.writeFileSync(h1, 'one\n');
+        fs.linkSync(h1, h2);
+        writeDocument(h1, Buffer.from('two, shorter? no, longer\n'));
+        assert.strictEqual(fs.readFileSync(h2, 'utf8'), 'two, shorter? no, longer\n', 'the other name sees the save');
+        assert.strictEqual(fs.statSync(h1).ino, fs.statSync(h2).ino);
+        assert.strictEqual(fs.statSync(h1).nlink, 2);
+        assert.ok(!fs.existsSync(h1 + '.md2doc-tmp'));
+      }
+
+      // Read-only: refused, nothing written.
+      const ro = path.join(wdir, 'ro.md');
+      fs.writeFileSync(ro, 'keep me\n');
+      fs.chmodSync(ro, 0o444);
+      assert.throws(() => writeDocument(ro, Buffer.from('overwritten\n')), (e) => e.code === 'EREADONLY');
+      assert.strictEqual(fs.readFileSync(ro, 'utf8'), 'keep me\n');
+      assert.ok(!fs.existsSync(ro + '.md2doc-tmp'), 'no copy left for a refused save');
+      const srv = await createEditorServer({ files: [ro], clientJs: '' });
+      try {
+        const page = await req(srv.port, 'GET', '/edit/0');
+        const ed = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page.body)[1].replace(/\\u003c/g, '<'));
+        const r = await req(srv.port, 'POST', '/api/save', { fileId: 0, content: 'overwritten\n', baseMtimeMs: ed.mtimeMs });
+        assert.strictEqual(r.status, 403, r.body);
+        assert.strictEqual(JSON.parse(r.body).error, 'read-only');
+        assert.strictEqual(fs.readFileSync(ro, 'utf8'), 'keep me\n');
+      } finally { srv.close(); }
+      fs.chmodSync(ro, 0o644);
+
+      // fsync: the copy before the rename, and (POSIX) the folder after it.
+      const f = path.join(wdir, 'sync.md');
+      fs.writeFileSync(f, 'a\n');
+      const realFsync = fs.fsyncSync;
+      const synced = [];
+      fs.fsyncSync = function (fd) {
+        synced.push(fs.fstatSync(fd).isDirectory() ? 'dir' : 'file');
+        return realFsync.apply(this, arguments);
+      };
+      try {
+        writeDocument(f, Buffer.from('b\n'));
+      } finally {
+        fs.fsyncSync = realFsync;
+      }
+      assert.deepStrictEqual(synced, process.platform === 'win32' ? ['file'] : ['file', 'dir'], 'fsync calls: ' + synced);
+      assert.strictEqual(fs.readFileSync(f, 'utf8'), 'b\n');
+    } finally {
+      fs.rmSync(wdir, { recursive: true, force: true });
+    }
+    console.log('server: writeDocument follows a symlink, refuses read-only (403), keeps hard links, fsyncs — OK');
+  }
+
+  // v3.22.1 (batch 1): "keep my version" after a conflict, as a file beside the
+  // document. The page's control waits for the owner's preview; the route is here.
+  {
+    const when = new Date(2026, 11, 16, 9, 5);
+    assert.strictEqual(conflictCopyName('/d/notes.md', when, () => false), 'notes.conflict-20261216-0905.md');
+    assert.strictEqual(conflictCopyName('/d/README.markdown', when, () => false), 'README.conflict-20261216-0905.md');
+    assert.strictEqual(conflictCopyName('/d/a.md', when, (n) => n === 'a.conflict-20261216-0905.md'), 'a.conflict-20261216-0905-2.md');
+    const kdir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-conflict-'));
+    try {
+      const md = path.join(kdir, 'doc.md');
+      fs.writeFileSync(md, 'disk version\n');
+      assert.strictEqual(writeConflictCopy(md, Buffer.from('x'), when), 'doc.conflict-20261216-0905.md');
+      assert.strictEqual(writeConflictCopy(md, Buffer.from('y'), when), 'doc.conflict-20261216-0905-2.md', 'never overwrites');
+      const srv = await createEditorServer({ files: [md], clientJs: '' });
+      try {
+        const r = await req(srv.port, 'POST', '/api/save-conflict', { fileId: 0, content: 'my version, 中文\n' });
+        assert.strictEqual(r.status, 200, r.body);
+        const name = JSON.parse(r.body).name;
+        assert.ok(/^doc\.conflict-\d{8}-\d{4}(-\d+)?\.md$/.test(name), name);
+        assert.strictEqual(fs.readFileSync(path.join(kdir, name), 'utf8'), 'my version, 中文\n');
+        assert.strictEqual(fs.readFileSync(md, 'utf8'), 'disk version\n', 'the document is untouched');
+        assert.strictEqual((await req(srv.port, 'POST', '/api/save-conflict', { fileId: 'length', content: 'x' })).status, 400);
+        assert.strictEqual((await req(srv.port, 'POST', '/api/save-conflict', { fileId: 0 })).status, 400);
+        assert.strictEqual((await req(srv.port, 'POST', '/api/save-conflict', { fileId: 0, content: 'x' }, { cookie: null })).status, 403);
+        const before = fs.readdirSync(kdir).length;
+        const bare = await new Promise((resolve, reject) => {
+          const q = http.request({ host: '127.0.0.1', port: srv.port, method: 'POST', path: '/api/save-conflict',
+            headers: { 'content-type': 'text/plain', cookie: srv.cookie } }, (res) => { res.resume(); resolve(res.statusCode); });
+          q.on('error', reject); q.end('{"fileId":0,"content":"x"}');
+        });
+        assert.strictEqual(bare, 415, 'a cross-site simple POST cannot write one');
+        assert.strictEqual(fs.readdirSync(kdir).length, before);
+      } finally { srv.close(); }
+    } finally {
+      fs.rmSync(kdir, { recursive: true, force: true });
+    }
+    console.log('server: POST /api/save-conflict writes <name>.conflict-<stamp>.md beside the document only — OK');
   }
 
   console.log('editor-server.test.js OK');

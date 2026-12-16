@@ -59,10 +59,15 @@ for (const s of ['mermaid/dist/mermaid.min.js', 'wavedrom/wavedrom.min.js', 'kat
     assert.ok(scanned.read.includes(s), `scan finds the read of ${s}`);
 }
 
+// v3.22.1: the printed URL carries the session token (`?t=`); these calls
+// send the cookie a browser would get for it (md2doc-<port>=<token>).
+let sessionCookie = null;
 function httpRequest(method, url, body) {
     return new Promise((resolve, reject) => {
         const data = body ? JSON.stringify(body) : null;
-        const r = http.request(url, { method, headers: data ? { 'content-type': 'application/json' } : {} }, (res) => {
+        const headers = data ? { 'content-type': 'application/json' } : {};
+        if (sessionCookie) headers.cookie = sessionCookie;
+        const r = http.request(url, { method, headers }, (res) => {
             const chunks = [];
             res.on('data', (c) => chunks.push(c));
             res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
@@ -83,7 +88,7 @@ function startEditor(bin, md, env) {
         child.stderr.on('data', (c) => { err += c; });
         child.stdout.on('data', (c) => {
             out += c;
-            const m = /^(http:\/\/127\.0\.0\.1:\d+\/edit\/\d+)/m.exec(out);
+            const m = /^(http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+)/m.exec(out);
             if (m) { clearTimeout(timer); resolve({ url: m[1], child }); }
         });
         child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`editor exited ${code}\n${out}${err}`)); });
@@ -93,7 +98,9 @@ function startEditor(bin, md, env) {
 async function editorBodies(bin, md, env) {
     const { url, child } = await startEditor(bin, md, env);
     try {
-        const page = await httpRequest('GET', url);
+        const u = new URL(url);
+        sessionCookie = 'md2doc-' + u.port + '=' + u.searchParams.get('t');
+        const page = await httpRequest('GET', u.origin + u.pathname);
         assert.strictEqual(page.status, 200, `${bin}: GET ${url}`);
         const ed = /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page.body);
         assert.ok(ed, `${bin}: the edit page carries window.__ED__`);

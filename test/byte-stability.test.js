@@ -19,11 +19,13 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const assert = require('assert');
-const { createEditorServer } = require('../lib/editor/server.js');
+// v3.22.1: every route needs the session cookie; the helpers send it.
+const { createEditorServer, sessionCookieFor } = require('../lib/editor/server.js');
 
 function get(port, p) {
   return new Promise((resolve, reject) => {
-    const r = http.request({ host: '127.0.0.1', port, method: 'GET', path: p }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port, method: 'GET', path: p,
+      headers: { cookie: sessionCookieFor(port) } }, (res) => {
       let buf = '';
       res.on('data', (c) => (buf += c));
       res.on('end', () => resolve({ status: res.statusCode, body: buf }));
@@ -47,7 +49,7 @@ function post(port, p, body) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
     const r = http.request({ host: '127.0.0.1', port, method: 'POST', path: p,
-      headers: { 'content-type': 'application/json' } }, (res) => {
+      headers: { 'content-type': 'application/json', cookie: sessionCookieFor(port) } }, (res) => {
       let buf = '';
       res.on('data', (c) => (buf += c));
       res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(buf || '{}') }));

@@ -103,7 +103,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the last one since v3.22.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the last one since v3.22.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -115,7 +115,9 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/editor/code-edit.js` | The pure core of the editor's in-place code editing, no DOM and no editor state: the language table (`CODE_LANGS`, equal to `lib/highlight.js`'s registered list; a unit row keeps them in step) with `langLabel` / `filterLangs` / `setFenceLang` for the language chip and menu; `parseFence` / `buildFence` for the fence around the body (the fence is lengthened past any backtick run in the body, char and info string kept); `newlineWithIndent` (Enter keeps the indent) and `indentLines` (Tab / Shift+Tab); and `TextHistory`, the edit's own Ctrl+Z stack. UMD: `window.md2docCodeEdit`, injected by `lib/editor/server.js` the same way as `block-catalog.js`, so never a closing script tag in it; tested by `test/code-edit.test.js` | `function buildFence(` |
 | `lib/editor/dot-preview.js` + `lib/editor/dot-worker.js` | The Graphviz preview's worker thread: `dot-preview.js` keeps one `worker_threads` Worker alive (created on the first preview, `unref`'d while idle, recreated after a crash) and hands each source to `dot-worker.js`, which calls `renderDotSvg` off the main thread, so a large diagram's layout never blocks the editor server. An engine error comes back as an ordinary Error (the server answers 422); a dead worker is flagged `crashed` (the server answers 500). `/api/preview` is the only caller; tested by the `graphviz worker` row in `test/editor-server.test.js` | `function createDotPreview(` |
 | `lib/editor/settings.js` | The edit page's remembered theme, kept server-side in `settings.json` under `MD2DOC_CONFIG_DIR` or `~/.md2doc` (the home folder, not the Windows portable folder, which the next zip replaces). The editor's port is random, so its origin and its localStorage change every session; `createEditorServer({ configDir })` writes the stored theme onto the served page's `<html>` (`withStoredTheme(` in `server.js`, which also swaps the localStorage boot script for `window.__md2docThemeStore='server'`), and `lib/theme/runtime.js` then posts a toggle to `POST /api/theme`. Only `lib/editor/cli.js` passes a `configDir`; a server built without one (every test that does not ask for it) keeps the old localStorage behaviour and answers `/api/theme` 404. The reader page is untouched | `function writeTheme(` |
-| `lib/wsl-path.js` (v3.22.0) | `isWslUncPath(` (a `\\wsl.localhost\…` / `\\wsl$\…` path, either slash, with or without `\\?\UNC\`) and `inputNotFoundMessage(` (bin's "input not found", plus the hint that Windows cannot follow a WSL symlink: measured lstat EISDIR / read ENOENT on WSL 1 and 2). `lib/editor/server.js`'s `writeDocument(` saves such a file IN PLACE (tmp copy first, then `r+` write + truncate through the file's own handle, tmp removed after), because the usual tmp + rename through the WSL file server gave a new inode with the default mode (640 → 644 measured) and Windows cannot chmod it back; elsewhere it keeps the rename and, off Windows, copies the old mode onto the tmp first. `/api/save`'s conflict guard is the mtime compare PLUS `baselineHashes` (SHA-256 of the bytes each baseline mtime was handed out with): same mtime, different bytes (`touch -r`) is a 409 | `function isWslUncPath(` |
+| `lib/chromium.js` (v3.22.1) | How md2doc starts headless Chromium (PDF, the Mermaid and draw.io bakes): sandboxed unless root on Linux, `MD2DOC_NO_SANDBOX=1`, or a sandboxed launch failed on Linux (retried once without); and `noBrowserMessage(`, the CLI's one-line `[ERROR]` when no browser starts for a PDF | `function launchChromium(` |
+| `lib/utf8.js` (v3.22.1) | `isUtf8Bytes(`: the editor refuses to open or save a file that is not UTF-8 (GET /edit 422, /api/save 422 `not-utf8`), the CLI render warns | `function isUtf8Bytes(` |
+| `lib/wsl-path.js` (v3.22.0) | `isWslUncPath(` (a `\\wsl.localhost\…` / `\\wsl$\…` path, either slash, with or without `\\?\UNC\`) and `inputNotFoundMessage(` (bin's "input not found", plus the hint that Windows cannot follow a WSL symlink: measured lstat EISDIR / read ENOENT on WSL 1 and 2). `lib/editor/server.js`'s `writeDocument(` saves such a file IN PLACE (tmp copy first, then `r+` write + truncate through the file's own handle, tmp removed after), because the usual tmp + rename through the WSL file server gave a new inode with the default mode (640 → 644 measured) and Windows cannot chmod it back; elsewhere it keeps the rename and, off Windows, copies the old mode onto the tmp first. Since v3.22.1 it also resolves a symlink first (the link stays a link), writes a file with more than one hard link in place too, refuses a read-only file (`EREADONLY`, `/api/save` 403), and fsyncs the tmp and (POSIX) the folder. `/api/save`'s conflict guard is the mtime compare PLUS `baselineHashes` (SHA-256 of the bytes each baseline mtime was handed out with): same mtime, different bytes (`touch -r`) is a 409 | `function isWslUncPath(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
@@ -153,6 +155,22 @@ paths since v3.21.5, from its measured 101 files / 72 characters with modest hea
 4,000 / 140 over a pruned 3,503 / 109) fails the build via `censusProblems(`, `windows/smoke.js`
 checks the unzipped folder against the same limits on Windows, and `test/windows-package.test.js`
 pins both numbers.
+
+**The edit server's session token and CSP (v3.22.1).** `createEditorServer` mints a random token per
+session. `urlFor(` returns `/edit/<i>?t=<token>` (what cli.js prints and opens, what the Windows
+launcher reads from the log); GET of that URL answers 302 to the clean `/edit/<i>` with an HttpOnly
+SameSite=Strict cookie `md2doc-<port>=<token>`, and every other request without that cookie is 403
+(`sendForbidden(`). A browser (Playwright, puppeteer) needs nothing: `page.goto(srv.urlFor(…))`
+follows the redirect. A node-side client must send the cookie: in-process test helpers use
+`sessionCookieFor(port)` (or `srv.cookie` with `srv.pageUrlFor(…)`), out-of-process ones
+(cli-edit, windows-bundle, `windows/smoke.js`, `windows/wsl-smoke.js`) take the token from the printed
+URL. The edit page is served with `editPageCsp(` (`script-src 'nonce-…' 'strict-dynamic'`, no
+`unsafe-inline`, no `unsafe-eval`): every script md2doc injects carries the nonce, the template's own
+get it from `nonceOwnScripts(` (everything outside `<main class="content">`, found by its exact
+template anchors), and the document's own HTML never does. So a new inline `<script>` on the edit page
+must go through the inject list or the template (outside `<main>`), never an inline `on…=` attribute,
+and nothing may `eval`: edit mode draws WaveDrom with `md2docWaveNoEval` (the codec's
+`parseSource`) instead of `ProcessAll`. `test/editor-click.test.js`'s `csp:` checks count the violations.
 
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
@@ -353,6 +371,15 @@ The owner watches the repo's size: keep the shots JPEG, no larger in pixels than
 file at or under the one it replaces (`QUALITY` in `shots.js`). For Mermaid to be baked the way a
 user sees it, run the script with a Chromium puppeteer can launch (in a cloud session:
 `PUPPETEER_EXECUTABLE_PATH` set to the `chrome` under `/opt/pw-browsers/chromium-*/chrome-linux64/`).
+
+### UI Changes Are Previewed First (owner rule, 2026-12-16)
+
+Any user-visible change (controls, menus, banners, dialog and message text, layout, PDF look) is
+shown to the owner as a clickable artifact preview and approved **before** it is implemented. Until
+then, build only the plumbing that nothing draws (a server route, a client state or event), and give
+any text the user could meet a plain placeholder marked as pending the preview. After implementing,
+screenshot the real page and compare it with the approved preview before the PR merges. A bug fix
+that restores the expected behaviour without new chrome is not gated.
 
 ### Reader and Edit Page Stay Consistent
 

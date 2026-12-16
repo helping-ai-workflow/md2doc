@@ -4,7 +4,8 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const assert = require('assert');
-const { createEditorServer } = require('../lib/editor/server.js');
+// v3.22.1: every route needs the session cookie; the helpers send it.
+const { createEditorServer, sessionCookieFor } = require('../lib/editor/server.js');
 const { commitEdit, commitRangeEdit } = require('../lib/editor/client.js');
 const { UndoStack } = require('../lib/editor/lineops.js');
 const { serializeTable } = require('../lib/editor/table-md.js');
@@ -55,7 +56,7 @@ function post(port, p, body) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
     const r = http.request({ host: '127.0.0.1', port, method: 'POST', path: p,
-      headers: { 'content-type': 'application/json' } }, (res) => {
+      headers: { 'content-type': 'application/json', cookie: sessionCookieFor(port) } }, (res) => {
       let buf = '';
       res.on('data', (c) => (buf += c));
       res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(buf || '{}') }));
