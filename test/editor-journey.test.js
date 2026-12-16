@@ -14023,7 +14023,10 @@ async function main() {
       await ctx.page.close(); ctx.srv.close();
     }
     if (seg.also()) {
-      // …and a block this editor genuinely cannot edit says so.
+      // …and a block this editor genuinely cannot edit says so. v3.24.0 (7):
+      // it is not offered at all now — on a register (`reg:`) diagram the hover
+      // button reads MD 原始碼 and opens the block's raw box (the notice that
+      // used to explain the empty editor named exactly that way out).
       const REG_MD = [
         '# W', '',
         '```wavedrom',
@@ -14035,42 +14038,25 @@ async function main() {
         'Tail para two.', '',
       ].join('\n');
       const ctx = await newPage(REG_MD);
-      await openWave(ctx.page);
-      const said = await ctx.page.evaluate(() => {
-        const ov = document.querySelector('.ed-wave-overlay');
-        const notice = document.querySelector('.ed-wave-notice');
-        return {
-          state: ov.getAttribute('data-wave-state'),
-          lanes: ov.getAttribute('data-wave-lanes'),
-          nolanes: ov.getAttribute('data-wave-nolanes'),
-          hidden: notice === null ? null : notice.hidden,
-          text: notice === null ? null : (notice.querySelector('.ed-wave-notice-text') || notice).textContent,
-          visible: notice !== null && notice.getClientRects().length > 0,
-        };
+      await ctx.page.waitForSelector('.wavedrom-diagram');
+      await ctx.page.mouse.move(2, 2);
+      await new Promise((r) => setTimeout(r, 60));
+      const box = await ctx.page.$eval('.wavedrom-diagram', (el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       });
-      assert.strictEqual(said.state, 'ready',
-        'T8j 前提失敗：`reg:` 區塊是讀得回來的，只是沒有這個編輯器能編的 lane');
-      assert.strictEqual(said.lanes, '0', 'T8j 前提失敗：它要真的是 0 條 lane');
-      assert.strictEqual(said.nolanes, '1', 'T8j: 而且編輯器要知道自己是空的');
-      assert.strictEqual(said.hidden, false, 'T8j: 那條說明要顯示出來');
-      assert.strictEqual(said.visible, true, 'T8j: 而且要真的佔得到畫面');
-      assert.ok(said.text.indexOf('reg:') !== -1 && said.text.indexOf('signal:') !== -1,
-        'T8j: 要指名它是什麼區塊、以及這個編輯器只編 signal:。Got ' +
-        JSON.stringify(said.text));
-      assert.ok(said.text.indexOf('MD 原始碼') !== -1,
-        'T8j: 還要說可以從哪裡改它。Got ' + JSON.stringify(said.text));
-      // 新增 still refuses, and now the refusal is not the only thing on
-      // screen. (The toolbar's 訊號 ⌄ → 新增訊號: the one way to add a signal
-      // that needs no row to act on.)
-      await signalAdd(ctx.page);
-      const after = await ctx.page.evaluate(() => ({
-        status: document.querySelector('.ed-wave-overlay').getAttribute('data-wave-status'),
-        lanes: document.querySelector('.ed-wave-overlay').getAttribute('data-wave-lanes'),
-        notice: document.querySelectorAll('.ed-wave-notice:not([hidden])').length,
+      await ctx.page.mouse.move(box.x, box.y);
+      await ctx.page.waitForSelector('.ed-wave-edit-btn:not([hidden])');
+      const label = await ctx.page.$eval('.ed-wave-edit-btn', (b) => b.textContent);
+      assert.strictEqual(label, 'MD 原始碼', 'T8j (v3.24.0): 暫存器圖不提供「編輯波形」，按鈕是 MD 原始碼。Got ' + JSON.stringify(label));
+      await pressClick(ctx.page, '.ed-wave-edit-btn');
+      await new Promise((r) => setTimeout(r, 600));
+      const opened = await ctx.page.evaluate(() => ({
+        overlay: document.querySelectorAll('.ed-wave-overlay').length,
+        raw: (document.querySelector('textarea.ed-raw') || {}).value || null,
       }));
-      assert.strictEqual(after.notice, 1,
-        'T8j: 按過 新增 之後那條說明還要在。Got ' + JSON.stringify(after));
-      assert.strictEqual(after.lanes, '0', 'T8j: 而且 reg: 區塊不會被塞進一條 lane。Got ' + JSON.stringify(after));
+      assert.deepStrictEqual(opened, { overlay: 0, raw: REG_MD.split('\n').slice(2, 8).join('\n') },
+        'T8j (v3.24.0): 打開的是這一塊的原始碼框，不是波形編輯器。Got ' + JSON.stringify(opened));
       assert.strictEqual(ctx.errs.length, 0, 'T8j: 不得有 pageerror: ' + ctx.errs.join(' | '));
       await ctx.page.close(); ctx.srv.close();
       console.log('journey: wave/T8j the dialog says what to do next and that closing keeps, and a block with no editable lanes says so — OK');
