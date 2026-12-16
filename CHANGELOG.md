@@ -3,6 +3,15 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.23.1 — 2026-12-16
+
+### Fixed
+
+- **捲到頁面最底時，側邊欄不再往上跑。** 以前閱讀頁和編輯頁捲到最後 24px 時，側邊欄（展開或收成細條都一樣）會整個往上推 24px，
+  貼到視窗頂端（編輯頁則是鑽到工具列底下）；Chromium、Edge、Safari 都會，任何視窗大小都會。
+  短到不用捲的文件也因此多出 24px 可以捲。現在側邊欄從頁頂到頁底都停在同一個位置，短文件不再能捲。
+- **編輯頁的短文件，大綱不再貼著工具列。** 短到不用捲的文件，編輯頁的側邊欄以前緊貼工具列，現在和長文件一樣離工具列 24px。
+
 ## v3.23.0 — 2026-12-16
 
 ### Changed
