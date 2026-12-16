@@ -146,6 +146,13 @@ md2doc --edit spec.md
 - **程式碼、圖表、圖片**：程式碼區塊點了就在原位打字，右上角可以改語言、複製。Graphviz 與 Mermaid 圖按「編輯圖表」，
   一邊改原始碼一邊看預覽。圖片上有「替換」「替代文字」「刪除」，把新圖片拖到舊圖片上也是替換。
 - **存檔是手動的**：Ctrl+S 才寫回檔案；檔案在別處被改了，頁面會自動重新載入或提示衝突，不會蓋掉別人的修改。
+  存檔先寫暫存檔、確實寫進磁碟（fsync）再換上去，存到一半斷電也不會只剩半個檔案。
+  唯讀的檔案不會被存檔蓋掉；透過符號連結（symlink）打開的檔案，存回連結指向的那個檔案，連結本身不變；有多個硬連結的檔案，每個名字都看得到新內容。
+- **只有你打開的編輯頁能存檔**：`md2doc --edit` 印出（並自動打開）的網址帶著這次啟動才有的密鑰（`?t=…`），
+  瀏覽器打開後換成 cookie，網址列只剩 `/edit/0`。同一台電腦上的其他程式或網頁不知道這個密鑰，無法讀取或存檔。
+  文件裡寫的 HTML（`<script>`、`onerror` 之類）在編輯頁**不會執行**，`wavedrom` 區塊也只當資料讀、不當程式執行。
+- **不是 UTF-8 的檔案（例如 Big5）不能編輯**：編輯頁會拒絕打開、也絕不寫入，避免中文字在存檔時被換成亂碼。
+  先用編輯器把檔案另存成 UTF-8 再打開。轉 HTML／PDF 仍然可以，但會印一行 `[WARN] … is not UTF-8 text`。
 - **截圖模式**：和閱讀頁同一個位置：滑鼠移到側欄，「Contents」後面的 📷（窄視窗先按工具列的 ☰ 打開目錄抽屜）。工具列、⠿ ＋、側欄、深淺切換鈕都藏起來，只留內容，這時候文件不會被改到。按 Esc 回到原本的游標與捲動位置。
 - **記得深淺模式**：編輯頁選的深色或淺色存在 `~/.md2doc/settings.json`，下次 `md2doc --edit` 打開就是同一個（可以用環境變數 `MD2DOC_CONFIG_DIR` 改放別處）。
 
@@ -229,6 +236,21 @@ rm -rf ~/.cache/puppeteer && npm install -g @helping-ai-workflow/md2doc
 ### 轉檔時 stderr 出現 `data labels are wider than their segments`？
 
 WaveDrom 圖裡有資料標籤比它那一段還寬。訊息會說最寬的是哪一個，以及 `config.hscale` 要設多少才放得下；輸出照常產生，exit code 仍是 0。
+
+### 文件裡的 HTML 安全嗎？
+
+Markdown 裡的 HTML 會原樣放進轉出的 HTML（這是 Markdown 的規則，很多文件靠它排版），所以**閱讀頁**（`md2doc foo.md` 轉出的 `.html`）
+會執行文件裡的 `<script>`、`onerror` 等，跟打開一個網頁一樣。只轉換、分享你信任的文件。
+**編輯頁**（`--edit`）不同：它能存檔，所以文件裡的任何腳本都不會執行（見[編輯模式](#編輯模式--edit)）。
+
+### 轉 PDF 時出現 `PDF export needs a browser and none could be started`
+
+PDF 要用 Chromium（或 Chrome、Edge）來印。裝 Google Chrome 或 Chromium，再把環境變數 `PUPPETEER_EXECUTABLE_PATH` 設成它的執行檔；
+或執行 `npx puppeteer browsers install chrome`。Windows 可以直接指向內建的 Edge（`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`）；
+Windows 免安裝版會自己找 Edge，不用設定。
+
+md2doc 啟動 Chromium（PDF、Mermaid、draw.io）時開著 Chromium 的沙箱。以 root 執行，或 Linux 不允許沙箱（Ubuntu 23.10 以後的預設、許多容器）時，
+才自動改成不用沙箱；設 `MD2DOC_NO_SANDBOX=1` 可以強制不用。
 
 ### 從 md2html／md2pdf（v1.x）升級
 

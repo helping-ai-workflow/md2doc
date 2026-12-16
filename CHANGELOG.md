@@ -3,6 +3,34 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.22.1 — 2026-12-16
+
+### Fixed
+
+- **不是 UTF-8 的檔案（Big5 等）不會再被存檔毀掉。** 編輯頁以前把檔案當 UTF-8 讀，Big5 的中文字全變成 U+FFFD，
+  第一次存檔就把亂碼寫回去。現在編輯頁拒絕打開這種檔案（422），`/api/save` 也拒絕覆蓋（磁碟上的位元組不是 UTF-8 就回 422 `not-utf8`，
+  不寫任何東西）；轉 HTML／PDF 照常，但印一行 `[WARN] … is not UTF-8 text`。拒絕頁的文字是暫定的，等確認後的版本。
+- **存檔不再拆掉符號連結、蓋掉唯讀檔、或讓硬連結分家。** 透過 symlink 打開的檔案，存回連結指向的檔案（以前連結被換成一般檔案，
+  原檔留在舊版本）；唯讀檔案存檔回 403 `read-only`、不寫入（以前改名就蓋過去了）；有多個硬連結的檔案改成原地寫入，
+  每個名字都看得到新內容。暫存檔在改名前 fsync，改名後 fsync 資料夾（Linux／macOS），斷電不會留下空檔或半個檔。
+- **編輯伺服器只聽這次打開的分頁。** 以前同一台電腦上任何程式都能對編輯伺服器 POST `/api/save`（第一次的 409 還會把需要的
+  mtime 交出去）。現在每次啟動產生一個密鑰：印出並打開的網址帶 `?t=<密鑰>`，瀏覽器第一次載入時換成 HttpOnly、SameSite=Strict
+  的 cookie 並轉到乾淨的 `/edit/<n>`；沒有 cookie 的請求一律 403，什麼都不透露。Windows 免安裝版、`--no-open` 印出的網址照常可用。
+- **文件裡的 HTML 不能在編輯頁執行。** 以前 `evil.md` 裡一個 `<img onerror>` 就能用編輯頁的權限覆蓋另一個開著的檔案。
+  編輯頁現在帶 nonce 式的 Content-Security-Policy（`script-src 'nonce-…' 'strict-dynamic'`，沒有 `unsafe-inline`、`unsafe-eval`）：
+  只有 md2doc 自己放的腳本能跑；`wavedrom` 區塊改用編輯器的解析器讀，不再 `eval`（寫成程式的區塊顯示 WaveDrom 的錯誤列）。
+  閱讀頁行為不變（文件裡的 HTML 照常有效），README 寫明風險。
+- **轉 PDF 找不到瀏覽器時，印一行說明而不是一整段堆疊。** `[ERROR] PDF export needs a browser and none could be started — …`，
+  附上解法（裝 Chrome／Chromium、設 `PUPPETEER_EXECUTABLE_PATH`，Windows 可指向 Edge）。
+
+### Changed
+
+- **Chromium 的沙箱開著。** PDF、Mermaid、draw.io 以前一律用 `--no-sandbox` 啟動 Chromium；現在只有 Linux 以 root 執行、
+  設了 `MD2DOC_NO_SANDBOX=1`、或 Linux 不允許沙箱（啟動失敗後重試一次）時才關掉（`lib/chromium.js`）。
+- 編輯頁在伺服器停掉時能自己發現（`/api/alive` 斷線後立刻 ping 一次），對外提供 `window.__md2docServerAlive()` 與
+  `md2doc-server-state` 事件；畫面上的提示等確認後再加。新的 `POST /api/save-conflict` 把頁面上的版本另存成
+  `<檔名>.conflict-<YYYYMMDD-HHMM>.md`（只寫在文件旁邊、不覆蓋任何檔案）；衝突提示上的按鈕等確認後再加。
+
 ## v3.22.0 — 2026-12-15
 
 ### Added

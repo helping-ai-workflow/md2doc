@@ -16346,3 +16346,105 @@ for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after',
   }, { md: '# Doc\n\nAlpha&nbsp;one.\n\nOmega.\n', engines: ['chromium'] });
 }
 
+
+// ── v3.22.1 (batch 1): the edit page's Content-Security-Policy ──
+// Before, a document's raw HTML ran with the editor's rights: an <img onerror>
+// in evil.md POSTed /api/save and overwrote the open file. Scripts now run only
+// with the page's nonce (lib/editor/server.js editPageCsp), and a wavedrom
+// fence is parsed, never eval'd. Each attack below would set a window flag and
+// rewrite the file; the page is reloaded with a listener installed first, so
+// every violation of the load is counted.
+const CSP_ATTACK_MD = [
+  '# Evil', '',
+  '<img src="missing.png" onerror="window.pwnedImg = 1; fetch(\'/api/save\', { method: \'POST\', headers: { \'content-type\': \'application/json\' }, body: JSON.stringify({ fileId: 0, content: \'pwned\\n\', baseMtimeMs: window.__ED__.mtimeMs }) })">', '',
+  '<script>window.pwnedScript = 1;</script>', '',
+  '<a href="javascript:window.pwnedHref = 1" id="evil-link">click</a>', '',
+  '\x60\x60\x60wavedrom', '(window.pwnedWave = 1, { signal: [{ name: "a", wave: "01" }] })', '\x60\x60\x60', '',
+  'After.', '',
+].join('\n');
+async function cspReload(page) {
+  await page.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      window.__cspViolations.push({ directive: e.effectiveDirective || e.violatedDirective, blocked: e.blockedURI });
+    });
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.ed-toolbar');
+  await wait(800);
+}
+check('csp: a document\'s raw HTML and wavedrom code do not run on the edit page, and the file is unchanged', DESKTOP, async (page, boot) => {
+  await cspReload(page);
+  await page.locator('#evil-link').click({ force: true }).catch(() => {});
+  await wait(800);
+  const r = await page.evaluate(() => ({
+    flags: [window.pwnedImg, window.pwnedScript, window.pwnedHref, window.pwnedWave].map((v) => v === undefined ? 'unset' : v),
+    violations: window.__cspViolations,
+    search: location.search,
+    waveError: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent.indexOf('Error') !== -1,
+  }));
+  assert.deepStrictEqual(r.flags, ['unset', 'unset', 'unset', 'unset'], 'nothing the document wrote ran');
+  assert.ok(r.violations.length >= 2, 'the browser blocked the handler and the script: ' + JSON.stringify(r.violations));
+  for (const v of r.violations) assert.ok(/^script-src/.test(v.directive), 'only script was blocked: ' + JSON.stringify(v));
+  assert.strictEqual(r.search, '', 'the token left the address bar (302 to the clean URL)');
+  assert.ok(r.waveError, 'the wavedrom fence that is code shows the engine\'s error lane');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), CSP_ATTACK_MD, 'the file on disk is unchanged');
+}, { md: CSP_ATTACK_MD });
+
+const CSP_ENGINES_MD = [
+  '# Engines', '',
+  '\x60\x60\x60mermaid', 'graph LR', '  A --> B', '\x60\x60\x60', '',
+  '\x60\x60\x60wavedrom', '{ signal: [{ name: "clk", wave: "p..." }, { name: "d", wave: "x=.x", data: ["a"] }] }', '\x60\x60\x60', '',
+  '$$x^2 + y^2$$', '',
+  '\x60\x60\x60js', 'const a = 1;', '\x60\x60\x60', '',
+  '\x60\x60\x60dot', 'digraph { a -> b }', '\x60\x60\x60', '',
+].join('\n');
+check('csp: every engine draws on the edit page with no CSP violation', DESKTOP, async (page) => {
+  await cspReload(page);
+  const r = await page.evaluate(() => ({
+    violations: window.__cspViolations,
+    mermaid: document.querySelectorAll('.mermaid svg').length,
+    wave: document.querySelectorAll('.wavedrom-diagram svg').length,
+    waveText: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent,
+    katex: document.querySelectorAll('.katex').length,
+    hl: document.querySelectorAll('pre code [class^="hljs-"]').length,
+    dot: document.querySelectorAll('.graphviz svg').length,
+  }));
+  assert.deepStrictEqual(r.violations, [], 'no violation');
+  assert.strictEqual(r.mermaid, 1, 'mermaid drew');
+  assert.strictEqual(r.wave, 1, 'wavedrom drew');
+  assert.ok(r.waveText.indexOf('clk') !== -1 && r.waveText.indexOf('Error') === -1, 'the wave drew its lanes, not an error: ' + r.waveText.slice(0, 80));
+  assert.ok(r.katex >= 1 && r.hl >= 1 && r.dot === 1, JSON.stringify(r));
+  // An engine the page did not load at open comes through /api/lib under 'strict-dynamic'.
+  const loaded = await page.evaluate(() => new Promise((resolve) => {
+    const sc = document.createElement('script');
+    sc.src = '/api/lib/highlight.js';
+    sc.onload = () => resolve('loaded');
+    sc.onerror = () => resolve('error');
+    document.head.appendChild(sc);
+  }));
+  assert.strictEqual(loaded, 'loaded', 'a script a nonced script appends still loads');
+  assert.deepStrictEqual(await page.evaluate(() => window.__cspViolations), []);
+}, { md: CSP_ENGINES_MD });
+
+// ── v3.22.1 (batch 1): a dead edit server is noticed without a save ──
+// Plumbing only (the notice waits for the owner's preview): the page's state
+// flips through window.__md2docServerAlive() and a md2doc-server-state event.
+check('server state: the page notices the edit server stopped, within seconds and without Ctrl+S', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await page.evaluate(() => window.__md2docServerAlive()), true);
+  await page.evaluate(() => {
+    window.__serverStates = [];
+    window.addEventListener('md2doc-server-state', (e) => window.__serverStates.push(e.detail.alive));
+  });
+  const t0 = Date.now();
+  boot.srv.close();
+  let state = true;
+  while (Date.now() - t0 < 8000) {
+    state = await page.evaluate(() => window.__md2docServerAlive());
+    if (state === false) break;
+    await wait(100);
+  }
+  const ms = Date.now() - t0;
+  assert.strictEqual(state, false, 'the page knows the server is gone (waited ' + ms + ' ms)');
+  assert.deepStrictEqual(await page.evaluate(() => window.__serverStates), [false], 'one event, alive: false');
+});

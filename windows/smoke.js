@@ -93,17 +93,29 @@ function findEdge() {
     return null;
 }
 
+// v3.22.1: the edit URL md2doc prints carries the session token (`?t=`).
+// openEditPage() trades it the way a browser does (302 + Set-Cookie, then the
+// clean URL); request() sends that cookie on every later call to the port.
+const sessionCookies = new Map(); // port -> 'md2doc-<port>=<token>'
+async function openEditPage(url) {
+    const ex = await request('GET', url);
+    const set = ex.headers && ex.headers['set-cookie'];
+    if (ex.status !== 302 || !set) throw new Error(`GET ${url} → ${ex.status}, expected a 302 with the session cookie`);
+    sessionCookies.set(String(new URL(url).port), set[0].split(';')[0]);
+    return request('GET', new URL(ex.headers.location, url).href);
+}
+
 function request(method, url, body) {
     return new Promise((resolve, reject) => {
         const data = body ? JSON.stringify(body) : null;
-        const r = http.request(url, {
-            method,
-            headers: data ? { 'content-type': 'application/json' } : {},
-        }, (res) => {
+        const headers = data ? { 'content-type': 'application/json' } : {};
+        const cookie = sessionCookies.get(String(new URL(url).port));
+        if (cookie) headers.cookie = cookie;
+        const r = http.request(url, { method, headers }, (res) => {
             let buf = '';
             res.setEncoding('utf8');
             res.on('data', (c) => (buf += c));
-            res.on('end', () => resolve({ status: res.statusCode, body: buf }));
+            res.on('end', () => resolve({ status: res.statusCode, body: buf, headers: res.headers }));
         });
         r.on('error', reject);
         if (data) r.write(data);
@@ -147,7 +159,7 @@ async function launchAndSave(folder, file, expectEol, opts = {}) {
     if (!m) fail(`no edit URL in ${logName}\n${logText}`);
     const [, url, port] = m;
     try {
-        const page = await request('GET', url);
+        const page = await openEditPage(url);
         if (page.status !== 200) fail(`GET ${url} → ${page.status}`);
         const ed = /window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(page.body);
         if (!ed) fail(`the edit page for ${file} has no window.__ED__`);
