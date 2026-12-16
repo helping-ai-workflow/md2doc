@@ -2322,7 +2322,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       assert.strictEqual(
         await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
           .filter((b) => !b.hidden).map((b) => b.textContent).sort().join(',')),
-        '轉換成 ›,建立副本,刪除,MD 原始碼'.split(',').sort().join(','),
+        '轉換成 ›,建立副本,刪除,MD 原始碼,重新編號標題'.split(',').sort().join(','),
         'the ⠿ menu on a heading must show 轉換成 › / 建立副本 / 刪除 / MD 原始碼'
       );
       // The MD escape hatch forces raw-edit even on a WYSIWYG-eligible block

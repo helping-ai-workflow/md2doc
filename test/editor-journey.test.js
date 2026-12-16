@@ -2383,6 +2383,9 @@ async function main() {
       { label: '建立副本',     answer: 'caret' },
       { label: '刪除',        answer: 'caret' },
       { label: 'MD 原始碼',    answer: 'caret' },
+      // v3.24.0 (16): a heading's own row. It only raises a notice (the
+      // confirm, or 「標題編號都已正確」 here), so the caret stays put.
+      { label: '重新編號標題',   answer: 'caret' },
       { label: '文字',        answer: 'caret',    convert: true },
       { label: '標題 1',      answer: 'caret',    convert: true },
       { label: '標題 2',      answer: 'caret',    convert: true },
