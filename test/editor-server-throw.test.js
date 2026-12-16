@@ -29,6 +29,13 @@ require.cache[md2docPath] = {
     renderMarkdown: async () => {
       throw new Error('injected render failure (Finding 1 regression test)');
     },
+    // v3.23.0: createEditorServer() builds its session's bake browser up
+    // front (launched lazily, on a render's first draw.io reference).
+    createBakeBrowser: () => ({
+      get: () => Promise.reject(new Error('no browser in this test')),
+      closeIfOpen: async () => {},
+      close: async () => {},
+    }),
   },
 };
 
