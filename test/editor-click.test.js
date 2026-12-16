@@ -16352,6 +16352,10 @@ for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after',
 const V323_LONG = (() => {
   const out = ['# Doc', ''];
   for (let i = 1; i <= 8; i++) out.push('## Sec ' + i, '', ('Para ' + i + ' text here. ').repeat(50).trim(), '');
+  // Tail room: a heading near the end must be able to scroll up to the
+  // toolbar in any font. The runner's fonts set the text tighter than this
+  // container's Inter, and Sec 6 then sat at 112px with the page at its end.
+  for (let i = 0; i < 40; i++) out.push('Tail ' + i + '.', '');
   return out.join('\n');
 })();
 // What sits at the heading's own left edge, its middle row: the heading or
