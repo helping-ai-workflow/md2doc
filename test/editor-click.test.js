@@ -16513,7 +16513,7 @@ const v24Sheet = (page) => page.evaluate(() => {
   };
 });
 check('v324 shortcut sheet: 「?」 outside the text opens it as approved', DESKTOP, async (page, boot) => {
-  await page.mouse.click(1300, 600); await wait(150); // nothing editable holds the focus
+  await page.evaluate(() => document.activeElement && document.activeElement.blur()); await wait(150); // nothing editable holds the focus
   await page.keyboard.press('?'); await wait(300);
   const s = await v24Sheet(page);
   assert.ok(s, 'the sheet opened');
@@ -16529,7 +16529,7 @@ check('v324 shortcut sheet: keys typed behind it go nowhere; Esc, ✕ and the sc
   assert.ok(await v24Sheet(page), 'the toolbar button opens it');
   await page.keyboard.type('zz'); await page.keyboard.press('Control+z'); await wait(200);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD);
-  assert.strictEqual(await page.evaluate(() => document.body.textContent.indexOf('zz')), -1, 'nothing typed');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.indexOf('zz')), -1, 'nothing typed');
   await page.keyboard.press('Escape'); await wait(200);
   assert.strictEqual(await v24Sheet(page), null, 'Esc');
   await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
@@ -16728,7 +16728,8 @@ check('v324 ⠿: 上移／下移 before 建立副本, the keys as hints, off at 
   const mod = process.platform === 'darwin' ? '⌘' : 'Ctrl+';
   await gutterMenu(page, await blockByText(page, 'Bravo'), []);
   assert.deepStrictEqual(await v24Menu(page), ['轉換成 ›', '上移|' + mod + 'Shift+↑', '下移|' + mod + 'Shift+↓', '建立副本|' + mod + 'D', '刪除|Del', 'MD 原始碼']);
-  const hint = await page.evaluate(() => { const cs = getComputedStyle(document.querySelector('.ed-handle-menu-btn[data-hint]'), '::after'); return [cs.fontSize, cs.marginLeft === 'auto' || parseFloat(cs.marginLeft) > 0, cs.paddingLeft]; });
+  // The shortest item's hint is pushed to the right edge (margin-left: auto).
+  const hint = await page.evaluate(() => { const b = [...document.querySelectorAll('.ed-handle-menu-btn')].find((x) => x.textContent === '刪除'); const cs = getComputedStyle(b, '::after'); return [cs.fontSize, parseFloat(cs.marginLeft) > 0, cs.paddingLeft]; });
   assert.deepStrictEqual(hint, ['11px', true, '16px']);
   await page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent === '上移').click()); await renderIdle(page); await wait(300);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nBravo.\n\nAlpha.\n\nOmega.\n', '上移');
@@ -16785,3 +16786,58 @@ check('v324 caption: 圖說 left unchanged writes nothing', DESKTOP, async (page
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), CAP_MD, 'byte-exact');
 }, CAP_OPTS);
+
+// ── 3: every key the shortcut sheet lists does what its row says ──
+// One row per key, driven for real in both engines. The four rows of the
+// keys batch 3a adds (Ctrl+E, Ctrl+Shift+↑/↓, Ctrl+D, Ctrl+Alt+0–3) are
+// pinned by that batch's own checks and joined here when it lands on main.
+const V24_KEYS_MD = '# D\n\nAlpha beta.\n\n- one\n- two\n\n> Quote.\n\nOmega.\n';
+for (const [row, run] of [
+  ['粗體 Ctrl+B', async (page, boot) => { await selectInSurface(page, 'Alpha beta.', 0, 5); await page.keyboard.press('Control+b'); assert.ok((await commitAndRead(page, boot)).includes('**Alpha** beta.')); }],
+  ['斜體 Ctrl+I', async (page, boot) => { await selectInSurface(page, 'Alpha beta.', 0, 5); await page.keyboard.press('Control+i'); assert.ok((await commitAndRead(page, boot)).includes('*Alpha* beta.')); }],
+  ['底線 Ctrl+U', async (page, boot) => { await selectInSurface(page, 'Alpha beta.', 0, 5); await page.keyboard.press('Control+u'); assert.ok((await commitAndRead(page, boot)).includes('<u>Alpha</u> beta.')); }],
+  ['連結 Ctrl+K', async (page) => { await selectInSurface(page, 'Alpha beta.', 0, 5); await page.keyboard.press('Control+k'); await wait(300); assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-linkbar') && !document.querySelector('.ed-linkbar').hidden), true); }],
+  ['換行（同一段） Shift+Enter', async (page, boot) => { await focusSurface(page, 'Alpha beta.', 5); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('X'); assert.ok((await commitAndRead(page, boot)).includes('\n\nAlpha<br>X beta.\n\n')); }],
+  ['貼上純文字 Ctrl+Shift+V', async (page, boot) => {
+    await focusSurface(page, 'Alpha beta.', 11);
+    await page.evaluate(() => { window.__seedCopy = (e) => { e.clipboardData.setData('text/plain', 'P<b>R</b>'); e.clipboardData.setData('text/html', '<b>evil</b>'); e.preventDefault(); e.stopImmediatePropagation(); }; window.addEventListener('copy', window.__seedCopy, true); });
+    await page.keyboard.press('Control+c');
+    await page.evaluate(() => window.removeEventListener('copy', window.__seedCopy, true));
+    await page.keyboard.press('Control+Shift+V'); await renderIdle(page);
+    assert.ok((await commitAndRead(page, boot)).includes('Alpha beta.P&lt;b>R&lt;/b>'));
+  }],
+  ['插入選單 /', async (page) => { await focusSurface(page, 'Omega.', 6); await page.keyboard.press('Enter'); await renderIdle(page); await page.keyboard.type('/'); assert.strictEqual((await slashMenu(page)).open, true); }],
+  ['縮排 Tab', async (page, boot) => { await focusSurface(page, 'two', 3); await page.keyboard.press('Tab'); await renderIdle(page); assert.ok((await commitAndRead(page, boot)).includes('- one\n  - two')); }],
+  ['套用原始碼 Ctrl+Enter', async (page, boot) => { await page.click('blockquote'); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Control+Enter'); await renderIdle(page); assert.ok((await saveAndRead(page, boot)).includes('> Quote.!')); }],
+  ['離開編輯 Esc', async (page, boot) => { await page.click('blockquote'); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Escape'); await renderIdle(page); assert.strictEqual(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')), false); assert.ok((await saveAndRead(page, boot)).includes('> Quote.!')); }],
+  ['在上方插入 Alt+點 ＋', async (page) => { await plusClick(page, 'Omega.', { alt: true }); assert.deepStrictEqual((await blockList(page)).slice(-2), ['~paragraph:', 'paragraph:Omega.']); }],
+  ['儲存 Ctrl+S', async (page, boot) => { await focusSurface(page, 'Omega.', 6); await page.keyboard.type('S'); await page.keyboard.press('Control+s'); await wait(900); assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes('Omega.S')); }],
+  ['復原／重做 Ctrl+Z／Ctrl+Y', async (page, boot) => {
+    await focusSurface(page, 'Omega.', 6); await page.keyboard.type('Z');
+    await page.locator('.ed-block', { hasText: 'Alpha beta.' }).click(); await renderIdle(page);
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    assert.ok(!(await saveAndRead(page, boot)).includes('Omega.Z'), 'undone');
+    await page.keyboard.press('Control+y'); await renderIdle(page);
+    assert.ok((await saveAndRead(page, boot)).includes('Omega.Z'), 'redone');
+  }],
+  ['尋找／取代 Ctrl+F／Ctrl+H', async (page) => {
+    await focusSurface(page, 'Omega.', 2);
+    await page.keyboard.press('Control+f'); await wait(200);
+    assert.strictEqual((await v24Find(page) || {}).focus, 'find');
+    await page.keyboard.press('Control+h'); await wait(200);
+    assert.strictEqual((await v24Find(page) || {}).focus, 'replace');
+  }],
+  ['列印 Ctrl+P (the browser\'s own: the page leaves the key alone)', async (page) => {
+    await focusSurface(page, 'Omega.', 2);
+    const prevented = await page.evaluate(() => {
+      const ev = new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', ctrlKey: true, bubbles: true, cancelable: true });
+      document.activeElement.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    assert.strictEqual(prevented, false, 'Ctrl+P reaches the browser');
+  }],
+  ['移到工具列 Alt+F10', async (page) => { await focusSurface(page, 'Omega.', 2); await page.keyboard.press('Alt+F10'); await wait(150); assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'undo'); }],
+  ['這張表 ?', async (page) => { await page.evaluate(() => document.activeElement && document.activeElement.blur()); await wait(100); await page.keyboard.press('?'); await wait(300); assert.ok(await v24Sheet(page)); }],
+]) {
+  check('v324 sheet keys: ' + row, DESKTOP, run, { md: V24_KEYS_MD });
+}
