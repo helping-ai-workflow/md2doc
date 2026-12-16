@@ -100,26 +100,32 @@ async function pdfLayoutChecks(tmp) {
     if (i % 4 === 0) headingTexts.add('Sub ' + i + ' detail');
   }
   const md = path.join(tmp, 'layout.md');
-  fs.writeFileSync(md, '# Layout 規格書\n\n**版本:** 2.1\n**作者:** Test\n\n' + secs.join('\n'), 'utf8');
+  // The title is ASCII on purpose: pdftotext reads glyphs back through each
+  // font's own Unicode map, and the CI runner's CJK font gave 「Layout 格書」 for
+  // 「Layout 規格書」 (the glyph drawn, 規 not extracted). CJK is checked below
+  // where it does not go through glyph extraction (metadata, the template).
+  fs.writeFileSync(md, '# Layout Spec\n\n**版本:** 2.1\n**作者:** Test\n\n' + secs.join('\n'), 'utf8');
   const pdf = path.join(tmp, 'layout.pdf');
   run([md, '--out', pdf]);
   const pages = pdfPages(pdf);
   const info = pdfInfo(pdf);
-  assert.strictEqual(info.Title, 'Layout 規格書', 'PDF Title metadata is the first H1');
+  assert.strictEqual(info.Title, 'Layout Spec', 'PDF Title metadata is the first H1');
   assert.ok(pages.length >= 8, 'guard: the fixture spans many pages, got ' + pages.length);
   const N = pages.length;
   // Footer: the last line of every page, "<title> · v<version>   n / N".
   pages.forEach((lines, i) => {
     const foot = lines[lines.length - 1];
-    assert.ok(/^Layout 規格書 · v2\.1\s+(\d+)\s*\/\s*(\d+)$/.test(foot), 'page ' + (i + 1) + ' footer: ' + JSON.stringify(foot));
+    assert.ok(/^Layout Spec · v2\.1\s+(\d+)\s*\/\s*(\d+)$/.test(foot), 'page ' + (i + 1) + ' footer: ' + JSON.stringify(foot));
     const m = /(\d+)\s*\/\s*(\d+)$/.exec(foot);
     assert.deepStrictEqual([Number(m[1]), Number(m[2])], [i + 1, N], 'page ' + (i + 1) + ' numbering');
   });
   // Contents page: page 1 holds the title, the info block and 目錄 with every
   // H2 / H3 in order and no "#"; page 2 starts the body.
+  // The contents rows start at the first 'Section 1 title' of page 1 (found by
+  // its ASCII text, not by the 目錄 heading's glyphs; see the title note above).
   const p1 = pages[0];
-  assert.ok(p1.includes('目錄'), 'page 1 has the 目錄 heading: ' + JSON.stringify(p1.slice(0, 6)));
-  const tocLines = p1.slice(p1.indexOf('目錄') + 1, -1);
+  assert.ok(p1.indexOf('Section 1 title') > p1.indexOf('Layout Spec'), 'page 1 lists the contents after the title: ' + JSON.stringify(p1.slice(0, 8)));
+  const tocLines = p1.slice(p1.indexOf('Section 1 title'), -1);
   const want = [];
   for (let i = 1; i <= 36; i++) { want.push('Section ' + i + ' title'); if (i % 4 === 0) want.push('Sub ' + i + ' detail'); }
   // A long contents list continues on the next page(s) before the body.
@@ -155,7 +161,8 @@ async function pdfLayoutChecks(tmp) {
   const smallPdf = path.join(tmp, 'small.pdf');
   run([small, '--out', smallPdf]);
   const sp = pdfPages(smallPdf);
-  assert.ok(!sp[0].includes('目錄'), 'no contents page under 3 headings');
+  assert.strictEqual(sp.length, 1, 'no contents page under 3 headings: one page');
+  assert.strictEqual(sp[0].filter((l) => l === 'One').length, 1, 'no contents row: the heading appears once');
   assert.ok(/^Small\s+1\s*\/\s*1$/.test(sp[0][sp[0].length - 1]), 'footer without a version: ' + JSON.stringify(sp[0][sp[0].length - 1]));
   // No H1: the title is the file name.
   const noH1 = path.join(tmp, 'no-h1.md');
@@ -163,7 +170,20 @@ async function pdfLayoutChecks(tmp) {
   const noH1Pdf = path.join(tmp, 'no-h1.pdf');
   run([noH1, '--out', noH1Pdf]);
   assert.strictEqual(pdfInfo(noH1Pdf).Title, 'no-h1', 'no H1: Title is the file stem');
-  console.log('cli-pdf: no contents under 3 headings, footer without version, stem title — OK');
+  // CJK: the Title metadata (no glyph extraction), and the footer template
+  // itself (its CJK-capable font stack, the text escaped).
+  const cjk = path.join(tmp, 'cjk.md');
+  fs.writeFileSync(cjk, '# 規格書 <測試> & 1\n\n**版本:** v0.3\n\nText.\n', 'utf8');
+  const cjkPdf = path.join(tmp, 'cjk.pdf');
+  run([cjk, '--out', cjkPdf]);
+  assert.strictEqual(pdfInfo(cjkPdf).Title, '規格書 <測試> & 1', 'CJK Title metadata, escaped into <title> and back (<測試> is not a tag name, so it stays text)');
+  const { pdfFooterTemplate } = require('../lib/md2doc.js');
+  const tpl = pdfFooterTemplate('規格書 <a> & "b"', 'v0.3');
+  assert.ok(tpl.includes('規格書 &lt;a&gt; &amp; &quot;b&quot; · v0.3'), 'title escaped, one v: ' + tpl);
+  assert.ok(/Microsoft JhengHei/.test(tpl) && /PingFang TC/.test(tpl) && /Noto Sans CJK TC/.test(tpl), 'CJK font stack');
+  assert.ok(/color:#57606a/.test(tpl) && /font-size:8px/.test(tpl) && /class="pageNumber"/.test(tpl) && /class="totalPages"/.test(tpl));
+  assert.ok(!pdfFooterTemplate('T', '').includes(' · v'), 'no version: no " · v"');
+  console.log('cli-pdf: no contents under 3 headings, footer without version, stem title, CJK title and footer template — OK');
 }
 
 (async () => {
