@@ -1085,4 +1085,33 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   ]) eq(before, null, why);
 }
 
+// v3.28.0 (3b): an inline formula chip is written back as its own source,
+// verbatim; its KaTeX markup is never walked. KaTeX's inline rule needs a
+// space (or the start) before `$` and a space, an end or one of its
+// punctuation marks after it, so a chip typed against text gets one space.
+{
+  const chip = (raw) => el('span', { class: 'ed-math', 'data-md2doc-math': raw, contenteditable: 'false' },
+    el('span', { class: 'katex' }, 'W*_x'));
+  const md = (...kids) => serializeInline(el('p', {}, ...kids));
+  assert.strictEqual(md('其中 ', chip('$W$'), ' 為寬度。').md, '其中 $W$ 為寬度。', 'v3280 chip: spaced source kept');
+  assert.strictEqual(md(chip('$x$'), '。').md, '$x$。', 'v3280 chip: allowed punctuation after');
+  assert.strictEqual(md('a ', chip('$x$')).md, 'a $x$', 'v3280 chip: at the end');
+  assert.strictEqual(md(chip('$x$')).md, '$x$', 'v3280 chip: alone');
+  assert.strictEqual(md('為', chip('$W$'), '是').md, '為 $W$ 是', 'v3280 chip: a space on each side that needs one');
+  assert.strictEqual(md('a ', chip('$x$'), chip('$y$')).md, 'a $x$ $y$', 'v3280 chip: two chips touching');
+  assert.strictEqual(md('a ', chip('$$\\sum$$'), ' b').md, 'a $$\\sum$$ b', 'v3280 chip: inline display source');
+  assert.strictEqual(md('cost $5 and ', chip('$x$'), ' y').md, 'cost \\$5 and $x$ y', 'v3280 chip: a typed $ next to a formula is escaped');
+  // A chip that ends a mark's content needs nothing after it (marked lexes
+  // that content on its own); the real DOM gives the chip its parentNode.
+  const inBold = (...kids) => { const b = el('strong', {}, ...kids); b.childNodes.forEach((k) => { k.parentNode = b; }); return b; };
+  assert.strictEqual(md(inBold('a ', chip('$x$')), ' b').md, '**a $x$** b', 'v3280 chip: ends a bold');
+  assert.strictEqual(md(inBold(chip('$x$'), ' a'), ' b').md, '**$x$ a** b', 'v3280 chip: starts a bold');
+  assert.strictEqual(md(chip('$x$'), inBold('b')).md, '$x$ **b**', 'v3280 chip: before a bold');
+  assert.strictEqual(md(inBold('b'), chip('$x$')).md, '**b**$x$', 'v3280 chip: after a bold (a token boundary)');
+  assert.deepStrictEqual(md('a ', chip('$x$')).unsupported, [], 'v3280 chip: supported');
+  assert.strictEqual(canWysiwyg(el('p', {}, 'a ', chip('$x$'))), true);
+  // the chip's sentinels never collide with table-md.js's code-pipe placeholder
+  assert.strictEqual(serializeInline(el('td', {}, chip('$x$'), ' ', el('code', {}, 'a|b')), { codePipe: '' }).md.indexOf('$x$ '), 0);
+}
+
 console.log('inline-md.test.js OK');
