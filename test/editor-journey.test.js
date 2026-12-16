@@ -529,6 +529,21 @@ async function openCodeRawViaGutter(page, sel) {
 }
 
 async function pressClick(page, selector, holdMs, opts) {
+  // v3.27.0 (9): a toolbar button that does not fit the row (puppeteer's
+  // default 800px viewport cuts several) is under ⋯; a user presses ⋯, then
+  // the button's row in its menu, so this does the same.
+  const moved = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    return el && el.matches('.ed-toolbar-btn[data-ed-tb-overflowed]') ? el.getAttribute('data-ed-tb') : null;
+  }, selector);
+  if (moved) {
+    const open = await page.evaluate(() => !!document.querySelector('.ed-toolbar-more-menu'));
+    if (!open) {
+      await pressClick(page, '.ed-toolbar-more', 40);
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    selector = '.ed-toolbar-more-menu [data-ed-tb-more="' + moved + '"]';
+  }
   const box = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
     if (!el) return null;
@@ -723,13 +738,20 @@ function itemClickFired(page) {
 // split into shards (CI: one per job) — test/tools/segments.js. Unsharded, it
 // runs every scenario in order, as it always did.
 const seg = require('./tools/segments.js').create('editor-journey');
+// Every "enabled count" of the toolbar below leaves out save (its own state
+// is the dirty flag, see readLeverage()'s Review I2 note) and, since v3.27.0,
+// the two panel buttons (尋找與取代, 鍵盤快捷鍵: on with or without a block,
+// so counting them would lift every "collapsed bar" sentinel by two).
 
 async function main() {
   await require('./tools/segments.js').forkOrRun(__filename, 'editor-journey');
   if (!seg.listing) browser = await puppeteer.launch({ args: ['--no-sandbox'] });
 
-  // ── R1: Escape in a raw source editor must DISCARD, never commit ──────
-  if (seg.scenario('R1 Escape discards, never commits')) {
+  // ── R1: ✕ in a raw source editor DISCARDS; v3.27.0 (4A): Esc APPLIES ──
+  // Until v3.27.0 Esc was the discard, and the text typed was gone without a
+  // word (the audit's bug). Esc now leaves the box the way ✓ / Ctrl+Enter /
+  // a click elsewhere do; ✕ is the one way to throw the text away.
+  if (seg.scenario('R1 ✕ discards, Esc applies the raw box')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     const sel = '.ed-block[data-block-type="paragraph"]';
     const blockId = await ctx.page.evaluate((s) =>
@@ -753,15 +775,43 @@ async function main() {
       ta.value = 'DISCARDME';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     }, one);
-    await ctx.page.keyboard.press('Escape');
+    // The box says what its keys do, and what its buttons are.
+    const chrome = await ctx.page.evaluate((s) => ({
+      hint: (document.querySelector(s + ' .ed-controls .ed-raw-hint') || {}).textContent,
+      commit: document.querySelector(s + ' .ed-commit').title,
+      cancel: document.querySelector(s + ' .ed-cancel').title,
+    }), one);
+    assert.deepStrictEqual(chrome, { hint: 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消', commit: '套用', cancel: '取消' },
+      'R1: 原始碼框的提示與按鈕標題，got ' + JSON.stringify(chrome));
+    await pressClick(ctx.page, one + ' .ed-cancel', 60);
     await new Promise((r) => setTimeout(r, 300));
 
-    const disk = await saveAndRead(ctx);
+    let disk = await saveAndRead(ctx);
     assert.strictEqual(disk.indexOf('DISCARDME'), -1,
-      'R1: Escape 丟棄的文字不得進入磁碟，got:\n' + disk);
+      'R1: ✕ 丟棄的文字不得進入磁碟，got:\n' + disk);
+
+    // Esc: the same edit, applied.
+    await ctx.page.hover(one);
+    await pressClick(ctx.page, one + ' .ed-handle', 80);
+    await ctx.page.waitForSelector('.ed-handle-menu-btn');
+    await ctx.page.evaluate(() => {
+      Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+        .find((x) => x.textContent.indexOf('原始碼') !== -1).click();
+    });
+    await ctx.page.waitForSelector(one + ' textarea.ed-raw');
+    await ctx.page.focus(one + ' textarea.ed-raw');
+    await ctx.page.keyboard.press('End');
+    await ctx.page.keyboard.type(' KEPT');
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 600));
+    const open = await ctx.page.evaluate((s) => !!document.querySelector(s + ' textarea.ed-raw'), one);
+    assert.strictEqual(open, false, 'R1: Esc 之後原始碼框必須關閉');
+    disk = await saveAndRead(ctx);
+    assert.ok(disk.indexOf('Alpha paragraph. KEPT') !== -1,
+      'R1: Esc 必須套用打進去的文字，got:\n' + disk);
     assert.strictEqual(ctx.errs.length, 0, 'R1: 不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: R1 Escape discards, never commits — OK');
+    console.log('journey: R1 ✕ discards, Esc applies the raw box — OK');
   }
 
   // ── T21 item 1: Escape still discards, and Ctrl+Z brings it back ──────
@@ -996,7 +1046,7 @@ async function main() {
       // ("did the toolbar collapse to its structural no-block floor")
       // this count has always pinned.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
+        .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(b.active, 'BODY', 'B 態轉換後焦點不得掉到 BODY');
     assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 3 顆，got ' + b.enabled);
@@ -1049,7 +1099,7 @@ async function main() {
       // Review I2: `save` excluded — see the identical comment on the
       // conversion scenario above for why.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
+        .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(h.active, 'BODY', 'H▾ 改既有標題層級後焦點不得掉到 BODY');
     assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 3 顆，got ' + h.enabled);
@@ -1868,7 +1918,7 @@ async function main() {
 
   // ══ V2: 工具列 + ⠿ 選單全矩陣 ═════════════════════════════════════════
   // 族群級的網：Task 3 只修了 convertBlockViaMenu() 一條路徑，這一段逐一
-  // 真實點擊 23 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
+  // 真實點擊 25 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
   // 按完之後還有著力點」。
   //
   // 每一列的「必需答案」是量測出來的，不是猜的（量測腳本見 task-11 報告）：
@@ -1968,7 +2018,7 @@ async function main() {
     // while an export runs), so it adds a constant 1 that would move the
     // no-block floor from 3 to 4 and every sentinel built on it.
     enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-      .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
+      .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
   }));
 
   // v3.3.0 Task 19（Ruling T19-4）：這張表原本的 oracle 只讀「游標在哪／工具列
@@ -2009,6 +2059,9 @@ async function main() {
       filePickers: window.__edPickerOpens || 0,
       sidebarOpen: document.body.hasAttribute('data-sidebar-open'),
       toggleExpanded: tg ? tg.getAttribute('aria-expanded') : null,
+      // v3.27.0: what the find / shortcut rows' afterPress saw before it
+      // closed the panel again (null when it never ran).
+      panelSeen: window.__v24PanelSeen || null,
     };
   });
   // 'sel' fixture 開檔時的形狀，以及它被打過字之後的形狀。
@@ -2095,8 +2148,9 @@ async function main() {
       return r;
     })();
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
-    // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。v3.26.0 加了匯出：23 顆。
-    assert.strictEqual(ids.length, 23, '工具列應為 23 顆，got ' + ids.length);
+    // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。
+    // v3.26.0 加了匯出；v3.27.0 加了尋找與取代、鍵盤快捷鍵：25 顆。
+    assert.strictEqual(ids.length, 25, '工具列應為 25 顆，got ' + ids.length);
 
     const TB_ROWS = [
       // v3.4.0 §3: `ctx.dirty` is wired now (lib/editor/client.js's
@@ -2301,6 +2355,33 @@ async function main() {
           : (a.sidebarOpen && a.toggleExpanded === 'true' ? null
             : '必須把抽屜打開、並且讓 .sidebar-toggle 說自己 expanded，got ' +
               a.sidebarOpen + ' / ' + a.toggleExpanded) },
+      // v3.27.0: the two panels. The press opens the panel (focus in 尋找 /
+      // on the sheet's ✕, the button pressed); afterPress records that and
+      // closes it with Esc, which puts the caret back where it was.
+      { id: 'find',         state: 'sel',  answer: 'caret',
+        afterPress: async (ctx) => {
+          await ctx.page.evaluate(() => {
+            const bar = document.querySelector('.ed-find');
+            window.__v24PanelSeen = JSON.stringify({ open: !!bar,
+              focus: !!bar && document.activeElement === bar.querySelector('.ed-find-input'),
+              pressed: document.querySelector('[data-ed-tb="find"]').getAttribute('aria-pressed') });
+          });
+          await ctx.page.keyboard.press('Escape');
+        },
+        effect: (b, a) => a.panelSeen === JSON.stringify({ open: true, focus: true, pressed: 'true' }) ? null
+          : '必須打開尋找列、游標在「尋找」欄、按鈕呈按下，got ' + a.panelSeen },
+      { id: 'shortcuts',    state: 'sel',  answer: 'caret',
+        afterPress: async (ctx) => {
+          await ctx.page.evaluate(() => {
+            const sheet = document.querySelector('.ed-shortcuts');
+            window.__v24PanelSeen = JSON.stringify({ open: !!sheet,
+              focus: !!sheet && document.activeElement === sheet.querySelector('.ed-shortcuts-close'),
+              pressed: document.querySelector('[data-ed-tb="shortcuts"]').getAttribute('aria-pressed') });
+          });
+          await ctx.page.keyboard.press('Escape');
+        },
+        effect: (b, a) => a.panelSeen === JSON.stringify({ open: true, focus: true, pressed: 'true' }) ? null
+          : '必須打開快捷鍵表、焦點在 ✕、按鈕呈按下，got ' + a.panelSeen },
     ];
     assert.deepStrictEqual(TB_ROWS.map((r) => r.id).slice().sort(), ids.slice().sort(),
       'V2 表必須恰好覆蓋工具列上的每一顆按鈕 —— 新增按鈕時必須同時決定它的必需答案');
@@ -2389,10 +2470,14 @@ async function main() {
       //   答案，也是 Backspace 併行的落點）；刪掉的是文件第一個 block 時落到
       //   移上來的那一個。實測本列（V2_SEL_MD 刪 block 1）：游標落在標題上，
       //   activeElement 是 H1.heading-with-anchor ed-wys-armed、工具列 15 顆。
+      // v3.27.0 (8): 上移 / 下移 land the caret on the moved block's end
+      // (moveBlockViaMenu(): found again by its source, as after 建立副本).
+      { label: '上移',        answer: 'caret' },
+      { label: '下移',        answer: 'caret' },
       { label: '建立副本',     answer: 'caret' },
       { label: '刪除',        answer: 'caret' },
       { label: 'MD 原始碼',    answer: 'caret' },
-      // v3.27.0 (16): a heading's own row. It only raises a notice (the
+      // v3.28.0 (16): a heading's own row. It only raises a notice (the
       // confirm, or 「標題編號都已正確」 here), so the caret stays put.
       { label: '重新編號標題',   answer: 'caret' },
       { label: '文字',        answer: 'caret',    convert: true },
@@ -2413,6 +2498,13 @@ async function main() {
       // v3.17.0 T2 (R28): 程式碼 now lands in the in-place code edit.
       { label: '程式碼',       answer: 'caret', convert: true },
       { label: '引用',        answer: 'caret', convert: true },
+      // v3.28.0: the five callouts; a quote / callout is typed in place, so
+      // the caret lands in its body.
+      { label: '備註',        answer: 'caret', convert: true },
+      { label: '提示',        answer: 'caret', convert: true },
+      { label: '重要',        answer: 'caret', convert: true },
+      { label: '警告',        answer: 'caret', convert: true },
+      { label: '注意',        answer: 'caret', convert: true },
     ];
     // 覆蓋率守衛：⠿ 的葉節點集合必須恰好等於上表。多一項少一項都要有人決定
     // 它的必需答案，而不是安靜地不被測到。
@@ -2919,7 +3011,7 @@ async function main() {
         // what the C1 primed variant needs), which would otherwise light
         // `save` and hide a real collapse-to-no-block behind a count of 5.
         enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-          .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save' && x.getAttribute('data-ed-tb') !== 'export').length,
+          .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
         banner: (document.querySelector('.ed-conflict') || {}).textContent || '',
       }));
       assertRoute(await patchRoutes(ctx), primed, 'V2h(' + name + ')');
@@ -3194,7 +3286,7 @@ async function main() {
     { sel: '.ed-te-drop-indicator',    after: 'gone-on-drag-end' },
     { sel: '.ed-block-drop-indicator', after: 'gone-on-drag-end' },
     { sel: '.ed-seltb',                after: 'reposition-or-gone' },
-    // v3.28.0 (3b): the inline formula's LaTeX field hangs under its chip; a
+    // v3.29.0 (3b): the inline formula's LaTeX field hangs under its chip; a
     // scroll carries it along, and it closes once the chip has left the view.
     { sel: '.ed-mathpop',              after: 'reposition-or-gone' },
     // v3.4.0 batch3 Task 6。兩者都由 `journey: wave/T6j` 這一列驅動（在本檔
@@ -3227,7 +3319,7 @@ async function main() {
     // 幾何捲動不變、2 秒後自己移除；由 reader-click.test.js 的 screenshot
     // mode 檢查斷言（2 秒後捲動時沒有任何東西停在原地）。
     { sel: '.capture-toast',           after: 'reader-only' },
-    // v3.27.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
+    // v3.28.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
     // 的 notice），4 秒後自己移除；由 reader-click.test.js 的 複製此節 檢查斷言。
     { sel: '.md2doc-toast',            after: 'reader-only' },
     // v3.17.0 T3：程式碼區塊的語言／複製 chip 與語言選單。chip 的座標是從
@@ -3245,6 +3337,12 @@ async function main() {
     // 即收掉（client.js 的 scroll 監聽直接 hideImageToolbar）；由 editor-click
     // 的 image-toolbar 檢查斷言位置與可點。
     { sel: '.ed-imgtb',                after: 'gone' },
+    // v3.27.0：尋找列（右上角，捲動不變的視窗座標；它的標記畫在文件座標的
+    // .ed-find-layer 裡，跟著文字走）與快捷鍵表（modal，連同它的遮罩）。由
+    // 下面的「V3 find bar and shortcut sheet stay live across a scroll」驅動。
+    { sel: '.ed-find',                 after: 'live' },
+    { sel: '.ed-shortcuts-scrim',      after: 'live' },
+    { sel: '.ed-shortcuts',            after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
@@ -3346,6 +3444,42 @@ async function main() {
     }
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: V3 .ed-toolbar / .ed-toolbar-status stay live across a scroll — OK');
+  }
+  if (seg.scenario('V3 find bar and shortcut sheet stay live across a scroll')) {
+    const ctx = await newPage('# H\n\nfindme first.\n\n' + V3_FILL + '\n\nfindme last.\n');
+    await setViewportSettled(ctx.page, { width: 1400, height: 800 });
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyF'); await ctx.page.keyboard.up('Control');
+    await ctx.page.waitForSelector('.ed-find');
+    await ctx.page.keyboard.type('findme');
+    await new Promise((r) => setTimeout(r, 300));
+    const before = await overlayState(ctx.page, '.ed-find');
+    assertRaised(before, '.ed-find');
+    const curDoc = () => ctx.page.evaluate(() => {
+      const c = document.querySelector('.ed-find-layer .ed-find-cur');
+      return c ? Math.round(c.getBoundingClientRect().top + window.scrollY) : null;
+    });
+    const cur0 = await curDoc();
+    await scrollBy(ctx.page, 1500);
+    const after = await overlayState(ctx.page, '.ed-find');
+    assert.ok(isLive(after), '.ed-find 捲動後必須仍然可見，got ' + JSON.stringify(after));
+    assert.strictEqual(after.top, before.top, '.ed-find 捲動後必須留在同一個視窗座標');
+    assert.strictEqual(await curDoc(), cur0, '目前那一處的外框跟著文字走（文件座標不變）');
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    await pressClick(ctx.page, '[data-ed-tb="shortcuts"]', 60);
+    await new Promise((r) => setTimeout(r, 300));
+    for (const sel of ['.ed-shortcuts', '.ed-shortcuts-scrim']) {
+      const b = await overlayState(ctx.page, sel);
+      assertRaised(b, sel);
+      await ctx.page.evaluate(() => window.scrollBy(0, 600));
+      await new Promise((r) => setTimeout(r, 200));
+      const a = await overlayState(ctx.page, sel);
+      assert.ok(isLive(a), sel + ' 捲動後必須仍然可見，got ' + JSON.stringify(a));
+      assert.strictEqual(a.top, b.top, sel + ' 捲動後必須留在同一個視窗座標');
+    }
+    assert.strictEqual(ctx.errs.length, 0, 'V3 find/sheet：不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: V3 find bar and shortcut sheet stay live across a scroll — OK');
   }
 
   // ── T11-2: .sidebar-toggle survives in reader, is gone in edit ──────
@@ -3467,13 +3601,11 @@ async function main() {
     const outlineHit = await ctx.page.evaluate(() => {
       const b = document.querySelector('[data-ed-tb="outline"]');
       if (!b) return { present: false };
-      // v3.26.0: with 匯出 the row is 1086px, so at 800px ☰ sits past the
-      // right edge until the bar is scrolled (it was at x 794 before; the
-      // bar's own overflow hint shows there is more). Scrolled to its end, as
-      // a user drags or wheels it ("every toolbar button is reachable" pins
-      // that every button can be reached this way), then hit-tested.
+      // v3.27.0: no scroll. v3.26.0 scrolled the bar here (with 匯出 the row
+      // was 1086px, ☰ past the right edge at 800px); since ⋯ takes whatever
+      // does not fit and 大綱 never goes under it, ☰ is on screen at rest.
       const bar = document.querySelector('.ed-toolbar');
-      bar.scrollLeft = bar.scrollWidth;
+      if (bar.scrollLeft !== 0 || bar.scrollWidth > bar.clientWidth + 1) return { present: true, scrolled: true };
       const r = b.getBoundingClientRect();
       const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return { present: true, disabled: b.disabled, hit: el === b || b.contains(el) };
@@ -4061,7 +4193,7 @@ async function main() {
     console.log('journey: V3b an inner .toc-list scroll still closes the overlays (capture phase) — OK');
   }
 
-  // ── reposition-or-gone：.ed-mathpop（v3.28.0 3b 的公式欄）─────────────
+  // ── reposition-or-gone：.ed-mathpop（v3.29.0 3b 的公式欄）─────────────
   if (seg.scenario('V3 .ed-mathpop follows its formula, then goes')) {
     for (const dy of [60, 3000]) {
       const ctx = await newPage('# H\n\nWidth $W$ here.\n\n' + V3_FILL + '\n');
@@ -6802,61 +6934,50 @@ async function main() {
   // pointer-events: none，所以 hit test 落在按鈕、不落在槽上。因此【被槽蓋住
   // 也算拿得到】。那條 pointer-events 規則的承重性由 lib/md2doc.js 裡
   // .ed-toolbar-status 自己的註解記下的驅動量測守著，不在這一列。
-  if (seg.scenario('every toolbar button is reachable at 820/640/420')) for (const w of [820, 640, 420]) {
+  // v3.27.0 (9): at any width the buttons that do not fit the row leave it
+  // for ⋯ (layoutToolbar()), so the bar never scrolls; 大綱 always stays on
+  // the row. "Reachable" is now: on the row, inside the viewport, clear of
+  // the slot and what its own centre hits (elementFromPoint), or a row of ⋯'s
+  // menu that is what ITS centre hits.
+  if (seg.scenario('every toolbar button is reachable at 1280/1080/900/820/640/420')) for (const w of [1280, 1080, 900, 820, 640, 420]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
-    const shape = await ctx.page.evaluate(() => {
-      const bar = document.querySelector('.ed-toolbar');
-      const btns = Array.from(bar.querySelectorAll('.ed-toolbar-btn'));
-      const slot = document.querySelector('.ed-toolbar-status');
-      const max = bar.scrollWidth - bar.clientWidth;
-      const seen = new Set();
-      const clear = new Set();
-      const look = () => {
-        const sr = slot.getBoundingClientRect();
-        for (const b of btns) {
-          const r = b.getBoundingClientRect();
-          const onScreen = r.left >= 0 && r.right <= window.innerWidth;
-          if (onScreen) seen.add(b.getAttribute('data-ed-tb'));
-          // 半像素的鬆度，不是隨手放的：捲到底時最後一顆按鈕的右緣量到剛好
-          // 越過槽的左緣 0.109px，820／640／420 三個寬度都一樣 —— 那正是按鈕列
-          // 自身寬度的小數部分，而 scrollWidth 只回整數，所以永遠有這麼一截
-          // 捲不掉。0.109 在 dpr 1 上連一個裝置像素都不到；鬆度取 0.5 是為了
-          // 不把它算成「被蓋住」，同時仍然擋得住任何一個像素起跳的真重疊。
-          if (onScreen && (r.right <= sr.left + 0.5 || r.left >= sr.right - 0.5)) {
-            clear.add(b.getAttribute('data-ed-tb'));
-          }
-        }
-      };
-      for (let sl = 0; sl <= max; sl += 8) { bar.scrollLeft = sl; look(); }
-      bar.scrollLeft = max; look();
-      bar.scrollLeft = 0;
-      const ids = btns.map((b) => b.getAttribute('data-ed-tb'));
-      return {
-        count: btns.length,
-        unreachable: ids.filter((id) => !seen.has(id)),
-        neverClear: ids.filter((id) => !clear.has(id)),
-      };
+    const hits = (sel, attr) => ctx.page.evaluate((q, a) => {
+      const slot = document.querySelector('.ed-toolbar-status').getBoundingClientRect();
+      return [...document.querySelectorAll(q)].filter((b) => {
+        // A menu row below the menu's max-height is reached by scrolling the
+        // MENU (vertically); the bar itself never scrolls.
+        if (a === 'data-ed-tb-more') b.scrollIntoView({ block: 'nearest' });
+        const r = b.getBoundingClientRect();
+        if (!(r.width > 0 && r.left >= 0 && r.right <= window.innerWidth)) return false;
+        if (a === 'data-ed-tb' && !(r.right <= slot.left + 0.5 || r.left >= slot.right - 0.5)) return false;
+        const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !!h && (h === b || b.contains(h));
+      }).map((b) => b.getAttribute(a));
+    }, sel, attr);
+    const onRow = await hits('.ed-toolbar .ed-toolbar-btn', 'data-ed-tb');
+    const bar = await ctx.page.evaluate(() => {
+      const b = document.querySelector('.ed-toolbar');
+      return { scrolls: b.scrollWidth > b.clientWidth + 1, more: !document.querySelector('.ed-toolbar-more').hidden };
     });
-    // 前提：這一列在「工具列沒有任何按鈕」時會自動空過 —— btns 是空的、
-    // 兩個差集也都是空的。先把數量釘住，前提倒了就要大聲紅。
-    assert.strictEqual(shape.count, 23,   // v3.10.0: 23 -> 22, the source-mode button is gone; v3.26.0: + export
-      w + '×900 F12 前提失敗：工具列必須真的有按鈕可掃，got ' + shape.count);
-    assert.deepStrictEqual(shape.unreachable, [],
-      w + '×900：這些按鈕在整個捲動範圍內都拿不到: ' + JSON.stringify(shape.unreachable));
-    // padding-right 自己的釘子。只改 justify-content 就能讓上一列綠，所以
-    // 若沒有這一列，padding-right 是沒有人看著的。它承諾的不是「永不重疊」，
-    // 而是「存在一個捲動位置，讓這顆按鈕完全不在槽下面」。
-    assert.deepStrictEqual(shape.neverClear, [],
-      w + '×900：這些按鈕找不到任何一個捲動位置能逃出模式槽的足跡: ' +
-      JSON.stringify(shape.neverClear));
+    let inMenu = [];
+    if (bar.more) {
+      await ctx.page.click('.ed-toolbar-more');
+      await new Promise((r) => setTimeout(r, 200));
+      inMenu = await hits('.ed-toolbar-more-menu [data-ed-tb-more]', 'data-ed-tb-more');
+    }
+    const roster = require('../lib/editor/toolbar-model.js').BUTTONS.map((b) => b.id);
+    assert.deepStrictEqual({ all: onRow.concat(inMenu).sort(), scrolls: bar.scrolls, outline: onRow.includes('outline') },
+      { all: roster.slice().sort(), scrolls: false, outline: true },
+      w + '×900：每一顆按鈕要嘛在列上按得到、要嘛在 ⋯ 的選單裡按得到，列不捲動，大綱留在列上，got ' +
+      JSON.stringify({ onRow, inMenu, bar }));
     assert.strictEqual(ctx.errs.length, 0,
       w + '×900 F12：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  if (seg.also()) console.log('journey: every toolbar button is reachable at 820/640/420 — OK');
+  if (seg.also()) console.log('journey: every toolbar button is reachable at 1280/1080/900/820/640/420 — OK');
 
   // 捲動提示：兩端的漸層只在那一側真的還藏著東西時亮。斷的是 computed
   // background-image，不是屬性也不是那兩個 custom property —— 那是整條鏈的
@@ -6883,11 +7004,26 @@ async function main() {
   // runner 沒有，按鈕寬度跟著機器上裝的字型走，所以 420 不再釘 max 的精確值：
   // 只釘 at 圖案，再加下限 max ≥ 200 —— 那才是 max 原本要守的東西，讓中間
   // 取樣點 Math.round(max/2) 離 1 與 max - 1 都夠遠（不是薄冰）。1400 仍釘 0。
-  if (seg.scenario('the toolbar says which end still has buttons behind it')) for (const w of [1400, 420]) {
+  //
+  // v3.27.0 (9): the row no longer overflows at any width (⋯ takes what does
+  // not fit), so the hint is a safety net for a row that overflows anyway. At
+  // 640 this row forces that: a style puts the buttons ⋯ took back on the row
+  // and a resize runs layoutToolbar() and paintToolbarOverflow() again.
+  if (seg.scenario('the toolbar says which end still has buttons behind it')) for (const w of [1400, 640]) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
     await setViewportSettled(ctx.page, { width: w, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
+    if (w === 640) {
+      await ctx.page.evaluate(() => {
+        const st = document.createElement('style');
+        st.textContent = '.ed-toolbar .ed-toolbar-btn[data-ed-tb-overflowed] { display: inline-grid !important; }' +
+          ' .ed-toolbar .ed-toolbar-sep[data-ed-tb-overflowed] { display: block !important; }';
+        document.head.appendChild(st);
+        window.dispatchEvent(new Event('resize'));
+      });
+      await new Promise((r) => setTimeout(r, 200));
+    }
     const seen = await ctx.page.evaluate(async () => {
       const bar = document.querySelector('.ed-toolbar');
       const max = bar.scrollWidth - bar.clientWidth;
@@ -6914,9 +7050,9 @@ async function main() {
       : { max: seen.max, at: [{ attr: 'right', left: false, right: true },
                               { attr: 'left right', left: true, right: true },
                               { attr: 'left', left: true, right: false }] };
-    if (w === 420) {
+    if (w === 640) {
       assert.ok(seen.max >= 200,
-        '420×900：工具列要真的溢出夠多，中間取樣點才離兩端夠遠，got max ' + seen.max);
+        '640×900：工具列要真的溢出夠多，中間取樣點才離兩端夠遠，got max ' + seen.max);
     }
     assert.deepStrictEqual(seen, want,
       w + '×900：捲動提示必須只在那一側還有藏著的按鈕時亮，got ' + JSON.stringify(seen));
@@ -6926,29 +7062,32 @@ async function main() {
   }
   if (seg.also()) console.log('journey: the toolbar says which end still has buttons behind it — OK');
 
-  // 視窗變寬把藏起來的按鈕全還回來了，提示就必須熄掉。這一段不捲、也不動
-  // 任何會讓 deriveState() 改變的東西（游標留在原地），所以只有 resize
-  // 監聽器能把它熄掉 —— 拿掉那個監聽器這一列就紅。
-  if (seg.scenario('widening the window puts the scroll hint out')) {
+  // 視窗變寬把 ⋯ 收走的按鈕全還回列上（v3.27.0 (9)：之前這一列量的是捲動
+  // 提示熄掉；列不再捲動之後，同一個 resize 監聽器要做的事是把按鈕還回來、
+  // 把 ⋯ 收起來）。游標留在原地，所以只有 resize 監聽器能做到 —— 拿掉它這一列就紅。
+  if (seg.scenario('widening the window brings the buttons under ⋯ back to the row')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n');
-    await setViewportSettled(ctx.page, { width: 420, height: 900 });
+    await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
-    const before = await ctx.page.evaluate(
-      () => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-overflow'));
+    const read = () => ctx.page.evaluate(() => {
+      const bar = document.querySelector('.ed-toolbar');
+      return { moved: bar.querySelectorAll('[data-ed-tb-overflowed]').length > 0,
+        more: !bar.querySelector('.ed-toolbar-more').hidden, hint: bar.getAttribute('data-ed-tb-overflow') };
+    });
+    const before = await read();
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     await new Promise((r) => setTimeout(r, 300));
-    const after = await ctx.page.evaluate(
-      () => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-overflow'));
-    assert.strictEqual(before, 'right',
-      '前提失敗：420 寬、捲到最左時右側提示必須是亮的，got ' + JSON.stringify(before));
-    assert.strictEqual(after, '',
-      '視窗變寬到裝得下整列之後，捲動提示必須熄掉，got ' + JSON.stringify(after));
+    const after = await read();
+    assert.deepStrictEqual(before, { moved: true, more: true, hint: '' },
+      '前提失敗：640 寬時要有按鈕收進 ⋯、而且列不捲動，got ' + JSON.stringify(before));
+    assert.deepStrictEqual(after, { moved: false, more: false, hint: '' },
+      '視窗變寬到裝得下整列之後，按鈕必須全回到列上、⋯ 收起，got ' + JSON.stringify(after));
     assert.strictEqual(ctx.errs.length, 0,
-      '捲動提示 resize：不得有 pageerror: ' + ctx.errs.join(' | '));
+      '⋯ resize：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  if (seg.also()) console.log('journey: widening the window puts the scroll hint out — OK');
+  if (seg.also()) console.log('journey: widening the window brings the buttons under ⋯ back to the row — OK');
 
   // v3.10.0 B 外觀: the "a wider button label lights the scroll hint back up"
   // scenario is retired. It needed the H key's label growing H -> H1 to open
@@ -6974,12 +7113,12 @@ async function main() {
   };
   const f12Snap = (page) => page.evaluate(() => {
     const bar = document.querySelector('.ed-toolbar');
-    const cur = bar.querySelector('.ed-toolbar-btn[data-ed-tb-cursor]');
+    const cur = bar.querySelector('.ed-toolbar-btn[data-ed-tb-cursor], .ed-toolbar-more[data-ed-tb-cursor]');
     const slot = bar.querySelector('.ed-toolbar-status').getBoundingClientRect();
     const r = cur ? cur.getBoundingClientRect() : null;
     return {
       at: bar.getAttribute('data-ed-tb-keynav'),
-      cursors: Array.from(bar.querySelectorAll('.ed-toolbar-btn[data-ed-tb-cursor]'))
+      cursors: Array.from(bar.querySelectorAll('.ed-toolbar-btn[data-ed-tb-cursor], .ed-toolbar-more[data-ed-tb-cursor]'))
         .map((b) => b.getAttribute('data-ed-tb')),
       who: document.activeElement
         ? document.activeElement.tagName + '.' + (document.activeElement.className || '') : 'null',
@@ -6995,7 +7134,7 @@ async function main() {
   // 帶了 Alt 但不是 F10 的鍵也不得進去。
   if (seg.scenario('the toolbar is reachable from the keyboard and gives the caret back')) {
     const ctx = await newPage(F12_MD);
-    await setViewportSettled(ctx.page, { width: 420, height: 900 });
+    await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await ctx.page.keyboard.type(' typed');
@@ -7068,13 +7207,13 @@ async function main() {
   }
   if (seg.also()) console.log('journey: the toolbar is reachable from the keyboard and gives the caret back — OK');
 
-  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除）。420 寬時
-  // 它在靜止位置根本不在畫面上 —— 這一列斷的是
-  // 游標每一站都被捲進「按鈕真正站得住」的那條帶子裡（畫面內，且不在模式槽
-  // 底下），而不只是「屬性寫對了」。
-  if (seg.scenario('the keyboard cursor scrolls the bar to the button it lands on')) {
+  // K2：走到列尾那顆（v3.10.0 起是 ☰ outline；M↓ 隨原始碼模式移除）。
+  // v3.27.0 (9) 起列不再捲動：放不下的按鈕收進 ⋯，所以 640 寬時列尾是 ⋯
+  // （data-ed-tb-keynav="more"）。這一列斷的是游標每一站都在「按鈕真正站得住」
+  // 的那條帶子裡（畫面內，且不在模式槽底下），而工具列從頭到尾沒有捲動過。
+  if (seg.scenario('the keyboard cursor walks the row to ⋯ without scrolling it')) {
     const ctx = await newPage(F12_MD);
-    await setViewportSettled(ctx.page, { width: 420, height: 900 });
+    await setViewportSettled(ctx.page, { width: 640, height: 900 });
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
@@ -7085,7 +7224,7 @@ async function main() {
     for (let i = 0; i < walkCap; i++) {
       const s = await f12Snap(ctx.page);
       stops.push(s);
-      if (s.at === 'outline') break;
+      if (s.at === 'more') break;
       await ctx.page.keyboard.press('ArrowRight');
       await new Promise((r) => setTimeout(r, 90));
     }
@@ -7108,15 +7247,15 @@ async function main() {
     assert.strictEqual(backStops[backStops.length - 1].at, 'export',
       '往左走必須走得回列首，got ' + JSON.stringify(backStops.map((x) => x.at)));
     assert.deepStrictEqual(
-      { at: last.at, scrolled: last.scrolled, who: last.who },
-      { at: 'outline', scrolled: true, who: 'P.ed-wys-armed' },
-      '往右走必須真的走到列尾那顆，而且工具列必須為了它捲動過，got ' +
+      { at: last.at, scrolled: stops.concat(backStops).some((x) => x.scrolled), who: last.who },
+      { at: 'more', scrolled: false, who: 'P.ed-wys-armed' },
+      '往右走必須真的走到列尾的 ⋯，而且工具列一次都不捲動，got ' +
       JSON.stringify(last));
     assert.strictEqual(ctx.errs.length, 0,
       'F12 K2：不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
   }
-  if (seg.also()) console.log('journey: the keyboard cursor scrolls the bar to the button it lands on — OK');
+  if (seg.also()) console.log('journey: the keyboard cursor walks the row to ⋯ without scrolling it — OK');
 
   // K3：鍵盤按下去跟滑鼠按下去要是同一件事。
   if (seg.scenario('Enter on the keyboard cursor does what pressing the button does')) {
@@ -8780,7 +8919,9 @@ async function main() {
   // 的第一格。
   if (seg.scenario('Tab skips degraded blocks and lands in the next table')) {
     const ctx = await newPage('| A | B |\n|---|---|\n| c1 | c2 |\n\nLanding.\n\n```js\nconst x = 1;\n```\n\n' +
-      '> a quote\n\n---\n\n| P | Q |\n|---|---|\n| p1 | q1 |\n');
+      // v3.28.0: a quote holding a quote — still degraded (a plain quote is
+      // typed in place now, so Tab lands in it like in a paragraph).
+      '> > a quote\n\n---\n\n| P | Q |\n|---|---|\n| p1 | q1 |\n');
     await ctx.page.evaluate(() => {
       const t = document.querySelectorAll('.ed-wys-table')[1];
       t.querySelectorAll('th, td')[0].focus();
@@ -8987,6 +9128,12 @@ async function main() {
           !!document.activeElement.closest('.ed-block[data-block-type="code"]'));
         assert.strictEqual(inPlace, true,
           'T9-6 (code)：caret 必須落在該 block 自己的就地編輯（pre[data-ed-code-edit]）裡，got ' + JSON.stringify({ tag }));
+      } else if (id === 'quote') {
+        // v3.28.0 (owner rule: edit in place): the quote's own body takes it.
+        const inPlace = await c.page.evaluate(() => document.activeElement.matches('.ed-quote-body.ed-wys-armed') &&
+          !!document.activeElement.closest('.ed-block[data-block-type="blockquote"]'));
+        assert.strictEqual(inPlace, true,
+          'T9-6 (quote)：caret 必須落在該引用自己的內文（.ed-quote-body）裡，got ' + JSON.stringify({ tag }));
       } else {
         assert.strictEqual(tag, 'TEXTAREA',
           'T9-6 (' + id + ')：caret 必須落在該 block 自己的 raw editor 裡，got ' + JSON.stringify({ tag }));
@@ -9408,7 +9555,7 @@ async function main() {
       'T10 前提失敗：keynav-exit banner 沒有升起');
     const hits1 = await hitTestAllButtons();
     assert.strictEqual(bannerCount(hits1), 0,
-      'T10：keynav-exit banner 升起時，23 顆工具列按鈕必須仍打得到自己，got ' +
+      'T10：keynav-exit banner 升起時，每一顆工具列按鈕必須仍打得到自己，got ' +
       JSON.stringify(hits1));
 
     // Dismiss and switch to trigger 2: the real save-conflict banner
@@ -9428,7 +9575,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 200));
     const hits2 = await hitTestAllButtons();
     assert.strictEqual(bannerCount(hits2), 0,
-      'T10：真正的存檔衝突 banner 升起時，23 顆工具列按鈕必須仍打得到自己，got ' +
+      'T10：真正的存檔衝突 banner 升起時，每一顆工具列按鈕必須仍打得到自己，got ' +
       JSON.stringify(hits2));
 
     assert.strictEqual(ctx.errs.length, 0, 'T10：不得有 pageerror: ' + ctx.errs.join(' | '));
@@ -9552,9 +9699,13 @@ async function main() {
       await new Promise((r) => setTimeout(r, 200));
       await pressClick(ctx.page, '.ed-toolbar [data-ed-tb="quote"]', 80);
       await new Promise((r) => setTimeout(r, 400));
-      const tag = await ctx.page.evaluate(() => document.activeElement.tagName);
-      assert.strictEqual(tag, 'TEXTAREA',
-        'I4 迴歸守衛：toolbar 的 quote 轉換仍必須開啟 raw editor，got ' + JSON.stringify({ tag }));
+      // v3.28.0 (owner rule: edit in place): the converted quote takes the
+      // caret in its own body; the raw-editor rescue is for blocks that
+      // cannot be typed in (code still gets its in-place edit, see T9-6).
+      const at = await ctx.page.evaluate(() => ({ tag: document.activeElement.tagName,
+        quote: document.activeElement.matches('.ed-quote-body.ed-wys-armed') }));
+      assert.deepStrictEqual(at, { tag: 'DIV', quote: true },
+        'I4 迴歸守衛：toolbar 的 quote 轉換後游標必須在引用內文裡，got ' + JSON.stringify(at));
       await ctx.page.close(); ctx.srv.close();
     }
     console.log('journey: the raw-editor rescue stays scoped to the toolbar quote/code conversion — OK');
@@ -13946,7 +14097,10 @@ async function main() {
       await ctx.page.close(); ctx.srv.close();
     }
     if (seg.also()) {
-      // …and a block this editor genuinely cannot edit says so.
+      // …and a block this editor genuinely cannot edit says so. v3.27.0 (7):
+      // it is not offered at all now — on a register (`reg:`) diagram the hover
+      // button reads MD 原始碼 and opens the block's raw box (the notice that
+      // used to explain the empty editor named exactly that way out).
       const REG_MD = [
         '# W', '',
         '```wavedrom',
@@ -13958,42 +14112,25 @@ async function main() {
         'Tail para two.', '',
       ].join('\n');
       const ctx = await newPage(REG_MD);
-      await openWave(ctx.page);
-      const said = await ctx.page.evaluate(() => {
-        const ov = document.querySelector('.ed-wave-overlay');
-        const notice = document.querySelector('.ed-wave-notice');
-        return {
-          state: ov.getAttribute('data-wave-state'),
-          lanes: ov.getAttribute('data-wave-lanes'),
-          nolanes: ov.getAttribute('data-wave-nolanes'),
-          hidden: notice === null ? null : notice.hidden,
-          text: notice === null ? null : (notice.querySelector('.ed-wave-notice-text') || notice).textContent,
-          visible: notice !== null && notice.getClientRects().length > 0,
-        };
+      await ctx.page.waitForSelector('.wavedrom-diagram');
+      await ctx.page.mouse.move(2, 2);
+      await new Promise((r) => setTimeout(r, 60));
+      const box = await ctx.page.$eval('.wavedrom-diagram', (el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       });
-      assert.strictEqual(said.state, 'ready',
-        'T8j 前提失敗：`reg:` 區塊是讀得回來的，只是沒有這個編輯器能編的 lane');
-      assert.strictEqual(said.lanes, '0', 'T8j 前提失敗：它要真的是 0 條 lane');
-      assert.strictEqual(said.nolanes, '1', 'T8j: 而且編輯器要知道自己是空的');
-      assert.strictEqual(said.hidden, false, 'T8j: 那條說明要顯示出來');
-      assert.strictEqual(said.visible, true, 'T8j: 而且要真的佔得到畫面');
-      assert.ok(said.text.indexOf('reg:') !== -1 && said.text.indexOf('signal:') !== -1,
-        'T8j: 要指名它是什麼區塊、以及這個編輯器只編 signal:。Got ' +
-        JSON.stringify(said.text));
-      assert.ok(said.text.indexOf('MD 原始碼') !== -1,
-        'T8j: 還要說可以從哪裡改它。Got ' + JSON.stringify(said.text));
-      // 新增 still refuses, and now the refusal is not the only thing on
-      // screen. (The toolbar's 訊號 ⌄ → 新增訊號: the one way to add a signal
-      // that needs no row to act on.)
-      await signalAdd(ctx.page);
-      const after = await ctx.page.evaluate(() => ({
-        status: document.querySelector('.ed-wave-overlay').getAttribute('data-wave-status'),
-        lanes: document.querySelector('.ed-wave-overlay').getAttribute('data-wave-lanes'),
-        notice: document.querySelectorAll('.ed-wave-notice:not([hidden])').length,
+      await ctx.page.mouse.move(box.x, box.y);
+      await ctx.page.waitForSelector('.ed-wave-edit-btn:not([hidden])');
+      const label = await ctx.page.$eval('.ed-wave-edit-btn', (b) => b.textContent);
+      assert.strictEqual(label, 'MD 原始碼', 'T8j (v3.27.0): 暫存器圖不提供「編輯波形」，按鈕是 MD 原始碼。Got ' + JSON.stringify(label));
+      await pressClick(ctx.page, '.ed-wave-edit-btn');
+      await new Promise((r) => setTimeout(r, 600));
+      const opened = await ctx.page.evaluate(() => ({
+        overlay: document.querySelectorAll('.ed-wave-overlay').length,
+        raw: (document.querySelector('textarea.ed-raw') || {}).value || null,
       }));
-      assert.strictEqual(after.notice, 1,
-        'T8j: 按過 新增 之後那條說明還要在。Got ' + JSON.stringify(after));
-      assert.strictEqual(after.lanes, '0', 'T8j: 而且 reg: 區塊不會被塞進一條 lane。Got ' + JSON.stringify(after));
+      assert.deepStrictEqual(opened, { overlay: 0, raw: REG_MD.split('\n').slice(2, 8).join('\n') },
+        'T8j (v3.27.0): 打開的是這一塊的原始碼框，不是波形編輯器。Got ' + JSON.stringify(opened));
       assert.strictEqual(ctx.errs.length, 0, 'T8j: 不得有 pageerror: ' + ctx.errs.join(' | '));
       await ctx.page.close(); ctx.srv.close();
       console.log('journey: wave/T8j the dialog says what to do next and that closing keeps, and a block with no editable lanes says so — OK');
@@ -16124,11 +16261,11 @@ async function main() {
     }
   }
 
-  // ── v3.27.0 (16): 重新編號標題 from a heading's ⠿ ─────────────────────
+  // ── v3.28.0 (16): 重新編號標題 from a heading's ⠿ ─────────────────────
   // The confirm notice names the count and the first two pairs and stays up
   // until answered; 重新編號 writes every changed heading line and nothing
   // else; the done notice's 復原 takes ALL of them back in one step.
-  if (seg.scenario('v3.27.0 重新編號標題: confirm, one write, one undo step')) {
+  if (seg.scenario('v3.28.0 重新編號標題: confirm, one write, one undo step')) {
     const doc = '# T\n\n## 1. A\n\nbody a\n\n### 1.2 a\n\n## 3. B\n\n## Notes\n\n### 3.1 under notes\n\n## 7. C\n';
     const want = '# T\n\n## 1. A\n\nbody a\n\n### 1.1 a\n\n## 2. B\n\n## Notes\n\n### 2.1 under notes\n\n## 3. C\n';
     const ctx = await newPage(doc);
@@ -16179,14 +16316,14 @@ async function main() {
     assert.strictEqual(await saveAndRead(ctx), doc, 'one undo step restores all of them');
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.27.0 重新編號標題: confirm, one write, one undo step — OK');
+    console.log('journey: v3.28.0 重新編號標題: confirm, one write, one undo step — OK');
   }
 
-  // ── v3.27.0 (15 / 17A): front matter, callouts and footnotes survive an
+  // ── v3.28.0 (15 / 17A): front matter, callouts and footnotes survive an
   // edit elsewhere byte for byte; the front matter opens as source; a
   // paragraph holding a footnote reference stays editable and writes the
   // reference back as it was.
-  if (seg.scenario('v3.27.0 front matter, callouts, footnotes: byte-stable around an edit')) {
+  if (seg.scenario('v3.28.0 front matter, callouts, footnotes: byte-stable around an edit')) {
     const doc = '---\r\nversion: 0.3\r\nauthor: "A B"\r\n---\r\n# Spec\r\n\r\nSee note[^n] here.\r\n\r\n> [!WARNING]\r\n> careful **now**\r\n\r\n[^n]: The note\r\n    continued.\r\n';
     const ctx = await newPage(doc);
     const info = await ctx.page.evaluate(() => {
@@ -16195,7 +16332,7 @@ async function main() {
       return {
         caption: fm && fm.querySelector('.ed-fm-caption').textContent,
         rows: fm && Array.from(fm.querySelectorAll('dt')).map((d) => d.textContent + '=' + d.nextElementSibling.textContent),
-        // v3.28.0 (1): the card's values are edited in place.
+        // v3.29.0 (1): the card's values are edited in place.
         fmArmed: !!(fm && fm.querySelector('.ed-fm-field[contenteditable]')),
         paraArmed: !!(para && para.querySelector('p[contenteditable="true"]')),
         ref: para && para.querySelector('sup.fn').getAttribute('data-md2doc-fn'),
@@ -16205,7 +16342,7 @@ async function main() {
     });
     assert.deepStrictEqual(info, { caption: '文件資訊', rows: ['版本=0.3', '作者=A B'], fmArmed: true,
       paraArmed: true, ref: 'n', callout: true, def: true });
-    // Its source still opens through the ⠿ menu's MD 原始碼 (since v3.28.0 a
+    // Its source still opens through the ⠿ menu's MD 原始碼 (since v3.29.0 a
     // press on the card edits a value in place: the scenario below).
     await ctx.page.hover('.ed-block[data-block-type="frontMatter"]');
     await ctx.page.click('.ed-block[data-block-type="frontMatter"] .ed-handle');
@@ -16226,13 +16363,277 @@ async function main() {
       'only the typed text changed; the front matter, callout and definition are byte-identical (CRLF kept)');
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.27.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
+    console.log('journey: v3.28.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
   }
 
-  // ── v3.28.0: 文件資訊, footnote text and formulas edited in place ─────
+  // ── v3.28.0 (owner rule: edit in place): a callout and a plain quote are
+  // typed in where they stand. The body (.ed-quote-body) is the surface,
+  // the callout's title row is not; Enter makes a paragraph inside the box,
+  // Shift+Enter a line break, Backspace at the start of the first paragraph
+  // turns the box into paragraphs (an empty box goes); undo, paste and an IME
+  // composition behave as in a paragraph; an untouched box is byte-exact.
+  const QUOTE_DOC = '# Spec\n\nIntro.\n\n> [!NOTE]\n> Keep **this**\n> wrapped line.\n\n> plain quote\n\nAfter.\n';
+  // The caret at the start / end of the `nth` paragraph of the `which`
+  // (0 = callout, 1 = plain quote) body, set where a press would put it.
+  const quoteCaret = (page, which, nth, atEnd) => page.evaluate((w, n, end) => {
+    const body = document.querySelectorAll('.ed-block[data-block-type="blockquote"] .ed-quote-body')[w];
+    const ps = body.querySelectorAll(':scope > p');
+    const p = ps[n < 0 ? ps.length + n : n];
+    body.focus();
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    if (end && p.lastChild && p.lastChild.nodeName === 'BR') r.setEndBefore(p.lastChild);
+    r.collapse(!end);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }, which, nth, atEnd);
+  const undoKey = async (page) => {
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyZ'); await page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 700));
+  };
+
+  if (seg.scenario('v3.28.0 callout and quote edited in place: arming, typing, Enter, Shift+Enter, undo')) {
+    const ctx = await newPage(QUOTE_DOC);
+    const armed = await ctx.page.evaluate(() => Array.from(document.querySelectorAll('.ed-block[data-block-type="blockquote"]')).map((b) => ({
+      body: b.querySelector(':scope > blockquote > .ed-quote-body').getAttribute('contenteditable'),
+      title: b.querySelector('.t') ? b.querySelector('.t').isContentEditable : null,
+      paras: b.querySelectorAll('.ed-quote-body > p').length,
+    })));
+    assert.deepStrictEqual(armed, [{ body: 'true', title: false, paras: 1 }, { body: 'true', title: null, paras: 1 }],
+      'both boxes armed on their body; the callout title row is not editable');
+    // A press inside the callout body and away again writes nothing.
+    await ctx.page.click('.callout .ed-quote-body p');
+    assert.strictEqual(await ctx.page.evaluate(() => document.activeElement.className), 'ed-quote-body ed-wys-armed');
+    await ctx.page.click('.ed-block[data-block-type="paragraph"]:last-of-type p');
+    assert.strictEqual(await saveAndRead(ctx), QUOTE_DOC, 'an untouched box is byte-exact');
+    // Type at the end, Enter (a new paragraph IN the callout), Shift+Enter.
+    await quoteCaret(ctx.page, 0, -1, true);
+    await ctx.page.keyboard.type(' X');
+    await ctx.page.keyboard.press('Enter');
+    await ctx.page.keyboard.type('New para');
+    await ctx.page.keyboard.down('Shift'); await ctx.page.keyboard.press('Enter'); await ctx.page.keyboard.up('Shift');
+    await ctx.page.keyboard.type('br');
+    assert.strictEqual(await ctx.page.evaluate(() => document.querySelectorAll('.callout .ed-quote-body > p').length), 2,
+      'Enter made a second paragraph inside the callout, not a block below it');
+    const typed = QUOTE_DOC.replace('> wrapped line.\n', '> wrapped line. X\n>\n> New para<br>br\n');
+    assert.strictEqual(await saveAndRead(ctx), typed, 'the marker line and the `> ` column kept; paragraphs split by `>`');
+    // The same in the plain quote; Ctrl+Z inside the box steps back.
+    await quoteCaret(ctx.page, 1, 0, true);
+    await ctx.page.keyboard.press('Enter');
+    await ctx.page.keyboard.type('next');
+    const typed2 = typed.replace('> plain quote\n', '> plain quote\n>\n> next\n');
+    assert.strictEqual(await saveAndRead(ctx), typed2);
+    await undoKey(ctx.page);
+    assert.strictEqual(await saveAndRead(ctx), typed, 'one undo takes the quote edit back');
+    await undoKey(ctx.page);
+    assert.strictEqual(await saveAndRead(ctx), QUOTE_DOC, 'and the next one the callout edit');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.28.0 callout and quote edited in place: arming, typing, Enter, Shift+Enter, undo — OK');
+  }
+
+  if (seg.scenario('v3.28.0 callout and quote edited in place: Backspace, Delete, paste, IME, CRLF')) {
+    const ctx = await newPage(QUOTE_DOC.replace('> plain quote\n', '> plain quote\n>\n> second\n'));
+    const base = fs.readFileSync(ctx.mdPath, 'utf8');
+    // Backspace at the start of the quote's second paragraph joins it up.
+    await quoteCaret(ctx.page, 1, 1, false);
+    await ctx.page.keyboard.press('Backspace');
+    await ctx.page.keyboard.type('|');
+    assert.strictEqual(await saveAndRead(ctx), base.replace('> plain quote\n>\n> second\n', '> plain quote|second\n'));
+    // Delete at the end of the last paragraph does nothing.
+    await quoteCaret(ctx.page, 1, -1, true);
+    await ctx.page.keyboard.press('Delete');
+    await ctx.page.keyboard.type('.');
+    assert.strictEqual(await saveAndRead(ctx), base.replace('> plain quote\n>\n> second\n', '> plain quote|second.\n'));
+    // Paste plain text at the end of the callout.
+    await quoteCaret(ctx.page, 0, -1, true);
+    await ctx.page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', ' pasted');
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    // An IME composition (CDP) confirmed into the same paragraph.
+    const cdp = await ctx.page.createCDPSession();
+    await cdp.send('Input.imeSetComposition', { text: 'ㄓ', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.imeSetComposition', { text: '中', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.insertText', { text: '中文' });
+    await new Promise((r) => setTimeout(r, 200));
+    const afterIme = base.replace('> plain quote\n>\n> second\n', '> plain quote|second.\n')
+      .replace('> wrapped line.\n', '> wrapped line. pasted中文\n');
+    assert.strictEqual(await saveAndRead(ctx), afterIme, 'paste and IME land inside the callout paragraph');
+    // Backspace at the start of the callout: its paragraphs become paragraphs.
+    await quoteCaret(ctx.page, 0, 0, false);
+    await ctx.page.keyboard.press('Backspace');
+    await new Promise((r) => setTimeout(r, 900));
+    const unboxed = afterIme.replace('> [!NOTE]\n> Keep **this**\n> wrapped line. pasted中文\n', 'Keep **this**\nwrapped line. pasted中文\n');
+    assert.strictEqual(await saveAndRead(ctx), unboxed, 'the callout turned into a paragraph, marker gone');
+    await undoKey(ctx.page);
+    assert.strictEqual(await saveAndRead(ctx), afterIme, 'one undo brings the callout back');
+    // An emptied box goes on Backspace.
+    await quoteCaret(ctx.page, 1, 0, false);
+    await ctx.page.evaluate(() => {
+      const p = document.querySelectorAll('.ed-quote-body')[1].querySelector('p');
+      const r = document.createRange(); r.selectNodeContents(p);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    });
+    await ctx.page.keyboard.press('Backspace');
+    await ctx.page.keyboard.press('Backspace');
+    await new Promise((r) => setTimeout(r, 900));
+    assert.strictEqual(await saveAndRead(ctx), afterIme.replace('> plain quote|second.\n\n', ''), 'the emptied quote is removed');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    // CRLF: an edit inside a callout keeps the file's line ends.
+    const crlf = '# Spec\r\n\r\n> [!TIP]\r\n> one\r\n\r\nAfter.\r\n';
+    const c2 = await newPage(crlf);
+    await quoteCaret(c2.page, 0, 0, true);
+    await c2.page.keyboard.type('!');
+    assert.strictEqual(await saveAndRead(c2), crlf.replace('> one', '> one!'));
+    assert.strictEqual(c2.errs.length, 0, 'no pageerror: ' + c2.errs.join(' | '));
+    await c2.page.close(); c2.srv.close();
+    console.log('journey: v3.28.0 callout and quote edited in place: Backspace, Delete, paste, IME, CRLF — OK');
+  }
+
+  if (seg.scenario('v3.28.0 ⠿ 轉換成: the five callouts and back to 引用 / 文字')) {
+    const ctx = await newPage('# Spec\n\nIntro.\n\n> [!NOTE]\n> a\n>\n> b\n\nAfter.\n');
+    const convert = async (sel, label) => {
+      await ctx.page.hover(sel);
+      await pressClick(ctx.page, sel + ' .ed-handle', 80);
+      await ctx.page.waitForSelector('.ed-handle-menu-btn');
+      const labels = await ctx.page.evaluate(async () => {
+        const c = Array.from(document.querySelectorAll('.ed-handle-menu-btn')).find((b) => /轉換成/.test(b.textContent));
+        c.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        c.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+        c.click();
+        await new Promise((r) => setTimeout(r, 150));
+        return Array.from(document.querySelectorAll('.ed-handle-submenu .ed-handle-menu-btn')).map((b) => b.textContent);
+      });
+      await ctx.page.evaluate((l) => Array.from(document.querySelectorAll('.ed-handle-submenu .ed-handle-menu-btn'))
+        .find((b) => b.textContent === l).click(), label);
+      await new Promise((r) => setTimeout(r, 700));
+      return labels;
+    };
+    const labels = await convert('.ed-block[data-block-type="blockquote"]', '警告');
+    assert.deepStrictEqual(labels.slice(-6), ['引用', '備註', '提示', '重要', '警告', '注意'], 'the submenu offers the five callouts after 引用');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\nIntro.\n\n> [!WARNING]\n> a\n>\n> b\n\nAfter.\n', 'note → warning: only the marker changed');
+    await convert('.ed-block[data-block-type="blockquote"]', '引用');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\nIntro.\n\n> a\n>\n> b\n\nAfter.\n', 'callout → quote: marker gone');
+    await convert('.ed-block[data-block-type="paragraph"]', '提示');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\n> [!TIP]\n> Intro.\n\n> a\n>\n> b\n\nAfter.\n', 'paragraph → callout');
+    await convert('.ed-block[data-block-type="blockquote"]', '文字');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\nIntro.\n\n> a\n>\n> b\n\nAfter.\n', 'callout → text');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.28.0 ⠿ 轉換成: the five callouts and back to 引用 / 文字 — OK');
+  }
+
+  // ══ v3.27.0: the editor UI batch ═══════════════════════════════════════
+  // 尋找與取代: 全部取代 writes every block it touches as ONE undo step and
+  // keeps the Markdown around each match (code span, bold, link label).
+  if (seg.scenario('v3.27.0 find & replace: 全部取代 is one undo step and keeps the markers')) {
+    const MD = '# Doc\n\nSee `tx_ready` and **tx_ready**.\n\n- [tx_ready](http://h/tx_ready)\n\n| a |\n|---|\n| tx_ready |\n';
+    const ctx = await newPage(MD);
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyH'); await ctx.page.keyboard.up('Control');
+    await ctx.page.waitForSelector('.ed-find');
+    await ctx.page.focus('.ed-find-input');
+    await ctx.page.keyboard.type('tx_ready');
+    await ctx.page.focus('.ed-find-replace');
+    await ctx.page.keyboard.type('rdy');
+    await new Promise((r) => setTimeout(r, 300));
+    const count = await ctx.page.evaluate(() => document.querySelector('.ed-find-count').textContent);
+    assert.strictEqual(count, '1 / 4', 'find: four matches, got ' + count);
+    await ctx.page.click('[data-ed-find="replace-all"]');
+    await new Promise((r) => setTimeout(r, 900));
+    const notice = await ctx.page.evaluate(() => (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || null);
+    assert.strictEqual(notice, '已取代 4 處');
+    let disk = await saveAndRead(ctx);
+    assert.strictEqual(disk, '# Doc\n\nSee `rdy` and **rdy**.\n\n- [rdy](http://h/tx_ready)\n\n| a |\n|---|\n| rdy |\n',
+      'find: the URL is not text a reader sees, so it is kept; got:\n' + disk);
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 200));
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyZ'); await ctx.page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 900));
+    disk = await saveAndRead(ctx);
+    assert.strictEqual(disk, MD, 'find: one Ctrl+Z takes back the whole 全部取代, got:\n' + disk);
+    assert.strictEqual(ctx.errs.length, 0, 'find: 不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.27.0 find & replace: 全部取代 is one undo step and keeps the markers — OK');
+  }
+
+  // ⠿ 上移 / 下移 move one block a step (one op each), 建立副本 still copies.
+  if (seg.scenario('v3.27.0 ⠿ 上移 / 下移 / 建立副本')) {
+    const ctx = await newPage('# Doc\n\nAlpha.\n\nBravo.\n\nCharlie.\n');
+    const item = async (text, label) => {
+      const sel = await ctx.page.evaluate((t) => {
+        const b = [...document.querySelectorAll('.ed-block')].find((x) => x.textContent.indexOf(t) !== -1);
+        return '.ed-block[data-block-id="' + b.getAttribute('data-block-id') + '"]';
+      }, text);
+      await ctx.page.hover(sel);
+      await pressClick(ctx.page, sel + ' .ed-handle', 80);
+      await ctx.page.waitForSelector('.ed-handle-menu-btn');
+      const off = await ctx.page.evaluate((l) => {
+        const b = [...document.querySelectorAll('.ed-handle-menu-btn')].find((x) => x.textContent === l);
+        if (b.disabled) return true;
+        b.click();
+        return false;
+      }, label);
+      await new Promise((r) => setTimeout(r, 900));
+      return off;
+    };
+    assert.strictEqual(await item('Bravo.', '下移'), false);
+    assert.strictEqual(await saveAndRead(ctx), '# Doc\n\nAlpha.\n\nCharlie.\n\nBravo.\n');
+    assert.strictEqual(await item('Bravo.', '下移'), true, '下移 is off on the last block');
+    await ctx.page.keyboard.press('Escape');
+    assert.strictEqual(await item('Alpha.', '上移'), false);
+    assert.strictEqual(await saveAndRead(ctx), 'Alpha.\n\n# Doc\n\nCharlie.\n\nBravo.\n');
+    await ctx.page.keyboard.down('Control'); await ctx.page.keyboard.press('KeyZ'); await ctx.page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 900));
+    assert.strictEqual(await saveAndRead(ctx), '# Doc\n\nAlpha.\n\nCharlie.\n\nBravo.\n', 'one Ctrl+Z, one move');
+    assert.strictEqual(await item('Charlie.', '建立副本'), false);
+    assert.strictEqual(await saveAndRead(ctx), '# Doc\n\nAlpha.\n\nCharlie.\n\nCharlie.\n\nBravo.\n');
+    assert.strictEqual(ctx.errs.length, 0, '⠿: 不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.27.0 ⠿ 上移 / 下移 / 建立副本 — OK');
+  }
+
+  // The "/" menu's new items land their skeletons.
+  if (seg.scenario('v3.27.0 "/" inserts 標題 4 and a callout')) {
+    const ctx = await newPage('# Doc\n\nAlpha.\n');
+    const slash = async (query) => {
+      const lastSel = await ctx.page.evaluate(() => {
+        const all = [...document.querySelectorAll('.ed-block')];
+        return '.ed-block[data-block-id="' + all[all.length - 1].getAttribute('data-block-id') + '"] .ed-wys-armed';
+      });
+      await ctx.page.click(lastSel);
+      await ctx.page.keyboard.press('End');
+      await ctx.page.keyboard.press('Enter');
+      await new Promise((r) => setTimeout(r, 400));
+      await ctx.page.keyboard.type('/' + query);
+      await new Promise((r) => setTimeout(r, 250));
+      await ctx.page.keyboard.press('Enter');
+      await new Promise((r) => setTimeout(r, 900));
+    };
+    await slash('h4');
+    await ctx.page.keyboard.type('Four');
+    await slash('tip');
+    // v3.28.0: the callout is typed in place (owner rule), so no box to
+    // apply with Esc (Esc in a surface takes the typing back); the click on
+    // the heading below commits it.
+    await ctx.page.keyboard.type('Hint');
+    await ctx.page.click('.ed-block[data-block-type="heading"] .ed-wys-armed');
+    await new Promise((r) => setTimeout(r, 300));
+    let disk = await saveAndRead(ctx);
+    assert.strictEqual(disk, '# Doc\n\nAlpha.\n\n#### Four\n\n> [!TIP]\n> Hint\n', '"/": 標題 4 and 提示, got:\n' + disk);
+    assert.strictEqual(ctx.errs.length, 0, '"/": 不得有 pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.27.0 "/" inserts 標題 4 and a callout — OK');
+  }
+
+  // ── v3.29.0: 文件資訊, footnote text and formulas edited in place ─────
   // (approved preview X94XUfMDx519XZ6gWXeLY7) on one CRLF document: each edit
   // writes only its own line, CRLF kept, and every other line is untouched.
-  if (seg.scenario('v3.28.0 in place: 文件資訊, footnote text, formulas on a CRLF document')) {
+  if (seg.scenario('v3.29.0 in place: 文件資訊, footnote text, formulas on a CRLF document')) {
     const doc = '---\r\ntitle: Spec\r\nversion: 0.3\r\n# keep\r\nauthor: "A B"\r\n---\r\n# Spec\r\n\r\nWidth $W$ per note[^n].\r\n\r\n$$\r\nR = a + b\r\n$$\r\n\r\n[^n]: The note.\r\n';
     const ctx = await newPage(doc);
     const p = ctx.page;
@@ -16265,7 +16666,7 @@ async function main() {
     }
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await p.close(); ctx.srv.close();
-    console.log('journey: v3.28.0 in place: 文件資訊, footnote text, formulas on a CRLF document — OK');
+    console.log('journey: v3.29.0 in place: 文件資訊, footnote text, formulas on a CRLF document — OK');
   }
 
   await seg.done();

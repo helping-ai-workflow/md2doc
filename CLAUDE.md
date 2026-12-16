@@ -69,7 +69,7 @@ phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, 
 `data-edit-capture`: the reader runtime skips its own click listener for a button with that
 attribute, and `client.js`'s delegated `isCaptureToggle(` click listener (its mousedown is
 `preventDefault`ed like a toolbar button's, so the caret stays put) calls `enterCaptureMode(`: one
-path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons; 23 since v3.26.0's `export`). `enterCaptureMode(` resolves the open session
+path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons; 23 since v3.26.0's `export`; 25 since v3.27.0 added 尋找與取代 and 鍵盤快捷鍵). `enterCaptureMode(` resolves the open session
 (`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
 CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
 `window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
@@ -90,7 +90,7 @@ swaps the characters between two burst snapshots and moves the next input out of
 Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
 `paste-md.js`'s `plainTextAsMarkdown(`.
 
-**Formulas, footnote text and 文件資訊 edited in place (v3.28.0, approved preview X94XUfMDx519XZ6gWXeLY7).**
+**Formulas, footnote text and 文件資訊 edited in place (v3.29.0, approved preview X94XUfMDx519XZ6gWXeLY7).**
 - *Inline `$…$`*: on the edit page `renderMarkdown` draws each as one chip (the `inlineKatex` renderer under
   `inlineMathChips`, set beside `blockMathText`): `span.ed-math[data-md2doc-math="<source as written>"][contenteditable=false]`,
   so a paragraph (heading, item, cell, footnote text) holding a formula stays armed (before, its KaTeX markup made it
@@ -122,7 +122,7 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
   field) removes the key and its nested lines. Both rewrite the block whole (`commitFmBlock(`), one undo step; an
   emptied value stays an empty `key:`. Rows are `div.ed-fm-row` (display: contents) inside the dl. The click delegator leaves
   `.ed-block[data-ed-fm]` and `[data-ed-math-edit]` to their own handlers, except their ⠿ / ＋.
-- Tests: `v3280` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.28.0 in place` journey
+- Tests: `v3290` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.29.0 in place` journey
   scenario (one CRLF document, four edits, undo), `front-matter-edit.test.js`, rows in `inline-md.test.js` / `md2doc.test.js`.
 
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
@@ -138,7 +138,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next four since v3.27.0, the last one since v3.28.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the last one since v3.29.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -146,18 +146,19 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/editor/icons.js` | The Lucide icons the editor draws (UMD: `window.md2docIcons`, injected by `lib/editor/server.js`) | `function svg(name, size)` |
 | `lib/editor/wave-canvas.js` | The wave editor's canvas, drawn by the WaveDrom engine itself (`RenderWaveForm` at scale 1.5, dark recolour via `window.md2docTheme.recolourSvg`), plus the client-coordinate bridge the interaction layer uses (`cellAt`, `boundaryAt`, `cellRectClient`, `anchorClient`, `labelBoxes`, `overflow`). Injected by `lib/editor/server.js` as `window.__md2docWave['wave-canvas.js']`; tested by `test/wave-canvas.test.js` (Playwright, in `test:browser`) | `function createCanvas(opts)` |
 | `lib/wave-overflow.js` | Data-label width estimate (Helvetica AFM table) and the labels wider than their segment: the CLI's stderr overflow warning (`renderMarkdown`'s `warnWaveOverflow` option) and the editor's 「改每拍 K×」 suggestion. In the browser it lands at `window.__md2docWave['wave-overflow.js']` (the server's CommonJS shim) | `function overflowOf(doc)` |
-| `lib/editor/block-catalog.js` | The block catalogue behind the editor's "/" menu (＋ and the toolbar's 在上方／在下方插入 open the same menu): the 16 items in four groups (基本 / 清單 / 區塊 / 圖表), the menu filter (case-insensitive prefix match on each word of an item's label and keywords), the empty skeleton each item writes (`TABLE_SKELETON` is the one 3 × 2 table for every entry point), and the Markdown-shortcut matcher (`matchShortcut`, `shortcutLines`). Pure UMD, no DOM: `window.md2docBlockCatalog`, injected by `lib/editor/server.js` the same way as `convert-md.js`, interpolated raw into a `<script>` (so never a closing script tag in it); tested by `test/block-catalog.test.js` | `function filterSlashItems(` |
+| `lib/editor/block-catalog.js` | The block catalogue behind the editor's "/" menu (＋ and the toolbar's 在上方／在下方插入 open the same menu): the 25 items in five groups (基本 / 清單 / 區塊 / 提示框 / 圖表; 16 in four until v3.27.0), the menu filter (case-insensitive prefix match on each word of an item's label and keywords), the empty skeleton each item writes (`TABLE_SKELETON` is the one 3 × 2 table for every entry point), and the Markdown-shortcut matcher (`matchShortcut`, `shortcutLines`). Pure UMD, no DOM: `window.md2docBlockCatalog`, injected by `lib/editor/server.js` the same way as `convert-md.js`, interpolated raw into a `<script>` (so never a closing script tag in it); tested by `test/block-catalog.test.js` | `function filterSlashItems(` |
 | `lib/editor/code-edit.js` | The pure core of the editor's in-place code editing, no DOM and no editor state: the language table (`CODE_LANGS`, equal to `lib/highlight.js`'s registered list; a unit row keeps them in step) with `langLabel` / `filterLangs` / `setFenceLang` for the language chip and menu; `parseFence` / `buildFence` for the fence around the body (the fence is lengthened past any backtick run in the body, char and info string kept); `newlineWithIndent` (Enter keeps the indent) and `indentLines` (Tab / Shift+Tab); and `TextHistory`, the edit's own Ctrl+Z stack. UMD: `window.md2docCodeEdit`, injected by `lib/editor/server.js` the same way as `block-catalog.js`, so never a closing script tag in it; tested by `test/code-edit.test.js` | `function buildFence(` |
 | `lib/editor/dot-preview.js` + `lib/editor/dot-worker.js` | The Graphviz preview's worker thread: `dot-preview.js` keeps one `worker_threads` Worker alive (created on the first preview, `unref`'d while idle, recreated after a crash) and hands each source to `dot-worker.js`, which calls `renderDotSvg` off the main thread, so a large diagram's layout never blocks the editor server. An engine error comes back as an ordinary Error (the server answers 422); a dead worker is flagged `crashed` (the server answers 500). `/api/preview` is the only caller; tested by the `graphviz worker` row in `test/editor-server.test.js` | `function createDotPreview(` |
 | `lib/editor/settings.js` | The edit page's remembered theme, kept server-side in `settings.json` under `MD2DOC_CONFIG_DIR` or `~/.md2doc` (the home folder, not the Windows portable folder, which the next zip replaces). The editor's port is random, so its origin and its localStorage change every session; `createEditorServer({ configDir })` writes the stored theme onto the served page's `<html>` (`withStoredTheme(` in `server.js`, which also swaps the localStorage boot script for `window.__md2docThemeStore='server'`), and `lib/theme/runtime.js` then posts a toggle to `POST /api/theme`. Only `lib/editor/cli.js` passes a `configDir`; a server built without one (every test that does not ask for it) keeps the old localStorage behaviour and answers `/api/theme` 404. The reader page is untouched | `function writeTheme(` |
 | `lib/chromium.js` (v3.22.1) | How md2doc starts headless Chromium (PDF, the Mermaid and draw.io bakes): sandboxed unless root on Linux, `MD2DOC_NO_SANDBOX=1`, or a sandboxed launch failed on Linux (retried once without); and `noBrowserMessage(`, the CLI's one-line `[ERROR]` when no browser starts for a PDF | `function launchChromium(` |
 | `lib/utf8.js` (v3.22.1) | `isUtf8Bytes(`: the editor refuses to open or save a file that is not UTF-8 (GET /edit 422, /api/save 422 `not-utf8`), the CLI render warns | `function isUtf8Bytes(` |
 | `lib/wsl-path.js` (v3.22.0) | `isWslUncPath(` (a `\\wsl.localhost\…` / `\\wsl$\…` path, either slash, with or without `\\?\UNC\`) and `inputNotFoundMessage(` (bin's "input not found", plus the hint that Windows cannot follow a WSL symlink: measured lstat EISDIR / read ENOENT on WSL 1 and 2). `lib/editor/server.js`'s `writeDocument(` saves such a file IN PLACE (tmp copy first, then `r+` write + truncate through the file's own handle, tmp removed after), because the usual tmp + rename through the WSL file server gave a new inode with the default mode (640 → 644 measured) and Windows cannot chmod it back; elsewhere it keeps the rename and, off Windows, copies the old mode onto the tmp first. Since v3.22.1 it also resolves a symlink first (the link stays a link), writes a file with more than one hard link in place too, refuses a read-only file (`EREADONLY`, `/api/save` 403), and fsyncs the tmp and (POSIX) the folder. `/api/save`'s conflict guard is the mtime compare PLUS `baselineHashes` (SHA-256 of the bytes each baseline mtime was handed out with): same mtime, different bytes (`touch -r`) is a 409 | `function isWslUncPath(` |
-| `lib/spec-syntax.js` (v3.27.0) | Front matter (a `---` block at byte 0 of simple `key: value` lines → one `frontMatter` token), footnotes (`footnoteDef` block token, `footnoteRef` inline token only when its id is defined) and callouts (a blockquote whose first line is `[!NOTE]` … gets `callout`), installed on marked's shared registry at require time like `lib/task-items.js`. Required by BOTH `lib/md2doc.js` and `lib/editor/blockmap.js`, so the two lex the same blocks; `blockmap.js`'s dropped-definition step skips a `[^id]:` line (it is a token, not a link definition). The byte-0 test is `Lexer.prototype.lex` recording the document it was given (`md2docDoc`). Footnote numbering is per render (`beginFootnotes` / `endFootnotes` around the synchronous parse, like `blockMathText`) | `function parseFrontMatter(` |
-| `lib/section-copy.js` (v3.27.0) | 複製此節: puts a section on the clipboard as text/html (computed styles inlined, svg → PNG through a canvas, images as data URIs; an svg the canvas refuses, e.g. Mermaid's foreignObject labels, stays svg) and text/plain (Markdown) in ONE `ClipboardItem` created inside the click. UMD: inlined into the reader page after the runtime (`installReader()`, data in `#md2doc-section-source`) and injected into the edit page by `server.js` (`window.md2docSectionCopy`), so never a closing script tag in it | `function copySection(` |
-| `lib/editor/renumber.js` (v3.27.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
-| `lib/spec-template.js` (v3.27.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
-| `lib/editor/front-matter-edit.js` (v3.28.0) | 文件資訊 edited in place, the pure core: `fieldsOf(blockLines)` (each key with its line index in the block, nested values and comments kept out; the key / close patterns equal `spec-syntax.js`'s, a unit row compares them) and `fieldLine(key, value)` (one `key: value` line, double-quoted only where YAML would read it otherwise; every written value reads back through `parseFrontMatter`). UMD: `window.md2docFrontMatterEdit`, injected by `server.js` like `block-catalog.js`, never a closing script tag in it; tested by `test/front-matter-edit.test.js` | `function fieldsOf(` |
+| `lib/editor/find-md.js` (v3.27.0) | The pure core of the edit page's 尋找與取代 (Ctrl+F / Ctrl+H, the toolbar's 🔍): `visibleText(src, kind)` builds a block's text as a reader sees it from its Markdown source (markers, URLs, images, raw HTML tags and inline math left out) with a map from each visible character back to its source offset; `findAll` (case / whole-word options), `sourceRange` and `replaceMatches`, which writes a replacement only where the match maps to consecutive source characters (never across a marker, an escape or an entity). Code blocks and Mermaid / Graphviz / WaveDrom / math sources are searched and replaced too (`kindOf`); a rule and a raw HTML block are not. The client (`computeFindMatches(` in `client.js`) marks the DOM with the CSS Custom Highlight API when a block's DOM text gives the same matches, and marks the whole block otherwise; a replacement is one `commitRangeEdit` (one undo step). UMD: `window.md2docFindMd` (reads `window.marked`, so it is injected after `MARKED_SRC`), never a closing script tag in it; tested by `test/find-md.test.js` | `function visibleText(` |
+| `lib/spec-syntax.js` (v3.28.0) | Front matter (a `---` block at byte 0 of simple `key: value` lines → one `frontMatter` token), footnotes (`footnoteDef` block token, `footnoteRef` inline token only when its id is defined) and callouts (a blockquote whose first line is `[!NOTE]` … gets `callout`), installed on marked's shared registry at require time like `lib/task-items.js`. Required by BOTH `lib/md2doc.js` and `lib/editor/blockmap.js`, so the two lex the same blocks; `blockmap.js`'s dropped-definition step skips a `[^id]:` line (it is a token, not a link definition). The byte-0 test is `Lexer.prototype.lex` recording the document it was given (`md2docDoc`). Footnote numbering is per render (`beginFootnotes` / `endFootnotes` around the synchronous parse, like `blockMathText`) | `function parseFrontMatter(` |
+| `lib/section-copy.js` (v3.28.0) | 複製此節: puts a section on the clipboard as text/html (computed styles inlined, svg → PNG through a canvas, images as data URIs; an svg the canvas refuses, e.g. Mermaid's foreignObject labels, stays svg) and text/plain (Markdown) in ONE `ClipboardItem` created inside the click. UMD: inlined into the reader page after the runtime (`installReader()`, data in `#md2doc-section-source`) and injected into the edit page by `server.js` (`window.md2docSectionCopy`), so never a closing script tag in it | `function copySection(` |
+| `lib/editor/renumber.js` (v3.28.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
+| `lib/spec-template.js` (v3.28.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
+| `lib/editor/front-matter-edit.js` (v3.29.0) | 文件資訊 edited in place, the pure core: `fieldsOf(blockLines)` (each key with its line index in the block, nested values and comments kept out; the key / close patterns equal `spec-syntax.js`'s, a unit row compares them) and `fieldLine(key, value)` (one `key: value` line, double-quoted only where YAML would read it otherwise; every written value reads back through `parseFrontMatter`). UMD: `window.md2docFrontMatterEdit`, injected by `server.js` like `block-catalog.js`, never a closing script tag in it; tested by `test/front-matter-edit.test.js` | `function fieldsOf(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
@@ -312,12 +313,14 @@ stops at its first throw; see "The Two Long Puppeteer Suites" below for what a n
 the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long suite
 (`PARALLEL_WORKERS`); `main` never sees the split variables.
 
-CI: `browser.yml` runs a `scope` job (docs-only.sh), then `reader-click` per engine,
-`editor-click` per engine × 5 shards (both with `MD2DOC_WORKERS: 3` inside the job), and `perf`
-(the four timing suites plus the edit page's layout count, alone on a runner), then the required `click`, green only when every job
-was. `ci.yml` runs `scope`, then `test (main)`, `test (runtime 1/2|2/2)` with 3 workers each and
-`test (journey 1/2|2/2)` with 4 workers each (one `- { group, shard, workers }` line per job, which
-the partition test parses), then the required `test`. That is 18 jobs at once, under the free
+CI: `browser.yml` runs a `scope` job (docs-only.sh), then `click-checks` per engine × 4 shards
+(each runs shard i/4 of `reader-click` and then of `editor-click`, `MD2DOC_WORKERS: 4` inside the
+job), and `perf` (the four timing suites plus the edit page's layout count, alone on a runner), then
+the required `click`, green only when every job was. `ci.yml` runs `scope`, then two jobs, one
+`- { run: '<part> + <part>' }` matrix line each (`run-suites.js --run`, which the partition test
+parses with the runner's own `parseRun`): `test (main + journey x4)` and `test (runtime x4)`, then the
+required `test`. Until 2026-12-16 it was `reader-click` per engine plus `editor-click` per engine × 5
+shards (3 workers each) and five `ci.yml` jobs: 18 jobs at once, under the free
 plan's 20 concurrent runners. Measured before (v3.21.2, run 48716948358 / 48716948307, from the
 job logs): the click step 2 h 53 min (editor-click 2 h 37 min of it), `npm test` 38 min 35 s
 (runtime 15 min 48 s, journey 18 min 40 s). After PR #105 (runs 48873257830 / 48873257965, wall
@@ -345,6 +348,58 @@ known-red above; diagram-load-perf and theme-toggle-perf, run by hand after it, 
 main at 9151188, idle machine, Chromium medians 15–23 ms against 16 ms (2 of 3 runs red) and WebKit
 26–48 ms against 24 ms (every run red). Do not loosen it from here; CI uses its own CI budgets on
 the `perf` runner.
+
+## CI Minutes Are Paid (2026-12-16)
+
+The organisation pays for Actions minutes. GitHub bills each job's run time **rounded up to whole
+minutes, per job**, and a Windows minute counts twice, so a job's fixed cost (start, checkout,
+`npm install`, browser setup: 30–70 s, measured below) plus its rounding (half a minute on average)
+is paid once per job. Four rules, each already in the workflows:
+
+- **Concurrency cancel.** `ci.yml`, `browser.yml` and `windows.yml` carry
+  `concurrency: { group: <workflow>-<PR number or ref>, cancel-in-progress: true }`: a new push to a
+  PR cancels the run still going for the old head. `publish.yml` keeps its own group with
+  `cancel-in-progress: false` (a release is never cut in half). The aggregates `test` and `click` stay
+  `if: always()`: a superseded run reports them RED on its old commit, never green, and the newest
+  commit's run is never cancelled by an older one. Measured before: 16 CI and 20 browser runs since
+  2026-12-01 were superseded while still running (`batch4-export` alone: four in a row).
+- **Timeouts.** Every job of `ci.yml` and `browser.yml` has `timeout-minutes` (scope / aggregates 5,
+  test jobs 20, perf 15; the measured jobs take 6–8 min), `windows.yml` 20 (was 45, billed ×2).
+  Without one a hung browser runs to GitHub's 6 h default.
+- **Few, full jobs.** Pack work onto a runner's 4 cores rather than spreading it over more runners:
+  `main` is one process that mostly waits (measured on the 4-core container: alone ~300 s, beside
+  journey x4 322 s with journey's own 306 s unchanged), so it shares a runner with a long suite.
+  The wsl legs of `windows.yml` test the zip the `windows` job built (artifact `md2doc-win-zip`,
+  one-day retention) instead of each running `npm install` + cargo + `package.js` again (~85 s a leg,
+  billed ×2). Before adding a job or a matrix leg, count its fixed cost.
+- **No duplicate runs.** Each workflow runs on `pull_request` (and by hand); nothing on `push` to
+  `main` re-runs a suite (`publish.yml` has no `npm test`). Push once, after the green local gate
+  (next section): every push to a PR is a full paid run of all three workflows.
+
+Measured before (run 49824370694 / 49824370698 / 49811432041, PR #116 / #115, billed = each job's
+duration rounded up; jobs API; wall = run start to last update): `CI` 7 jobs **28** min, 6.3 min
+wall (test steps: main 307 s, runtime 235 / 256 s, journey 216 / 156 s; setup per job 25–45 s,
+poppler 23 s of it in `main`), `browser` 15 jobs **94** min, 10.5 min wall (editor-click 37–71 s
+browser setup + 330–412 s test step each, the WebKit `install-deps` alone 41 s), `windows` 3 jobs
+11 min = **22** billed, 3.8 min wall: about **144 billed minutes per push** to a code PR (windows
+only when its paths change). PR #119's first run (49852233403 / 49852233073 / 49852233251): `CI`
+**17** billed, 7.4 min wall (`main + journey x4` 427 s, `runtime x4` 401 s); `browser` the seven
+click-checks jobs that ran their tests 418–552 s each, 64 billed with perf; `windows` 22 billed
+(wsl legs 150 s each, 6 + 6 instead of 8 + 8, but the windows job's cargo was cold: 276 s).
+
+**Caches are per branch.** A pull request reads its own branch's caches and `main`'s, nothing
+else, and these three workflows run on pull requests only, so `main` held no cache and the FIRST run
+of every new PR branch started cold: npm, the Playwright browsers (PR #119: no WebKit cache, then a
+slow apt mirror held one job in `playwright install` until its 20 min timeout cancelled it) and
+cargo. `cache-warm.yml` fills them on `main` (when `package.json`, the browsers action or the Cargo
+files change, weekly, and by hand) and does nothing on a hit. A new cache key read by a PR workflow
+belongs in it. `npm install` uses `setup-node`'s npm cache keyed on `package.json`
+(`package-lock.json` is gitignored: versions still resolve fresh, only tarballs come from the cache).
+
+**More workers is not free for timing checks.** reader-click runs 3 workers, not 4: with 4 on the
+4-core runner WebKit missed the sidebar's first animation frames (`sidebar D1`, PR #119's first
+run). editor-click runs 4. The repository is public, and GitHub's standard hosted runners are free
+for public repositories: if the bill does not move, check what is billed before cutting further.
 
 ## Push Once, After a Green Local Gate
 
@@ -442,6 +497,16 @@ then, build only the plumbing that nothing draws (a server route, a client state
 any text the user could meet a plain placeholder marked as pending the preview. After implementing,
 screenshot the real page and compare it with the approved preview before the PR merges. A bug fix
 that restores the expected behaviour without new chrome is not gated.
+
+### Edit In Place, Notion-Like (owner rule, 2026-12-16)
+
+Text content on the edit page is edited directly where it is shown, with the caret in place, never
+through a separate source box. Raw / MD 原始碼 editing is acceptable only as an explicit secondary
+option (⠿ → MD 原始碼) or for diagram sources. Any block that can only be edited through a source
+box is a gap to report to the owner, not a finished feature. v3.28.0 moved blockquotes and callouts
+to in-place editing because of this rule (before, a click on a quote opened the raw box, and the
+first draft of callouts did the same; the owner rejected it). Still source-only today, and reported:
+footnote definitions (`[^id]: …`) and the front matter (文件資訊).
 
 ### Reader and Edit Page Stay Consistent
 

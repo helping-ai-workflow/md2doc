@@ -33,6 +33,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
+// The toolbar's button count, read off the roster (v3.27.0: 24; toolbar-model.test.js pins the number).
+const TOOLBAR_ROSTER_LEN = require('../lib/editor/toolbar-model.js').BUTTONS.length;
 const puppeteer = require('puppeteer');
 const { createEditorServer } = require('../lib/editor/server.js');
 const { buildBlockMap } = require('../lib/editor/blockmap.js');
@@ -610,7 +612,7 @@ function lexHostOf(md, needle) {
 }
 
 // The descriptor lexHostOf() must report after a successful conversion to
-// `target` — the twelve ids of §3.2, spelled out rather than derived, so a
+// `target` — the twelve ids of §3.2 (and v3.28.0's five callouts), spelled out rather than derived, so a
 // renamed id fails loudly here instead of quietly matching nothing.
 function hostExpectedFor(target) {
   if (target === 'text') return 'paragraph';
@@ -620,6 +622,8 @@ function hostExpectedFor(target) {
   if (target === 'task') return 'li:ul:task';
   if (target === 'code') return 'code';
   if (target === 'quote') return 'blockquote';
+  // v3.28.0: a callout is a blockquote to the plain lexer.
+  if (/^callout-(note|tip|important|warning|caution)$/.test(target)) return 'blockquote';
   throw new Error('hostExpectedFor: unknown target ' + target);
 }
 
@@ -2322,7 +2326,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       assert.strictEqual(
         await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
           .filter((b) => !b.hidden).map((b) => b.textContent).sort().join(',')),
-        '轉換成 ›,建立副本,刪除,MD 原始碼,重新編號標題'.split(',').sort().join(','),
+        '轉換成 ›,上移,下移,建立副本,刪除,MD 原始碼,重新編號標題'.split(',').sort().join(','),
         'the ⠿ menu on a heading must show 轉換成 › / 建立副本 / 刪除 / MD 原始碼'
       );
       // The MD escape hatch forces raw-edit even on a WYSIWYG-eligible block
@@ -2396,9 +2400,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             flexDir: getComputedStyle(menu).flexDirection,
           };
         });
-        // v3.27.0 (16): a heading's ⠿ adds 重新編號標題 after a separator.
-        assert.deepStrictEqual(items.labels, ['轉換成 ›', '建立副本', '刪除', 'MD 原始碼', '重新編號標題'],
-          'spec 3.7 names these four, in this order, and no ✕ (plus a heading\'s 重新編號標題)');
+        // v3.28.0 (16): a heading's ⠿ adds 重新編號標題 after a separator.
+        assert.deepStrictEqual(items.labels, ['轉換成 ›', '上移', '下移', '建立副本', '刪除', 'MD 原始碼', '重新編號標題'],
+          'spec 3.7 names these four, in this order, and no ✕ (plus v3.27.0\'s 上移 / 下移 and a heading\'s 重新編號標題)');
         assert.strictEqual(items.lefts.length, 1,
           'a vertical menu has one left edge, got ' + JSON.stringify(items.lefts));
         assert.strictEqual(items.monotonicTop, true, 'each item must sit below the previous one');
@@ -2417,7 +2421,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         await page.waitForFunction(() => !document.querySelector('.ed-handle-menu'),
           { timeout: 5000 });
 
-        // 轉換成 grows a submenu to the RIGHT carrying the twelve §3.2 targets.
+        // 轉換成 grows a submenu to the RIGHT carrying the twelve §3.2 targets (and v3.28.0's five callouts).
         await clickGutterMenuItem(page, headingSel, '轉換成 ›');
         await page.waitForSelector('.ed-handle-submenu', { visible: true, timeout: 5000 });
         const sub = await page.evaluate(() => {
@@ -2431,8 +2435,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         });
         assert.deepStrictEqual(sub.labels,
           ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '標題 5', '標題 6',
-            '項目符號列表', '編號列表', '待辦清單', '程式碼', '引用'],
-          'spec 3.2 v1 list — 折疊列表 is explicitly NOT in this version');
+            '項目符號列表', '編號列表', '待辦清單', '程式碼', '引用', '備註', '提示', '重要', '警告', '注意'],
+          'spec 3.2 v1 list — 折疊列表 is explicitly NOT in this version; v3.28.0 adds the five callouts');
         assert.ok(sub.left >= sub.parentRight - 2,
           'the submenu grows to the right of the menu, got left=' + sub.left +
           ' vs right=' + sub.parentRight);
@@ -2682,7 +2686,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.deepStrictEqual(
           await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
             .filter((b) => !b.hidden).map((b) => b.textContent)),
-          ['轉換成 ›', '建立副本', '刪除', 'MD 原始碼'],
+          ['轉換成 ›', '上移', '下移', '建立副本', '刪除', 'MD 原始碼'],
           'v3.1.0 修正 4: a list item now offers MD 原始碼 like every other block type');
         await page.keyboard.press('Escape');
 
@@ -4412,9 +4416,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     if (seg.scenario('S2 T8: the conversion matrix is swept,')) {
       const convertMdMod = require('../lib/editor/convert-md.js');
       const TARGETS = convertMdMod.CONVERT_TARGETS;
-      assert.strictEqual(TARGETS.length, 12,
-        'FIXTURE SANITY: §3.2 v1 has exactly twelve targets; the sweep is sized off the ' +
-        'module\'s own list so a thirteenth enters it automatically. Got ' + TARGETS.length);
+      assert.strictEqual(TARGETS.length, 17,
+        'FIXTURE SANITY: §3.2 v1 has twelve targets and v3.28.0 adds the five callouts; the ' +
+        'sweep is sized off the module\'s own list so a new one enters it automatically. Got ' + TARGETS.length);
 
       const bannerNow = (p) => p.evaluate(() => {
         const b = document.querySelector('.ed-conflict');
@@ -4647,7 +4651,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
                 document.querySelectorAll('.ed-handle-submenu .ed-handle-menu-btn'))
                 .map((b) => b.textContent)),
               TARGETS.map((t) => t.label),
-              'PRECONDITION ' + cell + ': the submenu must render all twelve targets, in order');
+              'PRECONDITION ' + cell + ': the submenu must render all its targets (twelve §3.2 + five callouts), in order');
             await page.evaluate((label) => {
               const b = Array.prototype.slice.call(
                 document.querySelectorAll('.ed-handle-submenu .ed-handle-menu-btn'))
@@ -4729,7 +4733,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
               const cell = 'table → ' + tgt.id;
               await openGutterMenu(tpage, tsel);
               const labels = await visibleMenuLabels(tpage);
-              assert.deepStrictEqual(labels, ['建立副本', '刪除', 'MD 原始碼'],
+              assert.deepStrictEqual(labels, ['上移', '下移', '建立副本', '刪除', 'MD 原始碼'],
                 'PRECONDITION ' + cell + ': the ⠿ menu must really be OPEN on the table (its ' +
                 'other three items visible) — otherwise "轉換成 is absent" is green because ' +
                 'nothing opened. Got ' + JSON.stringify(labels));
@@ -13082,7 +13086,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // ── §10-gap fix: block-level INSERT (＋) and DELETE (⠿ menu) ───────────
 
     // ── ＋ opens the "/" menu (v3.15.0 T2: was the five-item pill menu) ────
-    if (seg.scenario('§10: ＋ opens the "/" menu with 16 items')) {
+    if (seg.scenario('§10: ＋ opens the "/" menu with all its items')) {
       const { srv: biSrv, url: biUrl } = await setupBlockOpsDoc(
         ['# Doc', '', 'Para one.', '', 'Para two.']);
       try {
@@ -13096,9 +13100,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         const labels = await page.evaluate(() =>
           Array.from(document.querySelectorAll('.ed-slash-menu .ed-slash-item'))
             .map((b) => b.querySelector('.ed-slash-label').textContent));
-        assert.deepStrictEqual(labels, ['文字', '標題 1', '標題 2', '標題 3', '項目符號列表', '編號列表',
-          '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式'],
-          '＋ must open the "/" menu with all 16 blocks, in order');
+        // v3.27.0 (7): 25 items (16 before).
+        assert.deepStrictEqual(labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖'],
+          '＋ must open the "/" menu with all 25 blocks, in order');
         assert.deepStrictEqual(
           await page.evaluate(() => {
             const t = document.querySelectorAll('.ed-block[data-ed-transient]');
@@ -13110,7 +13114,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           { count: 1, text: '', focused: true, pill: 0 },
           'the menu sits on one focused, empty transient, and no pill menu is left');
         await page.close();
-        console.log('§10: ＋ opens the "/" menu with 16 items — OK');
+        console.log('§10: ＋ opens the "/" menu with all its items — OK');
       } finally {
         biSrv.close();
       }
@@ -14324,7 +14328,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             .filter((b) => !b.hidden).map((b) => b.textContent).sort().join(','));
         // §5.4 fallout: ✕ is gone (§3.7) and the S2 menu adds 轉換成 › / 建立副本;
         // v3.1.0 restores MD 原始碼, so a li now shows all four.
-        assert.strictEqual(liMenu, '轉換成 ›,建立副本,刪除,MD 原始碼'.split(',').sort().join(','),
+        assert.strictEqual(liMenu, '轉換成 ›,上移,下移,建立副本,刪除,MD 原始碼'.split(',').sort().join(','),
           "a list item's ⠿ menu must show all four items including MD 原始碼 (v3.1.0 修正 4), got " +
           JSON.stringify(liMenu));
         await page.keyboard.press('Escape');
@@ -14426,7 +14430,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.strictEqual(
           await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
             .filter((b) => !b.hidden).map((b) => b.textContent).sort().join(',')),
-          '轉換成 ›,建立副本,刪除,MD 原始碼'.split(',').sort().join(','),
+          '轉換成 ›,上移,下移,建立副本,刪除,MD 原始碼'.split(',').sort().join(','),
           'sanity: §5.4 fallout — ✕ is gone (§3.7), a li offers 轉換成 › / 建立副本, and ' +
           'v3.1.0 修正 4 restored MD 原始碼 to every block type including this one; ' +
           '刪除 is still the item this scenario drives');
@@ -17366,7 +17370,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // the "after" element happens to be where focus already was.
     if (seg.scenario('S3 every ⠿ menu item leads with one 16px icon that inherits the menu colour')) {
       const { srv: tabSrv, url: tabUrl, mdPath: tabMdPath } =
-        await setupListDoc(['# Doc', '', '- alpha', '- beta', '', '> quoted', '']);
+        // v3.28.0: `> > quoted`, a quote holding a quote, keeps a raw editor on
+        // its click (a plain quote types in place), which the last block needs.
+        await setupListDoc(['# Doc', '', '- alpha', '- beta', '', '> > quoted', '']);
       try {
         // Class B — armed surface, null burst.
         {
@@ -17807,7 +17813,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    change meaning because of it ─────────────────────────────────────
     if (seg.also()) {
       const { srv: bandSrv, url: bandUrl } =
-        await setupListDoc(['# Doc', '', 'A paragraph.', '', '> quoted block', '']);
+        // v3.28.0: a quote holding a quote — still degraded (a plain quote
+        // types in place since v3.28.0).
+        await setupListDoc(['# Doc', '', 'A paragraph.', '', '> > quoted block', '']);
       try {
         const page = await newPage(browser);
         await page.setViewport({ width: 1400, height: 900 });
@@ -18010,7 +18018,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
               });
           });
           assert.deepStrictEqual(info.map((i) => i.label),
-            ['轉換成 ›', '建立副本', '刪除', 'MD 原始碼'],
+            ['轉換成 ›', '上移', '下移', '建立副本', '刪除', 'MD 原始碼'],
             'the icons must not disturb §3.7\'s four labels or their order — every helper in ' +
             'this file finds a menu item by EXACT textContent, so an icon that contributed ' +
             'any text of its own would break clickGutterMenuItem()/convertVia() everywhere. ' +
@@ -18084,8 +18092,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           await page.waitForSelector('.ed-handle-submenu', { visible: true, timeout: 3000 });
           assert.strictEqual(
             await page.evaluate(() => document.querySelectorAll(
-              '.ed-handle-submenu .ed-handle-menu-btn').length), 12,
-            'the hover-opened panel must be the real §3.2 twelve-target submenu');
+              '.ed-handle-submenu .ed-handle-menu-btn').length), 17,
+            'the hover-opened panel must be the real §3.2 submenu (twelve targets plus v3.28.0\'s five callouts)');
           assert.strictEqual(
             await page.evaluate(() => document.querySelectorAll('.ed-handle-submenu').length),
             1, 'exactly one submenu, not one per mouseover along the walk');
@@ -20288,10 +20296,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // silently reordered or renamed menu is a failure here too.
       const t9Menu = (mdHidden) => [
         { label: '轉換成 ›', hidden: false },
+        { label: '上移', hidden: false },
+        { label: '下移', hidden: false },
         { label: '建立副本', hidden: false },
         { label: '刪除', hidden: false },
         { label: 'MD 原始碼', hidden: mdHidden },
-        // v3.27.0 (16): a heading's own row, in the DOM and hidden on a paragraph.
+        // v3.28.0 (16): a heading's own row, in the DOM and hidden on a paragraph.
         { label: '重新編號標題', hidden: true },
       ];
       const t9CloseMenu = async (page) => {
@@ -24070,7 +24080,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    it back. __edTestForceRerender() runs the REAL rerenderAll() (see
     //    client.js's own comment on that seam), which is the only way to reach
     //    that swap without going through a commit first. The bar must still be
-    //    there, still be the ONLY one, still carry the whole 23-button roster
+    //    there, still be the ONLY one, still carry the whole roster
     //    — and still be LIVE, not merely present: resetToolbarBlock() zeroes
     //    the tracked block on every rerender, so what a post-rerender click
     //    meets is the model's documented no-block state (undo / redo /
@@ -24092,8 +24102,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             bars: document.querySelectorAll('.ed-toolbar').length,
             btns: document.querySelectorAll('.ed-toolbar .ed-toolbar-btn').length,
           })),
-          { bars: 1, btns: 23 },
-          'sanity: exactly one toolbar carrying the 23-button roster before any rerender');
+          { bars: 1, btns: TOOLBAR_ROSTER_LEN },
+          'sanity: exactly one toolbar carrying the whole roster before any rerender');
 
         await page.evaluate(() => window.__edTestForceRerender());
         await settleEditor(page);
@@ -24104,8 +24114,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             btns: document.querySelectorAll('.ed-toolbar .ed-toolbar-btn').length,
             attached: document.body.contains(document.querySelector('.ed-toolbar')),
           })),
-          { bars: 1, btns: 23, attached: true },
-          'the toolbar must survive a full rerenderAll() — one bar, all 23 buttons, still on document.body');
+          { bars: 1, btns: TOOLBAR_ROSTER_LEN, attached: true },
+          'the toolbar must survive a full rerenderAll() — one bar, the whole roster, still on document.body');
 
         assert.strictEqual(
           await page.evaluate(() =>
@@ -25442,15 +25452,16 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         await page.waitForSelector(paraSel + ' textarea.ed-raw', { timeout: 5000 });
         await page.focus(paraSel + ' textarea.ed-raw');
         await page.keyboard.type(' MYWORDS');
-        await page.keyboard.press('Escape');
+        // v3.27.0 (4A): Esc applies the box now; ✕ is the discard this pins.
+        await page.click(paraSel + ' .ed-cancel');
         await settleEditor(page);
 
         const rawGoneA = await page.evaluate(
           (s) => !document.querySelector(s + ' textarea.ed-raw'), paraSel);
-        assert.ok(rawGoneA, 'Escape 必須關掉 raw 編輯器');
+        assert.ok(rawGoneA, '✕ 必須關掉 raw 編輯器');
         const diskAfterEscapeA = fs.readFileSync(t7mdPath, 'utf8');
         assert.ok(!diskAfterEscapeA.includes('MYWORDS'),
-          'Escape 語意不變：丟棄的文字不得落到磁碟。got:\n' + diskAfterEscapeA);
+          '✕ 語意不變：丟棄的文字不得落到磁碟。got:\n' + diskAfterEscapeA);
 
         await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
         await settleEditor(page);
@@ -25463,7 +25474,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
         // Leave this session cleanly (discard again, not restoring) before
         // moving to the second surface.
-        await page.keyboard.press('Escape');
+        await page.click(paraSel + ' .ed-cancel');
         await settleEditor(page);
 
         // Surface B: a code block's RAW box. v3.17.0 T2 (R29): a click opens
@@ -25475,12 +25486,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         await page.waitForSelector(codeSel + ' textarea.ed-raw', { timeout: 5000 });
         await page.focus(codeSel + ' textarea.ed-raw');
         await page.keyboard.type('RAWWORDS');
-        await page.keyboard.press('Escape');
+        await page.click(codeSel + ' .ed-cancel');
         await settleEditor(page);
 
         const diskAfterEscapeB = fs.readFileSync(t7mdPath, 'utf8');
         assert.ok(!diskAfterEscapeB.includes('RAWWORDS'),
-          'code block 的 Escape 語意不變：丟棄的文字不得落到磁碟。got:\n' + diskAfterEscapeB);
+          'code block 的 ✕ 語意不變：丟棄的文字不得落到磁碟。got:\n' + diskAfterEscapeB);
 
         await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
         await settleEditor(page);
@@ -25670,11 +25681,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     }
   }
 
-  // v3.27.0 (15): the front matter is one block, edited through its source.
+  // v3.28.0 (15): the front matter is one block, edited through its source.
   // ⠿ 轉換成 is withheld for it; MD 原始碼 edits exactly its lines; the
   // commit re-renders it as the block it was; the rest of the file is the
   // file's, byte for byte.
-  if (seg.scenario('v3.27.0: the front matter block round-trips through MD 原始碼')) {
+  if (seg.scenario('v3.28.0: the front matter block round-trips through MD 原始碼')) {
     const doc = ['---', 'title: X', 'version: 0.3', 'status: 草稿', '---', '# Spec', '', 'Body[^a].', '', '[^a]: note', ''];
     const { srv, url, mdPath, original } = await setupTableDoc(doc);
     try {
@@ -25684,9 +25695,14 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await openGutterMenu(page, sel);
       const labels = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
         .filter((b) => !b.hidden).map((b) => b.textContent));
-      assert.deepStrictEqual(labels, ['建立副本', '刪除', 'MD 原始碼'], 'no 轉換成 on the front matter: ' + JSON.stringify(labels));
+      assert.deepStrictEqual(labels, ['上移', '下移', '建立副本', '刪除', 'MD 原始碼'], 'no 轉換成 on the front matter: ' + JSON.stringify(labels));
+      // v3.28.0 (with v3.27.0's 上移 / 下移): the front matter only counts at
+      // byte 0, so neither moves it.
+      assert.deepStrictEqual(await page.evaluate(() => Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+        .filter((b) => b.textContent === '上移' || b.textContent === '下移').map((b) => b.disabled)), [true, true],
+        'the front matter cannot be moved');
       await page.keyboard.press('Escape');
-      // v3.28.0 (1): a press on the card edits a value in place, so the raw
+      // v3.29.0 (1): a press on the card edits a value in place, so the raw
       // box is reached the way it is offered, ⠿ → MD 原始碼.
       await clickGutterMenuItem(page, sel, 'MD 原始碼');
       await page.waitForSelector(sel + ' textarea.ed-raw');
@@ -25700,13 +25716,13 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await page.keyboard.up('Control');
       await page.waitForFunction((s) => !document.querySelector(s + ' textarea.ed-raw'), {}, sel);
       const rows = await page.$$eval(sel + ' dd', (dds) => dds.map((d) => d.textContent));
-      // v3.28.0 (1): the edit page's card lists 標題 too (its values are
+      // v3.29.0 (1): the edit page's card lists 標題 too (its values are
       // edited in place; the reader still leaves the title out).
       assert.deepStrictEqual(rows, ['X', '0.4', '草稿'], 'the block re-renders as the front matter it still is');
       const out = await saveAndRead(page, mdPath);
       assert.strictEqual(out, original.replace('version: 0.3', 'version: 0.4'), 'only the edited line changed');
       await page.close();
-      console.log('v3.27.0: the front matter block round-trips through MD 原始碼 — OK');
+      console.log('v3.28.0: the front matter block round-trips through MD 原始碼 — OK');
     } finally {
       srv.close();
     }

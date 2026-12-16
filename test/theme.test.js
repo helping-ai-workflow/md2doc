@@ -47,9 +47,9 @@ check('direct roles never claim a reader literal', () => {
   const out = T.applyThemeTokens('  .x {\n    background: #ffffff;\n  }');
   assert.ok(out.includes('var(--md-bg)'), 'reader #ffffff still maps to bg: ' + out);
   // svg-hit (v3.17.3) is the one reader-side direct role: the svg plate is white in both themes.
-  // v3.27.0: callout-* and ok are reader-side direct roles too (their light
+  // v3.28.0: callout-* and ok are reader-side direct roles too (their light
   // values equal other roles' literals, so they must not claim them).
-  for (const t of direct) assert.ok(/^(ed|syn|callout)-/.test(t.name) || t.name === 'svg-hit' || t.name === 'ok', 'direct role names start ed-, syn- or callout-: ' + t.name);
+  for (const t of direct) assert.ok(/^(ed|syn|callout)-/.test(t.name) || t.name === 'svg-hit' || t.name === 'ok', 'direct role names start ed-, syn- or callout- (v3.27.0 "/" menu icons, v3.28.0 callouts): ' + t.name);
   const lit = T.applyThemeTokens('  .y {\n    color: #0969da;\n    border-color: #1a7f37;\n  }');
   assert.ok(lit.includes('var(--md-accent)') && lit.includes('#1a7f37'), 'callout / ok light values claim no literal: ' + lit);
 });

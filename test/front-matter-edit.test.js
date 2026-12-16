@@ -1,5 +1,5 @@
 'use strict';
-// v3.28.0 (1): lib/editor/front-matter-edit.js, the pure core of 文件資訊
+// v3.29.0 (1): lib/editor/front-matter-edit.js, the pure core of 文件資訊
 // edited in place.
 const assert = require('assert');
 const fme = require('../lib/editor/front-matter-edit.js');

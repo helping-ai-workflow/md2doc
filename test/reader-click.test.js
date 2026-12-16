@@ -2341,7 +2341,7 @@ check('desktop: an ordered task item keeps its number', DESKTOP, async (page) =>
   assert.deepStrictEqual(r, ['decimal', 'decimal', 'decimal']);
 });
 
-// ── 複製此節 (v3.27.0, item 18) ─────────────────────────────────────────
+// ── 複製此節 (v3.28.0, item 18) ─────────────────────────────────────────
 // The clipboard is replaced by a recorder (or a refuser) so both engines answer
 // the same way; the recorder keeps the ClipboardItem the page built and the
 // check reads its two types back.

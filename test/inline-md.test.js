@@ -458,11 +458,11 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
 // v3.17.0 T7 (D17): the image paragraph parser and the alt / path rewriter.
 {
   const { parseImageParagraph: p, rewriteImage: rw } = require('../lib/editor/inline-md.js');
-  assert.deepStrictEqual(p('![chip top](assets/chip_top.png)'), { alt: 'chip top', dest: 'assets/chip_top.png', title: null, angle: false });
-  assert.deepStrictEqual(p('  ![a \\] b](<my pic.png> "T")  '), { alt: 'a ] b', dest: 'my pic.png', title: '"T"', angle: true });
-  assert.deepStrictEqual(p("![](x.png 'T U')"), { alt: '', dest: 'x.png', title: "'T U'", angle: false });
-  assert.deepStrictEqual(p('![a](x.png (T))'), { alt: 'a', dest: 'x.png', title: '(T)', angle: false });
-  assert.deepStrictEqual(p('![a](x_(1).png)'), { alt: 'a', dest: 'x_(1).png', title: null, angle: false });
+  assert.deepStrictEqual(p('![chip top](assets/chip_top.png)'), { alt: 'chip top', dest: 'assets/chip_top.png', title: null, caption: '', angle: false });
+  assert.deepStrictEqual(p('  ![a \\] b](<my pic.png> "T")  '), { alt: 'a ] b', dest: 'my pic.png', title: '"T"', caption: 'T', angle: true });
+  assert.deepStrictEqual(p("![](x.png 'T U')"), { alt: '', dest: 'x.png', title: "'T U'", caption: 'T U', angle: false });
+  assert.deepStrictEqual(p('![a](x.png (T))'), { alt: 'a', dest: 'x.png', title: '(T)', caption: 'T', angle: false });
+  assert.deepStrictEqual(p('![a](x_(1).png)'), { alt: 'a', dest: 'x_(1).png', title: null, caption: '', angle: false });
   assert.strictEqual(p('see ![a](x.png)'), null);
   assert.strictEqual(p('![a](x.png) ![b](y.png)'), null);
   assert.strictEqual(p('![a](x.png) tail'), null);
@@ -494,6 +494,16 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   }
   assert.strictEqual(rw('![a](x.png)  ', { alt: 'b\\c' }), '![b&#92;c](x.png)  ');
   assert.strictEqual(rw('![a](x.png)', {}), '![a](x.png)');
+  // v3.27.0 (10A): the title as the figure's caption — written in double
+  // quotes (a quote or a backslash escaped), replaced in place, taken away
+  // with its space by '', and read back as typed.
+  assert.strictEqual(rw('![a](x.png)', { title: '圖 1：A' }), '![a](x.png "圖 1：A")');
+  assert.strictEqual(rw('![a](x.png \'T\')  ', { title: 'U' }), '![a](x.png "U")  ');
+  assert.strictEqual(rw('![a](<my pic.png>  (T) )', { title: '' }), '![a](<my pic.png> )');
+  assert.strictEqual(rw('![a](x.png "T")', { alt: 'b', title: 'T' }), '![b](x.png "T")');
+  for (const c of ['圖 2', 'say "hi"', 'a\\b', 'x\\"y']) {
+    assert.strictEqual(p(rw('![a](x.png "old")', { title: c })).caption, c, 'caption round trip of ' + JSON.stringify(c));
+  }
   assert.strictEqual(rw('not an image', { alt: 'z' }), 'not an image');
   // The alt a rewrite writes reads back as typed.
   assert.strictEqual(p(rw('![a](x.png)', { alt: 'p [q] \\ r' })).alt, 'p [q] \\ r');
@@ -1085,7 +1095,7 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   ]) eq(before, null, why);
 }
 
-// v3.28.0 (3b): an inline formula chip is written back as its own source,
+// v3.29.0 (3b): an inline formula chip is written back as its own source,
 // verbatim; its KaTeX markup is never walked. KaTeX's inline rule needs a
 // space (or the start) before `$` and a space, an end or one of its
 // punctuation marks after it, so a chip typed against text gets one space.
@@ -1093,35 +1103,59 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   const chip = (raw) => el('span', { class: 'ed-math', 'data-md2doc-math': raw, contenteditable: 'false' },
     el('span', { class: 'katex' }, 'W*_x'));
   const md = (...kids) => serializeInline(el('p', {}, ...kids));
-  assert.strictEqual(md('其中 ', chip('$W$'), ' 為寬度。').md, '其中 $W$ 為寬度。', 'v3280 chip: spaced source kept');
-  assert.strictEqual(md(chip('$x$'), '。').md, '$x$。', 'v3280 chip: allowed punctuation after');
-  assert.strictEqual(md('a ', chip('$x$')).md, 'a $x$', 'v3280 chip: at the end');
-  assert.strictEqual(md(chip('$x$')).md, '$x$', 'v3280 chip: alone');
-  // v3.28.0 (3C): a CJK neighbour reads as a formula (lib/md2doc.js's rule),
+  assert.strictEqual(md('其中 ', chip('$W$'), ' 為寬度。').md, '其中 $W$ 為寬度。', 'v3290 chip: spaced source kept');
+  assert.strictEqual(md(chip('$x$'), '。').md, '$x$。', 'v3290 chip: allowed punctuation after');
+  assert.strictEqual(md('a ', chip('$x$')).md, 'a $x$', 'v3290 chip: at the end');
+  assert.strictEqual(md(chip('$x$')).md, '$x$', 'v3290 chip: alone');
+  // v3.29.0 (3C): a CJK neighbour reads as a formula (lib/md2doc.js's rule),
   // so it is written as typed; a Latin one gets the space.
-  assert.strictEqual(md('為', chip('$W$'), '是').md, '為$W$是', 'v3280 chip: CJK neighbours, no space');
-  assert.strictEqual(md('（', chip('$W$'), '）').md, '（$W$）', 'v3280 chip: fullwidth punctuation, no space');
-  assert.strictEqual(md('a', chip('$W$'), 'b').md, 'a $W$ b', 'v3280 chip: a space on each Latin side');
+  assert.strictEqual(md('為', chip('$W$'), '是').md, '為$W$是', 'v3290 chip: CJK neighbours, no space');
+  assert.strictEqual(md('（', chip('$W$'), '）').md, '（$W$）', 'v3290 chip: fullwidth punctuation, no space');
+  assert.strictEqual(md('a', chip('$W$'), 'b').md, 'a $W$ b', 'v3290 chip: a space on each Latin side');
   // The class is lib/md2doc.js's, kept equal by hand.
   {
     const fs = require('fs');
     const cls = (f) => /const CJK_MATH_NEIGHBOUR = (\/[^\n]*\/);/.exec(fs.readFileSync(require.resolve(f), 'utf8'))[1];
-    assert.strictEqual(cls('../lib/editor/inline-md.js'), cls('../lib/md2doc.js'), 'v3280: the same CJK class on both sides');
+    assert.strictEqual(cls('../lib/editor/inline-md.js'), cls('../lib/md2doc.js'), 'v3290: the same CJK class on both sides');
   }
-  assert.strictEqual(md('a ', chip('$x$'), chip('$y$')).md, 'a $x$ $y$', 'v3280 chip: two chips touching');
-  assert.strictEqual(md('a ', chip('$$\\sum$$'), ' b').md, 'a $$\\sum$$ b', 'v3280 chip: inline display source');
-  assert.strictEqual(md('cost $5 and ', chip('$x$'), ' y').md, 'cost \\$5 and $x$ y', 'v3280 chip: a typed $ next to a formula is escaped');
+  assert.strictEqual(md('a ', chip('$x$'), chip('$y$')).md, 'a $x$ $y$', 'v3290 chip: two chips touching');
+  assert.strictEqual(md('a ', chip('$$\\sum$$'), ' b').md, 'a $$\\sum$$ b', 'v3290 chip: inline display source');
+  assert.strictEqual(md('cost $5 and ', chip('$x$'), ' y').md, 'cost \\$5 and $x$ y', 'v3290 chip: a typed $ next to a formula is escaped');
   // A chip that ends a mark's content needs nothing after it (marked lexes
   // that content on its own); the real DOM gives the chip its parentNode.
   const inBold = (...kids) => { const b = el('strong', {}, ...kids); b.childNodes.forEach((k) => { k.parentNode = b; }); return b; };
-  assert.strictEqual(md(inBold('a ', chip('$x$')), ' b').md, '**a $x$** b', 'v3280 chip: ends a bold');
-  assert.strictEqual(md(inBold(chip('$x$'), ' a'), ' b').md, '**$x$ a** b', 'v3280 chip: starts a bold');
-  assert.strictEqual(md(chip('$x$'), inBold('b')).md, '$x$ **b**', 'v3280 chip: before a bold');
-  assert.strictEqual(md(inBold('b'), chip('$x$')).md, '**b**$x$', 'v3280 chip: after a bold (a token boundary)');
-  assert.deepStrictEqual(md('a ', chip('$x$')).unsupported, [], 'v3280 chip: supported');
+  assert.strictEqual(md(inBold('a ', chip('$x$')), ' b').md, '**a $x$** b', 'v3290 chip: ends a bold');
+  assert.strictEqual(md(inBold(chip('$x$'), ' a'), ' b').md, '**$x$ a** b', 'v3290 chip: starts a bold');
+  assert.strictEqual(md(chip('$x$'), inBold('b')).md, '$x$ **b**', 'v3290 chip: before a bold');
+  assert.strictEqual(md(inBold('b'), chip('$x$')).md, '**b**$x$', 'v3290 chip: after a bold (a token boundary)');
+  assert.deepStrictEqual(md('a ', chip('$x$')).unsupported, [], 'v3290 chip: supported');
   assert.strictEqual(canWysiwyg(el('p', {}, 'a ', chip('$x$'))), true);
   // the chip's sentinels never collide with table-md.js's code-pipe placeholder
   assert.strictEqual(serializeInline(el('td', {}, chip('$x$'), ' ', el('code', {}, 'a|b')), { codePipe: '' }).md.indexOf('$x$ '), 0);
+}
+// v3.28.0: a quote / callout body typed in place (serializeQuoteBody /
+// quoteBlockText). Each paragraph serializes as a paragraph block does
+// (line starts escaped), joined by a blank line; an empty one is not
+// written; anything but a paragraph is unsupported (the block keeps MD 原始碼).
+{
+  const { serializeQuoteBody, quoteBlockText } = require('../lib/editor/inline-md.js');
+  const ws = { nodeType: 3, data: '\n', textContent: '\n' };
+  const body = el('div', {}, el('p', {}, 'one ', el('strong', {}, 'b')), ws, el('p', {}, '# not a heading'), el('p', {}));
+  assert.deepStrictEqual(serializeQuoteBody(body), { md: 'one **b**\n\n\\# not a heading', unsupported: [] });
+  assert.deepStrictEqual(serializeQuoteBody(el('div', {}, el('p', {}, 'a'), el('ul', {}))).unsupported, ['UL']);
+  assert.strictEqual(quoteBlockText('a\n\nb', ''), '> a\n>\n> b');
+  assert.strictEqual(quoteBlockText('a', '> [!NOTE]'), '> [!NOTE]\n> a');
+  assert.strictEqual(quoteBlockText('', '> [!TIP]'), '> [!TIP]', 'an empty callout keeps its marker');
+  assert.strictEqual(quoteBlockText('', ''), '>', 'an empty quote is one bare >');
+  assert.strictEqual(quoteBlockText('[!NOTE]\nx', ''), '> \\[!NOTE]\n> x', 'a plain quote never turns into a callout');
+  assert.strictEqual(quoteBlockText('[!NOTE] x', ''), '> [!NOTE] x', 'text after the bracket is no marker');
+  // Each written text reads back as the same block kind (marked + spec-syntax).
+  require('../lib/spec-syntax.js');
+  const lexed = (md) => marked.lexer(md).filter((t) => t.type !== 'space');
+  const q = lexed(quoteBlockText('[!NOTE]\nx', ''));
+  assert.ok(q.length === 1 && q[0].type === 'blockquote' && !q[0].callout, 'escaped marker: a plain quote');
+  const c = lexed(quoteBlockText('a\n\nb', '> [!WARNING]'));
+  assert.ok(c.length === 1 && c[0].type === 'blockquote' && c[0].callout === 'warning', 'a callout stays one');
 }
 
 console.log('inline-md.test.js OK');

@@ -64,7 +64,7 @@ assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Sect
 assert.match(
   html,
   /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="連到這一節">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
-  'expected inline heading markdown to render as HTML (v3.27.0: 複製此節 right after the #)'
+  'expected inline heading markdown to render as HTML (v3.28.0: 複製此節 right after the #)'
 );
 
 // Task 1 — reader shell assertions
@@ -1066,7 +1066,7 @@ console.log('md2doc dot WASM test passed');
   console.log('md2doc v3188 code-span pairing test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
 
-// v3.27.0 (15 / 17A / 18): front matter, callouts, footnotes, 複製此節.
+// v3.28.0 (15 / 17A / 18): front matter, callouts, footnotes, 複製此節.
 (async () => {
   const { renderMarkdown } = require('../lib/md2doc.js');
   const { buildBlockMap } = require('../lib/editor/blockmap.js');
@@ -1110,7 +1110,7 @@ console.log('md2doc dot WASM test passed');
     'v325 fm: the live TOC carries nothing of the front matter: ' + live.html + JSON.stringify(live.sections));
   const bm = buildBlockMap(FM + '# Spec\n').blocks;
   assert.deepStrictEqual(bm.map((b) => [b.type, b.startLine, b.endLine]), [['frontMatter', 1, 11], ['heading', 12, 12]]);
-  console.log('md2doc v3.27.0 front matter test passed');
+  console.log('md2doc v3.28.0 front matter test passed');
 
   // 17A callouts: five kinds, marker line gone, class + title row; a plain
   // quote and an unknown marker stay quotes.
@@ -1127,7 +1127,7 @@ console.log('md2doc dot WASM test passed');
   // Edit mode: still a blockquote block, drawn as the callout.
   const edc = await renderMarkdown('> [!WARNING]\n> careful\n', P, { editMode: true });
   assert.match(edc.bodyHtml, /data-block-type="blockquote"><blockquote class="callout co-warning">/, 'v324 callout: edit page draws it');
-  console.log('md2doc v3.27.0 callout test passed');
+  console.log('md2doc v3.28.0 callout test passed');
 
   // 17A footnotes: numbered by FIRST reference (not definition order), a
   // repeat reuses its number, an undefined reference stays text, definitions
@@ -1143,38 +1143,38 @@ console.log('md2doc dot WASM test passed');
   // Edit mode: definitions stay where they are, numbered; references carry their id.
   const edf = await renderMarkdown(fmd, P, { editMode: true });
   assert.match(edf.bodyHtml, /<sup class="fn" id="fnref-1" data-md2doc-fn="z" contenteditable="false"><a href="#fn-1">\[1\]<\/a><\/sup>/);
-  // v3.28.0 (2A): the text is its own span (the edit page's surface), the
+  // v3.29.0 (2A): the text is its own span (the edit page's surface), the
   // number is chrome the caret never enters, the label rides on .fn-def.
   assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def" data-fn-label="a"><sup class="fn-def-n" contenteditable="false">\[2\]<\/sup> <span class="fn-def-t">Alpha <strong>bold<\/strong>\.<\/span><\/div>/);
   assert.match(edf.bodyHtml, /data-block-type="footnoteDef"><div class="fn-def" data-fn-label="unused"><sup class="fn-def-n" contenteditable="false">\[unused\]<\/sup> <span class="fn-def-t">never cited<\/span><\/div>/);
   assert.deepStrictEqual(buildBlockMap(fmd).blocks.map((b) => [b.type, b.startLine, b.endLine]),
     [['paragraph', 1, 1], ['footnoteDef', 3, 3], ['footnoteDef', 4, 5], ['footnoteDef', 6, 6]]);
-  console.log('md2doc v3.27.0 footnote test passed');
+  console.log('md2doc v3.28.0 footnote test passed');
 
-  // v3.28.0 (3b): on the edit page an inline formula is one atomic chip that
+  // v3.29.0 (3b): on the edit page an inline formula is one atomic chip that
   // carries its source; the reader draws it as before.
   {
     const mmd = '其中 $W_{bus}$ 為寬度， $$\\sum$$ 也是。\n';
     const ed = await renderMarkdown(mmd, P, { editMode: true });
-    assert.match(ed.bodyHtml, /<span class="ed-math" data-md2doc-math="\$W_\{bus\}\$" contenteditable="false"><span class="katex">/, 'v3280 chip: ' + ed.bodyHtml.slice(0, 300));
-    assert.match(ed.bodyHtml, /<span class="ed-math" data-md2doc-math="\$\$\\sum\$\$" contenteditable="false"><span class="katex-display">/, 'v3280 chip: inline $$');
+    assert.match(ed.bodyHtml, /<span class="ed-math" data-md2doc-math="\$W_\{bus\}\$" contenteditable="false"><span class="katex">/, 'v3290 chip: ' + ed.bodyHtml.slice(0, 300));
+    assert.match(ed.bodyHtml, /<span class="ed-math" data-md2doc-math="\$\$\\sum\$\$" contenteditable="false"><span class="katex-display">/, 'v3290 chip: inline $$');
     const rd = await renderMarkdown(mmd, P, {});
-    assert.ok(!/ed-math|data-md2doc-math/.test(rd.bodyHtml), 'v3280 chip: never on the reader');
+    assert.ok(!/ed-math|data-md2doc-math/.test(rd.bodyHtml), 'v3290 chip: never on the reader');
     assert.match(rd.bodyHtml, /其中 <span class="katex">/);
-    console.log('md2doc v3.28.0 inline formula chip test passed');
+    console.log('md2doc v3.29.0 inline formula chip test passed');
   }
-  // v3.28.0 (3C, owner decision): CJK characters and fullwidth punctuation are
+  // v3.29.0 (3C, owner decision): CJK characters and fullwidth punctuation are
   // neighbours of the `$` delimiters; currency and escaped dollars stay text.
   for (const [src, n] of [
     ['寬度$W$為', 1], ['$x$的值', 1], ['（$a$）', 1], ['$y$，接著', 1], ['用$a$與$b$相加', 2], ['為 $W$ 是', 1],
     ['$5 和 $6 元', 0], ['價格$5和$6元', 0], ['\\$5 與 \\$6', 0], ['cost $5 to $10', 0], ['a$x$b', 0],
   ]) {
     const got = ((await renderMarkdown(src + '\n', P, {})).bodyHtml.match(/class="katex"/g) || []).length;
-    assert.strictEqual(got, n, 'v3280 3C: ' + src);
+    assert.strictEqual(got, n, 'v3290 3C: ' + src);
     const ed = ((await renderMarkdown(src + '\n', P, { editMode: true })).bodyHtml.match(/class="ed-math"/g) || []).length;
-    assert.strictEqual(ed, n, 'v3280 3C edit page: ' + src);
+    assert.strictEqual(ed, n, 'v3290 3C edit page: ' + src);
   }
-  console.log('md2doc v3.28.0 CJK-adjacent inline math test passed');
+  console.log('md2doc v3.29.0 CJK-adjacent inline math test passed');
 
   // 18: 複製此節 on every top-level heading of the reader, with the section's
   // source carried in the page; never in edit mode's markup.
@@ -1187,5 +1187,5 @@ console.log('md2doc dot WASM test passed');
   assert.deepStrictEqual(src.sections[1][2], [0], 'v324 sec: the cited note outside the section is carried');
   const edh = await renderMarkdown('# T\n\n## A\n', P, { editMode: true });
   assert.ok(!/sec-copy/.test(edh.bodyHtml) && !/md2doc-section-source/.test(edh.html), 'v324 sec: edit markup has none');
-  console.log('md2doc v3.27.0 copy-section render test passed');
+  console.log('md2doc v3.28.0 copy-section render test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });

@@ -7,6 +7,12 @@
 //   node test/tools/run-suites.js --parallel       every group at once, one
 //        process each; the first group's output live, the others' as soon as
 //        every group before them has finished; exit 1 if any group failed
+//   node test/tools/run-suites.js --run '<part> + <part> …'
+//        the named parts side by side, one process each, as --parallel does;
+//        a part is `<group>[ i/N][ xK]`: shard i/N of a LONG group with K
+//        workers (MD2DOC_SHARD / MD2DOC_WORKERS for that part only). One CI
+//        job of ci.yml is one such line (parseRun below;
+//        test/shard-partition.test.js reads the same lines)
 //   node test/tools/run-suites.js --list           the groups and their files
 //
 // The groups are derived from the script, never listed by hand: LONG names the
@@ -74,12 +80,35 @@ async function runGroup(name, files) {
   return 0;
 }
 
-async function runParallel(all) {
-  const names = Object.keys(all);
+// '<group>[ i/N][ xK] + …' → [{ group, shard: {index,total}|null, workers }].
+// Throws on anything else, so a typo in ci.yml fails the job and the
+// partition test instead of silently running less.
+function parseRun(spec, all) {
+  const parts = String(spec).split('+').map((p) => p.trim());
+  return parts.map((p) => {
+    const m = /^([\w-]+)(?:\s+(\d+)\/(\d+))?(?:\s+x(\d+))?$/.exec(p);
+    if (!m) throw new Error('run-suites: cannot read run part ' + JSON.stringify(p) + ' (want "<group>[ i/N][ xK]")');
+    const part = { group: m[1], shard: m[2] ? { index: Number(m[2]), total: Number(m[3]) } : null, workers: m[4] ? Number(m[4]) : 1 };
+    if (all && !all[part.group]) throw new Error('run-suites: no group ' + JSON.stringify(part.group));
+    if (!LONG[part.group] && (part.shard || part.workers !== 1)) throw new Error('run-suites: ' + part.group + ' is not split into shards or workers');
+    if (part.shard && !(part.shard.index >= 1 && part.shard.index <= part.shard.total)) throw new Error('run-suites: bad shard in ' + JSON.stringify(p));
+    return part;
+  });
+}
+
+// parts: [{ group, shard, workers }]; a part without workers/shard of a LONG
+// group gets PARALLEL_WORKERS (unless MD2DOC_WORKERS is set), as --parallel
+// always did.
+async function runParallel(parts) {
   const t0 = Date.now();
-  const kids = names.map((name) => {
+  const kids = parts.map((part) => {
+    const name = part.group;
     const env = Object.assign({}, process.env);
-    if (LONG[name] && !env.MD2DOC_WORKERS) env.MD2DOC_WORKERS = String(PARALLEL_WORKERS[name]);
+    if (part.explicit) {
+      delete env.MD2DOC_SHARD; delete env.MD2DOC_WORKERS;
+      if (part.shard) env.MD2DOC_SHARD = part.shard.index + '/' + part.shard.total;
+      if (part.workers > 1) env.MD2DOC_WORKERS = String(part.workers);
+    } else if (LONG[name] && !env.MD2DOC_WORKERS) env.MD2DOC_WORKERS = String(PARALLEL_WORKERS[name]);
     const child = spawn(process.execPath, [__filename, '--group', name], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env });
     const kid = { name, text: '', out: 0, live: false, secs: 0 };
     const take = (b) => { kid.text += b.toString('utf8'); if (kid.live) flush(kid, false); };
@@ -116,9 +145,14 @@ if (require.main === module) (async () => {
     if (!files) { console.error('run-suites: no group ' + JSON.stringify(args[1]) + ' (' + Object.keys(all).join(', ') + ')'); process.exit(2); }
     process.exit(await runGroup(args[1], files));
   }
-  if (args[0] === '--parallel') process.exit(await runParallel(all));
-  console.error('usage: run-suites.js --group <' + Object.keys(all).join('|') + '> | --parallel | --list');
+  if (args[0] === '--parallel') process.exit(await runParallel(Object.keys(all).map((group) => ({ group }))));
+  if (args[0] === '--run') {
+    const parts = parseRun(args[1], all).map((p) => Object.assign(p, { explicit: true }));
+    console.log('run-suites: ' + parts.map((p) => p.group + (p.shard ? ' ' + p.shard.index + '/' + p.shard.total : '') + (p.workers > 1 ? ' x' + p.workers : '')).join(' + '));
+    process.exit(await runParallel(parts));
+  }
+  console.error('usage: run-suites.js --group <' + Object.keys(all).join('|') + '> | --run \'<group>[ i/N][ xK] + …\' | --parallel | --list');
   process.exit(2);
 })();
 
-module.exports = { groups, LONG, PARALLEL_WORKERS };
+module.exports = { groups, parseRun, LONG, PARALLEL_WORKERS };
