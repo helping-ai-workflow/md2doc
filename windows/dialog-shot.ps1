@@ -1,6 +1,6 @@
 ﻿# Opens md2doc.exe's status dialog on the CI runner (never on a desktop of the
-# owner's: windows.yml only), checks its command links through UI Automation,
-# saves a screenshot, then closes it with WM_CLOSE (the dialog's ✕ / Esc path).
+# owner's: windows.yml only), saves a screenshot, checks its command links
+# through UI Automation, then closes it with WM_CLOSE (the dialog's ✕ / Esc path).
 #
 #   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered>
 #
@@ -40,36 +40,6 @@ try {
   [void][Md2doc.Win]::SetForegroundWindow($hwnd)
   Start-Sleep -Milliseconds 300
 
-  $win = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-  $title = $win.Current.Name
-  if ($title -ne 'md2doc') { throw "window title '$title', expected md2doc" }
-  $isButton = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-  $buttons = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isButton))
-  $links = foreach ($name in $want) {
-    # A command link's name is its main text (its note, if any, follows a newline).
-    $hit = $buttons | Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq $name } | Select-Object -First 1
-    if (-not $hit) { throw "no button '$name'; found: $(($buttons | ForEach-Object { $_.Current.Name }) -join ' | ')" }
-    $hit
-  }
-  $rects = $links | ForEach-Object { $_.Current.BoundingRectangle }
-  for ($i = 1; $i -lt $rects.Count; $i++) {
-    # Stacked: each one wholly below the one before, same left edge, same width.
-    if ($rects[$i].Top -lt $rects[$i - 1].Bottom - 1) { throw "'$($want[$i])' is not below '$($want[$i - 1])': $($rects[$i]) / $($rects[$i - 1])" }
-    if ([math]::Abs($rects[$i].Left - $rects[0].Left) -gt 2) { throw "'$($want[$i])' left edge $($rects[$i].Left) vs $($rects[0].Left)" }
-    if ([math]::Abs($rects[$i].Width - $rects[0].Width) -gt 2) { throw "'$($want[$i])' width $($rects[$i].Width) vs $($rects[0].Width)" }
-  }
-  $unregEnabled = $links[1].Current.IsEnabled
-  if ($State -eq 'registered' -and -not $unregEnabled) { throw '取消登記 is disabled while registered' }
-  if ($State -eq 'unregistered' -and $unregEnabled) { throw '取消登記 is enabled while not registered' }
-  $texts = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-    ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-  $all = $texts -join "`n"
-  $status = if ($State -eq 'registered') { '已登記為 .md 與 .markdown 的開啟程式：' } else { '尚未登記為 .md 的開啟程式。' }
-  foreach ($s in @($status, '取消登記也會清除 .md 與 .markdown 的預設程式')) {
-    if ($all -notlike "*$s*") { throw "the dialog does not show '$s'; it shows: $all" }
-  }
-
   $r = New-Object Md2doc.Win+RECT
   [void][Md2doc.Win]::GetWindowRect($hwnd, [ref]$r)
   $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
@@ -82,7 +52,61 @@ try {
   $g.Dispose()
   $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
   $bmp.Dispose()
-  Write-Host "$State dialog: ${w}x${h}, links stacked at y = $(($rects | ForEach-Object { [int]$_.Top }) -join ', '), saved $Out"
+  Write-Host "$State dialog: ${w}x${h}, saved $Out"
+
+  $win = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  $title = $win.Current.Name
+  if ($title -ne 'md2doc') { throw "window title '$title', expected md2doc" }
+  $isButton = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+  # The task dialog's DirectUI content can reach UI Automation a moment after
+  # the window: ask again for up to 10 s before calling a button missing.
+  function Find-Links {
+    $buttons = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isButton))
+    foreach ($name in $want) {
+      # A command link's name is its main text (its note, if any, follows a newline).
+      $buttons | Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq $name } | Select-Object -First 1
+    }
+  }
+  $deadline = (Get-Date).AddSeconds(10)
+  do {
+    $links = @(Find-Links)
+    if ($links.Count -eq $want.Count) { break }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  if ($links.Count -ne $want.Count) {
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    function Dump($el, $depth) {
+      if ($depth -gt 8) { return }
+      $c = $walker.GetFirstChild($el)
+      while ($c) {
+        Write-Host ('  ' * $depth + $c.Current.ControlType.ProgrammaticName + ' "' + $c.Current.Name + '" [' + $c.Current.ClassName + ']')
+        Dump $c ($depth + 1)
+        $c = $walker.GetNextSibling($c)
+      }
+    }
+    Write-Host 'UI Automation tree (raw view):'
+    Dump $win 0
+    throw "found $($links.Count) of the $($want.Count) command links; the tree is above"
+  }
+  $rects = $links | ForEach-Object { $_.Current.BoundingRectangle }
+  for ($i = 1; $i -lt $rects.Count; $i++) {
+    # Stacked: each one wholly below the one before, same left edge, same width.
+    if ($rects[$i].Top -lt $rects[$i - 1].Bottom - 1) { throw "'$($want[$i])' is not below '$($want[$i - 1])': $($rects[$i]) / $($rects[$i - 1])" }
+    if ([math]::Abs($rects[$i].Left - $rects[0].Left) -gt 2) { throw "'$($want[$i])' left edge $($rects[$i].Left) vs $($rects[0].Left)" }
+    if ([math]::Abs($rects[$i].Width - $rects[0].Width) -gt 2) { throw "'$($want[$i])' width $($rects[$i].Width) vs $($rects[0].Width)" }
+  }
+  Write-Host "links stacked at y = $(($rects | ForEach-Object { [int]$_.Top }) -join ', ')"
+  $unregEnabled = $links[1].Current.IsEnabled
+  if ($State -eq 'registered' -and -not $unregEnabled) { throw '取消登記 is disabled while registered' }
+  if ($State -eq 'unregistered' -and $unregEnabled) { throw '取消登記 is enabled while not registered' }
+  $texts = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+    ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+  $all = $texts -join "`n"
+  $status = if ($State -eq 'registered') { '已登記為 .md 與 .markdown 的開啟程式：' } else { '尚未登記為 .md 的開啟程式。' }
+  foreach ($s in @($status, '取消登記也會清除 .md 與 .markdown 的預設程式')) {
+    if ($all -notlike "*$s*") { throw "the dialog does not show '$s'; it shows: $all" }
+  }
 
   [void][Md2doc.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
   if (-not $proc.WaitForExit(10000)) { throw 'the dialog did not close on WM_CLOSE' }
