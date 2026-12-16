@@ -1093,18 +1093,24 @@ const shortcutOrderChecks = [
   // then hands the caret on (pinned after this list).
   [/e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)\)\s*\{\s*e\.preventDefault\(\);\s*leaveByKey\(commit\);/,
     'Ctrl+Enter (raw-editor commit) must preventDefault() before commit()'],
-  // §10-gap fix (review): Esc inside the raw editor now goes through
+  // §10-gap fix (review): Esc inside the raw editor went through
   // cancelAndMaybeDiscard() (restore() + the pristine-insert auto-remove
-  // check) instead of calling restore() directly — deliberate, not a
-  // regression (see cancelAndMaybeDiscard()'s own comment).
-  [/e\.key === 'Escape'\)\s*\{\s*e\.preventDefault\(\);\s*leaveByKey\(cancelAndMaybeDiscard\);/,
-    'Esc inside the raw editor must preventDefault() before cancelAndMaybeDiscard()'],
+  // check). v3.24.0 (4A): Esc applies the box — escLeave() answers commit()
+  // for a changed box and cancelAndMaybeDiscard() for an untouched one (pinned
+  // after this list); ✕ is the cancel.
+  [/e\.key === 'Escape'\)\s*\{(?:\s*\/\/[^\n]*)*\s*e\.preventDefault\(\);\s*leaveByKey\(escLeave\(\)\);/,
+    'Esc inside the raw editor must preventDefault() before leaving through escLeave()'],
   [/e\.key === 'Escape'\)\s*\{\s*e\.preventDefault\(\);\s*closeGutterMenu\(\);/,
     'Esc (global, ⠿ menu dismiss) must preventDefault() before closeGutterMenu()'],
 ];
 for (const [re, msg] of shortcutOrderChecks) {
   assert.ok(re.test(src), msg);
 }
+// v3.24.0 (4A): Esc commits a changed raw box and cancels an untouched one
+// (no write; a pristine insert goes away), and ✕ alone cancels.
+assert.ok(/function escLeave\(\) \{ return self\.hasChanges\(\) \? commit : cancelAndMaybeDiscard; \}/.test(src),
+  'escLeave() must answer commit for a changed box and cancelAndMaybeDiscard for an untouched one');
+assert.ok(/cancelBtn\.addEventListener\('click', cancelAndMaybeDiscard\);/.test(src), '✕ must cancel the raw box');
 // v3.17.13 R2 (K2): commitThenSave() resolves first and saves second (Finding
 // 1), and puts the caret back between the two — before the save is sent, so a
 // key typed during the round trip lands in the block. v3.18.9: all of it after
@@ -1832,8 +1838,12 @@ function countInCode(source, needle) {
   // site: commitTransientAsListPara() — a depth transient (a continuation
   // paragraph) commits by one commitRangeEdit() over its item's list span and
   // owns its rollback (+1). 1 declaration + 32 call lines = 33.
-  assert.strictEqual(helperCalls, 33,
-    'the helper must be DECLARED once and used on all thirty-two ' +
+  // MIGRATED by v3.24.0 (33 -> 34). ONE genuinely new commit-then-render
+  // site: findReplace() — 取代 / 全部取代 write every replaced block through
+  // one commitRangeEdit() over the lines from the first to the last and own
+  // its rollback (+1). 1 declaration + 33 call lines = 34.
+  assert.strictEqual(helperCalls, 34,
+    'the helper must be DECLARED once and used on all thirty-three ' +
     'commit-then-render call lines; found ' + helperCalls + ' code lines mentioning it');
 }
 

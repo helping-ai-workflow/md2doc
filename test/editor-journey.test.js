@@ -723,13 +723,20 @@ function itemClickFired(page) {
 // split into shards (CI: one per job) — test/tools/segments.js. Unsharded, it
 // runs every scenario in order, as it always did.
 const seg = require('./tools/segments.js').create('editor-journey');
+// Every "enabled count" of the toolbar below leaves out save (its own state
+// is the dirty flag, see readLeverage()'s Review I2 note) and, since v3.24.0,
+// the two panel buttons (尋找與取代, 鍵盤快捷鍵: on with or without a block,
+// so counting them would lift every "collapsed bar" sentinel by two).
 
 async function main() {
   await require('./tools/segments.js').forkOrRun(__filename, 'editor-journey');
   if (!seg.listing) browser = await puppeteer.launch({ args: ['--no-sandbox'] });
 
-  // ── R1: Escape in a raw source editor must DISCARD, never commit ──────
-  if (seg.scenario('R1 Escape discards, never commits')) {
+  // ── R1: ✕ in a raw source editor DISCARDS; v3.24.0 (4A): Esc APPLIES ──
+  // Until v3.24.0 Esc was the discard, and the text typed was gone without a
+  // word (the audit's bug). Esc now leaves the box the way ✓ / Ctrl+Enter /
+  // a click elsewhere do; ✕ is the one way to throw the text away.
+  if (seg.scenario('R1 ✕ discards, Esc applies the raw box')) {
     const ctx = await newPage('# Doc\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     const sel = '.ed-block[data-block-type="paragraph"]';
     const blockId = await ctx.page.evaluate((s) =>
@@ -753,15 +760,43 @@ async function main() {
       ta.value = 'DISCARDME';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     }, one);
-    await ctx.page.keyboard.press('Escape');
+    // The box says what its keys do, and what its buttons are.
+    const chrome = await ctx.page.evaluate((s) => ({
+      hint: (document.querySelector(s + ' .ed-controls .ed-raw-hint') || {}).textContent,
+      commit: document.querySelector(s + ' .ed-commit').title,
+      cancel: document.querySelector(s + ' .ed-cancel').title,
+    }), one);
+    assert.deepStrictEqual(chrome, { hint: 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消', commit: '套用', cancel: '取消' },
+      'R1: 原始碼框的提示與按鈕標題，got ' + JSON.stringify(chrome));
+    await pressClick(ctx.page, one + ' .ed-cancel', 60);
     await new Promise((r) => setTimeout(r, 300));
 
-    const disk = await saveAndRead(ctx);
+    let disk = await saveAndRead(ctx);
     assert.strictEqual(disk.indexOf('DISCARDME'), -1,
-      'R1: Escape 丟棄的文字不得進入磁碟，got:\n' + disk);
+      'R1: ✕ 丟棄的文字不得進入磁碟，got:\n' + disk);
+
+    // Esc: the same edit, applied.
+    await ctx.page.hover(one);
+    await pressClick(ctx.page, one + ' .ed-handle', 80);
+    await ctx.page.waitForSelector('.ed-handle-menu-btn');
+    await ctx.page.evaluate(() => {
+      Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+        .find((x) => x.textContent.indexOf('原始碼') !== -1).click();
+    });
+    await ctx.page.waitForSelector(one + ' textarea.ed-raw');
+    await ctx.page.focus(one + ' textarea.ed-raw');
+    await ctx.page.keyboard.press('End');
+    await ctx.page.keyboard.type(' KEPT');
+    await ctx.page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 600));
+    const open = await ctx.page.evaluate((s) => !!document.querySelector(s + ' textarea.ed-raw'), one);
+    assert.strictEqual(open, false, 'R1: Esc 之後原始碼框必須關閉');
+    disk = await saveAndRead(ctx);
+    assert.ok(disk.indexOf('Alpha paragraph. KEPT') !== -1,
+      'R1: Esc 必須套用打進去的文字，got:\n' + disk);
     assert.strictEqual(ctx.errs.length, 0, 'R1: 不得有 pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: R1 Escape discards, never commits — OK');
+    console.log('journey: R1 ✕ discards, Esc applies the raw box — OK');
   }
 
   // ── T21 item 1: Escape still discards, and Ctrl+Z brings it back ──────
@@ -996,7 +1031,7 @@ async function main() {
       // ("did the toolbar collapse to its structural no-block floor")
       // this count has always pinned.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+        .filter((x) => !x.disabled && ['save', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(b.active, 'BODY', 'B 態轉換後焦點不得掉到 BODY');
     assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 3 顆，got ' + b.enabled);
@@ -1049,7 +1084,7 @@ async function main() {
       // Review I2: `save` excluded — see the identical comment on the
       // conversion scenario above for why.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+        .filter((x) => !x.disabled && ['save', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(h.active, 'BODY', 'H▾ 改既有標題層級後焦點不得掉到 BODY');
     assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 3 顆，got ' + h.enabled);
@@ -1868,7 +1903,7 @@ async function main() {
 
   // ══ V2: 工具列 + ⠿ 選單全矩陣 ═════════════════════════════════════════
   // 族群級的網：Task 3 只修了 convertBlockViaMenu() 一條路徑，這一段逐一
-  // 真實點擊 22 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
+  // 真實點擊 24 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
   // 按完之後還有著力點」。
   //
   // 每一列的「必需答案」是量測出來的，不是猜的（量測腳本見 task-11 報告）：
@@ -1965,7 +2000,7 @@ async function main() {
     // toolbar read as 5 and slip every `<= 4` / `> 4` sentinel this
     // function feeds — TB_ROWS' checkLeverage() among them).
     enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-      .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+      .filter((x) => !x.disabled && ['save', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
   }));
 
   // v3.3.0 Task 19（Ruling T19-4）：這張表原本的 oracle 只讀「游標在哪／工具列
@@ -2006,6 +2041,9 @@ async function main() {
       filePickers: window.__edPickerOpens || 0,
       sidebarOpen: document.body.hasAttribute('data-sidebar-open'),
       toggleExpanded: tg ? tg.getAttribute('aria-expanded') : null,
+      // v3.24.0: what the find / shortcut rows' afterPress saw before it
+      // closed the panel again (null when it never ran).
+      panelSeen: window.__v24PanelSeen || null,
     };
   });
   // 'sel' fixture 開檔時的形狀，以及它被打過字之後的形狀。
@@ -2093,7 +2131,8 @@ async function main() {
     })();
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
     // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。
-    assert.strictEqual(ids.length, 22, '工具列應為 22 顆，got ' + ids.length);
+    // v3.24.0 加了尋找與取代、鍵盤快捷鍵：24 顆。
+    assert.strictEqual(ids.length, 24, '工具列應為 24 顆，got ' + ids.length);
 
     const TB_ROWS = [
       // v3.4.0 §3: `ctx.dirty` is wired now (lib/editor/client.js's
@@ -2292,6 +2331,33 @@ async function main() {
           : (a.sidebarOpen && a.toggleExpanded === 'true' ? null
             : '必須把抽屜打開、並且讓 .sidebar-toggle 說自己 expanded，got ' +
               a.sidebarOpen + ' / ' + a.toggleExpanded) },
+      // v3.24.0: the two panels. The press opens the panel (focus in 尋找 /
+      // on the sheet's ✕, the button pressed); afterPress records that and
+      // closes it with Esc, which puts the caret back where it was.
+      { id: 'find',         state: 'sel',  answer: 'caret',
+        afterPress: async (ctx) => {
+          await ctx.page.evaluate(() => {
+            const bar = document.querySelector('.ed-find');
+            window.__v24PanelSeen = JSON.stringify({ open: !!bar,
+              focus: !!bar && document.activeElement === bar.querySelector('.ed-find-input'),
+              pressed: document.querySelector('[data-ed-tb="find"]').getAttribute('aria-pressed') });
+          });
+          await ctx.page.keyboard.press('Escape');
+        },
+        effect: (b, a) => a.panelSeen === JSON.stringify({ open: true, focus: true, pressed: 'true' }) ? null
+          : '必須打開尋找列、游標在「尋找」欄、按鈕呈按下，got ' + a.panelSeen },
+      { id: 'shortcuts',    state: 'sel',  answer: 'caret',
+        afterPress: async (ctx) => {
+          await ctx.page.evaluate(() => {
+            const sheet = document.querySelector('.ed-shortcuts');
+            window.__v24PanelSeen = JSON.stringify({ open: !!sheet,
+              focus: !!sheet && document.activeElement === sheet.querySelector('.ed-shortcuts-close'),
+              pressed: document.querySelector('[data-ed-tb="shortcuts"]').getAttribute('aria-pressed') });
+          });
+          await ctx.page.keyboard.press('Escape');
+        },
+        effect: (b, a) => a.panelSeen === JSON.stringify({ open: true, focus: true, pressed: 'true' }) ? null
+          : '必須打開快捷鍵表、焦點在 ✕、按鈕呈按下，got ' + a.panelSeen },
     ];
     assert.deepStrictEqual(TB_ROWS.map((r) => r.id).slice().sort(), ids.slice().sort(),
       'V2 表必須恰好覆蓋工具列上的每一顆按鈕 —— 新增按鈕時必須同時決定它的必需答案');
@@ -2380,6 +2446,10 @@ async function main() {
       //   答案，也是 Backspace 併行的落點）；刪掉的是文件第一個 block 時落到
       //   移上來的那一個。實測本列（V2_SEL_MD 刪 block 1）：游標落在標題上，
       //   activeElement 是 H1.heading-with-anchor ed-wys-armed、工具列 15 顆。
+      // v3.24.0 (8): 上移 / 下移 land the caret on the moved block's end
+      // (moveBlockViaMenu(): found again by its source, as after 建立副本).
+      { label: '上移',        answer: 'caret' },
+      { label: '下移',        answer: 'caret' },
       { label: '建立副本',     answer: 'caret' },
       { label: '刪除',        answer: 'caret' },
       { label: 'MD 原始碼',    answer: 'caret' },
@@ -2907,7 +2977,7 @@ async function main() {
         // what the C1 primed variant needs), which would otherwise light
         // `save` and hide a real collapse-to-no-block behind a count of 5.
         enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-          .filter((x) => !x.disabled && x.getAttribute('data-ed-tb') !== 'save').length,
+          .filter((x) => !x.disabled && ['save', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
         banner: (document.querySelector('.ed-conflict') || {}).textContent || '',
       }));
       assertRoute(await patchRoutes(ctx), primed, 'V2h(' + name + ')');
@@ -9346,7 +9416,7 @@ async function main() {
       'T10 前提失敗：keynav-exit banner 沒有升起');
     const hits1 = await hitTestAllButtons();
     assert.strictEqual(bannerCount(hits1), 0,
-      'T10：keynav-exit banner 升起時，22 顆工具列按鈕必須仍打得到自己，got ' +
+      'T10：keynav-exit banner 升起時，每一顆工具列按鈕必須仍打得到自己，got ' +
       JSON.stringify(hits1));
 
     // Dismiss and switch to trigger 2: the real save-conflict banner
@@ -9366,7 +9436,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 200));
     const hits2 = await hitTestAllButtons();
     assert.strictEqual(bannerCount(hits2), 0,
-      'T10：真正的存檔衝突 banner 升起時，22 顆工具列按鈕必須仍打得到自己，got ' +
+      'T10：真正的存檔衝突 banner 升起時，每一顆工具列按鈕必須仍打得到自己，got ' +
       JSON.stringify(hits2));
 
     assert.strictEqual(ctx.errs.length, 0, 'T10：不得有 pageerror: ' + ctx.errs.join(' | '));

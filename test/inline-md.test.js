@@ -458,11 +458,11 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
 // v3.17.0 T7 (D17): the image paragraph parser and the alt / path rewriter.
 {
   const { parseImageParagraph: p, rewriteImage: rw } = require('../lib/editor/inline-md.js');
-  assert.deepStrictEqual(p('![chip top](assets/chip_top.png)'), { alt: 'chip top', dest: 'assets/chip_top.png', title: null, angle: false });
-  assert.deepStrictEqual(p('  ![a \\] b](<my pic.png> "T")  '), { alt: 'a ] b', dest: 'my pic.png', title: '"T"', angle: true });
-  assert.deepStrictEqual(p("![](x.png 'T U')"), { alt: '', dest: 'x.png', title: "'T U'", angle: false });
-  assert.deepStrictEqual(p('![a](x.png (T))'), { alt: 'a', dest: 'x.png', title: '(T)', angle: false });
-  assert.deepStrictEqual(p('![a](x_(1).png)'), { alt: 'a', dest: 'x_(1).png', title: null, angle: false });
+  assert.deepStrictEqual(p('![chip top](assets/chip_top.png)'), { alt: 'chip top', dest: 'assets/chip_top.png', title: null, caption: '', angle: false });
+  assert.deepStrictEqual(p('  ![a \\] b](<my pic.png> "T")  '), { alt: 'a ] b', dest: 'my pic.png', title: '"T"', caption: 'T', angle: true });
+  assert.deepStrictEqual(p("![](x.png 'T U')"), { alt: '', dest: 'x.png', title: "'T U'", caption: 'T U', angle: false });
+  assert.deepStrictEqual(p('![a](x.png (T))'), { alt: 'a', dest: 'x.png', title: '(T)', caption: 'T', angle: false });
+  assert.deepStrictEqual(p('![a](x_(1).png)'), { alt: 'a', dest: 'x_(1).png', title: null, caption: '', angle: false });
   assert.strictEqual(p('see ![a](x.png)'), null);
   assert.strictEqual(p('![a](x.png) ![b](y.png)'), null);
   assert.strictEqual(p('![a](x.png) tail'), null);
@@ -494,6 +494,16 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   }
   assert.strictEqual(rw('![a](x.png)  ', { alt: 'b\\c' }), '![b&#92;c](x.png)  ');
   assert.strictEqual(rw('![a](x.png)', {}), '![a](x.png)');
+  // v3.24.0 (10A): the title as the figure's caption — written in double
+  // quotes (a quote or a backslash escaped), replaced in place, taken away
+  // with its space by '', and read back as typed.
+  assert.strictEqual(rw('![a](x.png)', { title: '圖 1：A' }), '![a](x.png "圖 1：A")');
+  assert.strictEqual(rw('![a](x.png \'T\')  ', { title: 'U' }), '![a](x.png "U")  ');
+  assert.strictEqual(rw('![a](<my pic.png>  (T) )', { title: '' }), '![a](<my pic.png> )');
+  assert.strictEqual(rw('![a](x.png "T")', { alt: 'b', title: 'T' }), '![b](x.png "T")');
+  for (const c of ['圖 2', 'say "hi"', 'a\\b', 'x\\"y']) {
+    assert.strictEqual(p(rw('![a](x.png "old")', { title: c })).caption, c, 'caption round trip of ' + JSON.stringify(c));
+  }
   assert.strictEqual(rw('not an image', { alt: 'z' }), 'not an image');
   // The alt a rewrite writes reads back as typed.
   assert.strictEqual(p(rw('![a](x.png)', { alt: 'p [q] \\ r' })).alt, 'p [q] \\ r');
