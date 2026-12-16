@@ -57,8 +57,10 @@ try {
   $win = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
   $title = $win.Current.Name
   if ($title -ne 'md2doc') { throw "window title '$title', expected md2doc" }
+  # Command links reach UI Automation as panes of class CCCommandLink (measured
+  # on windows-latest), not as buttons.
   $isButton = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'CCCommandLink')
   # The task dialog's DirectUI content can reach UI Automation a moment after
   # the window: ask again for up to 10 s before calling a button missing.
   function Find-Links {
