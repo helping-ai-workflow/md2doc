@@ -156,9 +156,13 @@ async function checkExport(url, fileId, file, text) {
         const j = JSON.parse(r.body);
         if (path.resolve(j.path) !== path.resolve(out)) fail(`export ${format} wrote ${j.path}, expected ${out}`);
         const buf = fs.readFileSync(out);
+        // HTML: the same markers the CLI render is held to (htmlProblems: every
+        // diagram baked, no failed draw.io host). A bare /drawio-failed/ test
+        // matched the page's own CSS rule for that class.
+        const problems = format === 'pdf' ? [] : htmlProblems(buf.toString('utf8'));
         const ok = format === 'pdf' ? buf.subarray(0, 5).toString('latin1') === '%PDF-' && buf.length > 10000
-            : /^<!DOCTYPE html>/i.test(buf.toString('utf8')) && !/drawio-failed/.test(buf.toString('utf8'));
-        if (!ok) fail(`the exported ${out} is not a ${format} (${buf.length} bytes)`);
+            : /^<!DOCTYPE html>/i.test(buf.toString('utf8')) && problems.length === 0;
+        if (!ok) fail(`the exported ${out} is not a ${format} (${buf.length} bytes${problems.length ? ': ' + problems.join(', ') : ''})`);
         process.stdout.write(`[smoke] exported ${out} through the editor (${buf.length} bytes)\n`);
     }
 }
