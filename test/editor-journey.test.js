@@ -2392,7 +2392,7 @@ async function main() {
       { label: '建立副本',     answer: 'caret' },
       { label: '刪除',        answer: 'caret' },
       { label: 'MD 原始碼',    answer: 'caret' },
-      // v3.27.0 (16): a heading's own row. It only raises a notice (the
+      // v3.28.0 (16): a heading's own row. It only raises a notice (the
       // confirm, or 「標題編號都已正確」 here), so the caret stays put.
       { label: '重新編號標題',   answer: 'caret' },
       { label: '文字',        answer: 'caret',    convert: true },
@@ -2413,6 +2413,13 @@ async function main() {
       // v3.17.0 T2 (R28): 程式碼 now lands in the in-place code edit.
       { label: '程式碼',       answer: 'caret', convert: true },
       { label: '引用',        answer: 'caret', convert: true },
+      // v3.28.0: the five callouts; a quote / callout is typed in place, so
+      // the caret lands in its body.
+      { label: '備註',        answer: 'caret', convert: true },
+      { label: '提示',        answer: 'caret', convert: true },
+      { label: '重要',        answer: 'caret', convert: true },
+      { label: '警告',        answer: 'caret', convert: true },
+      { label: '注意',        answer: 'caret', convert: true },
     ];
     // 覆蓋率守衛：⠿ 的葉節點集合必須恰好等於上表。多一項少一項都要有人決定
     // 它的必需答案，而不是安靜地不被測到。
@@ -3224,7 +3231,7 @@ async function main() {
     // 幾何捲動不變、2 秒後自己移除；由 reader-click.test.js 的 screenshot
     // mode 檢查斷言（2 秒後捲動時沒有任何東西停在原地）。
     { sel: '.capture-toast',           after: 'reader-only' },
-    // v3.27.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
+    // v3.28.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
     // 的 notice），4 秒後自己移除；由 reader-click.test.js 的 複製此節 檢查斷言。
     { sel: '.md2doc-toast',            after: 'reader-only' },
     // v3.17.0 T3：程式碼區塊的語言／複製 chip 與語言選單。chip 的座標是從
@@ -8754,7 +8761,9 @@ async function main() {
   // 的第一格。
   if (seg.scenario('Tab skips degraded blocks and lands in the next table')) {
     const ctx = await newPage('| A | B |\n|---|---|\n| c1 | c2 |\n\nLanding.\n\n```js\nconst x = 1;\n```\n\n' +
-      '> a quote\n\n---\n\n| P | Q |\n|---|---|\n| p1 | q1 |\n');
+      // v3.28.0: a quote holding a quote — still degraded (a plain quote is
+      // typed in place now, so Tab lands in it like in a paragraph).
+      '> > a quote\n\n---\n\n| P | Q |\n|---|---|\n| p1 | q1 |\n');
     await ctx.page.evaluate(() => {
       const t = document.querySelectorAll('.ed-wys-table')[1];
       t.querySelectorAll('th, td')[0].focus();
@@ -8961,6 +8970,12 @@ async function main() {
           !!document.activeElement.closest('.ed-block[data-block-type="code"]'));
         assert.strictEqual(inPlace, true,
           'T9-6 (code)：caret 必須落在該 block 自己的就地編輯（pre[data-ed-code-edit]）裡，got ' + JSON.stringify({ tag }));
+      } else if (id === 'quote') {
+        // v3.28.0 (owner rule: edit in place): the quote's own body takes it.
+        const inPlace = await c.page.evaluate(() => document.activeElement.matches('.ed-quote-body.ed-wys-armed') &&
+          !!document.activeElement.closest('.ed-block[data-block-type="blockquote"]'));
+        assert.strictEqual(inPlace, true,
+          'T9-6 (quote)：caret 必須落在該引用自己的內文（.ed-quote-body）裡，got ' + JSON.stringify({ tag }));
       } else {
         assert.strictEqual(tag, 'TEXTAREA',
           'T9-6 (' + id + ')：caret 必須落在該 block 自己的 raw editor 裡，got ' + JSON.stringify({ tag }));
@@ -9526,9 +9541,13 @@ async function main() {
       await new Promise((r) => setTimeout(r, 200));
       await pressClick(ctx.page, '.ed-toolbar [data-ed-tb="quote"]', 80);
       await new Promise((r) => setTimeout(r, 400));
-      const tag = await ctx.page.evaluate(() => document.activeElement.tagName);
-      assert.strictEqual(tag, 'TEXTAREA',
-        'I4 迴歸守衛：toolbar 的 quote 轉換仍必須開啟 raw editor，got ' + JSON.stringify({ tag }));
+      // v3.28.0 (owner rule: edit in place): the converted quote takes the
+      // caret in its own body; the raw-editor rescue is for blocks that
+      // cannot be typed in (code still gets its in-place edit, see T9-6).
+      const at = await ctx.page.evaluate(() => ({ tag: document.activeElement.tagName,
+        quote: document.activeElement.matches('.ed-quote-body.ed-wys-armed') }));
+      assert.deepStrictEqual(at, { tag: 'DIV', quote: true },
+        'I4 迴歸守衛：toolbar 的 quote 轉換後游標必須在引用內文裡，got ' + JSON.stringify(at));
       await ctx.page.close(); ctx.srv.close();
     }
     console.log('journey: the raw-editor rescue stays scoped to the toolbar quote/code conversion — OK');
@@ -16098,11 +16117,11 @@ async function main() {
     }
   }
 
-  // ── v3.27.0 (16): 重新編號標題 from a heading's ⠿ ─────────────────────
+  // ── v3.28.0 (16): 重新編號標題 from a heading's ⠿ ─────────────────────
   // The confirm notice names the count and the first two pairs and stays up
   // until answered; 重新編號 writes every changed heading line and nothing
   // else; the done notice's 復原 takes ALL of them back in one step.
-  if (seg.scenario('v3.27.0 重新編號標題: confirm, one write, one undo step')) {
+  if (seg.scenario('v3.28.0 重新編號標題: confirm, one write, one undo step')) {
     const doc = '# T\n\n## 1. A\n\nbody a\n\n### 1.2 a\n\n## 3. B\n\n## Notes\n\n### 3.1 under notes\n\n## 7. C\n';
     const want = '# T\n\n## 1. A\n\nbody a\n\n### 1.1 a\n\n## 2. B\n\n## Notes\n\n### 2.1 under notes\n\n## 3. C\n';
     const ctx = await newPage(doc);
@@ -16153,14 +16172,14 @@ async function main() {
     assert.strictEqual(await saveAndRead(ctx), doc, 'one undo step restores all of them');
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.27.0 重新編號標題: confirm, one write, one undo step — OK');
+    console.log('journey: v3.28.0 重新編號標題: confirm, one write, one undo step — OK');
   }
 
-  // ── v3.27.0 (15 / 17A): front matter, callouts and footnotes survive an
+  // ── v3.28.0 (15 / 17A): front matter, callouts and footnotes survive an
   // edit elsewhere byte for byte; the front matter opens as source; a
   // paragraph holding a footnote reference stays editable and writes the
   // reference back as it was.
-  if (seg.scenario('v3.27.0 front matter, callouts, footnotes: byte-stable around an edit')) {
+  if (seg.scenario('v3.28.0 front matter, callouts, footnotes: byte-stable around an edit')) {
     const doc = '---\r\nversion: 0.3\r\nauthor: "A B"\r\n---\r\n# Spec\r\n\r\nSee note[^n] here.\r\n\r\n> [!WARNING]\r\n> careful **now**\r\n\r\n[^n]: The note\r\n    continued.\r\n';
     const ctx = await newPage(doc);
     const info = await ctx.page.evaluate(() => {
@@ -16195,7 +16214,169 @@ async function main() {
       'only the typed text changed; the front matter, callout and definition are byte-identical (CRLF kept)');
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
-    console.log('journey: v3.27.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
+    console.log('journey: v3.28.0 front matter, callouts, footnotes: byte-stable around an edit — OK');
+  }
+
+  // ── v3.28.0 (owner rule: edit in place): a callout and a plain quote are
+  // typed in where they stand. The body (.ed-quote-body) is the surface,
+  // the callout's title row is not; Enter makes a paragraph inside the box,
+  // Shift+Enter a line break, Backspace at the start of the first paragraph
+  // turns the box into paragraphs (an empty box goes); undo, paste and an IME
+  // composition behave as in a paragraph; an untouched box is byte-exact.
+  const QUOTE_DOC = '# Spec\n\nIntro.\n\n> [!NOTE]\n> Keep **this**\n> wrapped line.\n\n> plain quote\n\nAfter.\n';
+  // The caret at the start / end of the `nth` paragraph of the `which`
+  // (0 = callout, 1 = plain quote) body, set where a press would put it.
+  const quoteCaret = (page, which, nth, atEnd) => page.evaluate((w, n, end) => {
+    const body = document.querySelectorAll('.ed-block[data-block-type="blockquote"] .ed-quote-body')[w];
+    const ps = body.querySelectorAll(':scope > p');
+    const p = ps[n < 0 ? ps.length + n : n];
+    body.focus();
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    if (end && p.lastChild && p.lastChild.nodeName === 'BR') r.setEndBefore(p.lastChild);
+    r.collapse(!end);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }, which, nth, atEnd);
+  const undoKey = async (page) => {
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyZ'); await page.keyboard.up('Control');
+    await new Promise((r) => setTimeout(r, 700));
+  };
+
+  if (seg.scenario('v3.28.0 callout and quote edited in place: arming, typing, Enter, Shift+Enter, undo')) {
+    const ctx = await newPage(QUOTE_DOC);
+    const armed = await ctx.page.evaluate(() => Array.from(document.querySelectorAll('.ed-block[data-block-type="blockquote"]')).map((b) => ({
+      body: b.querySelector(':scope > blockquote > .ed-quote-body').getAttribute('contenteditable'),
+      title: b.querySelector('.t') ? b.querySelector('.t').isContentEditable : null,
+      paras: b.querySelectorAll('.ed-quote-body > p').length,
+    })));
+    assert.deepStrictEqual(armed, [{ body: 'true', title: false, paras: 1 }, { body: 'true', title: null, paras: 1 }],
+      'both boxes armed on their body; the callout title row is not editable');
+    // A press inside the callout body and away again writes nothing.
+    await ctx.page.click('.callout .ed-quote-body p');
+    assert.strictEqual(await ctx.page.evaluate(() => document.activeElement.className), 'ed-quote-body ed-wys-armed');
+    await ctx.page.click('.ed-block[data-block-type="paragraph"]:last-of-type p');
+    assert.strictEqual(await saveAndRead(ctx), QUOTE_DOC, 'an untouched box is byte-exact');
+    // Type at the end, Enter (a new paragraph IN the callout), Shift+Enter.
+    await quoteCaret(ctx.page, 0, -1, true);
+    await ctx.page.keyboard.type(' X');
+    await ctx.page.keyboard.press('Enter');
+    await ctx.page.keyboard.type('New para');
+    await ctx.page.keyboard.down('Shift'); await ctx.page.keyboard.press('Enter'); await ctx.page.keyboard.up('Shift');
+    await ctx.page.keyboard.type('br');
+    assert.strictEqual(await ctx.page.evaluate(() => document.querySelectorAll('.callout .ed-quote-body > p').length), 2,
+      'Enter made a second paragraph inside the callout, not a block below it');
+    const typed = QUOTE_DOC.replace('> wrapped line.\n', '> wrapped line. X\n>\n> New para<br>br\n');
+    assert.strictEqual(await saveAndRead(ctx), typed, 'the marker line and the `> ` column kept; paragraphs split by `>`');
+    // The same in the plain quote; Ctrl+Z inside the box steps back.
+    await quoteCaret(ctx.page, 1, 0, true);
+    await ctx.page.keyboard.press('Enter');
+    await ctx.page.keyboard.type('next');
+    const typed2 = typed.replace('> plain quote\n', '> plain quote\n>\n> next\n');
+    assert.strictEqual(await saveAndRead(ctx), typed2);
+    await undoKey(ctx.page);
+    assert.strictEqual(await saveAndRead(ctx), typed, 'one undo takes the quote edit back');
+    await undoKey(ctx.page);
+    assert.strictEqual(await saveAndRead(ctx), QUOTE_DOC, 'and the next one the callout edit');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.28.0 callout and quote edited in place: arming, typing, Enter, Shift+Enter, undo — OK');
+  }
+
+  if (seg.scenario('v3.28.0 callout and quote edited in place: Backspace, Delete, paste, IME, CRLF')) {
+    const ctx = await newPage(QUOTE_DOC.replace('> plain quote\n', '> plain quote\n>\n> second\n'));
+    const base = fs.readFileSync(ctx.mdPath, 'utf8');
+    // Backspace at the start of the quote's second paragraph joins it up.
+    await quoteCaret(ctx.page, 1, 1, false);
+    await ctx.page.keyboard.press('Backspace');
+    await ctx.page.keyboard.type('|');
+    assert.strictEqual(await saveAndRead(ctx), base.replace('> plain quote\n>\n> second\n', '> plain quote|second\n'));
+    // Delete at the end of the last paragraph does nothing.
+    await quoteCaret(ctx.page, 1, -1, true);
+    await ctx.page.keyboard.press('Delete');
+    await ctx.page.keyboard.type('.');
+    assert.strictEqual(await saveAndRead(ctx), base.replace('> plain quote\n>\n> second\n', '> plain quote|second.\n'));
+    // Paste plain text at the end of the callout.
+    await quoteCaret(ctx.page, 0, -1, true);
+    await ctx.page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', ' pasted');
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    // An IME composition (CDP) confirmed into the same paragraph.
+    const cdp = await ctx.page.createCDPSession();
+    await cdp.send('Input.imeSetComposition', { text: 'ㄓ', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.imeSetComposition', { text: '中', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.insertText', { text: '中文' });
+    await new Promise((r) => setTimeout(r, 200));
+    const afterIme = base.replace('> plain quote\n>\n> second\n', '> plain quote|second.\n')
+      .replace('> wrapped line.\n', '> wrapped line. pasted中文\n');
+    assert.strictEqual(await saveAndRead(ctx), afterIme, 'paste and IME land inside the callout paragraph');
+    // Backspace at the start of the callout: its paragraphs become paragraphs.
+    await quoteCaret(ctx.page, 0, 0, false);
+    await ctx.page.keyboard.press('Backspace');
+    await new Promise((r) => setTimeout(r, 900));
+    const unboxed = afterIme.replace('> [!NOTE]\n> Keep **this**\n> wrapped line. pasted中文\n', 'Keep **this**\nwrapped line. pasted中文\n');
+    assert.strictEqual(await saveAndRead(ctx), unboxed, 'the callout turned into a paragraph, marker gone');
+    await undoKey(ctx.page);
+    assert.strictEqual(await saveAndRead(ctx), afterIme, 'one undo brings the callout back');
+    // An emptied box goes on Backspace.
+    await quoteCaret(ctx.page, 1, 0, false);
+    await ctx.page.evaluate(() => {
+      const p = document.querySelectorAll('.ed-quote-body')[1].querySelector('p');
+      const r = document.createRange(); r.selectNodeContents(p);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    });
+    await ctx.page.keyboard.press('Backspace');
+    await ctx.page.keyboard.press('Backspace');
+    await new Promise((r) => setTimeout(r, 900));
+    assert.strictEqual(await saveAndRead(ctx), afterIme.replace('> plain quote|second.\n\n', ''), 'the emptied quote is removed');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    // CRLF: an edit inside a callout keeps the file's line ends.
+    const crlf = '# Spec\r\n\r\n> [!TIP]\r\n> one\r\n\r\nAfter.\r\n';
+    const c2 = await newPage(crlf);
+    await quoteCaret(c2.page, 0, 0, true);
+    await c2.page.keyboard.type('!');
+    assert.strictEqual(await saveAndRead(c2), crlf.replace('> one', '> one!'));
+    assert.strictEqual(c2.errs.length, 0, 'no pageerror: ' + c2.errs.join(' | '));
+    await c2.page.close(); c2.srv.close();
+    console.log('journey: v3.28.0 callout and quote edited in place: Backspace, Delete, paste, IME, CRLF — OK');
+  }
+
+  if (seg.scenario('v3.28.0 ⠿ 轉換成: the five callouts and back to 引用 / 文字')) {
+    const ctx = await newPage('# Spec\n\nIntro.\n\n> [!NOTE]\n> a\n>\n> b\n\nAfter.\n');
+    const convert = async (sel, label) => {
+      await ctx.page.hover(sel);
+      await pressClick(ctx.page, sel + ' .ed-handle', 80);
+      await ctx.page.waitForSelector('.ed-handle-menu-btn');
+      const labels = await ctx.page.evaluate(async () => {
+        const c = Array.from(document.querySelectorAll('.ed-handle-menu-btn')).find((b) => /轉換成/.test(b.textContent));
+        c.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        c.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+        c.click();
+        await new Promise((r) => setTimeout(r, 150));
+        return Array.from(document.querySelectorAll('.ed-handle-submenu .ed-handle-menu-btn')).map((b) => b.textContent);
+      });
+      await ctx.page.evaluate((l) => Array.from(document.querySelectorAll('.ed-handle-submenu .ed-handle-menu-btn'))
+        .find((b) => b.textContent === l).click(), label);
+      await new Promise((r) => setTimeout(r, 700));
+      return labels;
+    };
+    const labels = await convert('.ed-block[data-block-type="blockquote"]', '警告');
+    assert.deepStrictEqual(labels.slice(-6), ['引用', '備註', '提示', '重要', '警告', '注意'], 'the submenu offers the five callouts after 引用');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\nIntro.\n\n> [!WARNING]\n> a\n>\n> b\n\nAfter.\n', 'note → warning: only the marker changed');
+    await convert('.ed-block[data-block-type="blockquote"]', '引用');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\nIntro.\n\n> a\n>\n> b\n\nAfter.\n', 'callout → quote: marker gone');
+    await convert('.ed-block[data-block-type="paragraph"]', '提示');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\n> [!TIP]\n> Intro.\n\n> a\n>\n> b\n\nAfter.\n', 'paragraph → callout');
+    await convert('.ed-block[data-block-type="blockquote"]', '文字');
+    assert.strictEqual(await saveAndRead(ctx), '# Spec\n\nIntro.\n\n> a\n>\n> b\n\nAfter.\n', 'callout → text');
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await ctx.page.close(); ctx.srv.close();
+    console.log('journey: v3.28.0 ⠿ 轉換成: the five callouts and back to 引用 / 文字 — OK');
   }
 
   await seg.done();

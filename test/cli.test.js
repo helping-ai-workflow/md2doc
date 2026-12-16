@@ -474,7 +474,7 @@ console.log('Task 9 — inference guardrails OK');
     })().catch((e) => { console.error(e); process.exit(1); });
 }
 
-// --- v3.27.0 (19): --new <file.md> writes the spec template, then edits it ---
+// --- v3.28.0 (19): --new <file.md> writes the spec template, then edits it ---
 {
     const { specTemplate, localDate } = require(path.join(REPO, 'lib', 'spec-template.js'));
     const tpl = specTemplate('2026-12-16');
@@ -514,7 +514,7 @@ console.log('Task 9 — inference guardrails OK');
     assert.ok(!/data-md2doc-diagram-engine="wavedrom"/.test(html), 'no wavedrom engine left to draw it in the browser');
     assert.ok(!/data-md2doc-diagram-engine="mermaid"/.test(html), 'mermaid drawn at render time (no engine shipped)');
     assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd>/, 'the metadata grid');
-    console.log('v3.27.0 --new: template content, refusals and render OK');
+    console.log('v3.28.0 --new: template content, refusals and render OK');
 
     // --new writes the file and serves it in the editor like --edit.
     const fresh = path.join(dir, 'fresh.md');
@@ -541,7 +541,7 @@ console.log('Task 9 — inference guardrails OK');
             });
             assert.ok(body.includes('window.__ED__'), 'the edit page is served');
             assert.ok(body.includes('設計規格書'), 'for the new file');
-            console.log('v3.27.0 --new: opens the editor on the new file OK');
+            console.log('v3.28.0 --new: opens the editor on the new file OK');
         } finally {
             child.kill('SIGTERM');
         }

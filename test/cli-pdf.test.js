@@ -185,7 +185,7 @@ async function pdfLayoutChecks(tmp) {
   assert.ok(!pdfFooterTemplate('T', '').includes(' · v'), 'no version: no " · v"');
   console.log('cli-pdf: no contents under 3 headings, footer without version, stem title, CJK title and footer template — OK');
 
-  // v3.27.0: a document whose 文件資訊 is YAML front matter. The footer's
+  // v3.28.0: a document whose 文件資訊 is YAML front matter. The footer's
   // version is the front matter's `version`; the contents page goes after the
   // grid (and after a bold-key grid under the same H1), never between them;
   // a front matter `title` names the PDF only when there is no H1.
