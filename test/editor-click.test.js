@@ -17559,6 +17559,69 @@ check('csp: every engine draws on the edit page with no CSP violation', DESKTOP,
   assert.deepStrictEqual(await page.evaluate(() => window.__cspViolations), []);
 }, { md: CSP_ENGINES_MD });
 
+// ── v3.31.0: images by URL on the edit page ──
+// Each image shows on the edit page as it does on the reader page: an https:
+// or http: URL loads from its host (routed here), a relative path outside the
+// .md's folder, an absolute path and a file: URL are inlined at render time.
+// The CSP's img-src (lib/editor/server.js editPageCsp) refuses only what
+// would reach the edit server itself, never a picture the reader shows.
+check('csp: images by URL, outside the folder and as file: URLs show on the edit page; none reaches the edit server', DESKTOP, async (page, boot) => {
+  const toServer = [];
+  page.on('request', (q) => {
+    if (q.resourceType() === 'image' && q.url().indexOf(new URL(page.url()).origin) === 0) toServer.push(q.url());
+  });
+  const answered = [];
+  page.on('response', (q) => { if (q.request().resourceType() === 'image') answered.push([q.url().replace(/^.*\//, ''), q.status()]); });
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-edclick-out-'));
+  const outPng = path.join(outDir, 'o.png');
+  fs.writeFileSync(outPng, Buffer.from(PNG_160, 'base64'));
+  const rel = path.relative(path.dirname(boot.mdPath), outPng).split(path.sep).join('/');
+  const fileUrl = require('url').pathToFileURL(outPng).href;
+  const md = [
+    '# Images', '',
+    '![https](https://img.md2doc.test/a.png)', '',
+    '![http](http://img.md2doc.test/b.png)', '',
+    '![outside](' + rel + ')', '',
+    '![absolute](' + outPng + ')', '',
+    '![fileurl](' + fileUrl + ')', '',
+    '<img src="https://img.md2doc.test/c.png" alt="raw https">', '',
+    '<img src="/api/lib/katex.js" alt="self">', '',
+  ].join('\n');
+  fs.writeFileSync(boot.mdPath, md, 'utf8');
+  const fetched = [];
+  await page.route(/img\.md2doc\.test/, (r) => {
+    fetched.push(r.request().url());
+    r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from(PNG_160, 'base64') });
+  });
+  await cspReload(page);
+  const r = await page.evaluate(() => ({
+    violations: window.__cspViolations,
+    imgs: Array.from(document.querySelectorAll('main.content img')).map((i) => ({
+      alt: i.alt, scheme: (/^[a-z]+:/.exec(i.getAttribute('src')) || ['relative'])[0], w: i.naturalWidth,
+    })),
+  }));
+  const byAlt = {};
+  for (const i of r.imgs) byAlt[i.alt] = i;
+  assert.deepStrictEqual(Object.keys(byAlt).sort(), ['absolute', 'fileurl', 'http', 'https', 'outside', 'raw https', 'self'], JSON.stringify(r.imgs));
+  for (const alt of ['https', 'http', 'raw https']) {
+    assert.ok(byAlt[alt].w > 0, alt + ' loaded from its host: ' + JSON.stringify(byAlt[alt]));
+  }
+  for (const alt of ['outside', 'absolute', 'fileurl']) {
+    assert.strictEqual(byAlt[alt].scheme, 'data:', alt + ' was inlined: ' + JSON.stringify(byAlt[alt]));
+    assert.ok(byAlt[alt].w > 0, alt + ' drew: ' + JSON.stringify(byAlt[alt]));
+  }
+  assert.strictEqual(byAlt.self.w, 0, 'an image on the edit server itself does not draw');
+  assert.deepStrictEqual(fetched.map((u) => u.replace(/^.*\//, '')).sort(), ['a.png', 'b.png', 'c.png'], 'each URL image was fetched once from its host');
+  assert.deepStrictEqual(r.violations, [], 'no CSP violation');
+  // http: in img-src matches the server's own origin too, so the server
+  // answers an image fetch 404 before any route (Sec-Fetch-Dest: image).
+  assert.deepStrictEqual(toServer.map((u) => new URL(u).pathname), ['/api/lib/katex.js'], 'the one same-origin image request');
+  assert.deepStrictEqual(answered.filter((a) => a[0] === 'katex.js'), [['katex.js', 404]], 'answered 404: ' + JSON.stringify(answered));
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'the file is unchanged');
+  await page.unroute(/img\.md2doc\.test/);
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
 // ── v3.22.1 (batch 1): a dead edit server is noticed without a save ──
 // Plumbing only (the notice waits for the owner's preview): the page's state
 // flips through window.__md2docServerAlive() and a md2doc-server-state event.

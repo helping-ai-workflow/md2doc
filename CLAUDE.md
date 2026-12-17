@@ -6,27 +6,31 @@ Single-file renderer. Everything lives in `lib/md2doc.js`:
 
 Every row carries an ANCHOR — a string you can `grep -n` for — because line
 numbers here go stale fast and silently. Five of the six rows were wrong by
-thousands of lines until v3.6.0 Task 18 re-measured them, and again (a 6242-line
-measurement against a 9527-line file) until v3.30.0 re-measured every row.
-**Re-derive from the anchor; do not trust the number.** Ranges below are measured
-against the lib in the commit that adds this sentence, a 9613-line file.
+thousands of lines until v3.6.0 Task 18 re-measured them (against a 6242-line
+file); by v3.29.0 every row had drifted by 600–3300 lines again and two anchors
+(`module.exports = { renderMarkdown };`, `const [,, src, dst] = process.argv;`)
+no longer existed. v3.30.0 re-measured them against a 9613-line file, and v3.31.0
+(maint batch 7) again after merging it. **Re-derive from the anchor; do not trust
+the number.** Ranges below are measured against the lib of v3.31.0, a 9653-line
+file, each from its anchor with `grep -n`.
 
 | Region | Purpose | Range — anchor to `grep -n` |
 |---|---|---|
-| Top | `require`s, deferred-diagram placeholder constants, inline-script tag discovery (WaveDrom / Mermaid, `firstExistingPath` → `safeResolve` → `inlineScriptTag`), KaTeX CSS inlining | 1–183 — `function inlineScriptTag(` (114); ends at the `── marked setup` banner (184) |
-| `marked` setup | Subscript / superscript inline extensions + `marked-katex-extension`, md2doc's own inline math rule, citations, installed once at require time (see the comment there for why not per-call) | 184–994 — `marked.use({` (251, the first of three) |
-| `renderMarkdown()` | The one exported function. **Every row below is nested inside it**, which is why their line numbers move whenever anything above them does | 995–8800 — `async function renderMarkdown(` (995); `module.exports = {` (8805) |
-| ⤷ Asset inlining | `SRC_DIR` + `inlineImageSrc` / `inlineImagesInHtmlChunk` — local image srcs resolved against the **source markdown** and base64-inlined as `data:` URIs | 1049–1273 — `// ── Local image assets` (1049); ends just above `let bodyHtml` (1274) |
-| ⤷ Custom renderer + TOC | `renderer.image` / `html` / `code` / `heading` / `paragraph` / `text` / `listitem` / `blockquote` / `table`, `buildTocTree`, the section index fed to search, the edit-mode per-part loop and its bakes, `partsOnly`'s early return | 1274–2252 — `const renderer = new Renderer();` (1299), `function buildTocTree(` (1368), `if (opts.editMode && opts.partsOnly)` (2245) |
-| ⤷ HTML template | The `<!DOCTYPE html>` template literal the rest of the output is assembled into | 2253–8754 — `// ── HTML template` (2253), `const html = ` + backtick (3333), closing `</html>` + backtick (8754) |
-| ⤷ `<style>` block | Embedded CSS for HTML output | 3339–6017 — `<style>` (3339) to its `</style>` (6017) |
-| ⤷ `<script>` reader runtime | Search / scroll-sync / TOC collapse / sidebar drawer / zoom-resize scroll anchoring / diagram lightbox / diagram readability floor (`applyDiagramScale`) | 6067–8752 — `<!-- Reader runtime -->` (6067) to its `</script>` (8752) |
-| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeWaveDromBody` / `bakeEditMermaidParts` / `bakeMermaidHtml` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` — the async post-passes that resolve the deferred-diagram placeholders | 8811–9389 — `async function bakeGraphviz(` (8903) |
-| Output dispatch / CLI | `.html` write or puppeteer-driven `.pdf` export | 9390–9613 (end) — `// ── CLI` (9390), `const args = process.argv.slice(2);` (9397) |
+| Top | `require`s, deferred-diagram placeholder constants, inline-script tag discovery (WaveDrom / Mermaid, `firstExistingPath` → `safeResolve` → `inlineScriptTag`), KaTeX CSS inlining | 1–201 — `function inlineScriptTag(` (133); ends at the `── marked setup` banner (202) |
+| `marked` setup | Subscript / superscript inline extensions, md2doc's own inline math rule (`inlineMathExtension(`, 221) + `marked-katex-extension`'s block rule, citations, installed once at require time (see the comment there for why not per-call) | 202–447 — `marked.use({` (first at 269) |
+| Module helpers | The edit-mode list renderer (`renderEditModeList(`, 570; `renderContinuationBlock(`, 539), `detectDocLang(`, the screenshot-mode hide lists (`CAPTURE_HIDE_READER`, 732), title / front-matter / section-copy / footnote / icon helpers | 448–1012 — `function renderEditModeList(` (570) |
+| `renderMarkdown()` | The main exported function. **Every ⤷ row below is nested inside it**, which is why their line numbers move whenever anything above them does | 1013–8836 — `async function renderMarkdown(` (1013); `diagramEnginePaths` (8840) and `module.exports = {` (8841) follow it |
+| ⤷ Asset inlining | `SRC_DIR` + `inlineImageSrc` / `inlineImagesInHtmlChunk` — local image srcs (relative, absolute, `file:` URLs) resolved against the **source markdown** and base64-inlined as `data:` URIs | 1067–1306 — `// ── Local image assets` (1067); ends just above `let bodyHtml` (1307) |
+| ⤷ Custom renderer + TOC | `renderer.image` / `html` / `code` / `heading` / `paragraph` / `text` / `listitem` / `blockquote` / `table`, `buildTocTree`, the section index fed to search, the edit-mode per-part loop and its bakes, `partsOnly`'s early return | 1307–2285 — `const renderer = new Renderer();` (1332), `function buildTocTree(` (1401), `if (opts.editMode && opts.partsOnly)` (2278) |
+| ⤷ HTML template | The `<!DOCTYPE html>` template literal the rest of the output is assembled into | 2286–8790 — `// ── HTML template` (2286), `const html = ` + backtick (3369), closing `</html>` + backtick (8790) |
+| ⤷ `<style>` block | Embedded CSS for HTML output | 3375–6053 — `<style>` (3375) to its `</style>` (6053) |
+| ⤷ `<script>` reader runtime | Search / scroll-sync / TOC collapse / sidebar drawer / zoom-resize scroll anchoring / diagram lightbox / diagram readability floor (`applyDiagramScale`) | 6103–8788 — `<!-- Reader runtime -->` (6103) to its `</script>` (8788) |
+| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeWaveDromBody` / `renderMermaidSvgs` / `bakeEditMermaidParts` / `bakeMermaidHtml` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` / `createBakeBrowser` — the async post-passes that resolve the deferred-diagram placeholders; `firstDotBrace` (8850) / `loadGraphviz` / `renderDotSvg` lead in | 8847–9429 — `async function bakeGraphviz(` (8939) |
+| Output dispatch / CLI | `.html` write or puppeteer-driven `.pdf` export; `readStdin` / `pdfFooterTemplate` / `PRINT_EXTRAS_FN` / `printPdf(` (9596) are declared after the CLI block | 9430–9653 (end) — `// ── CLI` (9430), `if (require.main === module) {` (9436) |
 
 **Reader diagrams are drawn at render time (open-time perf).** The reader page ships no
 WaveDrom or Mermaid engine: `bakeWaveDromBody(` draws every ```` ```wavedrom ```` fence in Node
-with the engine's own `renderAny` (same index / `notFirstSignal` as `WaveDrom.ProcessAll`, sources
+with the engine's own `renderAny` (same index / `notFirstSignal` / `notFirstAssign` as `WaveDrom.ProcessAll` (wavedrom 3.11), sources
 parsed by `waveCodec.parseSource`, never eval'd), and `bakeMermaidHtml(` draws every mermaid host
 light and dark in the bake Chromium (the drawio browser), light in the host, dark in a
 `<template data-md2doc-mermaid-dark>` after it; `lib/theme/runtime.js` swaps the two as markup
@@ -185,7 +189,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the next one since v3.29.0, the last two since v3.30.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the next one since v3.29.0, the next two since v3.30.0, the last one since v3.31.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -208,6 +212,7 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/editor/front-matter-edit.js` (v3.29.0) | 文件資訊 edited in place, the pure core: `fieldsOf(blockLines)` (each key with its line index in the block, nested values and comments kept out; the key / close patterns equal `spec-syntax.js`'s, a unit row compares them) and `fieldLine(key, value)` (one `key: value` line, double-quoted only where YAML would read it otherwise; every written value reads back through `parseFrontMatter`). UMD: `window.md2docFrontMatterEdit`, injected by `server.js` like `block-catalog.js`, never a closing script tag in it; tested by `test/front-matter-edit.test.js` | `function fieldsOf(` |
 | `lib/editor/render-delta.js` (v3.30.0) | POST /api/render's delta against a render the page holds: `encode` / `decode` (prefix, suffix, middle of parts, blocks and TOC sections; `shiftBlockIds` for a kept suffix part), `decodesTo` (the server's proof before it sends one), `snapshot` (the page's untouchable copy of its base). UMD: `window.md2docRenderDelta`, injected by `server.js` right after patchmap.js, never a closing script tag in it; tested by `test/render-delta.test.js` | `function decodesTo(` |
 | `lib/mermaid-bake.js` (v3.30.0) | Mermaid for the edit page, drawn by the server: `createMermaidMemo` (by SHA-256 of the source, LRU, `inflight`, `idle()`, `warm`), `bakeMermaidSources` (misses drawn in the background on one page per bake browser, light then dark, ids `md2doc-mermaid-<hash>-l` / `-d`), `BAKE_BODY_STYLE` (the reader's body font, compared with the page's by a unit row). Called by `bakeEditMermaidParts(` in `lib/md2doc.js` | `function bakeMermaidSources(` |
+| `lib/node-version.js` (v3.31.0) | The Node.js floor (22.12.0, = `package.json` engines; a `cli.test.js` row compares them): `nodeTooOld(version)` and the zh-TW + English `nodeTooOldMessage(`, checked by `bin/md2doc.js` before anything else loads | `function nodeTooOld(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
@@ -220,7 +225,16 @@ does not cover it), and the npm package never ships it (`package.json` `files` w
 | `windows/package.js`, `windows/smoke.js` | Build `md2doc-win-x64-v<version>.zip` (official `node.exe`, SHA-256 checked; `npm pack` of this repo installed with `PUPPETEER_SKIP_DOWNLOAD=1`, its node_modules then replaced by `windows/bundle.js`'s; the launcher) and smoke-test the unzipped folder on Windows (HTML with every diagram kind and highlighted code, PDF, the edit page's `/api/lib/*` engines and a Graphviz preview through the worker, save, CRLF, the folder against `ZIP_LIMITS`). Before the zip is written, `folderCensus(` / `censusProblems(` check the folder against `ZIP_LIMITS` (see the journey rule below). v3.21.4 pruned node_modules instead (`pruneNodeModules(`, an allow-list of file kinds: 14,848 → 3,503 files); v3.21.5's bundle superseded it and the prune code and its tests were removed | `function zipName(` |
 | `windows/dialog-shot.ps1` (v3.25.0) | Run by `windows.yml` (Windows PowerShell 5.1; the file carries a UTF-8 BOM, or 5.1 reads its CJK as ANSI): opens the real status dialog under the registry test root, checks through UI Automation (they are panes of class `CCCommandLink` there, not buttons) that the four command links exist with their zh-TW labels, stack vertically at one left edge and width, and that 取消登記 is enabled exactly when registered, screenshots it with `PrintWindow`, and closes it with `WM_CLOSE`. The PNGs are the `md2doc-dialog-screenshots` artifact. The Explorer menu itself is not captured: the verbs live under the test root, which Explorer does not read; the job runs the registered PDF verb's command line instead | `$want = @(` |
 | `windows/wsl-smoke.js` (v3.22.0) | The `wsl` job of `windows.yml` (matrix WSL 1 / WSL 2, Ubuntu 24.04 through `Vampire/setup-wsl` pinned by commit): from the unzipped folder it opens a `.md` inside the distro through `\\wsl.localhost` (and `\\wsl$`), renders HTML / PDF into the distro, drives the launcher and the editor API (save, a second save on the returned mtime, an edit made inside WSL → 409, the same with `touch -r` → 409, asset paste / DELETE, Graphviz preview, draw.io staleness, `\\?\UNC\` form, a cold start after `wsl --terminate`), and checks every result from inside the distro (`wsl.exe … stat` / `base64`), never through the path it wrote by. Every check runs even after a failure; a JSON block of measured facts (the WSL version that really ran, mtimes, modes, inodes, timings) ends the log. An unusable WSL is a loud `INFRASTRUCTURE` failure, never a skip. Launch the launcher with `stdio: 'ignore'` (as Explorer does): with pipes, spawnSync waits for the detached node that inherits them | `function wslVersionOf(` |
-| `windows/bundle.js` (v3.21.5) | Rebuilds the zip's `app/node_modules` (3.21.3: ~14,800 files; now ~48, the whole folder ~100). `bin/`, `lib/`, `vendor/` ship untouched (they read their own files through `__dirname`, spawn `lib/md2doc.js`, start `dot-worker.js`). The specifiers are **scanned** from `lib/` and `bin/`, never listed by hand: each bare `require('<spec>')` becomes one file at the path Node resolves it to (an esbuild bundle, or the file copied verbatim when it has no `require(` in it, e.g. highlight.js's core and languages, which `browserBundle` also reads raw); each `require.resolve` / `safeResolve` literal is copied verbatim (plus the woff2 fonts `katex.min.css` names). No `package.json` under node_modules; a package that is not installed (optional peers: `typescript`, `bufferutil`, …) stays a run-time require. One `THIRD-PARTY-LICENSES.txt` from esbuild's metafile. esbuild is a pinned devDependency, so every job that runs `package.js` runs `npm install` first. `test/windows-bundle.test.js` (in `npm test`) packs and bundles from this checkout into a temp folder outside the repo, then checks every specifier resolves inside it, the render (HTML and PDF) and the editor's engines and preview are the same bytes as this checkout's, and a file budget derived from `ZIP_LIMITS`. A new `require.resolve` of a computed name (like `browserBundle`'s) is invisible to the scan: add it to that test's list | `function scanSpecifiers(` |
+| `windows/bundle.js` (v3.21.5) | Rebuilds the zip's `app/node_modules` (3.21.3: ~14,800 files; now ~48, the whole folder ~100). `bin/`, `lib/`, `vendor/` ship untouched (they read their own files through `__dirname`, spawn `lib/md2doc.js`, start `dot-worker.js`). The specifiers are **scanned** from `lib/` and `bin/`, never listed by hand: each bare `require('<spec>')` becomes one file at the path Node resolves it to (an esbuild bundle, or the file copied verbatim when it has no `require(` in it, e.g. highlight.js's core and languages, which `browserBundle` also reads raw); each `require.resolve` / `safeResolve` literal is copied verbatim (one an `exports` map does not list, e.g. `wavedrom/wavedrom.min.js` since wavedrom 3.6, is found in the package folder by `resolveSpec(`, as `safeResolve(` does at run time) (plus the woff2 fonts `katex.min.css` names). No `package.json` under node_modules; a package that is not installed (optional peers: `typescript`, `bufferutil`, …) stays a run-time require. One `THIRD-PARTY-LICENSES.txt` from esbuild's metafile. esbuild is a pinned devDependency, so every job that runs `package.js` runs `npm install` first. `test/windows-bundle.test.js` (in `npm test`) packs and bundles from this checkout into a temp folder outside the repo, then checks every specifier resolves inside it, the render (HTML and PDF) and the editor's engines and preview are the same bytes as this checkout's, and a file budget derived from `ZIP_LIMITS`. A new `require.resolve` of a computed name (like `browserBundle`'s) is invisible to the scan: add it to that test's list | `function scanSpecifiers(` |
+
+**Code signing: not done (owner decision 2026-12-17); revisit before wide external distribution.**
+`md2doc.exe` is unsigned, so a downloaded zip meets SmartScreen's 「Windows 已保護您的電腦」 on first run;
+README's 「第一次執行的 SmartScreen 警告」 says what to press and how 解除封鎖 on the zip avoids it.
+
+**Node.js floor: 22.12 (v3.31.0, owner decision 2026-12-17).** puppeteer 25+ is ES-module only and
+declares `engines.node >=22.12.0`; `package.json` says the same, every workflow's `setup-node` is 22,
+and `bin/md2doc.js` checks first (`lib/node-version.js`, `nodeTooOld(`) and prints one zh-TW + English
+line instead of puppeteer's error. The Windows zip ships its own `node.exe` (`windows/node-version.txt`).
 
 `.github/workflows/windows.yml` runs all of it on `windows-latest` and is **not a required check**:
 it is path-filtered, and a path-filtered required check never reports on a PR that does not touch
@@ -301,23 +315,26 @@ either one, take the first hit, and you land thousands of lines from the region.
 The two tags are NOT symmetric about WHERE the decoy sits, which is why they are
 spelled out separately rather than under one sentence.
 
-- `</script>` — `grep -n '</script>' lib/md2doc.js` prints **nine** lines today:
-  **119, 160, 1757, 2260, 2428, 6055, 6068, 8752, 9180**. First-hit readers land on
-  **119**, inside `inlineScriptTag`. **6068 is the seventh occurrence, not the
-  first**: it is `<script id="reader-section-data" …>…</script>`, a one-line JSON
-  data tag that opens AND closes right after the `<!-- Reader runtime -->` marker
-  and before the runtime's own `<script>` at 6069 — i.e. the decoy that sits
-  INSIDE the region you are aiming at, which is a different hazard from the one
-  grep hands you first. The runtime's own is the LAST `</script>` before `</body>`
-  (9180, after it, is a string in `bakeWaveDromBody`); or anchor on `})();` +
-  `</script>` at 8751–8752.
+- `</script>` — `grep -n '</script>' lib/md2doc.js` prints **nine** lines in
+  v3.31.0: **138, 178, 1790, 2293, 2464, 6091, 6104, 8788, 9219** (line 2293 holds
+  two, so it is ten occurrences; `grep -n` counts lines). First-hit readers land on
+  **138**, inside `inlineScriptTag`. **6104 is the seventh line, not the first**: it
+  is `<script id="reader-section-data" …>…</script>`, a one-line JSON data tag that
+  opens AND closes between the `<!-- Reader runtime -->` marker (6103) and the
+  runtime's own `<script>` at 6105 — i.e. the decoy that sits INSIDE the region you
+  are aiming at, which is a different hazard from the one grep hands you first. The
+  runtime's own is the LAST `</script>` before `</body>` (8789), NOT the last in the
+  file: 9219 is a string in `bakeWaveDromBody(`. Or anchor on `})();` + `</script>`
+  at 8787–8788. (v3.6.0 measured seven lines: 112, 153, 1007, 1364, 3973, 3986, 5897.)
 - `</style>` — here the first hit IS the decoy, and that asymmetry is the point.
-  `grep -n '</style>'` prints **three** lines, **181**, **6017** and **9237**. Line
-  181 is `` return `<style data-md2doc-math>${css}</style>`; `` inside the KaTeX
-  CSS inliner, **5836 lines** before the real one; 9237 is the Mermaid bake page's
-  own markup in `renderMermaidSvgs`. The real one is the LAST `</style>` before
-  `</head>` (6019). `<style` (no slash) matches five lines, two of which are prose
-  in comments (7554, 8594) and one (9236) that bake page.
+  `grep -n '</style>'` prints **three** lines in v3.31.0, **199**, **6053** and
+  **9277**. Line 199 is `` return `<style data-md2doc-math>${css}</style>`; `` inside
+  the KaTeX CSS inliner, **5854 lines** before the real one; 9277 is the Mermaid
+  bake page's `setContent` string in `renderMermaidSvgs(`. The real one is the LAST
+  `</style>` before the template's `</head>` (6055; the other `</head>`, 9277, is
+  that same bake string). `<style` (no slash) matches five lines: 199, 3375, 7590,
+  8630, 9276, of which 7590 and 8630 are prose in comments and 199 / 9276 the two
+  decoys. (v3.6.0 measured two `</style>` lines, 174 and 3935, and four `<style`.)
 
 Recipe for both: **last occurrence before the enclosing close tag**, never the
 first occurrence in the file.
@@ -948,6 +965,12 @@ block's renderer and its CSS rule, whose markup is template literals outside the
 comment prose): **436** every backtick byte, **4** `` \` `` escapes (one line), **432** structural, in a
 7486-line file. Counted with node over the file's characters, a backslash directly before the
 backtick counting as an escape.
+
+**Measured at v3.31.0** (maint batch 7, after merging v3.30.0, which measured 488; this release added
+the `file:` URL image path and the `safeResolve` comment, all outside the HTML template): **492** every
+backtick byte, **4** `` \` `` escapes (one line, 7594 in that lib), **488** structural, in a 9653-line
+file. Counted with node over the file's characters, a backslash directly before the backtick counting
+as an escape.
 
 Both totals are even, which is the property the check is really after; an odd one either
 way means a literal is unbalanced. Quote the number AND its definition, or the next reader

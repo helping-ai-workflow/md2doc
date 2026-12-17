@@ -15,7 +15,7 @@ const { isWslUncPath, inputNotFoundMessage } = require('../lib/wsl-path.js');
 function req(port, method, p, body, opts = {}) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
-    const headers = data ? { 'content-type': 'application/json' } : {};
+    const headers = Object.assign(data ? { 'content-type': 'application/json' } : {}, opts.headers || {});
     const cookie = opts.cookie === undefined ? sessionCookieFor(port) : opts.cookie;
     if (cookie) headers.cookie = cookie;
     const r = http.request(
@@ -818,7 +818,7 @@ function assertNoAutoCloseFor(server, ms) {
       fs.readFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), 'utf8'), { browser: b2 });
     assert.ok(svgs[0].includes('SINGLE_BOX'), 'the replacement draws');
     await ref.close();
-    assert.strictEqual(b2.isConnected(), false, 'close() closes the browser');
+    assert.strictEqual(b2.connected, false, 'close() closes the browser');
     await assert.rejects(ref.get(), /closed/, 'a closed bake browser launches nothing more');
     console.log('server: the bake browser is replaced after a crash and closed by close() — OK');
   }
@@ -1306,7 +1306,7 @@ function assertNoAutoCloseFor(server, ms) {
       assert.strictEqual(w.status, 200, 'wavedrom.js is served');
       assert.ok(/^application\/javascript/.test(w.headers['content-type']), 'content-type ' + w.headers['content-type']);
       const skin = fs.readFileSync(require.resolve('wavedrom/skins/default.js'), 'utf8');
-      const lib = fs.readFileSync(require.resolve('wavedrom/wavedrom.min.js'), 'utf8');
+      const lib = fs.readFileSync(path.join(path.dirname(require.resolve('wavedrom/package.json')), 'wavedrom.min.js'), 'utf8');
       assert.ok(w.body.indexOf(skin) === 0 && w.body.indexOf(lib) > skin.length - 1, 'the skin, then the library, in one body');
       const k = await req(srv.port, 'GET', '/api/lib/katex.css');
       assert.strictEqual(k.status, 200, 'katex.css is served');
@@ -1814,7 +1814,7 @@ function assertNoAutoCloseFor(server, ms) {
       const page = await req(srv.port, 'GET', '/edit/0');
       assert.strictEqual(page.status, 200);
       const csp = page.headers['content-security-policy'];
-      const m = /^script-src 'nonce-([A-Za-z0-9+/=]+)' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'$/.exec(csp || '');
+      const m = /^script-src 'nonce-([A-Za-z0-9+/=]+)' 'strict-dynamic'; img-src data: blob: https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'$/.exec(csp || '');
       assert.ok(m, 'CSP: ' + csp);
       assert.ok(!/unsafe-inline|unsafe-eval/.test(csp));
       const nonce = m[1];
@@ -1845,6 +1845,14 @@ function assertNoAutoCloseFor(server, ms) {
       assert.notStrictEqual(/'nonce-([^']+)'/.exec(again.headers['content-security-policy'])[1], nonce);
       // The theme the settings folder stores keeps working (its script is nonced too).
       assert.ok(body.includes('<script nonce="' + nonce + '">window.__md2docThemeStore=\'server\';</script>'));
+      // v3.31.0: an image fetch (a document's <img> aimed at this server) is
+      // 404 before any route, with the session cookie; a script fetch is not.
+      const asImage = await req(srv.port, 'GET', '/api/lib/katex.js', null, { headers: { 'sec-fetch-dest': 'image' } });
+      assert.strictEqual(asImage.status, 404, 'image fetch refused');
+      const asScript = await req(srv.port, 'GET', '/api/lib/katex.js', null, { headers: { 'sec-fetch-dest': 'script' } });
+      assert.strictEqual(asScript.status, 200, 'script fetch served');
+      const pageAsImage = await req(srv.port, 'GET', '/edit/0', null, { headers: { 'sec-fetch-dest': 'image' } });
+      assert.strictEqual(pageAsImage.status, 404, 'the page itself is no image either');
     } finally {
       srv.close();
       fs.rmSync(cdir, { recursive: true, force: true });
