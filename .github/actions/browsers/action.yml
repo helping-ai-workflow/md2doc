@@ -1,6 +1,6 @@
 name: Node and Playwright browsers
 description: >
-  Node 20, the package's dependencies and the given Playwright engines with
+  Node 22 (the engines floor is 22.12 since v3.31.0), the package's dependencies and the given Playwright engines with
   their system libraries, the browsers cached per runner image and version.
 inputs:
   engines:
@@ -20,7 +20,7 @@ runs:
     # tarballs come from the cache.
     - uses: actions/setup-node@v7
       with:
-        node-version: '20'
+        node-version: '22'
         cache: npm
         cache-dependency-path: package.json
     - name: Install

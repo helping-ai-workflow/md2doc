@@ -53,7 +53,7 @@ assert.doesNotMatch(html, /\.toc a \{[^}]*text-overflow: ellipsis;[^}]*\}/, 'TOC
 
 (async () => {
   const browser = await puppeteer.launch({
-    headless: 'new',
+    headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
   try {
@@ -118,7 +118,7 @@ assert.doesNotMatch(html, /\.toc a \{[^}]*text-overflow: ellipsis;[^}]*\}/, 'TOC
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + Math.min(300, r.height / 2) };
     });
-    await page.mouse.click(box2.x, box2.y, { clickCount: 2 });
+    await page.mouse.click(box2.x, box2.y, { count: 2 });   // puppeteer 25+: `count` (clickCount was removed)
     await new Promise((r) => setTimeout(r, 100));
     const widthReset = await page.$eval('.reader-sidebar', (el) => el.offsetWidth);
     assert.ok(Math.abs(widthReset - widthBefore) <= 3,

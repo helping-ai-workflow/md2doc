@@ -1713,7 +1713,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     return doc;
   };
   const browser = seg.listing ? null : await puppeteer.launch({
-    headless: 'new',
+    headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
 

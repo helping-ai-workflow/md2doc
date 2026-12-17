@@ -211,7 +211,7 @@ const OTHER = ['| A | B |', '|---|---|', '| 5 | 6 |', '| 7 | 8 |'];
 
 async function main() {
   const browser = await puppeteer.launch({
-    headless: 'new',
+    headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
   try {

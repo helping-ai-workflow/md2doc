@@ -260,6 +260,48 @@ const checks = [];
 // opts.engines: run only on these engines. opts.launch: launch options for a
 // browser of the check's own (launched and closed around it), e.g. to turn the
 // classic scrollbars back on that the default headless launch hides.
+// What the drawer looked like, for a failure message. PR #123: on CI's
+// runner, Playwright 1.66's WebKit (27.2) reported the drawer's transform
+// transition "finished" while its computed transform stayed frozen 2-4% into
+// the slide (-325 of -331.5 px), data-sidebar-open set and the media query
+// matching; no local run reproduced it, and 1.63's WebKit never showed it in
+// 30 CI runs, so the PR kept Playwright 1.63.
+function drawerFacts(page) {
+  return page.evaluate(() => {
+    const s = document.querySelector('.reader-sidebar');
+    const cs = getComputedStyle(s);
+    const attrs = (el) => Array.from(el.attributes).map((a) => a.name + (a.value ? '=' + a.value.slice(0, 40) : '')).join(' ');
+    let ls = null;
+    try { ls = Object.keys(localStorage).map((k) => k + '=' + String(localStorage.getItem(k)).slice(0, 20)); } catch (e) { ls = 'error ' + e.message; }
+    return JSON.stringify({
+      transform: cs.transform, transition: cs.transition, display: cs.display, width: cs.width,
+      rect: s.getBoundingClientRect().toJSON(), anims: s.getAnimations().map((a) => a.playState + ':' + (a.transitionProperty || a.animationName || '')),
+      html: attrs(document.documentElement), body: attrs(document.body), sidebar: attrs(s),
+      mq1080: matchMedia('(max-width: 1080px)').matches, inner: [innerWidth, innerHeight, devicePixelRatio],
+      ua: navigator.userAgent.slice(-60), localStorage: ls,
+    });
+  });
+}
+
+// The sidebar / phone drawer slides (transform 0.2s). A check that reads its
+// geometry, or presses a point measured inside it, waits for the slide to end
+// rather than for a fixed time, so a geometry read never races the 0.2 s
+// slide. Bounded; a slide still running after 3 s fails here, with that
+// message.
+async function sidebarSettled(page) {
+  const done = await page.evaluate(() => new Promise((resolve) => {
+    const s = document.querySelector('.reader-sidebar');
+    if (!s) return resolve(true);
+    const t0 = performance.now();
+    (function poll() {
+      const busy = s.getAnimations().some((a) => a.playState !== 'finished');
+      if (!busy || performance.now() - t0 > 3000) return resolve(!busy);
+      requestAnimationFrame(poll);
+    })();
+  }));
+  assert.ok(done, 'the sidebar slide finished within 3 s');
+}
+
 function check(name, viewport, fn, ctx, opts) { checks.push({ name, viewport, fn, ctx, opts: opts || {} }); }
 
 // ── Desktop ─────────────────────────────────────────────────────────────────
@@ -291,14 +333,14 @@ check('desktop: TOC links jump and light exactly one blue row, path bold', DESKT
 // v3.19.0 (issue 92): the desktop TOC has no caret (a left track instead);
 // the drawer keeps it, so the caret is clicked there.
 check('phone: clicking a section caret in the drawer toggles it without navigating', PHONE, async (page) => {
-  await page.click('#sidebar-toggle'); await wait(300);
+  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
   const hash = await page.evaluate(() => location.hash);
   const box = await page.$eval('.toc-list a[href="#4-section-4"]', (a) => { const s = a.closest('summary').getBoundingClientRect(); return { x: s.left + 4, y: s.top + s.height / 2 }; });
   const open = () => page.$eval('.toc-list a[href="#4-section-4"]', (a) => a.closest('details').open);
   const before = await open();
   await page.mouse.click(box.x, box.y);
   await wait(150);
-  assert.strictEqual(await open(), !before, 'caret click toggles the section');
+  if (await open() === before) assert.fail('caret click did not toggle the section (pressed at ' + JSON.stringify(box) + '); ' + await drawerFacts(page));
   await page.mouse.click(box.x, box.y);
   await wait(150);
   assert.strictEqual(await open(), before, 'second click toggles it back');
@@ -448,7 +490,7 @@ async function wideTablesInFull(page) {
   assert.ok(has(pre.pinned, 'td') && has(pre.pinned, 'th'), 'the census sees the sticky first column outside the mode: ' + JSON.stringify(pre.pinned));
   const prose = () => page.$eval('main.content p', (p) => Math.round(p.getBoundingClientRect().width));
   const proseBefore = await prose();
-  if (await page.isVisible('#sidebar-toggle')) { await page.click('#sidebar-toggle'); await wait(300); } // phone: the button is in the drawer
+  if (await page.isVisible('#sidebar-toggle')) { await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page); } // phone: the button is in the drawer
   await page.click('#capture-mode-toggle'); await wait(2600);
   const s = await captureCensus(page);
   assert.deepStrictEqual(s.pinned, [], 'no sticky or fixed element left for a capture tool to hide');
@@ -1019,14 +1061,14 @@ check('phone: a stored collapsed state leaves the drawer as it was (panel, paddi
       rail: getComputedStyle(document.querySelector('.toc-rail')).display, caret: getComputedStyle(document.querySelector('.toc summary'), '::before').display,
       pill: getComputedStyle(document.getElementById('doc-search-input')).borderTopLeftRadius, search: getComputedStyle(document.querySelector('.reader-tools')).display };
   });
-  await page.click('#sidebar-toggle'); await wait(300);
+  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
   const plain = await drawer();
   assert.deepStrictEqual({ top: plain.top, bg: plain.bg, pad: plain.pad, toggle: plain.toggle, rail: plain.rail, pill: plain.pill },
     { top: 44, bg: 'rgb(243, 245, 247)', pad: '16px', toggle: 'none', rail: 'none', pill: '6px' });
   assert.notStrictEqual(plain.caret, 'none', 'the drawer keeps its section carets');
   await page.evaluate(() => { try { localStorage.setItem('md2doc.toc.collapsed', '1'); } catch (e) { /* file:// */ } });
   await page.reload({ waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(300);
+  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
   assert.deepStrictEqual(await drawer(), plain, 'the drawer ignores the desktop collapsed state');
 }, { hasTouch: true, isMobile: true });
 check('desktop: in screenshot mode Esc closes an open diagram first and stays in the mode', DESKTOP, async (page) => {
@@ -1054,8 +1096,9 @@ check('phone: ☰ opens the drawer below the bar; ☰, the scrim and Esc close i
   await page.click('#sidebar-toggle');
   await wait(300);
   assert.ok(await opened(), 'menu opens the drawer');
+  await sidebarSettled(page);
   const r = await page.$eval('.reader-sidebar', (s) => { const b = s.getBoundingClientRect(); return { top: b.top, left: b.left }; });
-  assert.deepStrictEqual(r, { top: 44, left: 0 });
+  if (r.top !== 44 || r.left !== 0) assert.fail('drawer at ' + JSON.stringify(r) + ', expected {top:44,left:0}; ' + await drawerFacts(page));
   await page.click('#sidebar-toggle');
   await wait(300);
   assert.ok(!(await opened()), 'menu closes it again');
@@ -1073,7 +1116,7 @@ check('phone: ☰ opens the drawer below the bar; ☰, the scrim and Esc close i
 check('phone: screenshot mode from the drawer closes it and hides the bar; Esc brings the bar back', PHONE, async (page) => {
   await page.evaluate(() => window.scrollTo(0, 1200)); await wait(300);
   const before = await readerShape(page);
-  await page.click('#sidebar-toggle'); await wait(300);
+  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
   await page.click('#capture-mode-toggle'); await wait(300);
   const s = await readerShape(page);
   const lock = await page.evaluate(() => document.body.hasAttribute('data-sidebar-open') || document.documentElement.hasAttribute('data-sidebar-open'));
@@ -1203,7 +1246,7 @@ check('search: multi-node hits clear cleanly after next/prev', DESKTOP, async (p
 });
 check('phone: a multi-node search from the drawer lands on screen', PHONE, async (page) => {
   await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(350);
+  await page.click('#sidebar-toggle'); await wait(350); await sidebarSettled(page);
   await searchFor(page, 'a rcv_v beat');
   await page.click('.search-result-item >> nth=0'); await wait(400);
   const r = await selectedMarks(page);
@@ -1374,7 +1417,7 @@ check('search: clearing a display-formula hit keeps the resize anchor', DESKTOP,
 });
 check('phone: a math hit from the drawer lands on screen', PHONE, async (page) => {
   await page.goto(SECTION_TEXT_URL, { waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(350);
+  await page.click('#sidebar-toggle'); await wait(350); await sidebarSettled(page);
   await searchFor(page, 'math x^2 + y inside');
   await page.click('.search-result-item >> nth=0'); await wait(400);
   const r = await markReading(page);
@@ -2779,7 +2822,7 @@ check('desktop: multi-H1 chapters are separated, weight unchanged', DESKTOP, asy
 });
 check('phone: multi-H1 chapters are separated in the drawer, weight unchanged', PHONE, async (page) => {
   await page.goto(CHAPTERS_URL, { waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(400);
+  await page.click('#sidebar-toggle'); await wait(400); await sidebarSettled(page);
   const r = await chapterRows(page);
   assert.strictEqual(r.n, 3, 'three chapter rows');
   assert.ok(r.gap >= 16, 'gap between chapter 1 and chapter 2 >= 16 px, got ' + r.gap);
@@ -2859,7 +2902,7 @@ for (const [label, viewport, ctx] of [['desktop', DESKTOP, undefined], ['phone',
   check('short tail: ' + label + ' click on each of the last short sections lights its row', viewport, async (page) => {
     for (const id of SHORT_TAIL) {
       await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
-      if (label === 'phone') { await page.click('#sidebar-toggle'); await wait(350); }
+      if (label === 'phone') { await page.click('#sidebar-toggle'); await wait(350); await sidebarSettled(page); }
       await page.click('#toc-expand-all');
       await page.click('.toc-list a[href="#' + id + '"]'); await wait(600);
       const rows = await activeRows(page);
