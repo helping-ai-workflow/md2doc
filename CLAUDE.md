@@ -809,6 +809,21 @@ hide Inter with a `FONTCONFIG_FILE` whose `<rejectfont>` globs
 different configuration and produced failures of its own during this
 investigation.
 
+## WebKit's First Frames on a Cold Shader Cache (Playwright 1.66)
+
+Playwright 1.66's WebKit (27.2) on Linux draws NO frame for about a second the first time a browser
+process composites a blurred `box-shadow` (the phone drawer's), while Mesa compiles its GL shaders
+into an empty `~/.cache/mesa_shader_cache`, which every new CI runner has. Measured on the cloud
+container with that folder removed: no `requestAnimationFrame` from 65 ms to 958 ms after ☰, then the
+drawer at its end; a read in the gap sees the last frame's sample (computed transform 2-4 % into the
+slide) while `getAnimations()` may already say `finished`. A `left` / `translate` transition or
+`will-change` changes nothing; a warm cache, or the second page of the same browser, never shows it.
+So it is the environment, not the product (no state waits for the transition, and Safari on iOS /
+macOS draws through Core Animation / Metal, not Mesa). reader-click answers it twice:
+`warmUpFrames(` draws one throwaway transition with that shadow in each browser it launches, and
+`sidebarSettled(` reads only inside a frame. To reproduce: `rm -rf ~/.cache/mesa_shader_cache`
+before a WebKit run. PR #123 kept Playwright 1.63 for this; `test: Playwright 1.66 …` moved it on.
+
 ## Never Infer a Hit From `getBoundingClientRect()`
 
 The browser dispatches a press through `elementFromPoint` / `elementsFromPoint`, which
