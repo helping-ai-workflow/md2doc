@@ -393,6 +393,7 @@ console.log('Task 9 — inference guardrails OK');
         'test/theme-toggle-perf.test.js': 'test:browser',
         'test/reader-anim-perf.test.js': 'test:browser',
         'test/editor-layout-perf.test.js': 'test:browser',
+        'test/editor-render-perf.test.js': 'test:browser',
     };
     Object.keys(OUT_OF_BAND).forEach((file) => {
         const script = pkg.scripts[OUT_OF_BAND[file]];
