@@ -1273,7 +1273,7 @@ function assertNoAutoCloseFor(server, ms) {
       assert.strictEqual(w.status, 200, 'wavedrom.js is served');
       assert.ok(/^application\/javascript/.test(w.headers['content-type']), 'content-type ' + w.headers['content-type']);
       const skin = fs.readFileSync(require.resolve('wavedrom/skins/default.js'), 'utf8');
-      const lib = fs.readFileSync(require.resolve('wavedrom/wavedrom.min.js'), 'utf8');
+      const lib = fs.readFileSync(path.join(path.dirname(require.resolve('wavedrom/package.json')), 'wavedrom.min.js'), 'utf8');
       assert.ok(w.body.indexOf(skin) === 0 && w.body.indexOf(lib) > skin.length - 1, 'the skin, then the library, in one body');
       const k = await req(srv.port, 'GET', '/api/lib/katex.css');
       assert.strictEqual(k.status, 200, 'katex.css is served');
