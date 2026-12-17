@@ -33,7 +33,7 @@ md2doc 是一個命令列工具（`md2doc`），在哪個資料夾都能用。�
 
 ## 三步開始
 
-**1. 安裝**（需要 Node.js 18 以上）
+**1. 安裝**（需要 Node.js 20 以上）
 
 ```bash
 npm install -g @helping-ai-workflow/md2doc

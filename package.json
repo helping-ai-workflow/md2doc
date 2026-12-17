@@ -31,7 +31,7 @@
     "THIRD-PARTY-NOTICES.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "dependencies": {
     "@hpcc-js/wasm-graphviz": "1.32.1",
