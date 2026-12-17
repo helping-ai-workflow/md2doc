@@ -18504,6 +18504,14 @@ check('v3300 quote code: typing in the paragraph and then pressing the code keep
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
   assert.strictEqual(await commitAndRead(page, boot), V3300_CODE.replace('設定：', '設定：X').replace('b;', 'b; // z'));
 }, { md: V3300_CODE });
+check('v3300 quote code: typing in another quote, then pressing this code, keeps the typing and opens the edit', DESKTOP, async (page, boot) => {
+  await v3300PressEnd(page, 'one'); await page.keyboard.type('X');
+  await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(300);
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-qcode [data-ed-code-edit]') &&
+    document.activeElement === document.querySelector('.ed-qcode [data-ed-code-edit]')), true, 'the code edit opened, focused');
+  await page.keyboard.press('End'); await page.keyboard.type(' // z');
+  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - one', '> - oneX') + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
+}, { md: V3300_MD + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
 check('v3300 quote raw: a quote holding a table, a nested quote or a task list opens MD 原始碼 and says why', DESKTOP, async (page) => {
   const why = [];
   for (const i of [0, 1, 2]) {
