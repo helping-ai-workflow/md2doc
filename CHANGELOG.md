@@ -3,6 +3,26 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.29.1 — 2026-12-17
+
+### Fixed
+
+- **`file:///…` 網址的圖片在編輯頁顯示不出來。** 閱讀頁與 PDF 照常顯示，編輯頁（由 `http://127.0.0.1` 提供）
+  不能讀 `file:` 網址。現在 `file:` 網址的圖片跟相對路徑、絕對路徑一樣在轉檔時內嵌，三處都顯示，HTML 也不再依賴那個檔案。
+  網址圖片（`https://`、`http://`）與 `.md` 資料夾外的相對路徑原本就在編輯頁照常顯示，這次在 Chromium 與 WebKit 都加了檢查。
+
+### Security
+
+- 編輯頁的 CSP 明列 `img-src data: blob: https: http:`；因為 `http:` 也涵蓋編輯伺服器自己的網址，
+  伺服器把所有圖片請求（`Sec-Fetch-Dest: image`）一律回 404，文件裡指向編輯伺服器的 `<img>` 碰不到任何路由。
+
+### Changed
+
+- 需要 Node.js 20 以上（以前寫 18；highlight.js 11.13 與 wavedrom 3.11 要求 20）。
+- 相依套件：highlight.js 11.13.0、@hpcc-js/wasm-graphviz 1.32.1、wavedrom 3.11.1、playwright 1.66.0（測試用）。
+  輸出差異只有 Graphviz 的 SVG 把字型名稱裡的 `-` 寫成 `&#45;`、WaveDrom 標籤底色寫成 `white`（原本 `#FFF`），畫面不變。
+  puppeteer、marked、mermaid、KaTeX 維持原版本（原因見 PR）。
+
 ## v3.29.0 — 2026-12-16
 
 ### Added
