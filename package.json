@@ -34,15 +34,15 @@
     "node": ">=18"
   },
   "dependencies": {
-    "@hpcc-js/wasm-graphviz": "1.22.0",
-    "highlight.js": "11.11.1",
+    "@hpcc-js/wasm-graphviz": "1.32.1",
+    "highlight.js": "11.13.0",
     "katex": "^0.16.47",
     "marked": "^15.0.12",
     "marked-katex-extension": "^5.1.10",
     "mermaid": "11.15.0",
     "puppeteer": "^24.15.0",
     "turndown": "^7.2.4",
-    "wavedrom": "3.5.0"
+    "wavedrom": "3.11.1"
   },
   "scripts": {
     "preinstall": "node scripts/preinstall.js",

@@ -112,12 +112,35 @@ function katexFonts(cssText) {
     return [...new Set([...cssText.matchAll(/url\(fonts\/(KaTeX_[\w-]+\.woff2)\)/g)].map((m) => m[1]))].sort();
 }
 
+// require.resolve, or, for a file the package's `exports` map does not list
+// (wavedrom 3.6+: `wavedrom/wavedrom.min.js`), that file in the package folder
+// Node would load the package from: lib/md2doc.js's safeResolve() does the
+// same at run time. The zip's node_modules has no package.json, so there the
+// copied file is found by its path.
+function resolveSpec(spec, resolveFrom) {
+    try {
+        return require.resolve(spec, { paths: [resolveFrom] });
+    } catch (e) {
+        if (e.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw e;
+        const name = pkgNameOf(spec);
+        for (let d = resolveFrom; ; d = path.dirname(d)) {
+            const root = path.join(d, 'node_modules', name);
+            if (fs.existsSync(path.join(root, 'package.json'))) {
+                const file = path.join(root, spec.slice(name.length + 1));
+                if (!fs.existsSync(file)) throw e;
+                return file;
+            }
+            if (path.dirname(d) === d) throw e;
+        }
+    }
+}
+
 // The plan: [{ spec, kind: 'bundle'|'copy', from, to }] (to relative to the
 // output node_modules). `resolveFrom` is a directory whose require.resolve
 // finds the installed packages (the app dir after npm install).
 function plan(appDir, resolveFrom) {
     const { required, read } = scanSpecifiers(appDir);
-    const resolve = (spec) => require.resolve(spec, { paths: [resolveFrom] });
+    const resolve = (spec) => resolveSpec(spec, resolveFrom);
     const items = new Map();
     for (const spec of read) {
         items.set(spec, { spec, kind: 'copy', from: resolve(spec), to: targetPath(spec, resolve(spec)) });

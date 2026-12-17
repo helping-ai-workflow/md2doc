@@ -236,7 +236,8 @@ check('mermaid: base theme with md2doc link blue, in reader and edit mode', asyn
 check('graphviz: default Times is replaced, an author font is kept', async () => {
   const plain = render(['# G', '', '\x60\x60\x60dot', 'digraph { a -> b [label="go"]; }', '\x60\x60\x60', '']).html;
   assert.ok(!plain.includes('font-family="Times,serif"'), 'Times left in the SVG');
-  assert.match(plain, /font-family="Helvetica,sans-Serif"/);
+  // @hpcc-js/wasm-graphviz 1.32 writes the hyphen as a character reference.
+  assert.match(plain, /font-family="Helvetica,sans(-|&#45;)Serif"/);
   const authored = render(['# G', '', '\x60\x60\x60dot', 'digraph { node [fontname="Courier"]; a -> b; }', '\x60\x60\x60', '']).html;
   assert.match(authored, /font-family="Courier(,monospace)?"/); // graphviz appends its generic fallback
 });
