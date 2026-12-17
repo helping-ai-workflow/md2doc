@@ -260,6 +260,26 @@ const checks = [];
 // opts.engines: run only on these engines. opts.launch: launch options for a
 // browser of the check's own (launched and closed around it), e.g. to turn the
 // classic scrollbars back on that the default headless launch hides.
+// What the drawer looked like, for a failure message (PR #123: on CI's
+// WebKit the drawer stayed at translateX(-100%) with data-sidebar-open set,
+// and no local run reproduces it).
+function drawerFacts(page) {
+  return page.evaluate(() => {
+    const s = document.querySelector('.reader-sidebar');
+    const cs = getComputedStyle(s);
+    const attrs = (el) => Array.from(el.attributes).map((a) => a.name + (a.value ? '=' + a.value.slice(0, 40) : '')).join(' ');
+    let ls = null;
+    try { ls = Object.keys(localStorage).map((k) => k + '=' + String(localStorage.getItem(k)).slice(0, 20)); } catch (e) { ls = 'error ' + e.message; }
+    return JSON.stringify({
+      transform: cs.transform, transition: cs.transition, display: cs.display, width: cs.width,
+      rect: s.getBoundingClientRect().toJSON(), anims: s.getAnimations().map((a) => a.playState + ':' + (a.transitionProperty || a.animationName || '')),
+      html: attrs(document.documentElement), body: attrs(document.body), sidebar: attrs(s),
+      mq1080: matchMedia('(max-width: 1080px)').matches, inner: [innerWidth, innerHeight, devicePixelRatio],
+      ua: navigator.userAgent.slice(-60), localStorage: ls,
+    });
+  });
+}
+
 // The sidebar / phone drawer slides (transform 0.2s). A check that reads its
 // geometry, or presses a point measured inside it, waits for the slide to end
 // rather than for a fixed time: on a loaded CI runner WebKit's slide had
@@ -318,7 +338,7 @@ check('phone: clicking a section caret in the drawer toggles it without navigati
   const before = await open();
   await page.mouse.click(box.x, box.y);
   await wait(150);
-  assert.strictEqual(await open(), !before, 'caret click toggles the section');
+  if (await open() === before) assert.fail('caret click did not toggle the section (pressed at ' + JSON.stringify(box) + '); ' + await drawerFacts(page));
   await page.mouse.click(box.x, box.y);
   await wait(150);
   assert.strictEqual(await open(), before, 'second click toggles it back');
@@ -1076,7 +1096,7 @@ check('phone: ☰ opens the drawer below the bar; ☰, the scrim and Esc close i
   assert.ok(await opened(), 'menu opens the drawer');
   await sidebarSettled(page);
   const r = await page.$eval('.reader-sidebar', (s) => { const b = s.getBoundingClientRect(); return { top: b.top, left: b.left }; });
-  assert.deepStrictEqual(r, { top: 44, left: 0 });
+  if (r.top !== 44 || r.left !== 0) assert.fail('drawer at ' + JSON.stringify(r) + ', expected {top:44,left:0}; ' + await drawerFacts(page));
   await page.click('#sidebar-toggle');
   await wait(300);
   assert.ok(!(await opened()), 'menu closes it again');
