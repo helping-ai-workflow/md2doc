@@ -229,8 +229,9 @@ async function primeOneCommit(ctx) {
   await new Promise((r) => setTimeout(r, 200));
   // v3.14.0 T2: blur, not Enter — exactly what Enter used to do. Enter at the
   // end now also leaves a transient paragraph on screen, and an id-less block
-  // in `.content` forces the NEXT render to fall back, which is the one thing
-  // a primed patch scenario must not have.
+  // in `.content` outside the span the NEXT render replaces forces that render
+  // to fall back (v3.30.0 patchableDom(): one inside it goes with the span),
+  // which is the one thing a primed patch scenario must not have.
   await ctx.page.evaluate(() => document.activeElement.blur());   // blur → commit → render
   await new Promise((r) => setTimeout(r, 900));
 }
@@ -16667,6 +16668,85 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await p.close(); ctx.srv.close();
     console.log('journey: v3.29.0 in place: 文件資訊, footnote text, formulas on a CRLF document — OK');
+  }
+
+  // v3.30.0 (perf): every commit after the first is answered as a delta
+  // against the render the page holds, and a split / a transient's commit is
+  // patched in instead of redrawing every block. A run of mixed gestures
+  // (typing, a split, a transient, a list item, an undo, a redo) must leave the
+  // page block for block what a fresh open of the saved file draws, the file
+  // what the gestures wrote, and every render after the first a delta.
+  if (seg.scenario('v3.30.0 diff renders: mixed gestures leave the page equal to a fresh open')) {
+    const doc = '# Doc\n\n## One\n\nAlpha bravo charlie delta.\n\nSecond paragraph.\n\n- item a\n- item b\n\n' +
+      '| A | B |\n|---|---|\n| 1 | 2 |\n\n## Two\n\nThird paragraph.\n\nTail para two.\n';
+    const ctx = await newPage(doc);
+    const p = ctx.page;
+    const settle = () => new Promise((r) => setTimeout(r, 700));
+    await p.evaluate(() => {
+      window.__kinds = [];
+      const of = window.fetch;
+      window.fetch = async function (u) {
+        const res = await of.apply(this, arguments);
+        if (String(u) === '/api/render') res.clone().json().then((j) => window.__kinds.push(j.delta ? 'delta' : 'full'), () => window.__kinds.push('?'));
+        return res;
+      };
+    });
+    const surface = async (text, offset) => {
+      const sel = await p.evaluate((t) => {
+        const s = [...document.querySelectorAll('.ed-wys-armed')].find((el) => el.textContent === t);
+        if (!s) return null;
+        s.setAttribute('data-v3300', '1');
+        return '[data-v3300="1"]';
+      }, text);
+      assert.ok(sel, 'no surface reading ' + JSON.stringify(text));
+      await p.click(sel); await new Promise((r) => setTimeout(r, 150));
+      await p.evaluate((off) => {
+        const s = document.querySelector('[data-v3300="1"]');
+        s.removeAttribute('data-v3300');
+        const w = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
+        let n = w.nextNode(), left = off;
+        while (n && left > n.length) { left -= n.length; n = w.nextNode(); }
+        getSelection().setBaseAndExtent(n, left, n, left);
+      }, offset);
+    };
+    const blur = async () => { await p.evaluate(() => document.activeElement.blur()); await settle(); };
+    await primeOneCommit(ctx);                                       // full (the bootstrap)
+    await surface('Alpha bravo charlie delta.', 11); await p.keyboard.press('Enter'); await settle();
+    await p.keyboard.type('Z'); await blur();                        // split, then typing in its right half
+    await surface('Second paragraph.', 17); await p.keyboard.press('Enter'); await settle();
+    await p.keyboard.type('Fresh paragraph.'); await blur();         // a transient committed
+    await surface('item b', 6); await p.keyboard.press('Enter'); await settle();
+    await p.keyboard.type('item c'); await blur();                   // a list item
+    await surface('Third paragraph.', 5); await p.keyboard.type(' (edited)'); await blur();
+    const wrote = doc.replace('Alpha bravo charlie delta.', 'Alpha bravo\n\nZcharlie delta.')
+      .replace('Second paragraph.', 'Second paragraph.\n\nFresh paragraph.')
+      .replace('- item b', '- item b\n- item c')
+      .replace('Third paragraph.', 'Third (edited) paragraph.')
+      .replace('Tail para two.', 'Tail para two. PRIMED');
+    assert.strictEqual(await saveAndRead(ctx), wrote, 'the gestures, written');
+    const undoTo = async () => {
+      await p.keyboard.down('Control'); await p.keyboard.press('KeyZ'); await p.keyboard.up('Control'); await settle();
+    };
+    await undoTo();
+    assert.strictEqual(await saveAndRead(ctx), wrote.replace('Third (edited) paragraph.', 'Third paragraph.'), 'one undo');
+    await p.keyboard.down('Control'); await p.keyboard.press('KeyY'); await p.keyboard.up('Control'); await settle();
+    assert.strictEqual(await saveAndRead(ctx), wrote, 'and its redo');
+    const blocksOf = (pg) => pg.evaluate(() => Array.from(document.querySelector('.content').children,
+      (el) => [el.getAttribute('data-block-id'), el.getAttribute('data-block-type'), el.textContent.replace(/\s+/g, ' ').trim()]));
+    const edited = await blocksOf(p);
+    const fresh = await browser.newPage();
+    await fresh.goto(p.url(), { waitUntil: 'load' });
+    await fresh.waitForSelector('.ed-toolbar');
+    await new Promise((r) => setTimeout(r, 500));
+    assert.deepStrictEqual(edited, await blocksOf(fresh), 'the edited page, block for block, is a fresh open of the file');
+    await fresh.close();
+    const kinds = await p.evaluate(() => window.__kinds);
+    assert.strictEqual(kinds[0], 'full', 'the first render: the whole render');
+    assert.deepStrictEqual(kinds.slice(1).filter((k) => k !== 'delta'), [], 'every later render a delta: ' + JSON.stringify(kinds));
+    assert.ok(kinds.length >= 6, 'the run rendered: ' + JSON.stringify(kinds));
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await p.close(); ctx.srv.close();
+    console.log('journey: v3.30.0 diff renders: mixed gestures leave the page equal to a fresh open — OK');
   }
 
   await seg.done();
