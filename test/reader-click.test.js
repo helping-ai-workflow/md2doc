@@ -260,9 +260,12 @@ const checks = [];
 // opts.engines: run only on these engines. opts.launch: launch options for a
 // browser of the check's own (launched and closed around it), e.g. to turn the
 // classic scrollbars back on that the default headless launch hides.
-// What the drawer looked like, for a failure message (PR #123: on CI's
-// WebKit the drawer stayed at translateX(-100%) with data-sidebar-open set,
-// and no local run reproduces it).
+// What the drawer looked like, for a failure message. PR #123: on CI's
+// runner, Playwright 1.66's WebKit (27.2) reported the drawer's transform
+// transition "finished" while its computed transform stayed frozen 2-4% into
+// the slide (-325 of -331.5 px), data-sidebar-open set and the media query
+// matching; no local run reproduced it, and 1.63's WebKit never showed it in
+// 30 CI runs, so the PR kept Playwright 1.63.
 function drawerFacts(page) {
   return page.evaluate(() => {
     const s = document.querySelector('.reader-sidebar');
@@ -282,10 +285,9 @@ function drawerFacts(page) {
 
 // The sidebar / phone drawer slides (transform 0.2s). A check that reads its
 // geometry, or presses a point measured inside it, waits for the slide to end
-// rather than for a fixed time: on a loaded CI runner WebKit's slide had
-// barely started 300 ms after the click (PR #123: left -316, and a caret
-// press measured mid-slide that missed). Bounded; a slide still running
-// after 3 s fails here, with that message.
+// rather than for a fixed time, so a geometry read never races the 0.2 s
+// slide. Bounded; a slide still running after 3 s fails here, with that
+// message.
 async function sidebarSettled(page) {
   const done = await page.evaluate(() => new Promise((resolve) => {
     const s = document.querySelector('.reader-sidebar');
