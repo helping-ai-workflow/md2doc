@@ -242,7 +242,8 @@ Mermaid 用 Chromium 畫，淺色、深色各一份，切換深淺只是換一�
 沒有 Chromium 時，Mermaid 改在讀者打開頁面時才畫（引擎會放進 HTML），轉檔時印出 `[WARN] mermaid not pre-rendered`。
 WaveDrom 不需要 Chromium，只有寫法 md2doc 讀不懂時才改在瀏覽器裡畫。編輯模式（`--edit`）照舊在瀏覽器裡即時畫。
 
-本機圖片（`![](assets/x.png)`、`<img>`、`<picture>`）以 `.md` 所在的資料夾為準，轉檔時內嵌。
+本機圖片（`![](assets/x.png)`、`<img>`、`<picture>`）以 `.md` 所在的資料夾為準，轉檔時內嵌；絕對路徑與 `file:///…` 網址也一樣。
+網址圖片（`https://…`、`http://…`）照原網址顯示，閱讀頁、編輯頁與 PDF 都一樣，看的電腦要連得到那個網址。
 一段只有一張圖、而且圖有標題（`![方塊圖](block.png "圖 1：頂層方塊圖")`）時，標題就是圖說，顯示在圖下方。
 `<details><summary>…</summary>…</details>` 折疊區塊在 PDF 與列印時一律展開。
 

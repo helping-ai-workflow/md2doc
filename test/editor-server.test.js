@@ -15,7 +15,7 @@ const { isWslUncPath, inputNotFoundMessage } = require('../lib/wsl-path.js');
 function req(port, method, p, body, opts = {}) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
-    const headers = data ? { 'content-type': 'application/json' } : {};
+    const headers = Object.assign(data ? { 'content-type': 'application/json' } : {}, opts.headers || {});
     const cookie = opts.cookie === undefined ? sessionCookieFor(port) : opts.cookie;
     if (cookie) headers.cookie = cookie;
     const r = http.request(
@@ -1781,7 +1781,7 @@ function assertNoAutoCloseFor(server, ms) {
       const page = await req(srv.port, 'GET', '/edit/0');
       assert.strictEqual(page.status, 200);
       const csp = page.headers['content-security-policy'];
-      const m = /^script-src 'nonce-([A-Za-z0-9+/=]+)' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'$/.exec(csp || '');
+      const m = /^script-src 'nonce-([A-Za-z0-9+/=]+)' 'strict-dynamic'; img-src data: blob: https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'$/.exec(csp || '');
       assert.ok(m, 'CSP: ' + csp);
       assert.ok(!/unsafe-inline|unsafe-eval/.test(csp));
       const nonce = m[1];
@@ -1812,6 +1812,14 @@ function assertNoAutoCloseFor(server, ms) {
       assert.notStrictEqual(/'nonce-([^']+)'/.exec(again.headers['content-security-policy'])[1], nonce);
       // The theme the settings folder stores keeps working (its script is nonced too).
       assert.ok(body.includes('<script nonce="' + nonce + '">window.__md2docThemeStore=\'server\';</script>'));
+      // v3.29.1: an image fetch (a document's <img> aimed at this server) is
+      // 404 before any route, with the session cookie; a script fetch is not.
+      const asImage = await req(srv.port, 'GET', '/api/lib/katex.js', null, { headers: { 'sec-fetch-dest': 'image' } });
+      assert.strictEqual(asImage.status, 404, 'image fetch refused');
+      const asScript = await req(srv.port, 'GET', '/api/lib/katex.js', null, { headers: { 'sec-fetch-dest': 'script' } });
+      assert.strictEqual(asScript.status, 200, 'script fetch served');
+      const pageAsImage = await req(srv.port, 'GET', '/edit/0', null, { headers: { 'sec-fetch-dest': 'image' } });
+      assert.strictEqual(pageAsImage.status, 404, 'the page itself is no image either');
     } finally {
       srv.close();
       fs.rmSync(cdir, { recursive: true, force: true });

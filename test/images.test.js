@@ -53,6 +53,13 @@ fs.writeFileSync(mdPath, [
   '',
   '![absolute](' + absPng + ')',
   '',
+  // 22. a file: URL (v3.29.1) and one naming no file.
+  '![fileurl](' + require('url').pathToFileURL(absPng).href + ')',
+  '',
+  '<img src="' + require('url').pathToFileURL(absPng).href + '" alt="fileurl html">',
+  '',
+  '![fileurl gone](' + require('url').pathToFileURL(path.join(tmpDir, 'nope.png')).href + ')',
+  '',
   '![remote](https://example.com/remote.png)',
   '',
   '![prebaked](data:image/gif;base64,R0lGODlhAQABAAAAACw=)',
@@ -187,5 +194,19 @@ assert.match(body, /<source srcset="data:image\/svg\+xml;base64,[^"]+" type="ima
 // 21. An <img> inside an HTML comment is left alone (invisible — inlining it
 // would only bloat the output).
 assert.match(body, /<!-- <img src="assets\/block\.png"> -->/, 'commented-out img untouched');
+
+// 22. A file: URL names a local file like an absolute path, so it is inlined
+// too (v3.29.1): left as written it showed on the reader page and in the PDF
+// but never on the edit page, served from http://127.0.0.1. One naming no
+// file stays as written, with the usual warning.
+{
+  const fileHref = require('url').pathToFileURL(absPng).href;
+  assert.ok(!body.includes('src="' + fileHref + '"'), 'a file: URL to an image is inlined');
+  assert.match(body, /<img src="data:image\/png;base64,[^"]+" alt="fileurl">/, 'markdown image with a file: URL became a data URI');
+  assert.match(body, /<img src="data:image\/png;base64,[^"]+" alt="fileurl html">/, 'raw html img with a file: URL became a data URI');
+  const goneHref = require('url').pathToFileURL(path.join(tmpDir, 'nope.png')).href;
+  assert.ok(body.includes('src="' + goneHref + '"'), 'a file: URL naming no file is left as written');
+  assert.ok(run.stderr.includes(goneHref), 'and warned on stderr');
+}
 
 console.log('md2doc image-asset test passed');
