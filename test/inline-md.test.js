@@ -1143,6 +1143,27 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   const body = el('div', {}, el('p', {}, 'one ', el('strong', {}, 'b')), ws, el('p', {}, '# not a heading'), el('p', {}));
   assert.deepStrictEqual(serializeQuoteBody(body), { md: 'one **b**\n\n\\# not a heading', unsupported: [] });
   assert.deepStrictEqual(serializeQuoteBody(el('div', {}, el('p', {}, 'a'), el('ul', {}))).unsupported, ['UL']);
+  // v3.30.0: lists (in the file's own style) and fenced code islands.
+  const { quoteListStyleOf } = require('../lib/editor/inline-md.js');
+  const styled = (lines, ...kids) => el('div', { 'data-ed-list-style': JSON.stringify(quoteListStyleOf(lines)) }, ...kids);
+  assert.deepStrictEqual(quoteListStyleOf(['a', '', '- b', '  - c']), { bullet: '-', delim: '.', same: false, nest: 'content', tight: false });
+  assert.deepStrictEqual(quoteListStyleOf(['a', '* b', '    * c', '', '1) x', '1) y']),
+    { bullet: '*', delim: ')', same: true, nest: 4, tight: true });
+  assert.deepStrictEqual(serializeQuoteBody(styled(['- x'], el('p', {}, 'a'),
+    el('ul', {}, el('li', {}, 'b', el('ul', {}, el('li', {}, '- c'))), el('li', {}, el('code', {}, 'd'))))),
+    { md: 'a\n\n- b\n  - \\- c\n- `d`', unsupported: [] }, 'an item that reads as a marker is escaped');
+  assert.strictEqual(serializeQuoteBody(styled(['a', '1) x', '1) y'], el('p', {}, 'a'),
+    el('ol', { start: '3' }, el('li', {}, 'x', el('ol', {}, el('li', {}, 'z'))), el('li', {}, 'y')))).md,
+    'a\n3) x\n   1) z\n3) y', 'tight after a paragraph, 1) 1) numbering, the sublist under the content');
+  assert.strictEqual(serializeQuoteBody(styled([], el('ul', {}, el('li', {}, 'a')), el('ul', {}, el('li', {}, 'b')))).md,
+    '- a\n- b', 'two lists of one kind side by side are one list again, never a loose one');
+  assert.strictEqual(serializeQuoteBody(styled([], el('p', {}, 'a'), el('div', { 'data-ed-fence': '```js\nx\n```' }))).md,
+    'a\n\n```js\nx\n```', 'a code island is written verbatim');
+  assert.ok(serializeQuoteBody(el('div', {}, el('ul', {}, el('li', {}, el('input', {}), 'task')))).unsupported.indexOf('LI>INPUT') !== -1,
+    'a task item keeps MD 原始碼');
+  assert.ok(serializeQuoteBody(el('div', {}, el('ul', {}, el('li', {}, el('p', {}, 'loose'))))).unsupported.indexOf('LI>P') !== -1,
+    'a loose item keeps MD 原始碼');
+  assert.deepStrictEqual(serializeQuoteBody(el('div', {}, el('pre', {}, 'x'))).unsupported, ['PRE'], 'a bare <pre> (no fence) too');
   assert.strictEqual(quoteBlockText('a\n\nb', ''), '> a\n>\n> b');
   assert.strictEqual(quoteBlockText('a', '> [!NOTE]'), '> [!NOTE]\n> a');
   assert.strictEqual(quoteBlockText('', '> [!TIP]'), '> [!TIP]', 'an empty callout keeps its marker');
