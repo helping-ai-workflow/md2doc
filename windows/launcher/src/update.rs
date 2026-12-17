@@ -1,4 +1,4 @@
-//! v3.31.0: 「有新版本」 in the status dialog (approved preview
+//! v3.32.0: 「有新版本」 in the status dialog (approved preview
 //! KkuZwMgiDxKuceVPsEWrh4, option B-lite). The launcher makes NO request of
 //! its own: the edit page checks GitHub (lib/editor/update-notice.js) and keeps
 //! the result in settings.json's `update` object, under MD2DOC_CONFIG_DIR or

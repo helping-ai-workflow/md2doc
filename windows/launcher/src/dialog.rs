@@ -17,7 +17,7 @@ const ID_REGISTER: i32 = 100;
 const ID_UNREGISTER: i32 = 101;
 const ID_SETTINGS: i32 = 102;
 const ID_CLOSE: i32 = 103;
-/// v3.31.0: 下載新版, first, only when settings.json offers a newer version.
+/// v3.32.0: 下載新版, first, only when settings.json offers a newer version.
 const ID_DOWNLOAD: i32 = 104;
 
 pub const BUTTONS: [(i32, &str); 4] = [
@@ -121,7 +121,7 @@ mod win {
     struct State {
         root: RegRoot,
         exe: PathBuf,
-        /// v3.31.0: the newer version the edit page found, if any (update.rs).
+        /// v3.32.0: the newer version the edit page found, if any (update.rs).
         offer: Option<crate::update::Offer>,
         /// Kept alive while the dialog may still be reading it.
         content: Vec<u16>,

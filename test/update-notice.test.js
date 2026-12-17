@@ -1,5 +1,5 @@
 'use strict';
-// v3.31.0: 「有新版本」 for the Windows zip (approved preview
+// v3.32.0: 「有新版本」 for the Windows zip (approved preview
 // KkuZwMgiDxKuceVPsEWrh4): the pure core (lib/editor/update-notice.js), its
 // settings.json object (lib/editor/settings.js), POST /api/update and the
 // page payload (lib/editor/server.js), and the CLI's switch

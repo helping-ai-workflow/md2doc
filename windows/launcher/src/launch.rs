@@ -278,7 +278,7 @@ mod win {
         let args = child_args(&layout, file, mode, env_flag("MD2DOC_LAUNCHER_NO_OPEN"));
         let mut cmd = Command::new(&layout.node);
         cmd.args(&args).creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS).stdin(Stdio::null());
-        // v3.31.0: tells the edit server it runs from the zip (its 「有新版本」
+        // v3.32.0: tells the edit server it runs from the zip (its 「有新版本」
         // check, lib/editor/cli.js), and where to look for `no-update-check`.
         cmd.env("MD2DOC_PORTABLE", &layout.root);
         match edge::locate() {

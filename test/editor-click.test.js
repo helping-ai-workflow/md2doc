@@ -13381,7 +13381,7 @@ check('print: Ctrl+P on the edit page prints what screenshot mode shows', DESKTO
         page.on('pageerror', (e) => errs.push(String(e)));
         trackRenders(page);
         try {
-          // v3.31.0: set-up that must happen before the page loads (a faked
+          // v3.32.0: set-up that must happen before the page loads (a faked
           // GitHub, a settings.json) — opts.before(page, boot, context).
           if (c.opts.before) await c.opts.before(page, boot, context);
           await page.goto(boot.url, { waitUntil: 'load' });
@@ -18356,13 +18356,129 @@ check('hint-caret: Enter, then an IME composition cancelled', DESKTOP, async (pa
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
 }, { md: BASE_MD, engines: ['chromium'] });
 
-// ── v3.30.0: lists and fenced code inside a quote / callout, in place ─────
+// ── v3.30.0 (perf): diff renders, patched splits / transients, baked Mermaid ──
+const V3300_MD = '# D\n\n## One\n\nAlpha bravo charlie.\n\nSecond paragraph.\n\n- a\n- b\n\n## Two\n\nThird paragraph.\n\nOmega.\n';
+// What a reader sees of the page's blocks, in order (id, type, text).
+const v3300Blocks = (page) => page.evaluate(() => Array.from(document.querySelector('.content').children,
+  (el) => [el.getAttribute('data-block-id'), el.getAttribute('data-block-type'), el.textContent.replace(/\s+/g, ' ').trim()]));
+// Every /api/render answer's shape: 'delta' or 'full'.
+function v3300Answers(page) {
+  const kinds = [];
+  page.on('response', async (r) => {
+    try {
+      if (new URL(r.url()).pathname !== '/api/render') return;
+      const j = await r.json();
+      kinds.push(j.delta ? 'delta' : 'full');
+    } catch (e) { /* not JSON */ }
+  });
+  return kinds;
+}
+// A commit away from the bootstrap render (the first commit after a load is
+// always a full redraw, by design), so the gesture under test can patch.
+async function v3300Prime(page) {
+  await focusSurface(page, 'Omega.', 6); await page.keyboard.type('!');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+}
+// Marks a block far from the edit; a patch keeps that very node, a full redraw does not.
+const v3300Mark = (page) => page.evaluate(() => { const h = [...document.querySelectorAll('.ed-block[data-block-type="heading"]')].pop(); h.__v3300 = 1; });
+const v3300Kept = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-block[data-block-type="heading"]')].some((h) => h.__v3300 === 1));
+check('v3300 delta: a commit after the first is answered as a delta, and the page equals a fresh open of the file', DESKTOP, async (page, boot) => {
+  const kinds = v3300Answers(page);
+  await v3300Prime(page);
+  await focusSurface(page, 'Second paragraph.', 6); await page.keyboard.type(' more');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  await wait(200);
+  assert.deepStrictEqual(kinds, ['full', 'delta'], 'the first render carries the whole render, the next a delta');
+  const edited = await v3300Blocks(page);
+  const disk = await saveAndRead(page, boot);
+  assert.strictEqual(disk, V3300_MD.replace('Second paragraph.', 'Second more paragraph.').replace('Omega.', 'Omega.!'));
+  const fresh = await page.context().newPage();
+  await fresh.goto(boot.url.replace(/\?t=.*$/, ''), { waitUntil: 'load' }); await fresh.waitForSelector('.ed-toolbar'); await wait(400);
+  assert.deepStrictEqual(edited, await v3300Blocks(fresh), 'same blocks, ids and text as a fresh open');
+  await fresh.close();
+}, { md: V3300_MD });
+check('v3300 split: Enter in the middle of a paragraph is patched in, the caret at the start of the right half', DESKTOP, async (page, boot) => {
+  await v3300Prime(page);
+  await v3300Mark(page);
+  await focusSurface(page, 'Alpha bravo charlie.', 6);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await v3300Kept(page), true, 'a block far from the split was kept: the render was a patch');
+  assert.strictEqual(await page.locator('.content > .ed-block:not([data-block-id])').count(), 0, 'no provisional block left behind');
+  assert.strictEqual(await commitAndRead(page, boot),
+    V3300_MD.replace('Alpha bravo charlie.', 'Alpha\n\nZbravo charlie.').replace('Omega.', 'Omega.!'));
+}, { md: V3300_MD });
+check('v3300 transient: text typed into the paragraph Enter made is committed by a patch', DESKTOP, async (page, boot) => {
+  await v3300Prime(page);
+  await focusSurface(page, 'Second paragraph.', 17);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await page.locator('[data-ed-transient]').count(), 1, 'guard: a transient below');
+  await v3300Mark(page);
+  await page.keyboard.type('New one.');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  assert.strictEqual(await v3300Kept(page), true, 'a block far from it was kept: the render was a patch');
+  assert.strictEqual(await page.locator('[data-ed-transient]').count(), 0, 'the transient is gone');
+  assert.strictEqual(await page.locator('.content > .ed-block:not([data-block-id])').count(), 0, 'no id-less block left');
+  assert.strictEqual(await saveAndRead(page, boot),
+    V3300_MD.replace('Second paragraph.', 'Second paragraph.\n\nNew one.').replace('Omega.', 'Omega.!'));
+  // And the next gesture still lines up: Ctrl+Z takes the paragraph back.
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MD.replace('Omega.', 'Omega.!'));
+}, { md: V3300_MD });
+const V3300_MERMAID = '# D\n\nAlpha.\n\n```mermaid\ngraph LR\n  A[Start] --> B[End]\n```\n\nMiddle.\n\n```mermaid\ngraph TD\n  C --> D\n```\n\nOmega.\n';
+const v3300Hosts = (page) => page.evaluate(() => ({
+  engine: typeof window.mermaid,
+  hosts: Array.from(document.querySelectorAll('.content .mermaid'), (h) => ({
+    baked: h.hasAttribute('data-md2doc-baked'), svg: !!h.querySelector('svg'),
+    dark: !!h.querySelector('svg[data-md2doc-live]'),
+    template: !!(h.nextElementSibling && h.nextElementSibling.matches('template[data-md2doc-mermaid-dark]')),
+  })),
+}));
+check('v3300 mermaid: the edit page shows the server\'s drawings, no engine, and swaps them with the theme', DESKTOP, async (page, boot) => {
+  const s0 = await v3300Hosts(page);
+  assert.deepStrictEqual(s0, { engine: 'undefined', hosts: [
+    { baked: true, svg: true, dark: false, template: true }, { baked: true, svg: true, dark: false, template: true }] });
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('script[data-md2doc-engine="mermaid"], script[data-md2doc-diagram-engine="mermaid"]')), false);
+  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
+  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [true, true], 'dark: the dark drawings');
+  // A full redraw (the first commit) while dark: the new hosts come drawn and dark.
+  await focusSurface(page, 'Middle.', 7); await page.keyboard.type('!');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page); await wait(300);
+  const s1 = await v3300Hosts(page);
+  assert.deepStrictEqual(s1, { engine: 'undefined', hosts: [
+    { baked: true, svg: true, dark: true, template: true }, { baked: true, svg: true, dark: true, template: true }] });
+  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
+  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [false, false], 'back to light');
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MERMAID.replace('Middle.', 'Middle.!'));
+}, { md: V3300_MERMAID, srv: { mermaidBake: true, mermaidBakeWait: true } });
+check('v3300 mermaid: a diagram edited in the panel comes back drawn by the server', DESKTOP, async (page, boot) => {
+  const s = await openDiagPanel(page, '.mermaid svg');
+  assert.strictEqual(s.value, 'graph LR\n  A[Start] --> B[End]', 'guard: the first diagram');
+  await diagSelect(page, s.value.length - 4, s.value.length - 1); await page.keyboard.type('Stop');
+  await wait(1200);
+  await page.click('.ed-diagram-done'); await renderIdle(page); await wait(300);
+  const h = await page.evaluate(() => {
+    const host = document.querySelector('.content .mermaid');
+    return { baked: host.hasAttribute('data-md2doc-baked'), src: host.getAttribute('data-md2doc-src'),
+      label: [...host.querySelectorAll('svg text, svg foreignObject')].map((t) => t.textContent.trim()).filter(Boolean).join(' ') };
+  });
+  assert.deepStrictEqual({ baked: h.baked, src: h.src, stop: /Stop/.test(h.label) },
+    { baked: true, src: '\ngraph LR\n  A[Start] --> B[Stop]\n', stop: true });
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MERMAID.replace('B[End]', 'B[Stop]'));
+}, { md: V3300_MERMAID, srv: { mermaidBake: true, mermaidBakeWait: true } });
+check('v3300 mermaid: without the bake the page draws live, as before', DESKTOP, async (page) => {
+  await page.waitForSelector('.ed-block .mermaid svg', { timeout: 20000 });
+  const s = await v3300Hosts(page);
+  assert.strictEqual(s.engine, 'object', 'the engine is on the page');
+  assert.deepStrictEqual(s.hosts.map((x) => [x.baked, x.svg, x.template]), [[false, true, false], [false, true, false]]);
+}, { md: V3300_MERMAID });
+// ── v3.31.0: lists and fenced code inside a quote / callout, in place ─────
 // (approved preview Gnp7vmRxo9F7T6jkx9rGpT, batch 1). Every row reads the
 // bytes on disk. The keys are a list's outside a quote; the empty-item Enter
 // leaves in two steps (choice A); a code block opens the in-place code edit.
-const V3300_MD = '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> - one\n> - two\n>   - deep\n> - three\n\nOmega.\n';
-const v3300Item = (page, text) => page.locator('.ed-quote-body li').filter({ hasText: text }).first();
-const v3300PressEnd = async (page, text) => {
+const V3310_MD = '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> - one\n> - two\n>   - deep\n> - three\n\nOmega.\n';
+const v3310Item = (page, text) => page.locator('.ed-quote-body li').filter({ hasText: text }).first();
+const v3310PressEnd = async (page, text) => {
   await page.evaluate((t) => {
     const li = [...document.querySelectorAll('.ed-quote-body li')].find((x) => {
       let own = '';
@@ -18379,23 +18495,23 @@ const v3300PressEnd = async (page, text) => {
   }, text);
   await wait(100);
 };
-check('v3300 quote list: a callout holding a list is typed in place, no raw box', DESKTOP, async (page, boot) => {
-  await v3300Item(page, 'three').click(); await wait(200);
+check('v3310 quote list: a callout holding a list is typed in place, no raw box', DESKTOP, async (page, boot) => {
+  await v3310Item(page, 'three').click(); await wait(200);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')), false, 'no raw box');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').getAttribute('contenteditable')), 'true');
   await page.keyboard.press('End'); await page.keyboard.type('!');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three!'));
-}, { md: V3300_MD });
-check('v3300 quote list: Enter makes the next item, Tab nests it, Shift+Tab lifts it', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three!'));
+}, { md: V3310_MD });
+check('v3310 quote list: Enter makes the next item, Tab nests it, Shift+Tab lifts it', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.type('four');
   await page.keyboard.press('Tab');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>   - four'));
-  await v3300PressEnd(page, 'four');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>   - four'));
+  await v3310PressEnd(page, 'four');
   await page.keyboard.press('Shift+Tab');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n> - four'));
-}, { md: V3300_MD });
-check('v3300 quote list: Enter in the middle of an item takes the rest of it (and its sublist) to the new item', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n> - four'));
+}, { md: V3310_MD });
+check('v3310 quote list: Enter in the middle of an item takes the rest of it (and its sublist) to the new item', DESKTOP, async (page, boot) => {
   await page.evaluate(() => {
     const li = [...document.querySelectorAll('.ed-quote-body li')].find((x) => x.firstChild && x.firstChild.data === 'two');
     li.closest('.ed-quote-body').focus();
@@ -18403,25 +18519,25 @@ check('v3300 quote list: Enter in the middle of an item takes the rest of it (an
     getSelection().removeAllRanges(); getSelection().addRange(r);
   });
   await page.keyboard.press('Enter');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - two\n>   - deep', '> - t\n> - wo\n>   - deep'));
-}, { md: V3300_MD });
-check('v3300 quote list: Backspace at an item\'s start lifts a nested one, joins a top-level one, makes the first a paragraph', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'deep'); await page.keyboard.press('Home');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - two\n>   - deep', '> - t\n> - wo\n>   - deep'));
+}, { md: V3310_MD });
+check('v3310 quote list: Backspace at an item\'s start lifts a nested one, joins a top-level one, makes the first a paragraph', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'deep'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('>   - deep', '> - deep'));
-  await v3300PressEnd(page, 'three'); await page.keyboard.press('Home');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('>   - deep', '> - deep'));
+  await v3310PressEnd(page, 'three'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('>   - deep\n> - three', '> - deepthree'));
-  await v3300PressEnd(page, 'one'); await page.keyboard.press('Home');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('>   - deep\n> - three', '> - deepthree'));
+  await v3310PressEnd(page, 'one'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
   assert.strictEqual(await commitAndRead(page, boot),
     '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> one\n>\n> - two\n> - deepthree\n\nOmega.\n');
-}, { md: V3300_MD });
-check('v3300 quote list: an empty item under Enter becomes a paragraph in the box, then an empty paragraph under Enter leaves it', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+}, { md: V3310_MD });
+check('v3310 quote list: an empty item under Enter becomes a paragraph in the box, then an empty paragraph under Enter leaves it', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
   await page.keyboard.type('Inside.');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>\n> Inside.'));
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>\n> Inside.'));
   await page.evaluate(() => {
     const p = [...document.querySelectorAll('.ed-quote-body > p')].pop();
     p.closest('.ed-quote-body').focus();
@@ -18435,45 +18551,45 @@ check('v3300 quote list: an empty item under Enter becomes a paragraph in the bo
     return b && !b.querySelector('blockquote') ? 'outside' : 'inside';
   });
   assert.strictEqual(where, 'outside', 'the caret left the box');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>\n> Inside.') .replace('\n\nOmega.', '\n\nOutside.\n\nOmega.'));
-}, { md: V3300_MD });
-check('v3300 quote list: Backspace in the empty paragraph after the list gives the empty item back', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>\n> Inside.') .replace('\n\nOmega.', '\n\nOutside.\n\nOmega.'));
+}, { md: V3310_MD });
+check('v3310 quote list: Backspace in the empty paragraph after the list gives the empty item back', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').lastElementChild.nodeName), 'P');
   await page.keyboard.press('Backspace'); await page.keyboard.type('four');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n> - four'));
-}, { md: V3300_MD });
-check('v3300 quote list: the file\'s own list style is kept (*, 4-space nesting, 1) numbering)', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'b');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n> - four'));
+}, { md: V3310_MD });
+check('v3310 quote list: the file\'s own list style is kept (*, 4-space nesting, 1) numbering)', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'b');
   await page.keyboard.press('Enter'); await page.keyboard.type('c');
-  await v3300PressEnd(page, 'y');
+  await v3310PressEnd(page, 'y');
   await page.keyboard.press('Enter'); await page.keyboard.type('z');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> * a\n>     * b\n>     * c\n>\n> 1) x\n> 2) y\n> 3) z\n\nOmega.\n');
 }, { md: '# Doc\n\n> * a\n>     * b\n>\n> 1) x\n> 2) y\n\nOmega.\n' });
-check('v3300 quote list: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
-  await v3300Item(page, 'one').click(); await wait(150);
+check('v3310 quote list: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
+  await v3310Item(page, 'one').click(); await wait(150);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD);
-}, { md: V3300_MD });
-check('v3300 quote list: Ctrl+Z takes back what was done in the box in one step', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD);
+}, { md: V3310_MD });
+check('v3310 quote list: Ctrl+Z takes back what was done in the box in one step', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.type('four'); await page.keyboard.press('Tab');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
   await page.keyboard.press('Control+z'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_MD);
-}, { md: V3300_MD });
-check('v3300 quote list: an IME composition in an item is not taken as Enter', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await saveAndRead(page, boot), V3310_MD);
+}, { md: V3310_MD });
+check('v3310 quote list: an IME composition in an item is not taken as Enter', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄙ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '三' });
   await wait(150);
   assert.strictEqual(await page.locator('.ed-quote-body li').count(), 4, 'no new item');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three三'));
-}, { md: V3300_MD, engines: ['chromium'] });
-const V3300_CODE = '# Doc\n\n> 設定：\n>\n> ```verilog\n> assign a = b;\n> ```\n\nOmega.\n';
-check('v3300 quote code: a press opens the in-place code edit with its language chip; Esc writes it inside the quote', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three三'));
+}, { md: V3310_MD, engines: ['chromium'] });
+const V3310_CODE = '# Doc\n\n> 設定：\n>\n> ```verilog\n> assign a = b;\n> ```\n\nOmega.\n';
+check('v3310 quote code: a press opens the in-place code edit with its language chip; Esc writes it inside the quote', DESKTOP, async (page, boot) => {
   await page.locator('.ed-qcode pre').click(); await wait(300);
   const st = await page.evaluate(() => {
     const host = document.querySelector('[data-ed-code-edit]');
@@ -18489,43 +18605,43 @@ check('v3300 quote code: a press opens the in-place code edit with its language 
   await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.press('Tab');
   await page.keyboard.type('x;');
   await page.keyboard.press('Escape'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_CODE.replace('> assign a = b;', '> assign a = b;\n>   x;'));
+  assert.strictEqual(await saveAndRead(page, boot), V3310_CODE.replace('> assign a = b;', '> assign a = b;\n>   x;'));
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').getAttribute('contenteditable')), 'true', 'the body is armed again');
-}, { md: V3300_CODE });
-check('v3300 quote code: an empty code line is written as a bare >; one Ctrl+Z takes the edit back', DESKTOP, async (page, boot) => {
+}, { md: V3310_CODE });
+check('v3310 quote code: an empty code line is written as a bare >; one Ctrl+Z takes the edit back', DESKTOP, async (page, boot) => {
   await page.locator('.ed-qcode pre').click(); await wait(300);
   await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('y;');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_CODE.replace('> assign a = b;', '> assign a = b;\n>\n> y;'));
+  assert.strictEqual(await saveAndRead(page, boot), V3310_CODE.replace('> assign a = b;', '> assign a = b;\n>\n> y;'));
   await page.keyboard.press('Control+z'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_CODE);
-}, { md: V3300_CODE });
-check('v3300 quote code: typing in the paragraph and then pressing the code keeps both edits', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await saveAndRead(page, boot), V3310_CODE);
+}, { md: V3310_CODE });
+check('v3310 quote code: typing in the paragraph and then pressing the code keeps both edits', DESKTOP, async (page, boot) => {
   await page.locator('.ed-quote-body > p').first().click(); await page.keyboard.press('End'); await page.keyboard.type('X');
   await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(200);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-qcode [data-ed-code-edit]')), true, 'the code edit opened');
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_CODE.replace('設定：', '設定：X').replace('b;', 'b; // z'));
-}, { md: V3300_CODE });
-check('v3300 quote code: typing in another quote, then pressing this code, keeps the typing and opens the edit', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'one'); await page.keyboard.type('X');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_CODE.replace('設定：', '設定：X').replace('b;', 'b; // z'));
+}, { md: V3310_CODE });
+check('v3310 quote code: typing in another quote, then pressing this code, keeps the typing and opens the edit', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'one'); await page.keyboard.type('X');
   await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(300);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-qcode [data-ed-code-edit]') &&
     document.activeElement === document.querySelector('.ed-qcode [data-ed-code-edit]')), true, 'the code edit opened, focused');
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - one', '> - oneX') + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
-}, { md: V3300_MD + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
-check('v3300 quote code: a new item typed in the list above (the quote below moves down), then a press on the code, opens it', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three'); await page.keyboard.press('Enter'); await page.keyboard.type('four'); await page.keyboard.press('Tab');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - one', '> - oneX') + '\n' + V3310_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
+}, { md: V3310_MD + '\n' + V3310_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
+check('v3310 quote code: a new item typed in the list above (the quote below moves down), then a press on the code, opens it', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three'); await page.keyboard.press('Enter'); await page.keyboard.type('four'); await page.keyboard.press('Tab');
   await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(300);
   assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('.ed-qcode [data-ed-code-edit]'),
     document.activeElement === document.querySelector('.ed-qcode [data-ed-code-edit]'), document.body.innerText.indexOf('文件已更新，請重試這個操作') !== -1]),
   [true, true, false], 'the code edit opened, focused, no retry notice');
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>   - four') + '\n' +
-    V3300_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
-}, { md: V3300_MD + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
-check('v3300 quote raw: a quote holding a table, a nested quote or a task list opens MD 原始碼 and says why', DESKTOP, async (page) => {
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>   - four') + '\n' +
+    V3310_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
+}, { md: V3310_MD + '\n' + V3310_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
+check('v3310 quote raw: a quote holding a table, a nested quote or a task list opens MD 原始碼 and says why', DESKTOP, async (page) => {
   const why = [];
   for (const i of [0, 1, 2]) {
     await page.locator('.ed-block[data-block-type="blockquote"]').nth(i).locator('blockquote').first().click({ position: { x: 30, y: 12 } });
@@ -18539,22 +18655,22 @@ check('v3300 quote raw: a quote holding a table, a nested quote or a task list o
     '引用框裡有待辦清單，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
   ]);
 }, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> > inner\n\n> - [ ] task\n\nOmega.\n' });
-check('v3300 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place says nothing extra', DESKTOP, async (page) => {
+check('v3310 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place says nothing extra', DESKTOP, async (page) => {
   await gutterMenu(page, '.ed-block[data-block-type="blockquote"]', 'MD 原始碼');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-raw-hint').textContent), 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消');
-}, { md: V3300_MD });
+}, { md: V3310_MD });
 
-// ── v3.31.0: 「有新版本」 on the Windows zip's edit page ─────────────────────
+// ── v3.32.0: 「有新版本」 on the Windows zip's edit page ─────────────────────
 // (approved preview KkuZwMgiDxKuceVPsEWrh4, option A). GitHub is faked by
 // page.route (nothing leaves this machine); each check gets its own
 // settings.json, written before the page loads (opts.before).
-const V3310_ZIP = 'https://github.com/helping-ai-workflow/md2doc/releases/download/v3.32.0/md2doc-win-x64-v3.32.0.zip';
-const V3310_RELEASE = { tag_name: 'v3.32.0', assets: [{ name: 'md2doc-win-x64-v3.32.0.zip', browser_download_url: V3310_ZIP }] };
-const V3310_MD = '# Doc\n\nAlpha.\n\nOmega.\n';
-function v3310(o) {
+const V3320_ZIP = 'https://github.com/helping-ai-workflow/md2doc/releases/download/v3.32.0/md2doc-win-x64-v3.32.0.zip';
+const V3320_RELEASE = { tag_name: 'v3.32.0', assets: [{ name: 'md2doc-win-x64-v3.32.0.zip', browser_download_url: V3320_ZIP }] };
+const V3320_MD = '# Doc\n\nAlpha.\n\nOmega.\n';
+function v3320(o) {
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-upd-'));
   const opts = {
-    md: V3310_MD,
+    md: V3320_MD,
     srv: Object.assign({ configDir: cfg }, o.zip === false ? {} : { updateCheck: { current: '3.31.0' } }),
     before: async (page, boot, context) => {
       const file = path.join(cfg, 'settings.json');
@@ -18565,7 +18681,7 @@ function v3310(o) {
         const r = route.request();
         page.__ghReqs.push({ url: r.url(), method: r.method(), headers: r.headers() });
         if (o.reply === 'offline') return route.abort('internetdisconnected');
-        const reply = o.reply || { status: 200, body: V3310_RELEASE };
+        const reply = o.reply || { status: 200, body: V3320_RELEASE };
         return route.fulfill({ status: reply.status, headers: Object.assign({ 'content-type': 'application/json',
           'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After, X-RateLimit-Reset' }, reply.headers || {}),
         body: JSON.stringify(reply.body || {}) });
@@ -18576,8 +18692,8 @@ function v3310(o) {
   opts.cfg = cfg;
   return opts;
 }
-const v3310Settings = (opts) => JSON.parse(fs.readFileSync(path.join(opts.cfg, 'settings.json'), 'utf8')).update;
-const v3310Banner = (page) => page.evaluate(() => {
+const v3320Settings = (opts) => JSON.parse(fs.readFileSync(path.join(opts.cfg, 'settings.json'), 'utf8')).update;
+const v3320Banner = (page) => page.evaluate(() => {
   const b = document.querySelector('.ed-update');
   if (!b) return null;
   const tb = document.querySelector('.ed-toolbar').getBoundingClientRect();
@@ -18587,100 +18703,100 @@ const v3310Banner = (page) => page.evaluate(() => {
     layoutBelow: Math.round(document.querySelector('.page-layout').getBoundingClientRect().top) === Math.round(r.bottom),
     steps: !b.querySelector('.ed-update-steps').hidden };
 });
-const V3310_A = v3310({});
-check('v3310 update: a newer release shows the banner under the toolbar after one plain GET', DESKTOP, async (page) => {
+const V3320_A = v3320({});
+check('v3320 update: a newer release shows the banner under the toolbar after one plain GET', DESKTOP, async (page) => {
   await wait(2200);
   assert.strictEqual(page.__ghReqs.length, 1, 'one request');
   const q = page.__ghReqs[0];
   assert.strictEqual(q.method + ' ' + q.url, 'GET https://api.github.com/repos/helping-ai-workflow/md2doc/releases/latest');
   assert.deepStrictEqual(['cookie', 'referer', 'authorization'].filter((h) => q.headers[h] !== undefined), [], 'no cookie, referrer or login');
   assert.ok(!/3\.31\.0/.test(JSON.stringify(q)), 'the running version is not sent');
-  assert.deepStrictEqual(await v3310Banner(page), { text: 'md2doc 3.32.0 已推出　你用的是 3.31.0。', dl: V3310_ZIP,
+  assert.deepStrictEqual(await v3320Banner(page), { text: 'md2doc 3.32.0 已推出　你用的是 3.31.0。', dl: V3320_ZIP,
     log: 'https://github.com/helping-ai-workflow/md2doc/blob/main/CHANGELOG.md', belowToolbar: true, layoutBelow: true, steps: false });
-  const st = v3310Settings(V3310_A);
-  assert.deepStrictEqual([st.latest, st.asset, st.backoffUntil, Math.abs(Date.now() - st.lastCheck) < 60000], ['3.32.0', V3310_ZIP, 0, true]);
-}, V3310_A);
-const V3310_DL = v3310({});
-check('v3310 update: 下載新版 opens the zip in a new tab and shows the three steps; the caret stays', DESKTOP, async (page, boot) => {
+  const st = v3320Settings(V3320_A);
+  assert.deepStrictEqual([st.latest, st.asset, st.backoffUntil, Math.abs(Date.now() - st.lastCheck) < 60000], ['3.32.0', V3320_ZIP, 0, true]);
+}, V3320_A);
+const V3320_DL = v3320({});
+check('v3320 update: 下載新版 opens the zip in a new tab and shows the three steps; the caret stays', DESKTOP, async (page, boot) => {
   await wait(2200);
   await focusSurface(page, 'Alpha.', 3);
   const popup = page.context().waitForEvent('page');
   await page.click('.ed-update-dl');
   const tab = await popup;
-  assert.strictEqual(tab.url(), V3310_ZIP);
-  const b = await v3310Banner(page);
+  assert.strictEqual(tab.url(), V3320_ZIP);
+  const b = await v3320Banner(page);
   assert.strictEqual(b.steps, true, 'the steps are shown');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-update-steps ol').textContent),
     '把 zip 解壓到新資料夾（例如 下載\\md2doc-3.32.0\\）。打開新資料夾裡的 md2doc.exe，按 設為 .md 的預設程式。關掉所有 md2doc 編輯頁，再刪掉舊資料夾。');
   await page.bringToFront();
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpZha.\n\nOmega.\n');
-}, V3310_DL);
-const V3310_X = v3310({});
-check('v3310 update: × hides it until tomorrow; a reload today asks nothing and shows nothing', DESKTOP, async (page, boot) => {
+}, V3320_DL);
+const V3320_X = v3320({});
+check('v3320 update: × hides it until tomorrow; a reload today asks nothing and shows nothing', DESKTOP, async (page, boot) => {
   await wait(2200);
   await page.click('.ed-update-close'); await wait(300);
-  assert.strictEqual(await v3310Banner(page), null);
+  assert.strictEqual(await v3320Banner(page), null);
   const tomorrow = new Date(); tomorrow.setHours(24, 0, 0, 0);
-  assert.strictEqual(v3310Settings(V3310_X).snoozeUntil, tomorrow.getTime());
+  assert.strictEqual(v3320Settings(V3320_X).snoozeUntil, tomorrow.getTime());
   await page.goto(boot.url, { waitUntil: 'load' }); await wait(2200);
-  assert.strictEqual(await v3310Banner(page), null);
+  assert.strictEqual(await v3320Banner(page), null);
   assert.strictEqual(page.__ghReqs.length, 1, 'no second request the same day');
-}, V3310_X);
-const V3310_SKIP = v3310({});
-check('v3310 update: ⋯ → 這一版不再提醒 keeps that version quiet; ⋯ → 不再檢查更新 switches the check off', DESKTOP, async (page, boot) => {
+}, V3320_X);
+const V3320_SKIP = v3320({});
+check('v3320 update: ⋯ → 這一版不再提醒 keeps that version quiet; ⋯ → 不再檢查更新 switches the check off', DESKTOP, async (page, boot) => {
   await wait(2200);
   await page.click('.ed-update-more'); await wait(150);
   assert.strictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-update-pop button')].map((b) => b.textContent).join('|')),
     '這一版不再提醒|不再檢查更新');
   await page.click('.ed-update-skip'); await wait(300);
-  assert.strictEqual(await v3310Banner(page), null);
-  assert.strictEqual(v3310Settings(V3310_SKIP).skip, '3.32.0');
+  assert.strictEqual(await v3320Banner(page), null);
+  assert.strictEqual(v3320Settings(V3320_SKIP).skip, '3.32.0');
   // A newer one than the skipped version is offered again.
-  fs.writeFileSync(path.join(V3310_SKIP.cfg, 'settings.json'), JSON.stringify({ update: Object.assign(v3310Settings(V3310_SKIP), { latest: '3.33.0' }) }));
+  fs.writeFileSync(path.join(V3320_SKIP.cfg, 'settings.json'), JSON.stringify({ update: Object.assign(v3320Settings(V3320_SKIP), { latest: '3.33.0' }) }));
   await page.goto(boot.url, { waitUntil: 'load' }); await wait(600);
-  assert.strictEqual((await v3310Banner(page)).text, 'md2doc 3.33.0 已推出　你用的是 3.31.0。');
+  assert.strictEqual((await v3320Banner(page)).text, 'md2doc 3.33.0 已推出　你用的是 3.31.0。');
   await page.click('.ed-update-more'); await wait(150);
   await page.click('.ed-update-off'); await wait(300);
-  assert.strictEqual(v3310Settings(V3310_SKIP).enabled, false);
+  assert.strictEqual(v3320Settings(V3320_SKIP).enabled, false);
   await page.goto(boot.url, { waitUntil: 'load' }); await wait(600);
-  assert.strictEqual(await v3310Banner(page), null);
-}, V3310_SKIP);
-check('v3310 update: a check already made today asks nothing; its result still shows', DESKTOP, async (page) => {
+  assert.strictEqual(await v3320Banner(page), null);
+}, V3320_SKIP);
+check('v3320 update: a check already made today asks nothing; its result still shows', DESKTOP, async (page) => {
   await wait(2200);
   assert.strictEqual(page.__ghReqs.length, 0);
-  assert.strictEqual((await v3310Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
-}, v3310({ state: () => ({ lastCheck: Date.now() - 1000, latest: '3.32.0', asset: V3310_ZIP }) }));
-const V3310_RL = v3310({ reply: { status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'retry-after': '7200' } } });
-check('v3310 update: GitHub\'s rate limit shows nothing and waits as long as it says', DESKTOP, async (page) => {
+  assert.strictEqual((await v3320Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
+}, v3320({ state: () => ({ lastCheck: Date.now() - 1000, latest: '3.32.0', asset: V3320_ZIP }) }));
+const V3320_RL = v3320({ reply: { status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'retry-after': '7200' } } });
+check('v3320 update: GitHub\'s rate limit shows nothing and waits as long as it says', DESKTOP, async (page) => {
   await wait(2200);
-  assert.strictEqual(await v3310Banner(page), null);
-  const st = v3310Settings(V3310_RL);
+  assert.strictEqual(await v3320Banner(page), null);
+  const st = v3320Settings(V3320_RL);
   assert.ok(Math.abs(st.backoffUntil - (Date.now() + 7200 * 1000)) < 60000, 'backoffUntil ' + st.backoffUntil);
   assert.ok(Math.abs(Date.now() - st.lastCheck) < 60000, 'lastCheck');
   assert.strictEqual(st.latest, undefined);
-}, V3310_RL);
-const V3310_OFF = v3310({ reply: 'offline' });
-check('v3310 update: offline shows nothing and tries again a day later', DESKTOP, async (page) => {
+}, V3320_RL);
+const V3320_OFF = v3320({ reply: 'offline' });
+check('v3320 update: offline shows nothing and tries again a day later', DESKTOP, async (page) => {
   await wait(2200);
   assert.strictEqual(page.__ghReqs.length, 1);
-  assert.strictEqual(await v3310Banner(page), null);
-  const st = v3310Settings(V3310_OFF);
+  assert.strictEqual(await v3320Banner(page), null);
+  const st = v3320Settings(V3320_OFF);
   assert.deepStrictEqual([st.backoffUntil, Math.abs(Date.now() - st.lastCheck) < 60000], [0, true]);
-}, V3310_OFF);
-check('v3310 update: the same version shows nothing', DESKTOP, async (page) => {
+}, V3320_OFF);
+check('v3320 update: the same version shows nothing', DESKTOP, async (page) => {
   await wait(2200);
-  assert.strictEqual(await v3310Banner(page), null);
-}, v3310({ reply: { status: 200, body: { tag_name: 'v3.31.0', assets: [] } } }));
-check('v3310 update: an npm install never asks GitHub and has no switch', DESKTOP, async (page) => {
+  assert.strictEqual(await v3320Banner(page), null);
+}, v3320({ reply: { status: 200, body: { tag_name: 'v3.31.0', assets: [] } } }));
+check('v3320 update: an npm install never asks GitHub and has no switch', DESKTOP, async (page) => {
   await wait(2200);
   assert.strictEqual(page.__ghReqs.length, 0);
   await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
   assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('#ed-update-switch'), document.querySelector('.ed-shortcuts-foot').textContent]),
     [false, 'Mac 上 Ctrl 換成 ⌘。']);
-}, v3310({ zip: false }));
-const V3310_SW = v3310({ state: { enabled: false } });
-check('v3310 update: the shortcut sheet shows this version and the 檢查更新 switch; switching it on checks at once', DESKTOP, async (page) => {
+}, v3320({ zip: false }));
+const V3320_SW = v3320({ state: { enabled: false } });
+check('v3320 update: the shortcut sheet shows this version and the 檢查更新 switch; switching it on checks at once', DESKTOP, async (page) => {
   await wait(2200);
   assert.strictEqual(page.__ghReqs.length, 0, 'switched off: no request');
   await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
@@ -18689,13 +18805,13 @@ check('v3310 update: the shortcut sheet shows this version and the 檢查更新 
     return [document.querySelector('.ed-shortcuts-update').textContent, cb.checked, cb.getAttribute('role')];
   }), ['md2doc 3.31.0 · 檢查更新', false, 'switch']);
   await page.click('#ed-update-switch'); await wait(1200);
-  assert.strictEqual(v3310Settings(V3310_SW).enabled, true);
+  assert.strictEqual(v3320Settings(V3320_SW).enabled, true);
   assert.strictEqual(page.__ghReqs.length, 1, 'checked at once');
   await page.keyboard.press('Escape'); await wait(300);
-  assert.strictEqual((await v3310Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
-}, V3310_SW);
-check('v3310 update: the screenshot mode hides the banner', DESKTOP, async (page) => {
+  assert.strictEqual((await v3320Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
+}, V3320_SW);
+check('v3320 update: the screenshot mode hides the banner', DESKTOP, async (page) => {
   await wait(600);
   await page.locator('.reader-sidebar #capture-mode-toggle').click(); await wait(300);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update')).display), 'none');
-}, v3310({ state: () => ({ lastCheck: Date.now(), latest: '3.32.0', asset: V3310_ZIP }) }));
+}, v3320({ state: () => ({ lastCheck: Date.now(), latest: '3.32.0', asset: V3320_ZIP }) }));

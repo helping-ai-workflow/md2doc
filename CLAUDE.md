@@ -6,22 +6,23 @@ Single-file renderer. Everything lives in `lib/md2doc.js`:
 
 Every row carries an ANCHOR — a string you can `grep -n` for — because line
 numbers here go stale fast and silently. Five of the six rows were wrong by
-thousands of lines until v3.6.0 Task 18 re-measured them. **Re-derive from the
-anchor; do not trust the number.** Ranges below are measured against the lib
-in the commit that adds this sentence, a 6242-line file.
+thousands of lines until v3.6.0 Task 18 re-measured them, and again (a 6242-line
+measurement against a 9527-line file) until v3.30.0 re-measured every row.
+**Re-derive from the anchor; do not trust the number.** Ranges below are measured
+against the lib in the commit that adds this sentence, a 9613-line file.
 
 | Region | Purpose | Range — anchor to `grep -n` |
 |---|---|---|
-| Top | `require`s, deferred-diagram placeholder constants, inline-script tag discovery (WaveDrom / Mermaid, `firstExistingPath` → `safeResolve` → `inlineScriptTag`), KaTeX CSS inlining | 1–176 — `function inlineScriptTag(` (107); ends at the `── marked setup` banner |
-| `marked` setup | Subscript / superscript inline extensions + `marked-katex-extension`, installed once at require time (see the comment there for why not per-call) | 177–442 — `marked.use({` (196) |
-| `renderMarkdown()` | The one exported function. **Every row below is nested inside it**, which is why their line numbers move whenever anything above them does | 443–5932 — `async function renderMarkdown(` (443); `module.exports = { renderMarkdown };` (5933) |
-| ⤷ Asset inlining | `SRC_DIR` + `inlineImageSrc` / `inlineImagesInHtmlChunk` — local image srcs resolved against the **source markdown** and base64-inlined as `data:` URIs | 476–700 — `// ── Local image assets` (476); ends just above `let bodyHtml` (701) |
-| ⤷ Custom renderer + TOC | `renderer.image` / `html` / `code` / `heading` / `paragraph` / `text` / `listitem` / `blockquote` / `table`, `buildTocTree`, the section index fed to search | 701–1265 — `const renderer = new Renderer();` (720), `function buildTocTree(` (759) |
-| ⤷ HTML template | The `<!DOCTYPE html>` template literal the rest of the output is assembled into | 1266–5899 — `// ── HTML template` (1266), `const html = ` + backtick (2245), closing `</html>` + backtick (5899) |
-| ⤷ `<style>` block | Embedded CSS for HTML output | 2251–3935 — `<style>` (2251) to its `</style>` (3935) |
-| ⤷ `<script>` reader runtime | Search / scroll-sync / TOC collapse / sidebar drawer / zoom-resize scroll anchoring / diagram lightbox / diagram readability floor (`applyDiagramScale`) | 3985–5897 — `<!-- Reader runtime -->` (3985) to its `</script>` (5897) |
-| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeWaveDromBody` / `bakeMermaidHtml` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` — the async post-passes that resolve the deferred-diagram placeholders | 5935–6171 — `async function bakeGraphviz(` (5974) |
-| Output dispatch / CLI | `.html` write or puppeteer-driven `.pdf` export | 6173–6242 (end) — `// ── CLI` (6173), `const [,, src, dst] = process.argv;` (6175) |
+| Top | `require`s, deferred-diagram placeholder constants, inline-script tag discovery (WaveDrom / Mermaid, `firstExistingPath` → `safeResolve` → `inlineScriptTag`), KaTeX CSS inlining | 1–183 — `function inlineScriptTag(` (114); ends at the `── marked setup` banner (184) |
+| `marked` setup | Subscript / superscript inline extensions + `marked-katex-extension`, md2doc's own inline math rule, citations, installed once at require time (see the comment there for why not per-call) | 184–994 — `marked.use({` (251, the first of three) |
+| `renderMarkdown()` | The one exported function. **Every row below is nested inside it**, which is why their line numbers move whenever anything above them does | 995–8800 — `async function renderMarkdown(` (995); `module.exports = {` (8805) |
+| ⤷ Asset inlining | `SRC_DIR` + `inlineImageSrc` / `inlineImagesInHtmlChunk` — local image srcs resolved against the **source markdown** and base64-inlined as `data:` URIs | 1049–1273 — `// ── Local image assets` (1049); ends just above `let bodyHtml` (1274) |
+| ⤷ Custom renderer + TOC | `renderer.image` / `html` / `code` / `heading` / `paragraph` / `text` / `listitem` / `blockquote` / `table`, `buildTocTree`, the section index fed to search, the edit-mode per-part loop and its bakes, `partsOnly`'s early return | 1274–2252 — `const renderer = new Renderer();` (1299), `function buildTocTree(` (1368), `if (opts.editMode && opts.partsOnly)` (2245) |
+| ⤷ HTML template | The `<!DOCTYPE html>` template literal the rest of the output is assembled into | 2253–8754 — `// ── HTML template` (2253), `const html = ` + backtick (3333), closing `</html>` + backtick (8754) |
+| ⤷ `<style>` block | Embedded CSS for HTML output | 3339–6017 — `<style>` (3339) to its `</style>` (6017) |
+| ⤷ `<script>` reader runtime | Search / scroll-sync / TOC collapse / sidebar drawer / zoom-resize scroll anchoring / diagram lightbox / diagram readability floor (`applyDiagramScale`) | 6067–8752 — `<!-- Reader runtime -->` (6067) to its `</script>` (8752) |
+| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeWaveDromBody` / `bakeEditMermaidParts` / `bakeMermaidHtml` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` — the async post-passes that resolve the deferred-diagram placeholders | 8811–9389 — `async function bakeGraphviz(` (8903) |
+| Output dispatch / CLI | `.html` write or puppeteer-driven `.pdf` export | 9390–9613 (end) — `// ── CLI` (9390), `const args = process.argv.slice(2);` (9397) |
 
 **Reader diagrams are drawn at render time (open-time perf).** The reader page ships no
 WaveDrom or Mermaid engine: `bakeWaveDromBody(` draws every ```` ```wavedrom ```` fence in Node
@@ -31,9 +32,10 @@ light and dark in the bake Chromium (the drawio browser), light in the host, dar
 `<template data-md2doc-mermaid-dark>` after it; `lib/theme/runtime.js` swaps the two as markup
 (`bakedMermaid`). Either one falls back to the old in-browser drawing (engine embedded) when it
 cannot bake: a source the codec cannot read, `WAVEDROM_JS` / `WAVEDROM_SKIN_JS` set, no Chromium
-(`[WARN] mermaid not pre-rendered`). Edit mode is untouched (live engines, `renderMermaid`).
-`test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget and the parity with
-the live drawing.
+(`[WARN] mermaid not pre-rendered`). Edit mode: WaveDrom stays live; Mermaid is baked too since
+v3.30.0 when the server is built with `mermaidBake` (below), and the diagram panel's preview stays
+live (`renderMermaid`). `test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget
+and the parity with the live drawing.
 
 **Render-time perf (v3.23.0).** Four rules the speed depends on; each has a test.
 - *draw.io*: `lib/drawio.js` keeps ONE viewer page per browser (`viewerPageEntry(`; diagrams drawn one
@@ -62,6 +64,47 @@ the live drawing.
   `test/cli-pdf.test.js` (in `npm test`) compares the PDF with one printed after the old 2.5 s sleep,
   dates, `/ID` and Chromium's `(nodeNNN)` structure ids blanked (those count DOM nodes the renderer
   made, so they move with whatever else ran in that browser).
+
+**Edit-page render perf (v3.30.0).** Four rules; each has a test.
+- *Delta answers*: `POST /api/render` numbers each answer (`render`); a body naming one the server
+  still keeps (`base`, the last `RENDERS_KEPT` = 8 per file, `keepRender(`) is answered
+  `{ render, base, delta }` (`lib/editor/render-delta.js`: prefix / suffix / middle of parts, blocks
+  and the TOC's sections, a kept suffix part's `data-block-id` moved by `idDelta`, a kept block's lines
+  by `lineDelta`). The server sends a delta only after `decodesTo(` proved it decodes to the render
+  exactly; anything else is the full `{ parts, blocks, toc, render }`. `client.js`'s
+  `resolveRenderAnswer(` decodes against the base that request sent (`renderBase`, a `snapshot(` the
+  editor never touches) and asks again without a base if a decode ever fails; everything after it reads
+  the full `j` as before. The draw.io refresh's own `/api/render` sends no base. Rows: `render-delta.test.js`
+  (in `npm test`), the delta row of `editor-server.test.js`, `v3300 delta` in `editor-click`.
+- *partsOnly*: `/api/render` renders with `partsOnly` (`renderEdit(…, true)`), which returns right after
+  the edit-mode parts, blocks, drawioRefs and TOC are built (`if (opts.editMode && opts.partsOnly)`):
+  the reader page around them was 4.7 MB built, baked and themed per commit, then thrown away. GET /edit
+  still renders the page. Also per render: `footnoteDefLineStart(` (spec-syntax.js) replaces a regex
+  marked's paragraph `start()` ran over the whole rest of the document, and `dotSvgMemo` lays each distinct
+  dot source out once per process.
+- *Gap extras*: `patchableDom(` lets a patch through when `.content` holds, besides the last render's
+  blocks, the transient being committed or a paragraph split's right half (id-less children that each
+  forced a full redraw, ~0.5–2.4 s on a spec) and every such child sits inside the span the patch replaces
+  (`gapExtrasFit(`); `applyPatch(`'s `extras` are removed with the span (`transient = null` for the
+  transient), exactly what the full redraw's innerHTML did to them. A provisional list item, a clone, a
+  moved or a missing block still fall back. Rows: `v3300 split` / `v3300 transient` in `editor-click`,
+  the `v3.30.0 diff renders` journey scenario.
+- *Baked Mermaid on the edit page*: with `createEditorServer({ mermaidBake: true })` (only
+  `lib/editor/cli.js` passes it, like `prerender`; tests that want it pass it, `mermaidBakeWait` draws
+  before answering), `renderMarkdown`'s edit-mode loop hands its mermaid jobs to `bakeEditMermaidParts(`:
+  `lib/mermaid-bake.js` draws each distinct source light and dark on ONE page per bake browser (the draw.io
+  viewer page's pattern) and keeps it in the session memo. A miss is drawn in the BACKGROUND (an open never
+  waits for Chromium to start; a commit waits once the page is up, `memo.warm`); a host already drawn
+  becomes the reader's markup (light in the host, dark in `<template data-md2doc-mermaid-dark>`,
+  `data-md2doc-baked`, `data-md2doc-src`), and when every host is, the page ships no engine.
+  `takePrerender(` renders afresh when its prerender's pending diagrams have all landed since.
+  `lib/theme/runtime.js`'s `adoptMermaids(` takes a baked fresh host's two renders from its markup
+  (`bakedPair(`, remembered by source: the diagram panel's cancel restores a copy taken while dark) and
+  `__md2docThemeMermaid` needs no engine for them; `__md2docInitDiagrams` asks it first, and
+  `ensureDiagramEngines(` loads the engine only for a `.mermaid:not([data-md2doc-baked])`. Rows: the
+  `v3300 mermaid` checks in `editor-click`, `test/editor-render-perf.test.js` (`test:browser` and
+  `test:browser:perf`: the spec commit's delta size, patch and key-to-drawn budget, and the 10-diagram full
+  redraw drawing nothing in the page).
 
 **Edit-page screenshot mode (v3.21.1; trigger moved in v3.21.3).** The reader's own
 `#capture-mode-toggle` (📷 in the outline's `.toc-header-actions`, beside Expand / Collapse all; on a
@@ -129,7 +172,7 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
 - Tests: `v3290` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.29.0 in place` journey
   scenario (one CRLF document, four edits, undo), `front-matter-edit.test.js`, rows in `inline-md.test.js` / `md2doc.test.js`.
 
-**Lists and fenced code inside a quote / callout, in place (v3.30.0, approved preview Gnp7vmRxo9F7T6jkx9rGpT, batch 1).**
+**Lists and fenced code inside a quote / callout, in place (v3.31.0, approved preview Gnp7vmRxo9F7T6jkx9rGpT, batch 1).**
 The quote stays ONE block whose `.ed-quote-body` is one surface (v3.28.0); it may now hold `<ul>` / `<ol>` (tight, inline items,
 one sublist at an item's end) and fenced code. `prepareQuoteBody(` (client.js, at arm time) writes the file's list style onto the
 body (`data-ed-list-style`, from inline-md.js's `quoteListStyleOf(`: bullet, `.`/`)`, `1. 2.` or `1. 1.`, the sublist indent,
@@ -143,8 +186,8 @@ paragraph leaves the box (`settleEnterSource` + `openEdgeParagraph`). An island 
 writes `quotePrefixed(` lines, the body is DISARMED while it is open (`data-ed-qcode-open`, so no surface handler's
 `closest('.ed-wys-armed')` takes the host's keys) and re-armed by `endCodeEditVisual(`. Anything else in a quote (table,
 nested quote = batch 2, task item, diagram, loose item) keeps MD 原始碼, and the box says why (`quoteRawReason(`, ahead of
-the hint; not when opened from ⠿ → MD 原始碼). Tests: `v3300` rows in editor-click (both engines; the IME row Chromium only),
-the `v3.30.0 quote` journey scenario (CRLF, two edits, undo), rows in inline-md.test.js.
+the hint; not when opened from ⠿ → MD 原始碼). Tests: `v3310 quote` rows in editor-click (both engines; the IME row Chromium only),
+the `v3.31.0 quote` journey scenario (CRLF, two edits, undo), rows in inline-md.test.js.
 
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
@@ -159,7 +202,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the last one since v3.29.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the next one since v3.29.0, the last two since v3.30.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -180,7 +223,9 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/editor/renumber.js` (v3.28.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
 | `lib/spec-template.js` (v3.28.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
 | `lib/editor/front-matter-edit.js` (v3.29.0) | 文件資訊 edited in place, the pure core: `fieldsOf(blockLines)` (each key with its line index in the block, nested values and comments kept out; the key / close patterns equal `spec-syntax.js`'s, a unit row compares them) and `fieldLine(key, value)` (one `key: value` line, double-quoted only where YAML would read it otherwise; every written value reads back through `parseFrontMatter`). UMD: `window.md2docFrontMatterEdit`, injected by `server.js` like `block-catalog.js`, never a closing script tag in it; tested by `test/front-matter-edit.test.js` | `function fieldsOf(` |
-| `lib/editor/update-notice.js` (v3.31.0) | The Windows zip's 「有新版本」, the pure core (approved preview KkuZwMgiDxKuceVPsEWrh4, option A + B-lite): `CHECK_URL` (the ONE request: GET of GitHub's latest release, sent by the edit page with `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, no version), `shouldCheck` (once a day, not while off or backing off), `readRelease` (tag + the `md2doc-win-x64-vX.Y.Z.zip` asset, github.com only), `afterResponse` / `afterFailure` (silent; 403 / 429 back off by `Retry-After` / `X-RateLimit-Reset`, a week at most), `offerOf` (newer, not `skip`ped, not snoozed by ×), `cleanPatch` (what `POST /api/update` keeps). State: settings.json's `update` object (`readUpdate` / `writeUpdate` in settings.js), read by the launcher too (`windows/launcher/src/update.rs`, no network; its field names are a contract). On only when `lib/editor/cli.js`'s `portableUpdateCheck(` sees `MD2DOC_PORTABLE` (set by `launch.rs`) and neither `MD2DOC_NO_UPDATE_CHECK=1` nor a `no-update-check` file beside md2doc.exe; then the server injects this UMD (`window.md2docUpdateNotice`) and `ED.update`. client.js draws `.ed-update` before `.page-layout` (in flow; in `CAPTURE_HIDE_EDITOR`) and the 檢查更新 switch at the shortcut sheet's foot (`buildUpdateSwitch(`). Tests: `test/update-notice.test.js`, `v3310` rows in editor-click (GitHub faked by `page.route`, set up in the runner's `opts.before`), `update::tests` in the launcher | `function offerOf(` |
+| `lib/editor/render-delta.js` (v3.30.0) | POST /api/render's delta against a render the page holds: `encode` / `decode` (prefix, suffix, middle of parts, blocks and TOC sections; `shiftBlockIds` for a kept suffix part), `decodesTo` (the server's proof before it sends one), `snapshot` (the page's untouchable copy of its base). UMD: `window.md2docRenderDelta`, injected by `server.js` right after patchmap.js, never a closing script tag in it; tested by `test/render-delta.test.js` | `function decodesTo(` |
+| `lib/mermaid-bake.js` (v3.30.0) | Mermaid for the edit page, drawn by the server: `createMermaidMemo` (by SHA-256 of the source, LRU, `inflight`, `idle()`, `warm`), `bakeMermaidSources` (misses drawn in the background on one page per bake browser, light then dark, ids `md2doc-mermaid-<hash>-l` / `-d`), `BAKE_BODY_STYLE` (the reader's body font, compared with the page's by a unit row). Called by `bakeEditMermaidParts(` in `lib/md2doc.js` | `function bakeMermaidSources(` |
+| `lib/editor/update-notice.js` (v3.32.0) | The Windows zip's 「有新版本」, the pure core (approved preview KkuZwMgiDxKuceVPsEWrh4, option A + B-lite): `CHECK_URL` (the ONE request: GET of GitHub's latest release, sent by the edit page with `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, no version), `shouldCheck` (once a day, not while off or backing off), `readRelease` (tag + the `md2doc-win-x64-vX.Y.Z.zip` asset, github.com only), `afterResponse` / `afterFailure` (silent; 403 / 429 back off by `Retry-After` / `X-RateLimit-Reset`, a week at most), `offerOf` (newer, not `skip`ped, not snoozed by ×), `cleanPatch` (what `POST /api/update` keeps). State: settings.json's `update` object (`readUpdate` / `writeUpdate` in settings.js), read by the launcher too (`windows/launcher/src/update.rs`, no network; its field names are a contract). On only when `lib/editor/cli.js`'s `portableUpdateCheck(` sees `MD2DOC_PORTABLE` (set by `launch.rs`) and neither `MD2DOC_NO_UPDATE_CHECK=1` nor a `no-update-check` file beside md2doc.exe; then the server injects this UMD (`window.md2docUpdateNotice`) and `ED.update`. client.js draws `.ed-update` before `.page-layout` (in flow; in `CAPTURE_HIDE_EDITOR`) and the 檢查更新 switch at the shortcut sheet's foot (`buildUpdateSwitch(`). Tests: `test/update-notice.test.js`, `v3320 update` rows in editor-click (GitHub faked by `page.route`, set up in the runner's `opts.before`), `update::tests` in the launcher | `function offerOf(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
@@ -274,21 +319,23 @@ either one, take the first hit, and you land thousands of lines from the region.
 The two tags are NOT symmetric about WHERE the decoy sits, which is why they are
 spelled out separately rather than under one sentence.
 
-- `</script>` — `grep -n '</script>' lib/md2doc.js` prints **seven** lines today:
-  **112, 153, 1007, 1364, 3973, 3986, 5897**. First-hit readers land on **112**,
-  inside `inlineScriptTag`. **3986 is the sixth occurrence, not the first**: it is
-  `<script id="reader-section-data" …>…</script>`, a one-line JSON data tag that
-  opens AND closes between the `<!-- Reader runtime -->` marker and the runtime's
-  own `<script>` at 3987 — i.e. the decoy that sits INSIDE the region you are
-  aiming at, which is a different hazard from the one grep hands you first. The
-  runtime's own is the LAST `</script>` before `</body>`; or anchor on `})();` +
-  `</script>` at 5896–5897.
+- `</script>` — `grep -n '</script>' lib/md2doc.js` prints **nine** lines today:
+  **119, 160, 1757, 2260, 2428, 6055, 6068, 8752, 9180**. First-hit readers land on
+  **119**, inside `inlineScriptTag`. **6068 is the seventh occurrence, not the
+  first**: it is `<script id="reader-section-data" …>…</script>`, a one-line JSON
+  data tag that opens AND closes right after the `<!-- Reader runtime -->` marker
+  and before the runtime's own `<script>` at 6069 — i.e. the decoy that sits
+  INSIDE the region you are aiming at, which is a different hazard from the one
+  grep hands you first. The runtime's own is the LAST `</script>` before `</body>`
+  (9180, after it, is a string in `bakeWaveDromBody`); or anchor on `})();` +
+  `</script>` at 8751–8752.
 - `</style>` — here the first hit IS the decoy, and that asymmetry is the point.
-  `grep -n '</style>'` prints exactly **two** lines, **174** and **3935**. Line
-  174 is `` return `<style data-md2doc-math>${css}</style>`; `` inside the KaTeX
-  CSS inliner, **3761 lines** before the real one. The real one is the LAST
-  `</style>` before `</head>` (3937). `<style` (no slash) matches four lines, two
-  of which are prose in comments (4756, 5788).
+  `grep -n '</style>'` prints **three** lines, **181**, **6017** and **9237**. Line
+  181 is `` return `<style data-md2doc-math>${css}</style>`; `` inside the KaTeX
+  CSS inliner, **5836 lines** before the real one; 9237 is the Mermaid bake page's
+  own markup in `renderMermaidSvgs`. The real one is the LAST `</style>` before
+  `</head>` (6019). `<style` (no slash) matches five lines, two of which are prose
+  in comments (7554, 8594) and one (9236) that bake page.
 
 Recipe for both: **last occurrence before the enclosing close tag**, never the
 first occurrence in the file.
@@ -337,7 +384,7 @@ the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long su
 
 CI: `browser.yml` runs a `scope` job (docs-only.sh), then `click-checks` per engine × 4 shards
 (each runs shard i/4 of `reader-click` and then of `editor-click`, `MD2DOC_WORKERS: 4` inside the
-job), and `perf` (the four timing suites plus the edit page's layout count, alone on a runner), then
+job), and `perf` (the four timing suites plus the edit page's layout count and, since v3.30.0, its render timing (`editor-render-perf`), alone on a runner), then
 the required `click`, green only when every job was. `ci.yml` runs `scope`, then two jobs, one
 `- { run: '<part> + <part>' }` matrix line each (`run-suites.js --run`, which the partition test
 parses with the runner's own `parseRun`): `test (main + journey x4)` and `test (runtime x4)`, then the
