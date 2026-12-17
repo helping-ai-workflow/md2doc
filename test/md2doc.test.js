@@ -498,9 +498,11 @@ console.log('md2doc dot WASM test passed');
 // ── --bake-svg produces inert SVG with no diagram-engine runtime ──
 // Capability-gated: needs a usable Chromium. Logs a visible skip if absent —
 // this gates on environment capability, it does not silence a correctness failure.
-(function bakeSvgTest() {
+// puppeteer 25+: executablePath() returns a Promise (awaited, so a missing
+// browser config is a skip, not an unhandled rejection).
+(async function bakeSvgTest() {
   let chromiumOk = true;
-  try { require('puppeteer').executablePath(); }
+  try { await require('puppeteer').executablePath(); }
   catch (_) { chromiumOk = false; }
   if (!chromiumOk) { console.log('[SKIP] bake-svg test: Chromium unavailable in this environment'); return; }
 
@@ -525,7 +527,7 @@ console.log('md2doc dot WASM test passed');
 // Capability-gated on Chromium (like the bake test); logs a visible [SKIP] if absent.
 (async function tocCollapseRestoreTest() {
   let puppeteer;
-  try { puppeteer = require('puppeteer'); puppeteer.executablePath(); }
+  try { puppeteer = require('puppeteer'); await puppeteer.executablePath(); }
   catch (_) { console.log('[SKIP] toc-collapse restore test: Chromium unavailable'); return; }
 
   const tocMd = path.join(tmpDir, 'toc-collapse.md');
@@ -535,7 +537,7 @@ console.log('md2doc dot WASM test passed');
   assert.strictEqual(tr.status, 0, 'toc fixture renders');
 
   const browser = await puppeteer.launch({
-    headless: 'new',
+    headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
   try {

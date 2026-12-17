@@ -1,6 +1,16 @@
 #!/usr/bin/env node
 'use strict';
 
+// v3.31.0: Node.js 22.12+ only (lib/node-version.js); checked before anything
+// else loads, so an older Node gets one plain message, not puppeteer's error.
+{
+  const { nodeTooOld, nodeTooOldMessage } = require('../lib/node-version.js');
+  if (nodeTooOld(process.version)) {
+    process.stderr.write(nodeTooOldMessage(process.version));
+    process.exit(1);
+  }
+}
+
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

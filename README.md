@@ -33,11 +33,16 @@ md2doc 是一個命令列工具（`md2doc`），在哪個資料夾都能用。�
 
 ## 三步開始
 
-**1. 安裝**（需要 Node.js 18 以上）
+**1. 安裝**（需要 **Node.js 22.12 以上**；v3.31.0 起，以前是 18／20）
 
 ```bash
+node -v                                   # 先確認版本：要 v22.12.0 以上
 npm install -g @helping-ai-workflow/md2doc
 ```
+
+`node -v` 比 v22.12.0 舊時，先升級 Node.js：到 [nodejs.org](https://nodejs.org/) 下載 LTS 版安裝，
+或用 nvm：`nvm install 22 && nvm alias default 22`，再重新執行上面的 `npm install -g`。
+在舊版 Node.js 上執行 `md2doc` 會直接印出這段說明並結束。**Windows 免安裝版不受影響**：它自帶 Node.js。
 
 第一次安裝會下載 Chromium（約 170 MB），轉檔時畫 Mermaid 圖、轉 PDF、畫 `.drawio` 圖會用到。
 還沒有 Node.js，或安裝時出現 `EACCES`，見下方[常見問題](#安裝時出現-eacces-permission-denied)。
@@ -85,7 +90,7 @@ md2doc --edit spec.md
   預設程式是別的應用程式時也有這兩項。Windows 11 要先按 **顯示其他選項** 才看得到。
   WSL 裡的檔案也可以（PDF 寫回 WSL 裡的同一個資料夾）。
 
-- 第一次執行時 Windows SmartScreen 可能擋下（程式沒有簽章）：按「其他資訊」→「仍要執行」。
+- 第一次執行時 Windows SmartScreen 會跳出警告，見下方「[第一次執行的 SmartScreen 警告](#第一次執行的-smartscreen-警告)」。
 - draw.io 圖與 PDF 用 Windows 內建的 Microsoft Edge 繪製，不另外下載 Chromium。
 - **WSL 裡的 `.md` 也能直接雙擊開啟、編輯、存檔**（v3.22.0 起）：在檔案總管裡從 `\\wsl.localhost\<發行版>\…`
   （或 `\\wsl$\…`）雙擊即可，同資料夾的圖片、draw.io 檔照常顯示，貼上的圖片存進 WSL 裡的 `assets\`。
@@ -101,7 +106,7 @@ md2doc --edit spec.md
 - 搬移資料夾後，下次開檔會自動把登錄改成新位置；只改路徑，不會把預設程式搶回來。
 - **取消登記** 會移除 md2doc 寫入的機碼（右鍵選單的兩項也一併移除），並清空 `.md`／`.markdown` 的預設程式（不管原本指向哪個程式）：
   之後雙擊 `.md`，Windows 會問你要用哪個應用程式打開。其他程式留在「開啟檔案」清單裡的項目不受影響。
-- **有新版本時會提醒**（v3.32.0 起）：打開 `.md` 後，編輯頁每天最多一次在背景問 GitHub 最新版本；有新版時工具列下方出現一條橫幅
+- **有新版本時會提醒**（v3.33.0 起）：打開 `.md` 後，編輯頁每天最多一次在背景問 GitHub 最新版本；有新版時工具列下方出現一條橫幅
   「md2doc X 已推出」。**下載新版** 直接下載 zip 並列出換版的三個步驟，**看更新內容** 開更新紀錄，× 今天不再提醒，
   ⋯ 裡可選 **這一版不再提醒** 或 **不再檢查更新**。雙擊 `md2doc.exe` 的對話框也會顯示查到的新版本（多一個 **下載新版**），它自己不連網。
   - 送出的只有一個請求：`GET https://api.github.com/repos/helping-ai-workflow/md2doc/releases/latest`，由編輯頁所在的瀏覽器送出
@@ -117,6 +122,20 @@ md2doc --edit spec.md
   移除：先按 **取消登記**，再刪掉資料夾。
 - 整個資料夾約 100 個檔案、解壓後約 110 MB（大部分是內附的 `node.exe`）。第三方套件打包成少數幾個檔案放在 `app\node_modules\`，
   各套件的授權條款集中在 `app\node_modules\THIRD-PARTY-LICENSES.txt`。
+
+### 第一次執行的 SmartScreen 警告
+
+`md2doc.exe` 沒有程式碼簽章，所以從網路下載的版本第一次執行時，Windows 會跳出藍色的
+「**Windows 已保護您的電腦**」視窗，發行者寫「未知的發行者」。這是 Windows 對所有沒有簽章的程式的提醒，不是偵測到病毒。
+
+1. 按視窗裡的 **其他資訊**。
+2. 按出現的 **仍要執行**。
+
+每解壓一個新版本的資料夾，第一次執行時會再出現一次；之後同一個資料夾不會再問。
+
+想完全不出現：解壓**之前**，在下載的 zip 上按右鍵 →「**內容**」→ 勾選下方的「**解除封鎖**」→ 確定，再解壓。
+這會移除 zip 的「從網際網路下載」標記（Mark of the Web），解出來的檔案就不帶這個標記。
+只在你確定 zip 是從本專案的 [GitHub Releases](https://github.com/helping-ai-workflow/md2doc/releases) 下載時這樣做。
 
 ---
 
@@ -256,7 +275,8 @@ Mermaid 用 Chromium 畫，淺色、深色各一份，切換深淺只是換一�
 沒有 Chromium 時，Mermaid 改在讀者打開頁面時才畫（引擎會放進 HTML），轉檔時印出 `[WARN] mermaid not pre-rendered`。
 WaveDrom 不需要 Chromium，只有寫法 md2doc 讀不懂時才改在瀏覽器裡畫。編輯模式（`--edit`）照舊在瀏覽器裡即時畫。
 
-本機圖片（`![](assets/x.png)`、`<img>`、`<picture>`）以 `.md` 所在的資料夾為準，轉檔時內嵌。
+本機圖片（`![](assets/x.png)`、`<img>`、`<picture>`）以 `.md` 所在的資料夾為準，轉檔時內嵌；絕對路徑與 `file:///…` 網址也一樣。
+網址圖片（`https://…`、`http://…`）照原網址顯示，閱讀頁、編輯頁與 PDF 都一樣，看的電腦要連得到那個網址。
 一段只有一張圖、而且圖有標題（`![方塊圖](block.png "圖 1：頂層方塊圖")`）時，標題就是圖說，顯示在圖下方。
 `<details><summary>…</summary>…</details>` 折疊區塊在 PDF 與列印時一律展開。
 

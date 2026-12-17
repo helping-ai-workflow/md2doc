@@ -16749,7 +16749,7 @@ async function main() {
     console.log('journey: v3.30.0 diff renders: mixed gestures leave the page equal to a fresh open — OK');
   }
 
-  if (seg.scenario('v3.31.0 quote: a list and a code block inside a callout, edited in place on a CRLF document')) {
+  if (seg.scenario('v3.32.0 quote: a list and a code block inside a callout, edited in place on a CRLF document')) {
     const doc = '# Spec\r\n\r\n> [!NOTE]\r\n> Check:\r\n>\r\n> - one\r\n> - two\r\n>\r\n> ```js\r\n> a();\r\n> ```\r\n\r\nTail.\r\n';
     const ctx = await newPage(doc);
     const p = ctx.page;
@@ -16774,7 +16774,7 @@ async function main() {
     }
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await p.close(); ctx.srv.close();
-    console.log('journey: v3.31.0 quote: a list and a code block inside a callout, edited in place on a CRLF document — OK');
+    console.log('journey: v3.32.0 quote: a list and a code block inside a callout, edited in place on a CRLF document — OK');
   }
 
   await seg.done();

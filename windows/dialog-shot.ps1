@@ -4,7 +4,7 @@
 #
 #   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered|update>
 #
-# `update` (v3.32.0): a settings.json in a temporary MD2DOC_CONFIG_DIR holds an
+# `update` (v3.33.0): a settings.json in a temporary MD2DOC_CONFIG_DIR holds an
 # update result the edit page would have kept (version 99.0.0), so the dialog
 # shows 有新版本 and its 下載新版 link first (update.rs; it is never pressed).
 #

@@ -3,7 +3,7 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.32.0 — 2026-12-17
+## v3.33.0 — 2026-12-18
 
 ### Added
 
@@ -20,7 +20,7 @@ Windows 免安裝版的「有新版本」提示（介面提案 KkuZwMgiDxKuceVPs
 - **IT 關閉方式**：md2doc 資料夾裡放空檔案 `no-update-check`，或設定 `MD2DOC_NO_UPDATE_CHECK=1`：沒有橫幅、沒有開關、不送請求，對話框也不顯示。
 - 狀態存在 `settings.json`（`MD2DOC_CONFIG_DIR` 或 `~/.md2doc`）的 `update` 物件；啟動器啟動編輯器時設定 `MD2DOC_PORTABLE`。
 
-## v3.31.0 — 2026-12-17
+## v3.32.0 — 2026-12-18
 
 ### Added
 
@@ -34,6 +34,30 @@ Windows 免安裝版的「有新版本」提示（介面提案 KkuZwMgiDxKuceVPs
 - **原始碼框寫明原因**：框裡有表格、巢狀引用、待辦清單或圖表時仍開 MD 原始碼，提示列前面多一句「引用框裡有表格，請在原始碼修改」這類說明。
   從 ⠿ →「MD 原始碼」打開的不加。
 
+## v3.31.0 — 2026-12-18
+
+### Fixed
+
+- **`file:///…` 網址的圖片在編輯頁顯示不出來。** 閱讀頁與 PDF 照常顯示，編輯頁（由 `http://127.0.0.1` 提供）
+  不能讀 `file:` 網址。現在 `file:` 網址的圖片跟相對路徑、絕對路徑一樣在轉檔時內嵌，三處都顯示，HTML 也不再依賴那個檔案。
+  網址圖片（`https://`、`http://`）與 `.md` 資料夾外的相對路徑原本就在編輯頁照常顯示，這次在 Chromium 與 WebKit 都加了檢查。
+
+### Security
+
+- 編輯頁的 CSP 明列 `img-src data: blob: https: http:`；因為 `http:` 也涵蓋編輯伺服器自己的網址，
+  伺服器把所有圖片請求（`Sec-Fetch-Dest: image`）一律回 404，文件裡指向編輯伺服器的 `<img>` 碰不到任何路由。
+
+### Changed
+
+- **npm 安裝版需要 Node.js 22.12 以上**（以前是 18 以上）。用 `node -v` 確認版本；較舊時先升級 Node.js
+  （[nodejs.org](https://nodejs.org/) 的 LTS 版，或 `nvm install 22`），再 `npm install -g @helping-ai-workflow/md2doc`。
+  在舊版 Node.js 上執行 `md2doc` 會印出一段中英文說明並結束，不再是 puppeteer 的錯誤訊息。
+  **Windows 免安裝版不受影響**（自帶 Node.js）。原因：puppeteer 25 起只支援 Node.js 22.12 以上。
+- 相依套件：puppeteer 26.3.0、highlight.js 11.13.0、@hpcc-js/wasm-graphviz 1.32.1、wavedrom 3.11.1。
+  輸出差異只有 Graphviz 的 SVG 把字型名稱裡的 `-` 寫成 `&#45;`、WaveDrom 標籤底色寫成 `white`（原本 `#FFF`）；畫面與 PDF 不變。
+  marked、mermaid、KaTeX 維持原版本：marked 16 起會改變既有文件的解析結果，mermaid 11.16 起狀態圖的標籤會重疊，
+  KaTeX 0.18 被官方標為誤發佈、0.19 不在 marked-katex-extension 支援的範圍內。
+- README 的 Windows 免安裝版多了「第一次執行的 SmartScreen 警告」：為什麼出現、按哪兩下、怎麼在解壓前解除封鎖。
 ## v3.30.0 — 2026-12-17
 
 ### Changed

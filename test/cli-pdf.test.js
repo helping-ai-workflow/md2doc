@@ -212,7 +212,7 @@ async function pdfLayoutChecks(tmp) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cli-pdf-'));
   const puppeteer = require('puppeteer');
   const browser = await puppeteer.launch({
-    headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
   try {
     // 1 + 3: docs/readme/demo.md (Graphviz, Mermaid, WaveDrom, code, tables).

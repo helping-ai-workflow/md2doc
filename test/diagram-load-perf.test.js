@@ -251,7 +251,7 @@ function renderPair(name, md) {
   const b = spawnSync(process.execPath, [LIB, src, out.baked], { cwd: REPO, encoding: 'utf8' });
   assert.strictEqual(b.status, 0, name + ' renders: ' + b.stderr);
   const env = Object.assign({}, process.env, {
-    WAVEDROM_JS: require.resolve('wavedrom/wavedrom.min.js'),
+    WAVEDROM_JS: path.join(path.dirname(require.resolve('wavedrom/package.json')), 'wavedrom.min.js'),
     PUPPETEER_EXECUTABLE_PATH: path.join(tmpDir, 'no-such-browser'),
   });
   const l = spawnSync(process.execPath, [LIB, src, out.live], { cwd: REPO, encoding: 'utf8', env });
