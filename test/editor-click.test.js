@@ -17559,7 +17559,7 @@ check('csp: every engine draws on the edit page with no CSP violation', DESKTOP,
   assert.deepStrictEqual(await page.evaluate(() => window.__cspViolations), []);
 }, { md: CSP_ENGINES_MD });
 
-// ── v3.30.1: images by URL on the edit page ──
+// ── v3.31.0: images by URL on the edit page ──
 // Each image shows on the edit page as it does on the reader page: an https:
 // or http: URL loads from its host (routed here), a relative path outside the
 // .md's folder, an absolute path and a file: URL are inlined at render time.

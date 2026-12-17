@@ -3,7 +3,7 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.30.1 — 2026-12-18
+## v3.31.0 — 2026-12-18
 
 ### Fixed
 
@@ -18,10 +18,15 @@ All notable changes to this project will be documented here. This project adhere
 
 ### Changed
 
-- 需要 Node.js 20 以上（以前寫 18；highlight.js 11.13 與 wavedrom 3.11 要求 20）。
-- 相依套件：highlight.js 11.13.0、@hpcc-js/wasm-graphviz 1.32.1、wavedrom 3.11.1、playwright 1.66.0（測試用）。
-  輸出差異只有 Graphviz 的 SVG 把字型名稱裡的 `-` 寫成 `&#45;`、WaveDrom 標籤底色寫成 `white`（原本 `#FFF`），畫面不變。
-  puppeteer、marked、mermaid、KaTeX 維持原版本（原因見 PR）。
+- **npm 安裝版需要 Node.js 22.12 以上**（以前是 18 以上）。用 `node -v` 確認版本；較舊時先升級 Node.js
+  （[nodejs.org](https://nodejs.org/) 的 LTS 版，或 `nvm install 22`），再 `npm install -g @helping-ai-workflow/md2doc`。
+  在舊版 Node.js 上執行 `md2doc` 會印出一段中英文說明並結束，不再是 puppeteer 的錯誤訊息。
+  **Windows 免安裝版不受影響**（自帶 Node.js）。原因：puppeteer 25 起只支援 Node.js 22.12 以上。
+- 相依套件：puppeteer 26.3.0、highlight.js 11.13.0、@hpcc-js/wasm-graphviz 1.32.1、wavedrom 3.11.1、playwright 1.66.0（測試用）。
+  輸出差異只有 Graphviz 的 SVG 把字型名稱裡的 `-` 寫成 `&#45;`、WaveDrom 標籤底色寫成 `white`（原本 `#FFF`）；畫面與 PDF 不變。
+  marked、mermaid、KaTeX 維持原版本：marked 16 起會改變既有文件的解析結果，mermaid 11.16 起狀態圖的標籤會重疊，
+  KaTeX 0.18 被官方標為誤發佈、0.19 不在 marked-katex-extension 支援的範圍內。
+- README 的 Windows 免安裝版多了「第一次執行的 SmartScreen 警告」：為什麼出現、按哪兩下、怎麼在解壓前解除封鎖。
 ## v3.30.0 — 2026-12-17
 
 ### Changed

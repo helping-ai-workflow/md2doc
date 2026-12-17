@@ -95,7 +95,7 @@ async function drift(page, from, to) {
 
 (async () => {
   const browser = await puppeteer.launch({
-    headless: 'new',
+    headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
   try {
@@ -227,7 +227,7 @@ async function drift(page, from, to) {
     }
     await holdAcross('splitter double-click reset', async () => {
       const s = await splitterCentre();
-      await col.mouse.click(s.x, s.y, { clickCount: 2 });
+      await col.mouse.click(s.x, s.y, { count: 2 });   // puppeteer 25+: `count` (clickCount was removed)
     });
     // At 1440 the column only widens from 1060px on collapse, which crosses no
     // line-count step for this fixture; at 1200 it starts narrower and does.

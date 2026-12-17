@@ -744,7 +744,7 @@ check('theme: the inlined runtime cannot close its own script tag', async () => 
 // ── run ──
 (async () => {
   const only = process.argv[2];
-  browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] });
+  browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] });
   let failed = 0;
   let ran = 0;
   try {

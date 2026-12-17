@@ -221,14 +221,15 @@ assert.strictEqual(D.resolvePageIndex(names, '0'), 0,
 // 沒有 drawio 的文件不得因此開瀏覽器：makeLazyBrowserRef().get() 全程不得被呼叫
 {
   const md2doc = require('../lib/md2doc.js');
-  // 探針：monkey-patch puppeteer.launch 來偵測是否有人嘗試開瀏覽器。
-  // bakeDrawio()/makeLazyBrowserRef() 只有在 data-drawio-src 出現時才會
-  // require('puppeteer')，所以這裡直接檢查 require.cache 不夠可靠（其他測試
-  // 檔可能已經載入過 puppeteer）；改用計數變數配合 monkey-patch launch()。
-  const puppeteer = require('puppeteer');
+  // 探針：monkey-patch lib/chromium.js 的 launchChromium（md2doc 開瀏覽器的唯一入口，
+  // 每次呼叫時才從模組物件取用）來偵測是否有人嘗試開瀏覽器。puppeteer 25 起是 ESM，
+  // require('puppeteer') 拿到的是唯讀的 module namespace，不能再直接改它的 launch。
+  // bakeDrawio()/makeLazyBrowserRef() 只有在 data-drawio-src 出現時才會開瀏覽器，
+  // 所以這裡用計數變數配合 monkey-patch。
+  const chromium = require('../lib/chromium.js');
   let launchCount = 0;
-  const origLaunch = puppeteer.launch;
-  puppeteer.launch = function (...args) {
+  const origLaunch = chromium.launchChromium;
+  chromium.launchChromium = function (...args) {
     launchCount++;
     return origLaunch.apply(this, args);
   };
@@ -238,7 +239,7 @@ assert.strictEqual(D.resolvePageIndex(names, '0'), 0,
     assert.strictEqual(launchCount, 0,
       '沒有 drawio 參照的文件渲染不得開啟瀏覽器，got launchCount=' + launchCount);
   } finally {
-    puppeteer.launch = origLaunch;
+    chromium.launchChromium = origLaunch;
   }
 }
 
@@ -367,7 +368,7 @@ assert.strictEqual(D.resolvePageIndex(names, '0'), 0,
   const fresh = [];
   for (const xml of fixtures) fresh.push(await D.bakeDrawioSvg(xml));   // own browser each
   const browser = await puppeteer.launch({
-    headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
   });
   try {
     const before = D.stats();

@@ -548,3 +548,31 @@ console.log('Task 9 — inference guardrails OK');
         }
     })().catch((e) => { console.error(e); process.exitCode = 1; child.kill('SIGKILL'); });
 }
+
+// v3.31.0: Node.js 22.12+ only. The CLI checks before it loads anything, so
+// an older Node gets one plain zh-TW + English message and exit 1, not a
+// puppeteer error. The decision is pure (lib/node-version.js); the bin's own
+// check is exercised with this Node (which must pass it).
+{
+    const { nodeTooOld, nodeTooOldMessage, MIN_NODE } = require(path.join(REPO, 'lib', 'node-version.js'));
+    assert.strictEqual(MIN_NODE, '22.12.0');
+    for (const v of ['v18.20.8', 'v20.19.5', 'v20.20.2', 'v22.0.0', 'v22.11.9', '21.99.99']) assert.strictEqual(nodeTooOld(v), true, v);
+    for (const v of ['v22.12.0', 'v22.23.5', 'v23.0.0', 'v24.24.0', 'v26.1.0', '', 'garbage']) assert.strictEqual(nodeTooOld(v), false, v);
+    const msg = nodeTooOldMessage('v20.20.2');
+    assert.ok(msg.includes('需要 Node.js 22.12.0 以上，目前是 v20.20.2'), msg);
+    assert.ok(msg.includes('needs Node.js 22.12.0 or newer; this is v20.20.2'), msg);
+    assert.ok(msg.includes('npm install -g @helping-ai-workflow/md2doc'), msg);
+    assert.ok(!nodeTooOld(process.version), 'the suite runs on a supported Node: ' + process.version);
+    const pj = require(path.join(REPO, 'package.json'));
+    assert.strictEqual(pj.engines.node, '>=' + MIN_NODE, 'package.json engines matches the CLI check');
+    const r = spawnSync(process.execPath, [path.join(REPO, 'bin', 'md2doc.js'), '--version'], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    // A fake old Node: the same check the bin runs, on a version string it cannot see here.
+    const old = spawnSync(process.execPath, ['-e',
+        "Object.defineProperty(process, 'version', { value: 'v20.20.2' }); require(" + JSON.stringify(path.join(REPO, 'bin', 'md2doc.js')) + ')',
+        '--', '--version'], { encoding: 'utf8' });
+    assert.strictEqual(old.status, 1, 'exit 1 on an old Node');
+    assert.strictEqual(old.stderr, msg, 'the whole message, nothing else');
+    assert.strictEqual(old.stdout, '', 'no version printed');
+    console.log('v3.31.0 Node 22.12 floor: plain message and exit 1 before anything loads OK');
+}

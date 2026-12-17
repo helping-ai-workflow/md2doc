@@ -818,7 +818,7 @@ function assertNoAutoCloseFor(server, ms) {
       fs.readFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), 'utf8'), { browser: b2 });
     assert.ok(svgs[0].includes('SINGLE_BOX'), 'the replacement draws');
     await ref.close();
-    assert.strictEqual(b2.isConnected(), false, 'close() closes the browser');
+    assert.strictEqual(b2.connected, false, 'close() closes the browser');
     await assert.rejects(ref.get(), /closed/, 'a closed bake browser launches nothing more');
     console.log('server: the bake browser is replaced after a crash and closed by close() — OK');
   }
@@ -1845,7 +1845,7 @@ function assertNoAutoCloseFor(server, ms) {
       assert.notStrictEqual(/'nonce-([^']+)'/.exec(again.headers['content-security-policy'])[1], nonce);
       // The theme the settings folder stores keeps working (its script is nonced too).
       assert.ok(body.includes('<script nonce="' + nonce + '">window.__md2docThemeStore=\'server\';</script>'));
-      // v3.30.1: an image fetch (a document's <img> aimed at this server) is
+      // v3.31.0: an image fetch (a document's <img> aimed at this server) is
       // 404 before any route, with the session cookie; a script fetch is not.
       const asImage = await req(srv.port, 'GET', '/api/lib/katex.js', null, { headers: { 'sec-fetch-dest': 'image' } });
       assert.strictEqual(asImage.status, 404, 'image fetch refused');
