@@ -23,8 +23,8 @@ name: browser
 #                  jobs (2 + 10, 3 workers each); folding them saves a
 #                  checkout + install + browser setup per job (CLAUDE.md,
 #                  "CI minutes are paid").
-#   perf           the four timing suites and the edit page's layout
-#                  count, on a runner of their own so no other work
+#   perf           the four timing suites, the edit page's layout
+#                  count and its render timing, on a runner of their own so no other work
 #                  shares their CPU
 #   click          the required check: green only when every job above was
 #                  (or, on a docs-only PR, when they were all skipped)

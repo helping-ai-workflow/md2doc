@@ -18353,13 +18353,129 @@ check('hint-caret: Enter, then an IME composition cancelled', DESKTOP, async (pa
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
 }, { md: BASE_MD, engines: ['chromium'] });
 
-// ── v3.30.0: lists and fenced code inside a quote / callout, in place ─────
+// ── v3.30.0 (perf): diff renders, patched splits / transients, baked Mermaid ──
+const V3300_MD = '# D\n\n## One\n\nAlpha bravo charlie.\n\nSecond paragraph.\n\n- a\n- b\n\n## Two\n\nThird paragraph.\n\nOmega.\n';
+// What a reader sees of the page's blocks, in order (id, type, text).
+const v3300Blocks = (page) => page.evaluate(() => Array.from(document.querySelector('.content').children,
+  (el) => [el.getAttribute('data-block-id'), el.getAttribute('data-block-type'), el.textContent.replace(/\s+/g, ' ').trim()]));
+// Every /api/render answer's shape: 'delta' or 'full'.
+function v3300Answers(page) {
+  const kinds = [];
+  page.on('response', async (r) => {
+    try {
+      if (new URL(r.url()).pathname !== '/api/render') return;
+      const j = await r.json();
+      kinds.push(j.delta ? 'delta' : 'full');
+    } catch (e) { /* not JSON */ }
+  });
+  return kinds;
+}
+// A commit away from the bootstrap render (the first commit after a load is
+// always a full redraw, by design), so the gesture under test can patch.
+async function v3300Prime(page) {
+  await focusSurface(page, 'Omega.', 6); await page.keyboard.type('!');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+}
+// Marks a block far from the edit; a patch keeps that very node, a full redraw does not.
+const v3300Mark = (page) => page.evaluate(() => { const h = [...document.querySelectorAll('.ed-block[data-block-type="heading"]')].pop(); h.__v3300 = 1; });
+const v3300Kept = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-block[data-block-type="heading"]')].some((h) => h.__v3300 === 1));
+check('v3300 delta: a commit after the first is answered as a delta, and the page equals a fresh open of the file', DESKTOP, async (page, boot) => {
+  const kinds = v3300Answers(page);
+  await v3300Prime(page);
+  await focusSurface(page, 'Second paragraph.', 6); await page.keyboard.type(' more');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  await wait(200);
+  assert.deepStrictEqual(kinds, ['full', 'delta'], 'the first render carries the whole render, the next a delta');
+  const edited = await v3300Blocks(page);
+  const disk = await saveAndRead(page, boot);
+  assert.strictEqual(disk, V3300_MD.replace('Second paragraph.', 'Second more paragraph.').replace('Omega.', 'Omega.!'));
+  const fresh = await page.context().newPage();
+  await fresh.goto(boot.url.replace(/\?t=.*$/, ''), { waitUntil: 'load' }); await fresh.waitForSelector('.ed-toolbar'); await wait(400);
+  assert.deepStrictEqual(edited, await v3300Blocks(fresh), 'same blocks, ids and text as a fresh open');
+  await fresh.close();
+}, { md: V3300_MD });
+check('v3300 split: Enter in the middle of a paragraph is patched in, the caret at the start of the right half', DESKTOP, async (page, boot) => {
+  await v3300Prime(page);
+  await v3300Mark(page);
+  await focusSurface(page, 'Alpha bravo charlie.', 6);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await v3300Kept(page), true, 'a block far from the split was kept: the render was a patch');
+  assert.strictEqual(await page.locator('.content > .ed-block:not([data-block-id])').count(), 0, 'no provisional block left behind');
+  assert.strictEqual(await commitAndRead(page, boot),
+    V3300_MD.replace('Alpha bravo charlie.', 'Alpha\n\nZbravo charlie.').replace('Omega.', 'Omega.!'));
+}, { md: V3300_MD });
+check('v3300 transient: text typed into the paragraph Enter made is committed by a patch', DESKTOP, async (page, boot) => {
+  await v3300Prime(page);
+  await focusSurface(page, 'Second paragraph.', 17);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await page.locator('[data-ed-transient]').count(), 1, 'guard: a transient below');
+  await v3300Mark(page);
+  await page.keyboard.type('New one.');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  assert.strictEqual(await v3300Kept(page), true, 'a block far from it was kept: the render was a patch');
+  assert.strictEqual(await page.locator('[data-ed-transient]').count(), 0, 'the transient is gone');
+  assert.strictEqual(await page.locator('.content > .ed-block:not([data-block-id])').count(), 0, 'no id-less block left');
+  assert.strictEqual(await saveAndRead(page, boot),
+    V3300_MD.replace('Second paragraph.', 'Second paragraph.\n\nNew one.').replace('Omega.', 'Omega.!'));
+  // And the next gesture still lines up: Ctrl+Z takes the paragraph back.
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MD.replace('Omega.', 'Omega.!'));
+}, { md: V3300_MD });
+const V3300_MERMAID = '# D\n\nAlpha.\n\n```mermaid\ngraph LR\n  A[Start] --> B[End]\n```\n\nMiddle.\n\n```mermaid\ngraph TD\n  C --> D\n```\n\nOmega.\n';
+const v3300Hosts = (page) => page.evaluate(() => ({
+  engine: typeof window.mermaid,
+  hosts: Array.from(document.querySelectorAll('.content .mermaid'), (h) => ({
+    baked: h.hasAttribute('data-md2doc-baked'), svg: !!h.querySelector('svg'),
+    dark: !!h.querySelector('svg[data-md2doc-live]'),
+    template: !!(h.nextElementSibling && h.nextElementSibling.matches('template[data-md2doc-mermaid-dark]')),
+  })),
+}));
+check('v3300 mermaid: the edit page shows the server\'s drawings, no engine, and swaps them with the theme', DESKTOP, async (page, boot) => {
+  const s0 = await v3300Hosts(page);
+  assert.deepStrictEqual(s0, { engine: 'undefined', hosts: [
+    { baked: true, svg: true, dark: false, template: true }, { baked: true, svg: true, dark: false, template: true }] });
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('script[data-md2doc-engine="mermaid"], script[data-md2doc-diagram-engine="mermaid"]')), false);
+  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
+  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [true, true], 'dark: the dark drawings');
+  // A full redraw (the first commit) while dark: the new hosts come drawn and dark.
+  await focusSurface(page, 'Middle.', 7); await page.keyboard.type('!');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page); await wait(300);
+  const s1 = await v3300Hosts(page);
+  assert.deepStrictEqual(s1, { engine: 'undefined', hosts: [
+    { baked: true, svg: true, dark: true, template: true }, { baked: true, svg: true, dark: true, template: true }] });
+  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
+  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [false, false], 'back to light');
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MERMAID.replace('Middle.', 'Middle.!'));
+}, { md: V3300_MERMAID, srv: { mermaidBake: true, mermaidBakeWait: true } });
+check('v3300 mermaid: a diagram edited in the panel comes back drawn by the server', DESKTOP, async (page, boot) => {
+  const s = await openDiagPanel(page, '.mermaid svg');
+  assert.strictEqual(s.value, 'graph LR\n  A[Start] --> B[End]', 'guard: the first diagram');
+  await diagSelect(page, s.value.length - 4, s.value.length - 1); await page.keyboard.type('Stop');
+  await wait(1200);
+  await page.click('.ed-diagram-done'); await renderIdle(page); await wait(300);
+  const h = await page.evaluate(() => {
+    const host = document.querySelector('.content .mermaid');
+    return { baked: host.hasAttribute('data-md2doc-baked'), src: host.getAttribute('data-md2doc-src'),
+      label: [...host.querySelectorAll('svg text, svg foreignObject')].map((t) => t.textContent.trim()).filter(Boolean).join(' ') };
+  });
+  assert.deepStrictEqual({ baked: h.baked, src: h.src, stop: /Stop/.test(h.label) },
+    { baked: true, src: '\ngraph LR\n  A[Start] --> B[Stop]\n', stop: true });
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MERMAID.replace('B[End]', 'B[Stop]'));
+}, { md: V3300_MERMAID, srv: { mermaidBake: true, mermaidBakeWait: true } });
+check('v3300 mermaid: without the bake the page draws live, as before', DESKTOP, async (page) => {
+  await page.waitForSelector('.ed-block .mermaid svg', { timeout: 20000 });
+  const s = await v3300Hosts(page);
+  assert.strictEqual(s.engine, 'object', 'the engine is on the page');
+  assert.deepStrictEqual(s.hosts.map((x) => [x.baked, x.svg, x.template]), [[false, true, false], [false, true, false]]);
+}, { md: V3300_MERMAID });
+// ── v3.31.0: lists and fenced code inside a quote / callout, in place ─────
 // (approved preview Gnp7vmRxo9F7T6jkx9rGpT, batch 1). Every row reads the
 // bytes on disk. The keys are a list's outside a quote; the empty-item Enter
 // leaves in two steps (choice A); a code block opens the in-place code edit.
-const V3300_MD = '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> - one\n> - two\n>   - deep\n> - three\n\nOmega.\n';
-const v3300Item = (page, text) => page.locator('.ed-quote-body li').filter({ hasText: text }).first();
-const v3300PressEnd = async (page, text) => {
+const V3310_MD = '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> - one\n> - two\n>   - deep\n> - three\n\nOmega.\n';
+const v3310Item = (page, text) => page.locator('.ed-quote-body li').filter({ hasText: text }).first();
+const v3310PressEnd = async (page, text) => {
   await page.evaluate((t) => {
     const li = [...document.querySelectorAll('.ed-quote-body li')].find((x) => {
       let own = '';
@@ -18376,23 +18492,23 @@ const v3300PressEnd = async (page, text) => {
   }, text);
   await wait(100);
 };
-check('v3300 quote list: a callout holding a list is typed in place, no raw box', DESKTOP, async (page, boot) => {
-  await v3300Item(page, 'three').click(); await wait(200);
+check('v3310 quote list: a callout holding a list is typed in place, no raw box', DESKTOP, async (page, boot) => {
+  await v3310Item(page, 'three').click(); await wait(200);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')), false, 'no raw box');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').getAttribute('contenteditable')), 'true');
   await page.keyboard.press('End'); await page.keyboard.type('!');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three!'));
-}, { md: V3300_MD });
-check('v3300 quote list: Enter makes the next item, Tab nests it, Shift+Tab lifts it', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three!'));
+}, { md: V3310_MD });
+check('v3310 quote list: Enter makes the next item, Tab nests it, Shift+Tab lifts it', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.type('four');
   await page.keyboard.press('Tab');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>   - four'));
-  await v3300PressEnd(page, 'four');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>   - four'));
+  await v3310PressEnd(page, 'four');
   await page.keyboard.press('Shift+Tab');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n> - four'));
-}, { md: V3300_MD });
-check('v3300 quote list: Enter in the middle of an item takes the rest of it (and its sublist) to the new item', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n> - four'));
+}, { md: V3310_MD });
+check('v3310 quote list: Enter in the middle of an item takes the rest of it (and its sublist) to the new item', DESKTOP, async (page, boot) => {
   await page.evaluate(() => {
     const li = [...document.querySelectorAll('.ed-quote-body li')].find((x) => x.firstChild && x.firstChild.data === 'two');
     li.closest('.ed-quote-body').focus();
@@ -18400,25 +18516,25 @@ check('v3300 quote list: Enter in the middle of an item takes the rest of it (an
     getSelection().removeAllRanges(); getSelection().addRange(r);
   });
   await page.keyboard.press('Enter');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - two\n>   - deep', '> - t\n> - wo\n>   - deep'));
-}, { md: V3300_MD });
-check('v3300 quote list: Backspace at an item\'s start lifts a nested one, joins a top-level one, makes the first a paragraph', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'deep'); await page.keyboard.press('Home');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - two\n>   - deep', '> - t\n> - wo\n>   - deep'));
+}, { md: V3310_MD });
+check('v3310 quote list: Backspace at an item\'s start lifts a nested one, joins a top-level one, makes the first a paragraph', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'deep'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('>   - deep', '> - deep'));
-  await v3300PressEnd(page, 'three'); await page.keyboard.press('Home');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('>   - deep', '> - deep'));
+  await v3310PressEnd(page, 'three'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('>   - deep\n> - three', '> - deepthree'));
-  await v3300PressEnd(page, 'one'); await page.keyboard.press('Home');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('>   - deep\n> - three', '> - deepthree'));
+  await v3310PressEnd(page, 'one'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
   assert.strictEqual(await commitAndRead(page, boot),
     '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> one\n>\n> - two\n> - deepthree\n\nOmega.\n');
-}, { md: V3300_MD });
-check('v3300 quote list: an empty item under Enter becomes a paragraph in the box, then an empty paragraph under Enter leaves it', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+}, { md: V3310_MD });
+check('v3310 quote list: an empty item under Enter becomes a paragraph in the box, then an empty paragraph under Enter leaves it', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
   await page.keyboard.type('Inside.');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>\n> Inside.'));
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>\n> Inside.'));
   await page.evaluate(() => {
     const p = [...document.querySelectorAll('.ed-quote-body > p')].pop();
     p.closest('.ed-quote-body').focus();
@@ -18432,45 +18548,45 @@ check('v3300 quote list: an empty item under Enter becomes a paragraph in the bo
     return b && !b.querySelector('blockquote') ? 'outside' : 'inside';
   });
   assert.strictEqual(where, 'outside', 'the caret left the box');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>\n> Inside.') .replace('\n\nOmega.', '\n\nOutside.\n\nOmega.'));
-}, { md: V3300_MD });
-check('v3300 quote list: Backspace in the empty paragraph after the list gives the empty item back', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>\n> Inside.') .replace('\n\nOmega.', '\n\nOutside.\n\nOmega.'));
+}, { md: V3310_MD });
+check('v3310 quote list: Backspace in the empty paragraph after the list gives the empty item back', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').lastElementChild.nodeName), 'P');
   await page.keyboard.press('Backspace'); await page.keyboard.type('four');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n> - four'));
-}, { md: V3300_MD });
-check('v3300 quote list: the file\'s own list style is kept (*, 4-space nesting, 1) numbering)', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'b');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n> - four'));
+}, { md: V3310_MD });
+check('v3310 quote list: the file\'s own list style is kept (*, 4-space nesting, 1) numbering)', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'b');
   await page.keyboard.press('Enter'); await page.keyboard.type('c');
-  await v3300PressEnd(page, 'y');
+  await v3310PressEnd(page, 'y');
   await page.keyboard.press('Enter'); await page.keyboard.type('z');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> * a\n>     * b\n>     * c\n>\n> 1) x\n> 2) y\n> 3) z\n\nOmega.\n');
 }, { md: '# Doc\n\n> * a\n>     * b\n>\n> 1) x\n> 2) y\n\nOmega.\n' });
-check('v3300 quote list: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
-  await v3300Item(page, 'one').click(); await wait(150);
+check('v3310 quote list: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
+  await v3310Item(page, 'one').click(); await wait(150);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD);
-}, { md: V3300_MD });
-check('v3300 quote list: Ctrl+Z takes back what was done in the box in one step', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD);
+}, { md: V3310_MD });
+check('v3310 quote list: Ctrl+Z takes back what was done in the box in one step', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.type('four'); await page.keyboard.press('Tab');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
   await page.keyboard.press('Control+z'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_MD);
-}, { md: V3300_MD });
-check('v3300 quote list: an IME composition in an item is not taken as Enter', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three');
+  assert.strictEqual(await saveAndRead(page, boot), V3310_MD);
+}, { md: V3310_MD });
+check('v3310 quote list: an IME composition in an item is not taken as Enter', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄙ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '三' });
   await wait(150);
   assert.strictEqual(await page.locator('.ed-quote-body li').count(), 4, 'no new item');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three三'));
-}, { md: V3300_MD, engines: ['chromium'] });
-const V3300_CODE = '# Doc\n\n> 設定：\n>\n> ```verilog\n> assign a = b;\n> ```\n\nOmega.\n';
-check('v3300 quote code: a press opens the in-place code edit with its language chip; Esc writes it inside the quote', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three三'));
+}, { md: V3310_MD, engines: ['chromium'] });
+const V3310_CODE = '# Doc\n\n> 設定：\n>\n> ```verilog\n> assign a = b;\n> ```\n\nOmega.\n';
+check('v3310 quote code: a press opens the in-place code edit with its language chip; Esc writes it inside the quote', DESKTOP, async (page, boot) => {
   await page.locator('.ed-qcode pre').click(); await wait(300);
   const st = await page.evaluate(() => {
     const host = document.querySelector('[data-ed-code-edit]');
@@ -18486,43 +18602,43 @@ check('v3300 quote code: a press opens the in-place code edit with its language 
   await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.press('Tab');
   await page.keyboard.type('x;');
   await page.keyboard.press('Escape'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_CODE.replace('> assign a = b;', '> assign a = b;\n>   x;'));
+  assert.strictEqual(await saveAndRead(page, boot), V3310_CODE.replace('> assign a = b;', '> assign a = b;\n>   x;'));
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').getAttribute('contenteditable')), 'true', 'the body is armed again');
-}, { md: V3300_CODE });
-check('v3300 quote code: an empty code line is written as a bare >; one Ctrl+Z takes the edit back', DESKTOP, async (page, boot) => {
+}, { md: V3310_CODE });
+check('v3310 quote code: an empty code line is written as a bare >; one Ctrl+Z takes the edit back', DESKTOP, async (page, boot) => {
   await page.locator('.ed-qcode pre').click(); await wait(300);
   await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('y;');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_CODE.replace('> assign a = b;', '> assign a = b;\n>\n> y;'));
+  assert.strictEqual(await saveAndRead(page, boot), V3310_CODE.replace('> assign a = b;', '> assign a = b;\n>\n> y;'));
   await page.keyboard.press('Control+z'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), V3300_CODE);
-}, { md: V3300_CODE });
-check('v3300 quote code: typing in the paragraph and then pressing the code keeps both edits', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await saveAndRead(page, boot), V3310_CODE);
+}, { md: V3310_CODE });
+check('v3310 quote code: typing in the paragraph and then pressing the code keeps both edits', DESKTOP, async (page, boot) => {
   await page.locator('.ed-quote-body > p').first().click(); await page.keyboard.press('End'); await page.keyboard.type('X');
   await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(200);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-qcode [data-ed-code-edit]')), true, 'the code edit opened');
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_CODE.replace('設定：', '設定：X').replace('b;', 'b; // z'));
-}, { md: V3300_CODE });
-check('v3300 quote code: typing in another quote, then pressing this code, keeps the typing and opens the edit', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'one'); await page.keyboard.type('X');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_CODE.replace('設定：', '設定：X').replace('b;', 'b; // z'));
+}, { md: V3310_CODE });
+check('v3310 quote code: typing in another quote, then pressing this code, keeps the typing and opens the edit', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'one'); await page.keyboard.type('X');
   await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(300);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-qcode [data-ed-code-edit]') &&
     document.activeElement === document.querySelector('.ed-qcode [data-ed-code-edit]')), true, 'the code edit opened, focused');
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - one', '> - oneX') + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
-}, { md: V3300_MD + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
-check('v3300 quote code: a new item typed in the list above (the quote below moves down), then a press on the code, opens it', DESKTOP, async (page, boot) => {
-  await v3300PressEnd(page, 'three'); await page.keyboard.press('Enter'); await page.keyboard.type('four'); await page.keyboard.press('Tab');
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - one', '> - oneX') + '\n' + V3310_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
+}, { md: V3310_MD + '\n' + V3310_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
+check('v3310 quote code: a new item typed in the list above (the quote below moves down), then a press on the code, opens it', DESKTOP, async (page, boot) => {
+  await v3310PressEnd(page, 'three'); await page.keyboard.press('Enter'); await page.keyboard.type('four'); await page.keyboard.press('Tab');
   await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(300);
   assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('.ed-qcode [data-ed-code-edit]'),
     document.activeElement === document.querySelector('.ed-qcode [data-ed-code-edit]'), document.body.innerText.indexOf('文件已更新，請重試這個操作') !== -1]),
   [true, true, false], 'the code edit opened, focused, no retry notice');
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
-  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>   - four') + '\n' +
-    V3300_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
-}, { md: V3300_MD + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
-check('v3300 quote raw: a quote holding a table, a nested quote or a task list opens MD 原始碼 and says why', DESKTOP, async (page) => {
+  assert.strictEqual(await commitAndRead(page, boot), V3310_MD.replace('> - three', '> - three\n>   - four') + '\n' +
+    V3310_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
+}, { md: V3310_MD + '\n' + V3310_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
+check('v3310 quote raw: a quote holding a table, a nested quote or a task list opens MD 原始碼 and says why', DESKTOP, async (page) => {
   const why = [];
   for (const i of [0, 1, 2]) {
     await page.locator('.ed-block[data-block-type="blockquote"]').nth(i).locator('blockquote').first().click({ position: { x: 30, y: 12 } });
@@ -18536,7 +18652,7 @@ check('v3300 quote raw: a quote holding a table, a nested quote or a task list o
     '引用框裡有待辦清單，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
   ]);
 }, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> > inner\n\n> - [ ] task\n\nOmega.\n' });
-check('v3300 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place says nothing extra', DESKTOP, async (page) => {
+check('v3310 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place says nothing extra', DESKTOP, async (page) => {
   await gutterMenu(page, '.ed-block[data-block-type="blockquote"]', 'MD 原始碼');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-raw-hint').textContent), 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消');
-}, { md: V3300_MD });
+}, { md: V3310_MD });
