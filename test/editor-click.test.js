@@ -18515,6 +18515,16 @@ check('v3300 quote code: typing in another quote, then pressing this code, keeps
   await page.keyboard.press('End'); await page.keyboard.type(' // z');
   assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - one', '> - oneX') + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
 }, { md: V3300_MD + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
+check('v3300 quote code: a new item typed in the list above (the quote below moves down), then a press on the code, opens it', DESKTOP, async (page, boot) => {
+  await v3300PressEnd(page, 'three'); await page.keyboard.press('Enter'); await page.keyboard.type('four'); await page.keyboard.press('Tab');
+  await page.locator('.ed-qcode pre').click(); await renderIdle(page); await wait(300);
+  assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('.ed-qcode [data-ed-code-edit]'),
+    document.activeElement === document.querySelector('.ed-qcode [data-ed-code-edit]'), document.body.innerText.indexOf('文件已更新，請重試這個操作') !== -1]),
+  [true, true, false], 'the code edit opened, focused, no retry notice');
+  await page.keyboard.press('End'); await page.keyboard.type(' // z');
+  assert.strictEqual(await commitAndRead(page, boot), V3300_MD.replace('> - three', '> - three\n>   - four') + '\n' +
+    V3300_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
+}, { md: V3300_MD + '\n' + V3300_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
 check('v3300 quote raw: a quote holding a table, a nested quote or a task list opens MD 原始碼 and says why', DESKTOP, async (page) => {
   const why = [];
   for (const i of [0, 1, 2]) {
