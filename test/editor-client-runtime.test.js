@@ -24926,6 +24926,14 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           const origFetch = window.fetch;
           window.fetch = function (input, init) {
             const u = String(typeof input === 'string' ? input : (input && input.url) || '');
+            // v3.30.0: a request naming a `base` is answered with a delta,
+            // which has no `parts` to freeze. Asked without one, the server
+            // answers the full render, as every answer was before.
+            if (/\/api\/render\b/.test(u) && init && typeof init.body === 'string') {
+              const body = JSON.parse(init.body);
+              delete body.base;
+              init = Object.assign({}, init, { body: JSON.stringify(body) });
+            }
             const pr = origFetch.call(this, input, init);
             if (!/\/api\/render\b/.test(u)) return pr;
             return pr.then((res) => res.clone().json().then((j) => {

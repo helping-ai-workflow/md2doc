@@ -7,25 +7,26 @@ Single-file renderer. Everything lives in `lib/md2doc.js`:
 Every row carries an ANCHOR — a string you can `grep -n` for — because line
 numbers here go stale fast and silently. Five of the six rows were wrong by
 thousands of lines until v3.6.0 Task 18 re-measured them (against a 6242-line
-file), and by v3.29.0 every row had drifted by 600–3300 lines again and two
-anchors (`module.exports = { renderMarkdown };`, `const [,, src, dst] = process.argv;`)
-no longer existed. **Re-derive from the anchor; do not trust the number.**
-Ranges below were re-measured in v3.29.1 (maint batch 7) against a 9567-line
+file); by v3.29.0 every row had drifted by 600–3300 lines again and two anchors
+(`module.exports = { renderMarkdown };`, `const [,, src, dst] = process.argv;`)
+no longer existed. v3.30.0 re-measured them against a 9613-line file, and v3.30.1
+(maint batch 7) again after merging it. **Re-derive from the anchor; do not trust
+the number.** Ranges below are measured against the lib of v3.30.1, a 9653-line
 file, each from its anchor with `grep -n`.
 
 | Region | Purpose | Range — anchor to `grep -n` |
 |---|---|---|
-| Top | `require`s, deferred-diagram placeholder constants, inline-script tag discovery (WaveDrom / Mermaid, `firstExistingPath` → `safeResolve` → `inlineScriptTag`), KaTeX CSS inlining | 1–200 — `function inlineScriptTag(` (132); ends at the `── marked setup` banner (201) |
-| `marked` setup | Subscript / superscript inline extensions, md2doc's own inline math rule (`inlineMathExtension(`, 220) + `marked-katex-extension`'s block rule, installed once at require time (see the comment there for why not per-call) | 201–446 — `marked.use({` (first at 268) |
-| Module helpers | The edit-mode list renderer (`renderEditModeList(`, 569; `renderContinuationBlock(`, 538), `detectDocLang(`, the screenshot-mode hide lists (`CAPTURE_HIDE_READER`, 731), title / front-matter / section-copy / footnote / icon helpers | 447–1011 — `function renderEditModeList(` (569) |
-| `renderMarkdown()` | The main exported function. **Every ⤷ row below is nested inside it**, which is why their line numbers move whenever anything above them does | 1012–8798 — `async function renderMarkdown(` (1012); `diagramEnginePaths` (8802) and `module.exports = {` (8803) follow it |
-| ⤷ Asset inlining | `SRC_DIR` + `inlineImageSrc` / `inlineImagesInHtmlChunk` — local image srcs (relative, absolute, `file:` URLs) resolved against the **source markdown** and base64-inlined as `data:` URIs | 1059–1298 — `// ── Local image assets` (1059); ends just above `let bodyHtml` (1299) |
-| ⤷ Custom renderer + TOC | `renderer.image` / `html` / `code` / `heading` / `paragraph` / `text` / `listitem` / `blockquote` / `table`, `buildTocTree`, the section index fed to search | 1299–2252 — `const renderer = new Renderer();` (1324), `function buildTocTree(` (1393) |
-| ⤷ HTML template | The `<!DOCTYPE html>` template literal the rest of the output is assembled into | 2253–8755 — `// ── HTML template` (2253), `const html = ` + backtick (3334), closing `</html>` + backtick (8755) |
-| ⤷ `<style>` block | Embedded CSS for HTML output | 3340–6018 — `<style>` (3340) to its `</style>` (6018) |
-| ⤷ `<script>` reader runtime | Search / scroll-sync / TOC collapse / sidebar drawer / zoom-resize scroll anchoring / diagram lightbox / diagram readability floor (`applyDiagramScale`) | 6068–8753 — `<!-- Reader runtime -->` (6068) to its `</script>` (8753) |
-| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeWaveDromBody` / `bakeMermaidHtml` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` / `createBakeBrowser` — the async post-passes that resolve the deferred-diagram placeholders; `firstDotBrace` / `loadGraphviz` / `renderDotSvg` lead in | 8809–9343 — `async function bakeGraphviz(` (8895) |
-| Output dispatch / CLI | `.html` write or puppeteer-driven `.pdf` export; `readStdin` / `pdfFooterTemplate` / `PRINT_EXTRAS_FN` / `printPdf(` (9510) are declared after the CLI block | 9344–9567 (end) — `// ── CLI` (9344), `if (require.main === module) {` (9350) |
+| Top | `require`s, deferred-diagram placeholder constants, inline-script tag discovery (WaveDrom / Mermaid, `firstExistingPath` → `safeResolve` → `inlineScriptTag`), KaTeX CSS inlining | 1–201 — `function inlineScriptTag(` (133); ends at the `── marked setup` banner (202) |
+| `marked` setup | Subscript / superscript inline extensions, md2doc's own inline math rule (`inlineMathExtension(`, 221) + `marked-katex-extension`'s block rule, citations, installed once at require time (see the comment there for why not per-call) | 202–447 — `marked.use({` (first at 269) |
+| Module helpers | The edit-mode list renderer (`renderEditModeList(`, 570; `renderContinuationBlock(`, 539), `detectDocLang(`, the screenshot-mode hide lists (`CAPTURE_HIDE_READER`, 732), title / front-matter / section-copy / footnote / icon helpers | 448–1012 — `function renderEditModeList(` (570) |
+| `renderMarkdown()` | The main exported function. **Every ⤷ row below is nested inside it**, which is why their line numbers move whenever anything above them does | 1013–8836 — `async function renderMarkdown(` (1013); `diagramEnginePaths` (8840) and `module.exports = {` (8841) follow it |
+| ⤷ Asset inlining | `SRC_DIR` + `inlineImageSrc` / `inlineImagesInHtmlChunk` — local image srcs (relative, absolute, `file:` URLs) resolved against the **source markdown** and base64-inlined as `data:` URIs | 1067–1306 — `// ── Local image assets` (1067); ends just above `let bodyHtml` (1307) |
+| ⤷ Custom renderer + TOC | `renderer.image` / `html` / `code` / `heading` / `paragraph` / `text` / `listitem` / `blockquote` / `table`, `buildTocTree`, the section index fed to search, the edit-mode per-part loop and its bakes, `partsOnly`'s early return | 1307–2285 — `const renderer = new Renderer();` (1332), `function buildTocTree(` (1401), `if (opts.editMode && opts.partsOnly)` (2278) |
+| ⤷ HTML template | The `<!DOCTYPE html>` template literal the rest of the output is assembled into | 2286–8790 — `// ── HTML template` (2286), `const html = ` + backtick (3369), closing `</html>` + backtick (8790) |
+| ⤷ `<style>` block | Embedded CSS for HTML output | 3375–6053 — `<style>` (3375) to its `</style>` (6053) |
+| ⤷ `<script>` reader runtime | Search / scroll-sync / TOC collapse / sidebar drawer / zoom-resize scroll anchoring / diagram lightbox / diagram readability floor (`applyDiagramScale`) | 6103–8788 — `<!-- Reader runtime -->` (6103) to its `</script>` (8788) |
+| Bake helpers | `bakeGraphviz` / `bakeDrawio` / `bakeWaveDromBody` / `renderMermaidSvgs` / `bakeEditMermaidParts` / `bakeMermaidHtml` / `bakeDiagrams` / `launchBrowser` / `makeLazyBrowserRef` / `createBakeBrowser` — the async post-passes that resolve the deferred-diagram placeholders; `firstDotBrace` (8850) / `loadGraphviz` / `renderDotSvg` lead in | 8847–9429 — `async function bakeGraphviz(` (8939) |
+| Output dispatch / CLI | `.html` write or puppeteer-driven `.pdf` export; `readStdin` / `pdfFooterTemplate` / `PRINT_EXTRAS_FN` / `printPdf(` (9596) are declared after the CLI block | 9430–9653 (end) — `// ── CLI` (9430), `if (require.main === module) {` (9436) |
 
 **Reader diagrams are drawn at render time (open-time perf).** The reader page ships no
 WaveDrom or Mermaid engine: `bakeWaveDromBody(` draws every ```` ```wavedrom ```` fence in Node
@@ -35,9 +36,10 @@ light and dark in the bake Chromium (the drawio browser), light in the host, dar
 `<template data-md2doc-mermaid-dark>` after it; `lib/theme/runtime.js` swaps the two as markup
 (`bakedMermaid`). Either one falls back to the old in-browser drawing (engine embedded) when it
 cannot bake: a source the codec cannot read, `WAVEDROM_JS` / `WAVEDROM_SKIN_JS` set, no Chromium
-(`[WARN] mermaid not pre-rendered`). Edit mode is untouched (live engines, `renderMermaid`).
-`test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget and the parity with
-the live drawing.
+(`[WARN] mermaid not pre-rendered`). Edit mode: WaveDrom stays live; Mermaid is baked too since
+v3.30.0 when the server is built with `mermaidBake` (below), and the diagram panel's preview stays
+live (`renderMermaid`). `test/diagram-load-perf.test.js` (`test:browser`) holds the open-time budget
+and the parity with the live drawing.
 
 **Render-time perf (v3.23.0).** Four rules the speed depends on; each has a test.
 - *draw.io*: `lib/drawio.js` keeps ONE viewer page per browser (`viewerPageEntry(`; diagrams drawn one
@@ -66,6 +68,47 @@ the live drawing.
   `test/cli-pdf.test.js` (in `npm test`) compares the PDF with one printed after the old 2.5 s sleep,
   dates, `/ID` and Chromium's `(nodeNNN)` structure ids blanked (those count DOM nodes the renderer
   made, so they move with whatever else ran in that browser).
+
+**Edit-page render perf (v3.30.0).** Four rules; each has a test.
+- *Delta answers*: `POST /api/render` numbers each answer (`render`); a body naming one the server
+  still keeps (`base`, the last `RENDERS_KEPT` = 8 per file, `keepRender(`) is answered
+  `{ render, base, delta }` (`lib/editor/render-delta.js`: prefix / suffix / middle of parts, blocks
+  and the TOC's sections, a kept suffix part's `data-block-id` moved by `idDelta`, a kept block's lines
+  by `lineDelta`). The server sends a delta only after `decodesTo(` proved it decodes to the render
+  exactly; anything else is the full `{ parts, blocks, toc, render }`. `client.js`'s
+  `resolveRenderAnswer(` decodes against the base that request sent (`renderBase`, a `snapshot(` the
+  editor never touches) and asks again without a base if a decode ever fails; everything after it reads
+  the full `j` as before. The draw.io refresh's own `/api/render` sends no base. Rows: `render-delta.test.js`
+  (in `npm test`), the delta row of `editor-server.test.js`, `v3300 delta` in `editor-click`.
+- *partsOnly*: `/api/render` renders with `partsOnly` (`renderEdit(…, true)`), which returns right after
+  the edit-mode parts, blocks, drawioRefs and TOC are built (`if (opts.editMode && opts.partsOnly)`):
+  the reader page around them was 4.7 MB built, baked and themed per commit, then thrown away. GET /edit
+  still renders the page. Also per render: `footnoteDefLineStart(` (spec-syntax.js) replaces a regex
+  marked's paragraph `start()` ran over the whole rest of the document, and `dotSvgMemo` lays each distinct
+  dot source out once per process.
+- *Gap extras*: `patchableDom(` lets a patch through when `.content` holds, besides the last render's
+  blocks, the transient being committed or a paragraph split's right half (id-less children that each
+  forced a full redraw, ~0.5–2.4 s on a spec) and every such child sits inside the span the patch replaces
+  (`gapExtrasFit(`); `applyPatch(`'s `extras` are removed with the span (`transient = null` for the
+  transient), exactly what the full redraw's innerHTML did to them. A provisional list item, a clone, a
+  moved or a missing block still fall back. Rows: `v3300 split` / `v3300 transient` in `editor-click`,
+  the `v3.30.0 diff renders` journey scenario.
+- *Baked Mermaid on the edit page*: with `createEditorServer({ mermaidBake: true })` (only
+  `lib/editor/cli.js` passes it, like `prerender`; tests that want it pass it, `mermaidBakeWait` draws
+  before answering), `renderMarkdown`'s edit-mode loop hands its mermaid jobs to `bakeEditMermaidParts(`:
+  `lib/mermaid-bake.js` draws each distinct source light and dark on ONE page per bake browser (the draw.io
+  viewer page's pattern) and keeps it in the session memo. A miss is drawn in the BACKGROUND (an open never
+  waits for Chromium to start; a commit waits once the page is up, `memo.warm`); a host already drawn
+  becomes the reader's markup (light in the host, dark in `<template data-md2doc-mermaid-dark>`,
+  `data-md2doc-baked`, `data-md2doc-src`), and when every host is, the page ships no engine.
+  `takePrerender(` renders afresh when its prerender's pending diagrams have all landed since.
+  `lib/theme/runtime.js`'s `adoptMermaids(` takes a baked fresh host's two renders from its markup
+  (`bakedPair(`, remembered by source: the diagram panel's cancel restores a copy taken while dark) and
+  `__md2docThemeMermaid` needs no engine for them; `__md2docInitDiagrams` asks it first, and
+  `ensureDiagramEngines(` loads the engine only for a `.mermaid:not([data-md2doc-baked])`. Rows: the
+  `v3300 mermaid` checks in `editor-click`, `test/editor-render-perf.test.js` (`test:browser` and
+  `test:browser:perf`: the spec commit's delta size, patch and key-to-drawn budget, and the 10-diagram full
+  redraw drawing nothing in the page).
 
 **Edit-page screenshot mode (v3.21.1; trigger moved in v3.21.3).** The reader's own
 `#capture-mode-toggle` (📷 in the outline's `.toc-header-actions`, beside Expand / Collapse all; on a
@@ -146,7 +189,7 @@ loose, the blank line between an item's last content and its next sibling does. 
 block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
 its record carries `listPara: true`. The reader view is untouched.
 
-Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the last one since v3.29.0):
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the next one since v3.29.0, the last two since v3.30.0):
 
 | File | Purpose | Anchor |
 |---|---|---|
@@ -167,6 +210,8 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 | `lib/editor/renumber.js` (v3.28.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
 | `lib/spec-template.js` (v3.28.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
 | `lib/editor/front-matter-edit.js` (v3.29.0) | 文件資訊 edited in place, the pure core: `fieldsOf(blockLines)` (each key with its line index in the block, nested values and comments kept out; the key / close patterns equal `spec-syntax.js`'s, a unit row compares them) and `fieldLine(key, value)` (one `key: value` line, double-quoted only where YAML would read it otherwise; every written value reads back through `parseFrontMatter`). UMD: `window.md2docFrontMatterEdit`, injected by `server.js` like `block-catalog.js`, never a closing script tag in it; tested by `test/front-matter-edit.test.js` | `function fieldsOf(` |
+| `lib/editor/render-delta.js` (v3.30.0) | POST /api/render's delta against a render the page holds: `encode` / `decode` (prefix, suffix, middle of parts, blocks and TOC sections; `shiftBlockIds` for a kept suffix part), `decodesTo` (the server's proof before it sends one), `snapshot` (the page's untouchable copy of its base). UMD: `window.md2docRenderDelta`, injected by `server.js` right after patchmap.js, never a closing script tag in it; tested by `test/render-delta.test.js` | `function decodesTo(` |
+| `lib/mermaid-bake.js` (v3.30.0) | Mermaid for the edit page, drawn by the server: `createMermaidMemo` (by SHA-256 of the source, LRU, `inflight`, `idle()`, `warm`), `bakeMermaidSources` (misses drawn in the background on one page per bake browser, light then dark, ids `md2doc-mermaid-<hash>-l` / `-d`), `BAKE_BODY_STYLE` (the reader's body font, compared with the page's by a unit row). Called by `bakeEditMermaidParts(` in `lib/md2doc.js` | `function bakeMermaidSources(` |
 
 **Windows portable app (v3.20.0, issue #93).** `windows/` is code, not docs (the docs-only rule
 does not cover it), and the npm package never ships it (`package.json` `files` whitelist, `.npmignore`):
@@ -261,24 +306,24 @@ The two tags are NOT symmetric about WHERE the decoy sits, which is why they are
 spelled out separately rather than under one sentence.
 
 - `</script>` — `grep -n '</script>' lib/md2doc.js` prints **nine** lines in
-  v3.29.1: **137, 177, 1782, 2260, 2429, 6056, 6069, 8753, 9169** (line 2260 holds
+  v3.30.1: **138, 178, 1790, 2293, 2464, 6091, 6104, 8788, 9219** (line 2293 holds
   two, so it is ten occurrences; `grep -n` counts lines). First-hit readers land on
-  **137**, inside `inlineScriptTag`. **6069 is the seventh line, not the first**: it
+  **138**, inside `inlineScriptTag`. **6104 is the seventh line, not the first**: it
   is `<script id="reader-section-data" …>…</script>`, a one-line JSON data tag that
-  opens AND closes between the `<!-- Reader runtime -->` marker (6068) and the
-  runtime's own `<script>` at 6070 — i.e. the decoy that sits INSIDE the region you
+  opens AND closes between the `<!-- Reader runtime -->` marker (6103) and the
+  runtime's own `<script>` at 6105 — i.e. the decoy that sits INSIDE the region you
   are aiming at, which is a different hazard from the one grep hands you first. The
-  runtime's own is the LAST `</script>` before `</body>` (8754), NOT the last in the
-  file: 9169 is a string in `bakeWaveDromBody(`. Or anchor on `})();` + `</script>`
-  at 8752–8753. (v3.6.0 measured seven lines: 112, 153, 1007, 1364, 3973, 3986, 5897.)
+  runtime's own is the LAST `</script>` before `</body>` (8789), NOT the last in the
+  file: 9219 is a string in `bakeWaveDromBody(`. Or anchor on `})();` + `</script>`
+  at 8787–8788. (v3.6.0 measured seven lines: 112, 153, 1007, 1364, 3973, 3986, 5897.)
 - `</style>` — here the first hit IS the decoy, and that asymmetry is the point.
-  `grep -n '</style>'` prints **three** lines in v3.29.1, **198**, **6018** and
-  **9227**. Line 198 is `` return `<style data-md2doc-math>${css}</style>`; `` inside
-  the KaTeX CSS inliner, **5820 lines** before the real one; 9227 is the Mermaid
+  `grep -n '</style>'` prints **three** lines in v3.30.1, **199**, **6053** and
+  **9277**. Line 199 is `` return `<style data-md2doc-math>${css}</style>`; `` inside
+  the KaTeX CSS inliner, **5854 lines** before the real one; 9277 is the Mermaid
   bake page's `setContent` string in `renderMermaidSvgs(`. The real one is the LAST
-  `</style>` before the template's `</head>` (6020; the other `</head>`, 9227, is
-  that same bake string). `<style` (no slash) matches five lines: 198, 3340, 7555,
-  8595, 9226, of which 7555 and 8595 are prose in comments and 198 / 9226 the two
+  `</style>` before the template's `</head>` (6055; the other `</head>`, 9277, is
+  that same bake string). `<style` (no slash) matches five lines: 199, 3375, 7590,
+  8630, 9276, of which 7590 and 8630 are prose in comments and 199 / 9276 the two
   decoys. (v3.6.0 measured two `</style>` lines, 174 and 3935, and four `<style`.)
 
 Recipe for both: **last occurrence before the enclosing close tag**, never the
@@ -328,7 +373,7 @@ the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long su
 
 CI: `browser.yml` runs a `scope` job (docs-only.sh), then `click-checks` per engine × 4 shards
 (each runs shard i/4 of `reader-click` and then of `editor-click`, `MD2DOC_WORKERS: 4` inside the
-job), and `perf` (the four timing suites plus the edit page's layout count, alone on a runner), then
+job), and `perf` (the four timing suites plus the edit page's layout count and, since v3.30.0, its render timing (`editor-render-perf`), alone on a runner), then
 the required `click`, green only when every job was. `ci.yml` runs `scope`, then two jobs, one
 `- { run: '<part> + <part>' }` matrix line each (`run-suites.js --run`, which the partition test
 parses with the runner's own `parseRun`): `test (main + journey x4)` and `test (runtime x4)`, then the
@@ -911,10 +956,11 @@ comment prose): **436** every backtick byte, **4** `` \` `` escapes (one line), 
 7486-line file. Counted with node over the file's characters, a backslash directly before the
 backtick counting as an escape.
 
-**Measured at v3.29.1** (maint batch 7; this release added the `file:` URL image path and moved
-`safeResolve`'s comment, all outside the HTML template): **488** every backtick byte, **4** `` \` ``
-escapes (one line, 7559 in that lib), **484** structural, in a 9567-line file. Counted with node over
-the file's characters, a backslash directly before the backtick counting as an escape.
+**Measured at v3.30.1** (maint batch 7, after merging v3.30.0, which measured 488; this release added
+the `file:` URL image path and the `safeResolve` comment, all outside the HTML template): **492** every
+backtick byte, **4** `` \` `` escapes (one line, 7594 in that lib), **488** structural, in a 9653-line
+file. Counted with node over the file's characters, a backslash directly before the backtick counting
+as an escape.
 
 Both totals are even, which is the property the check is really after; an odd one either
 way means a literal is unbalanced. Quote the number AND its definition, or the next reader

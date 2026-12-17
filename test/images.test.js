@@ -53,7 +53,7 @@ fs.writeFileSync(mdPath, [
   '',
   '![absolute](' + absPng + ')',
   '',
-  // 22. a file: URL (v3.29.1) and one naming no file.
+  // 22. a file: URL (v3.30.1) and one naming no file.
   '![fileurl](' + require('url').pathToFileURL(absPng).href + ')',
   '',
   '<img src="' + require('url').pathToFileURL(absPng).href + '" alt="fileurl html">',
@@ -196,7 +196,7 @@ assert.match(body, /<source srcset="data:image\/svg\+xml;base64,[^"]+" type="ima
 assert.match(body, /<!-- <img src="assets\/block\.png"> -->/, 'commented-out img untouched');
 
 // 22. A file: URL names a local file like an absolute path, so it is inlined
-// too (v3.29.1): left as written it showed on the reader page and in the PDF
+// too (v3.30.1): left as written it showed on the reader page and in the PDF
 // but never on the edit page, served from http://127.0.0.1. One naming no
 // file stays as written, with the usual warning.
 {

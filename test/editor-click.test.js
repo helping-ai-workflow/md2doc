@@ -17559,7 +17559,7 @@ check('csp: every engine draws on the edit page with no CSP violation', DESKTOP,
   assert.deepStrictEqual(await page.evaluate(() => window.__cspViolations), []);
 }, { md: CSP_ENGINES_MD });
 
-// ── v3.29.1: images by URL on the edit page ──
+// ── v3.30.1: images by URL on the edit page ──
 // Each image shows on the edit page as it does on the reader page: an https:
 // or http: URL loads from its host (routed here), a relative path outside the
 // .md's folder, an absolute path and a file: URL are inlined at render time.
@@ -18415,3 +18415,120 @@ check('hint-caret: Enter, then an IME composition cancelled', DESKTOP, async (pa
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
 }, { md: BASE_MD, engines: ['chromium'] });
+
+// ── v3.30.0 (perf): diff renders, patched splits / transients, baked Mermaid ──
+const V3300_MD = '# D\n\n## One\n\nAlpha bravo charlie.\n\nSecond paragraph.\n\n- a\n- b\n\n## Two\n\nThird paragraph.\n\nOmega.\n';
+// What a reader sees of the page's blocks, in order (id, type, text).
+const v3300Blocks = (page) => page.evaluate(() => Array.from(document.querySelector('.content').children,
+  (el) => [el.getAttribute('data-block-id'), el.getAttribute('data-block-type'), el.textContent.replace(/\s+/g, ' ').trim()]));
+// Every /api/render answer's shape: 'delta' or 'full'.
+function v3300Answers(page) {
+  const kinds = [];
+  page.on('response', async (r) => {
+    try {
+      if (new URL(r.url()).pathname !== '/api/render') return;
+      const j = await r.json();
+      kinds.push(j.delta ? 'delta' : 'full');
+    } catch (e) { /* not JSON */ }
+  });
+  return kinds;
+}
+// A commit away from the bootstrap render (the first commit after a load is
+// always a full redraw, by design), so the gesture under test can patch.
+async function v3300Prime(page) {
+  await focusSurface(page, 'Omega.', 6); await page.keyboard.type('!');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+}
+// Marks a block far from the edit; a patch keeps that very node, a full redraw does not.
+const v3300Mark = (page) => page.evaluate(() => { const h = [...document.querySelectorAll('.ed-block[data-block-type="heading"]')].pop(); h.__v3300 = 1; });
+const v3300Kept = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-block[data-block-type="heading"]')].some((h) => h.__v3300 === 1));
+check('v3300 delta: a commit after the first is answered as a delta, and the page equals a fresh open of the file', DESKTOP, async (page, boot) => {
+  const kinds = v3300Answers(page);
+  await v3300Prime(page);
+  await focusSurface(page, 'Second paragraph.', 6); await page.keyboard.type(' more');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  await wait(200);
+  assert.deepStrictEqual(kinds, ['full', 'delta'], 'the first render carries the whole render, the next a delta');
+  const edited = await v3300Blocks(page);
+  const disk = await saveAndRead(page, boot);
+  assert.strictEqual(disk, V3300_MD.replace('Second paragraph.', 'Second more paragraph.').replace('Omega.', 'Omega.!'));
+  const fresh = await page.context().newPage();
+  await fresh.goto(boot.url.replace(/\?t=.*$/, ''), { waitUntil: 'load' }); await fresh.waitForSelector('.ed-toolbar'); await wait(400);
+  assert.deepStrictEqual(edited, await v3300Blocks(fresh), 'same blocks, ids and text as a fresh open');
+  await fresh.close();
+}, { md: V3300_MD });
+check('v3300 split: Enter in the middle of a paragraph is patched in, the caret at the start of the right half', DESKTOP, async (page, boot) => {
+  await v3300Prime(page);
+  await v3300Mark(page);
+  await focusSurface(page, 'Alpha bravo charlie.', 6);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('Z');
+  assert.strictEqual(await v3300Kept(page), true, 'a block far from the split was kept: the render was a patch');
+  assert.strictEqual(await page.locator('.content > .ed-block:not([data-block-id])').count(), 0, 'no provisional block left behind');
+  assert.strictEqual(await commitAndRead(page, boot),
+    V3300_MD.replace('Alpha bravo charlie.', 'Alpha\n\nZbravo charlie.').replace('Omega.', 'Omega.!'));
+}, { md: V3300_MD });
+check('v3300 transient: text typed into the paragraph Enter made is committed by a patch', DESKTOP, async (page, boot) => {
+  await v3300Prime(page);
+  await focusSurface(page, 'Second paragraph.', 17);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await page.locator('[data-ed-transient]').count(), 1, 'guard: a transient below');
+  await v3300Mark(page);
+  await page.keyboard.type('New one.');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  assert.strictEqual(await v3300Kept(page), true, 'a block far from it was kept: the render was a patch');
+  assert.strictEqual(await page.locator('[data-ed-transient]').count(), 0, 'the transient is gone');
+  assert.strictEqual(await page.locator('.content > .ed-block:not([data-block-id])').count(), 0, 'no id-less block left');
+  assert.strictEqual(await saveAndRead(page, boot),
+    V3300_MD.replace('Second paragraph.', 'Second paragraph.\n\nNew one.').replace('Omega.', 'Omega.!'));
+  // And the next gesture still lines up: Ctrl+Z takes the paragraph back.
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MD.replace('Omega.', 'Omega.!'));
+}, { md: V3300_MD });
+const V3300_MERMAID = '# D\n\nAlpha.\n\n```mermaid\ngraph LR\n  A[Start] --> B[End]\n```\n\nMiddle.\n\n```mermaid\ngraph TD\n  C --> D\n```\n\nOmega.\n';
+const v3300Hosts = (page) => page.evaluate(() => ({
+  engine: typeof window.mermaid,
+  hosts: Array.from(document.querySelectorAll('.content .mermaid'), (h) => ({
+    baked: h.hasAttribute('data-md2doc-baked'), svg: !!h.querySelector('svg'),
+    dark: !!h.querySelector('svg[data-md2doc-live]'),
+    template: !!(h.nextElementSibling && h.nextElementSibling.matches('template[data-md2doc-mermaid-dark]')),
+  })),
+}));
+check('v3300 mermaid: the edit page shows the server\'s drawings, no engine, and swaps them with the theme', DESKTOP, async (page, boot) => {
+  const s0 = await v3300Hosts(page);
+  assert.deepStrictEqual(s0, { engine: 'undefined', hosts: [
+    { baked: true, svg: true, dark: false, template: true }, { baked: true, svg: true, dark: false, template: true }] });
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('script[data-md2doc-engine="mermaid"], script[data-md2doc-diagram-engine="mermaid"]')), false);
+  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
+  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [true, true], 'dark: the dark drawings');
+  // A full redraw (the first commit) while dark: the new hosts come drawn and dark.
+  await focusSurface(page, 'Middle.', 7); await page.keyboard.type('!');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page); await wait(300);
+  const s1 = await v3300Hosts(page);
+  assert.deepStrictEqual(s1, { engine: 'undefined', hosts: [
+    { baked: true, svg: true, dark: true, template: true }, { baked: true, svg: true, dark: true, template: true }] });
+  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
+  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [false, false], 'back to light');
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MERMAID.replace('Middle.', 'Middle.!'));
+}, { md: V3300_MERMAID, srv: { mermaidBake: true, mermaidBakeWait: true } });
+check('v3300 mermaid: a diagram edited in the panel comes back drawn by the server', DESKTOP, async (page, boot) => {
+  const s = await openDiagPanel(page, '.mermaid svg');
+  assert.strictEqual(s.value, 'graph LR\n  A[Start] --> B[End]', 'guard: the first diagram');
+  await diagSelect(page, s.value.length - 4, s.value.length - 1); await page.keyboard.type('Stop');
+  await wait(1200);
+  await page.click('.ed-diagram-done'); await renderIdle(page); await wait(300);
+  const h = await page.evaluate(() => {
+    const host = document.querySelector('.content .mermaid');
+    return { baked: host.hasAttribute('data-md2doc-baked'), src: host.getAttribute('data-md2doc-src'),
+      label: [...host.querySelectorAll('svg text, svg foreignObject')].map((t) => t.textContent.trim()).filter(Boolean).join(' ') };
+  });
+  assert.deepStrictEqual({ baked: h.baked, src: h.src, stop: /Stop/.test(h.label) },
+    { baked: true, src: '\ngraph LR\n  A[Start] --> B[Stop]\n', stop: true });
+  assert.strictEqual(await saveAndRead(page, boot), V3300_MERMAID.replace('B[End]', 'B[Stop]'));
+}, { md: V3300_MERMAID, srv: { mermaidBake: true, mermaidBakeWait: true } });
+check('v3300 mermaid: without the bake the page draws live, as before', DESKTOP, async (page) => {
+  await page.waitForSelector('.ed-block .mermaid svg', { timeout: 20000 });
+  const s = await v3300Hosts(page);
+  assert.strictEqual(s.engine, 'object', 'the engine is on the page');
+  assert.deepStrictEqual(s.hosts.map((x) => [x.baked, x.svg, x.template]), [[false, true, false], [false, true, false]]);
+}, { md: V3300_MERMAID });

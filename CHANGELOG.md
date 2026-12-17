@@ -3,7 +3,7 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.29.1 — 2026-12-17
+## v3.30.1 — 2026-12-18
 
 ### Fixed
 
@@ -22,6 +22,21 @@ All notable changes to this project will be documented here. This project adhere
 - 相依套件：highlight.js 11.13.0、@hpcc-js/wasm-graphviz 1.32.1、wavedrom 3.11.1、playwright 1.66.0（測試用）。
   輸出差異只有 Graphviz 的 SVG 把字型名稱裡的 `-` 寫成 `&#45;`、WaveDrom 標籤底色寫成 `white`（原本 `#FFF`），畫面不變。
   puppeteer、marked、mermaid、KaTeX 維持原版本（原因見 PR）。
+## v3.30.0 — 2026-12-17
+
+### Changed
+
+編輯頁在長文件上變快，畫面與操作都不變。
+
+- **修改送出後只回傳變動的區塊**：編輯伺服器記得這一頁上次拿到的結果，之後每次只送有變的區塊（加上區塊編號與行號的位移）；
+  頁面拿自己手上那份還原成完整結果，伺服器每次先自己還原一遍確認無誤才送，對不上就照舊送整份。
+  650 KB 規格文件每次回應從約 5 MB 降到約 3 KB；伺服器也不再為每次修改組出整頁閱讀版 HTML（只是丟掉），
+  註腳語法的掃描不再每段重掃整份文件，Graphviz 圖同一份原始碼只排版一次。
+- **段落中間按 Enter、在新段落打字後離開**：不再重畫整份文件，只換掉變動的那幾個區塊。
+  650 KB 文件從按鍵到畫面更新約 2.4 秒降到約 0.3 秒（275 KB 文件約 0.7 秒降到 0.1 秒）。
+- **編輯頁的 Mermaid 由伺服器先畫好**（亮色與暗色各一份，跟閱讀版一樣）：重新開啟、重畫整份或改了別的區塊都不必在瀏覽器裡再畫，
+  全部畫好時頁面不再載入 3.3 MB 的 Mermaid 引擎（10 張圖的文件重新開啟約 0.87 秒降到 0.36 秒）。
+  伺服器在背景畫，第一次開檔不會因此變慢：還沒畫好的圖照舊在瀏覽器裡畫。圖表面板的即時預覽仍在瀏覽器裡畫；沒有 Chromium 時一切照舊。
 
 ## v3.29.0 — 2026-12-16
 

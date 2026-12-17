@@ -182,6 +182,37 @@ function assertNoAutoCloseFor(server, ms) {
         '/api/render 不再回 bodyHtml——client 端以 parts.join(\'\\n\') 還原');
     }
 
+    // v3.30.0: `render` numbers each answer; naming one the server still
+    // keeps as `base` gets { render, base, delta }, which decodes against that
+    // answer to exactly the full render of the new text; an unknown base gets
+    // the full render.
+    {
+      const rdl = require('../lib/editor/render-delta.js');
+      const text0 = '# H\n\nAlpha.\n\n- a\n- b\n\nOmega.\n';
+      const text1 = '# H\n\nAlpha, changed.\n\nNew.\n\n- a\n- b\n\nOmega.\n';
+      const a = JSON.parse((await req(srv.port, 'POST', '/api/render', { fileId: 0, content: text0 })).body);
+      assert.ok(Number.isInteger(a.render) && Array.isArray(a.parts), 'a full answer carries its number: ' + Object.keys(a));
+      const stats0 = srv.renderDeltaStats();
+      const d = JSON.parse((await req(srv.port, 'POST', '/api/render', { fileId: 0, content: text1, base: a.render })).body);
+      assert.deepStrictEqual(Object.keys(d).sort(), ['base', 'delta', 'render'], 'a delta answer: ' + Object.keys(d));
+      assert.strictEqual(d.base, a.render);
+      assert.ok(d.render > a.render);
+      const full = JSON.parse((await req(srv.port, 'POST', '/api/render', { fileId: 0, content: text1 })).body);
+      const got = rdl.decode({ parts: a.parts, blocks: a.blocks, toc: a.toc }, d.delta);
+      assert.deepStrictEqual(got, { parts: full.parts, blocks: full.blocks, toc: full.toc }, 'decodes to the full render');
+      assert.ok(JSON.stringify(d).length < JSON.stringify(full).length, 'smaller');
+      const unknown = JSON.parse((await req(srv.port, 'POST', '/api/render', { fileId: 0, content: text1, base: 987654 })).body);
+      assert.ok(Array.isArray(unknown.parts) && !('delta' in unknown), 'an unknown base: the full render');
+      const stats1 = srv.renderDeltaStats();
+      assert.strictEqual(stats1.delta - stats0.delta, 1, 'one delta: ' + JSON.stringify([stats0, stats1]));
+      assert.strictEqual(stats1.full - stats0.full, 2, 'two full answers');
+      // Only the last few renders are kept: an old base is answered in full.
+      for (let k = 0; k < 9; k++) await req(srv.port, 'POST', '/api/render', { fileId: 0, content: text0 + k });
+      const old = JSON.parse((await req(srv.port, 'POST', '/api/render', { fileId: 0, content: text1, base: a.render })).body);
+      assert.ok(Array.isArray(old.parts) && !('delta' in old), 'an evicted base: the full render');
+      console.log('server: /api/render answers a delta against a base it keeps, the full render otherwise — OK');
+    }
+
     // save happy path — byte identity
     const mtime0 = fs.statSync(mdPath).mtimeMs;
     const edited = original.replace('# H', '# H2');
@@ -748,7 +779,9 @@ function assertNoAutoCloseFor(server, ms) {
         'a second /api/render must launch no browser');
       assert.strictEqual(drawioLib.stats().bakes - bakes0, 0,
         'a second /api/render of unchanged .drawio files must bake nothing');
-      assert.strictEqual(r1.body, r0.body, 'the memoised render must be byte-identical');
+      // v3.30.0: each answer carries its own `render` number; the render is the rest.
+      const sansNo = (b) => { const o = JSON.parse(b); delete o.render; return JSON.stringify(o); };
+      assert.strictEqual(sansNo(r1.body), sansNo(r0.body), 'the memoised render must be byte-identical');
       assert.ok(r1.body.includes('SINGLE_BOX'));
       // The GET path shares the memo too.
       const page = await req(srv.port, 'GET', '/edit/0');
@@ -1812,7 +1845,7 @@ function assertNoAutoCloseFor(server, ms) {
       assert.notStrictEqual(/'nonce-([^']+)'/.exec(again.headers['content-security-policy'])[1], nonce);
       // The theme the settings folder stores keeps working (its script is nonced too).
       assert.ok(body.includes('<script nonce="' + nonce + '">window.__md2docThemeStore=\'server\';</script>'));
-      // v3.29.1: an image fetch (a document's <img> aimed at this server) is
+      // v3.30.1: an image fetch (a document's <img> aimed at this server) is
       // 404 before any route, with the session cookie; a script fetch is not.
       const asImage = await req(srv.port, 'GET', '/api/lib/katex.js', null, { headers: { 'sec-fetch-dest': 'image' } });
       assert.strictEqual(asImage.status, 404, 'image fetch refused');
