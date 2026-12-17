@@ -3,6 +3,23 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.31.0 — 2026-12-17
+
+### Added
+
+Windows 免安裝版的「有新版本」提示（介面提案 KkuZwMgiDxKuceVPsEWrh4，方案 A 加上對話框顯示）。npm 安裝的 md2doc 不受影響。
+
+- **編輯頁橫幅**：每天最多一次，在編輯頁打開後於背景問 GitHub 最新版本（`GET api.github.com/repos/helping-ai-workflow/md2doc/releases/latest`，
+  由瀏覽器送出、不帶 Cookie 與 Referer、不送版本號或任何文件資訊）。有新版時工具列下方出現「md2doc X 已推出　你用的是 Y。」：
+  **下載新版**（直接下載 zip，並展開換版的三個步驟）、**看更新內容**（CHANGELOG）、⋯（**這一版不再提醒**／**不再檢查更新**）、×（今天不再提醒）。
+  離線、被擋或 GitHub 限流時不顯示任何東西，隔天再試；限流時依 `Retry-After`／`X-RateLimit-Reset` 延後（最多一週）。
+  截圖模式與列印不顯示橫幅。
+- **鍵盤快捷鍵視窗底部**：顯示目前版本與 **檢查更新** 開關，關掉後可從這裡再打開（打開時立刻檢查一次）。
+- **`md2doc.exe` 的對話框**：編輯頁查到新版時多一行「有新版本：md2doc X」和最上方的 **下載新版**（說明：用瀏覽器下載 zip，解壓到新資料夾後打開裡面的 md2doc.exe）。
+  對話框自己不連網，只讀編輯頁存下的結果。
+- **IT 關閉方式**：md2doc 資料夾裡放空檔案 `no-update-check`，或設定 `MD2DOC_NO_UPDATE_CHECK=1`：沒有橫幅、沒有開關、不送請求，對話框也不顯示。
+- 狀態存在 `settings.json`（`MD2DOC_CONFIG_DIR` 或 `~/.md2doc`）的 `update` 物件；啟動器啟動編輯器時設定 `MD2DOC_PORTABLE`。
+
 ## v3.30.0 — 2026-12-17
 
 ### Added
