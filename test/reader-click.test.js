@@ -1054,6 +1054,19 @@ check('phone: ☰ opens the drawer below the bar; ☰, the scrim and Esc close i
   await page.click('#sidebar-toggle');
   await wait(300);
   assert.ok(await opened(), 'menu opens the drawer');
+  // The drawer slides in (transform 0.2s). Measured after its own transition
+  // has finished, not after a fixed sleep: on a loaded CI runner WebKit's
+  // slide had barely started 300 ms after the click (left -316, PR #123).
+  const settled = await page.evaluate(() => new Promise((resolve) => {
+    const s = document.querySelector('.reader-sidebar');
+    const t0 = performance.now();
+    (function poll() {
+      const busy = s.getAnimations().some((a) => a.playState !== 'finished');
+      if (!busy || performance.now() - t0 > 3000) return resolve(!busy);
+      requestAnimationFrame(poll);
+    })();
+  }));
+  assert.ok(settled, 'the drawer transition finished within 3 s');
   const r = await page.$eval('.reader-sidebar', (s) => { const b = s.getBoundingClientRect(); return { top: b.top, left: b.left }; });
   assert.deepStrictEqual(r, { top: 44, left: 0 });
   await page.click('#sidebar-toggle');
