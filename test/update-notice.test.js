@@ -15,7 +15,7 @@ const u = require('../lib/editor/update-notice.js');
 const settings = require('../lib/editor/settings.js');
 const { createEditorServer, sessionCookieFor } = require('../lib/editor/server.js');
 const { portableUpdateCheck } = require('../lib/editor/cli.js');
-const { installMode } = require('../lib/editor/update-install.js');
+const { installMode, createRound, coordinate } = require('../lib/editor/update-install.js');
 
 const DAY = u.DAY_MS;
 const NOW = Date.UTC(2026, 11, 17, 6, 0, 0);
@@ -225,8 +225,9 @@ const payloadOf = (html) => JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script
   assert.deepStrictEqual([p2.install, p2.progress, p2.drive], ['install', null, '這個磁碟']);
   // The session note other servers read.
   const sessions = path.join(cfgC, 'sessions');
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(sessions, process.pid + '.json'), 'utf8')),
-    { pid: process.pid, root, files: [path.resolve(md)] });
+  const note = JSON.parse(fs.readFileSync(path.join(sessions, process.pid + '.json'), 'utf8'));
+  assert.deepStrictEqual([note.pid, note.root, note.files, note.port], [process.pid, root, [path.resolve(md)], inst.port]);
+  assert.ok(/^[0-9a-f]{48}$/.test(note.token) && inst.cookie.endsWith('=' + note.token), 'the token a peer reaches it with');
   // start: md2doc.exe --update-download, nothing else.
   assert.strictEqual((await req(inst.port, 'POST', '/api/update/start', {})).status, 200);
   assert.deepStrictEqual(spawned, [['md2doc.exe', ['--update-download']]]);
@@ -242,37 +243,135 @@ const payloadOf = (html) => JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script
   // cancel: the file the download checks between chunks.
   assert.strictEqual((await req(inst.port, 'POST', '/api/update/cancel', {})).status, 200);
   assert.ok(fs.existsSync(path.join(root, '_update', 'cancel')));
-  // apply: refused until something is staged, and while another document is open.
+  // apply: refused until something is staged.
   writeProgress({ phase: 'downloading' });
   assert.strictEqual((await req(inst.port, 'POST', '/api/update/apply', {})).status, 409, 'not ready');
   writeProgress({ phase: 'ready' });
-  const otherPid = 999999992;
-  liveOthers.add(otherPid);
-  fs.writeFileSync(path.join(sessions, otherPid + '.json'), JSON.stringify({ pid: otherPid, root, files: [path.join(dir, 'timing.md')] }));
-  fs.writeFileSync(path.join(sessions, '999999993.json'), JSON.stringify({ pid: 999999993, root, files: ['gone.md'] }));
-  fs.writeFileSync(path.join(sessions, '999999994.json'), JSON.stringify({ pid: 999999994, root: path.join(dir, 'other'), files: ['x.md'] }));
+  // Notes that are not this folder's live servers are left out (and a dead one dropped).
+  fs.writeFileSync(path.join(sessions, '999999993.json'), JSON.stringify({ pid: 999999993, root, files: ['gone.md'], port: 1, token: 'x' }));
+  fs.writeFileSync(path.join(sessions, '999999994.json'), JSON.stringify({ pid: 999999994, root: path.join(dir, 'other'), files: ['x.md'], port: 1, token: 'x' }));
   liveOthers.add(999999994);
-  const busy = await req(inst.port, 'POST', '/api/update/apply', {});
-  assert.strictEqual(busy.status, 409);
-  assert.deepStrictEqual(JSON.parse(busy.body), { error: 'busy', files: ['timing.md'] }, 'only this folder\'s live sessions');
-  assert.ok(!fs.existsSync(path.join(sessions, '999999993.json')), 'a dead session note is dropped');
-  liveOthers.delete(otherPid);
   // clear: a failed attempt's banner ×; a staged update is never cleared by it.
   assert.strictEqual(JSON.parse((await req(inst.port, 'POST', '/api/update/clear', {})).body).progress.phase, 'ready');
+  // Batch 2: a peer server from the same folder (another document), reached
+  // over HTTP with its own cookie. Neither has a page open, so the round is
+  // decided at once: every server's resume note and the plan are written, the
+  // peer ends, the launcher gets the plan, this server ends.
+  const md2 = path.join(dir, 'timing.md');
+  fs.writeFileSync(md2, '# Timing\n');
+  liveOthers.add(process.pid);
+  const peer = await createEditorServer({ files: [md2], configDir: cfgC, updateHooks: hooks, updateCheck: { current: '3.35.0', install: 'install', root } });
   spawned.length = 0;
   const closed = new Promise((resolve) => inst.server.on('close', resolve));
+  const peerClosed = new Promise((resolve) => peer.server.on('close', resolve));
   const reasons = [];
-  inst.server.on('md2doc-auto-close', (why) => reasons.push(why));
-  assert.strictEqual((await req(inst.port, 'POST', '/api/update/apply', {})).status, 200);
-  assert.deepStrictEqual(spawned, [['md2doc.exe', ['--update-apply', '--', path.resolve(md)]]]);
-  await closed;
-  assert.deepStrictEqual(reasons, ['update'], 'the server ends so the launcher can swap');
-  assert.ok(!fs.existsSync(path.join(sessions, process.pid + '.json')), 'its session note goes with it');
+  inst.server.on('md2doc-auto-close', (why) => reasons.push('self ' + why));
+  peer.server.on('md2doc-auto-close', (why) => reasons.push('peer ' + why));
+  // Both servers run in this one process (one pid, one note file): the peer
+  // is listed under a pid of its own, as it would be in its own process.
+  fs.writeFileSync(path.join(sessions, '999999995.json'), JSON.stringify({ pid: 999999995, root, files: [md2], port: peer.port,
+    token: peer.cookie.split('=')[1] }));
+  liveOthers.add(999999995);
+  const applied = await req(inst.port, 'POST', '/api/update/apply', {});
+  assert.strictEqual(applied.status, 200, applied.body);
+  assert.strictEqual(spawned.length, 1);
+  const [cmd, args] = spawned[0];
+  assert.deepStrictEqual([cmd, args[0], args[1]], ['md2doc.exe', '--update-apply', '--resume-plan']);
+  const plan = JSON.parse(fs.readFileSync(args[2], 'utf8')).sessions.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
+  assert.deepStrictEqual(plan.map((n) => [n.port, n.files.map((f) => path.basename(f))]).sort(),
+    [[inst.port, ['doc.md']], [peer.port, ['timing.md']]].sort(), 'one resume note per server, on its own port');
+  assert.ok(plan.every((n) => /^[0-9a-f]{48}$/.test(n.token)), 'each with its token');
+  await Promise.all([closed, peerClosed]);
+  assert.deepStrictEqual(reasons.sort(), ['peer update', 'self update'], 'both end so the launcher can swap');
+  assert.ok(!fs.existsSync(path.join(sessions, '999999993.json')), 'a dead session note is dropped');
   // A folder where 「更新到」 is off: the routes that change things refuse.
   const off = await createEditorServer({ files: [md], configDir: cfgC, updateHooks: hooks, updateCheck: { current: '3.35.0', install: 'off', root } });
   assert.strictEqual((await req(off.port, 'POST', '/api/update/start', {})).status, 409);
   assert.strictEqual((await req(off.port, 'POST', '/api/update/apply', {})).status, 409);
   assert.strictEqual((await req(off.port, 'POST', '/api/update/status', {})).status, 200, 'status still answers');
   off.close();
+
+  // ── Batch 2: a round (createRound) and the coordinator (coordinate). ──
+  const round = createRound('r1', [0, 1]);
+  assert.strictEqual(round.view().done, false);
+  round.report(0, 'ready', { top: { line: 3, dy: 40 } });
+  round.gone(1);
+  assert.deepStrictEqual(round.view(), { id: 'r1', done: true, states: [{ fileId: 0, state: 'ready' }], resume: { 0: { top: { line: 3, dy: 40 } } } },
+    'a page that went away is not waited for');
+  const side = (script) => {
+    let n = 0;
+    const calls = [];
+    return { calls, info: script.info, prepare: (id) => { calls.push('prepare ' + id); if (script.fail) throw new Error('down'); },
+      round: () => script.views[Math.min(n++, script.views.length - 1)], abort: (id) => { calls.push('abort ' + id); },
+      shutdown: (id) => { calls.push('shutdown ' + id); } };
+  };
+  const view = (states, resume) => ({ done: states.every((x) => x.state !== 'pending'), states, resume: resume || {} });
+  const nap = () => Promise.resolve();
+  {
+    const self = side({ info: { pid: 1, port: 10, token: 't1', files: ['C:/d/a.md'] },
+      views: [view([{ fileId: 0, state: 'pending' }]), view([{ fileId: 0, state: 'ready' }], { 0: { top: { line: 7, dy: 0 } } })] });
+    const p = side({ info: { pid: 2, port: 20, token: 't2', files: ['C:/d/b.md'] }, views: [view([{ fileId: 0, state: 'ready' }], { 0: { caret: null } })] });
+    const out = await coordinate({ id: 'x', version: '3.37.0', self, peers: [p.info], remote: () => p, sleep: nap });
+    assert.strictEqual(out.ok, true);
+    assert.deepStrictEqual(out.notes, [
+      { pid: 1, port: 10, token: 't1', files: ['C:/d/a.md'], resume: { 'C:/d/a.md': { top: { line: 7, dy: 0 } } } },
+      { pid: 2, port: 20, token: 't2', files: ['C:/d/b.md'], resume: { 'C:/d/b.md': { caret: null } } }]);
+    assert.deepStrictEqual([self.calls, p.calls], [['prepare x'], ['prepare x']]);
+  }
+  {
+    const self = side({ info: { pid: 1, port: 10, token: 't1', files: ['a.md'] }, views: [view([{ fileId: 0, state: 'ready' }])] });
+    const p = side({ info: { pid: 2, port: 20, token: 't2', files: ['C:/d/timing.md'] }, views: [view([{ fileId: 0, state: 'declined' }])] });
+    const out = await coordinate({ id: 'y', version: '3.37.0', self, peers: [p.info], remote: () => p, sleep: nap });
+    assert.deepStrictEqual(out, { ok: false, error: 'declined', files: ['timing.md'] });
+    assert.deepStrictEqual([self.calls, p.calls], [['prepare y', 'abort y'], ['prepare y', 'abort y']], 'everyone is told it is off');
+  }
+  {
+    let t = 0;
+    const self = side({ info: { pid: 1, port: 10, token: 't1', files: ['C:/d/a.md'] }, views: [view([{ fileId: 0, state: 'pending' }])] });
+    const out = await coordinate({ id: 'z', version: '3.37.0', self, peers: [], remote: null, sleep: nap, timeoutMs: 5, now: () => (t += 3) });
+    assert.deepStrictEqual(out, { ok: false, error: 'timeout', files: ['a.md'] });
+  }
+  {
+    // A peer that does not answer has ended on its own: left out, not waited for.
+    const self = side({ info: { pid: 1, port: 10, token: 't1', files: ['a.md'] }, views: [view([])] });
+    const p = side({ info: { pid: 2, port: 20, token: 't2', files: ['b.md'] }, fail: true, views: [] });
+    const out = await coordinate({ id: 'w', version: '3.37.0', self, peers: [p.info], remote: () => p, sleep: nap });
+    assert.deepStrictEqual([out.ok, out.notes.length], [true, 1]);
+  }
+
+  // ── Batch 2: a session started again from its note (bin → cli.js), as the
+  // launcher's --resume-session starts it: the old port and token, the note gone. ──
+  const { spawn } = require('child_process');
+  const bin = path.join(__dirname, '..', 'bin', 'md2doc.js');
+  const startResumed = (notePath, port) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [bin, '--edit', md, '--port', String(port), '--no-open'],
+      { env: Object.assign({}, process.env, { MD2DOC_RESUME: notePath, MD2DOC_LAUNCHER_NO_OPEN: '1' }), stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (c) => {
+      out += c;
+      const m = /http:\/\/127\.0\.0\.1:(\d+)\/edit\/0\?t=([0-9a-f]+)/.exec(out);
+      if (m) resolve({ child, port: Number(m[1]), token: m[2], out: () => out });
+    });
+    child.on('exit', (code) => reject(new Error('exited ' + code + ': ' + out)));
+  });
+  const getFree = () => new Promise((resolve) => { const s = require('net').createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  const token = 'ab'.repeat(24);
+  const freePort = await getFree();
+  const notePath = path.join(dir, 'resume-note.json');
+  fs.writeFileSync(notePath, JSON.stringify({ port: freePort, token, files: [md], resume: { [path.resolve(md)]: { top: { line: 3, dy: 50 } } } }));
+  const s1 = await startResumed(notePath, freePort);
+  assert.deepStrictEqual([s1.port, s1.token], [freePort, token], 'the old port and the old token: the waiting tab\'s cookie opens it');
+  assert.ok(!fs.existsSync(notePath), 'the note (it holds the token) is removed once read');
+  const page1 = await new Promise((resolve) => http.get({ host: '127.0.0.1', port: freePort, path: '/edit/0', headers: { cookie: 'md2doc-' + freePort + '=' + token } },
+    (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => resolve({ status: res.statusCode, body: b })); }));
+  assert.strictEqual(page1.status, 200, 'the old cookie still works');
+  assert.deepStrictEqual(payloadOf(page1.body).resume, { top: { line: 3, dy: 50 } }, 'the page gets its place');
+  // The port taken during the swap: any port, a new token, and a new tab (not opened here: MD2DOC_LAUNCHER_NO_OPEN).
+  fs.writeFileSync(notePath, JSON.stringify({ port: freePort, token, files: [md], resume: {} }));
+  const s2 = await startResumed(notePath, freePort);
+  assert.notStrictEqual(s2.port, freePort);
+  assert.notStrictEqual(s2.token, token);
+  assert.match(s2.out(), new RegExp('port ' + freePort + ' is taken'));
+  s1.child.kill(); s2.child.kill();
   console.log('update-notice.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });

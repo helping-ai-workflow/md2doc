@@ -431,9 +431,20 @@ async function main([pkgDir, testExe]) {
         await Promise.race([exited, wait(15000).then(() => { throw new Error('the edit server did not end'); })]);
         await until('the swap', () => t.isNew() && t.settings().installed, 120000);
         expect(out.includes('closing this editor session for the update'), 'its closing line: ' + out);
-        // The launcher opened the file again with the new version.
-        await until('the reopened file', () => fs.readdirSync(path.join(t.root, 'logs'))
-            .some((n) => /http:\/\/127\.0\.0\.1:\d+\/edit\//.test(fs.readFileSync(path.join(t.root, 'logs', n), 'utf8'))), 60000);
+        // v3.36.0 batch 2: the launcher started the session again from its
+        // resume note, with the new version, on the SAME port and token: the
+        // waiting tab's cookie opens it, and the page gets its place.
+        let back = null;
+        for (let i = 0; i < 240 && !back; i++) {
+            const r = await request(sport, 'GET', '/edit/0', { cookie }).catch(() => null);
+            if (r && r.status === 200) back = r;
+            else await wait(500);
+        }
+        expect(back, 'the session did not come back on port ' + sport);
+        const ed2 = JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script>/.exec(back.body)[1].replace(/\\u003c/g, '<'));
+        expect(ed2.update && ed2.update.current === version, 'the page is the new version: ' + JSON.stringify(ed2.update && ed2.update.current));
+        const sessions = path.join(t.cfg, 'sessions');
+        expect(!fs.readdirSync(sessions).some((n) => /^resume-|^update-plan-/.test(n)), 'the resume notes (they hold the token) are gone: ' + fs.readdirSync(sessions));
     });
 
     server.kill();

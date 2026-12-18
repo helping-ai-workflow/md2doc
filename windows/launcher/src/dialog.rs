@@ -102,6 +102,8 @@ pub fn error(text: &str) {
 pub use self::win::show_main;
 #[cfg(windows)]
 pub use crate::update_dialog::notice;
+#[cfg(windows)]
+pub(crate) use self::win::set_window_icon;
 
 #[cfg(windows)]
 mod win {
@@ -163,7 +165,7 @@ mod win {
 
     /// The title bar and Alt+Tab show md2doc's app icon (resource 1, index 0),
     /// not the generic one a TaskDialog gets. A missing resource leaves the default.
-    fn set_window_icon(hwnd: HWND) {
+    pub(crate) fn set_window_icon(hwnd: HWND) {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GetSystemMetrics, LoadImageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON,

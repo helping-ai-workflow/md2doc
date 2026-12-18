@@ -294,7 +294,20 @@ ever installed); the private half is ONLY the repository secret `MD2DOC_UPDATE_S
 windows-zip job, which uploads `<zip>.sig` with the zip). A `test-update` build (cargo feature) reads a fake GitHub,
 a throw-away key and forced failures from the environment (`run.rs`); `windows/update-smoke.js` runs every scenario
 against it on the Windows runner and `windows/update-dialog-shot.ps1` presses the dialog for real. Batch 2
-(`claude/self-update-resume`) reuses the same tab at the same position.
+(v3.37.0) reuses the same tab at the same position: `POST /api/update/apply` runs a ROUND (`coordinate(` in
+`update-install.js`) over this server and every peer session of the folder (their notes in
+`<configDir>/sessions/<pid>.json` carry port and token; a peer is reached over HTTP with its own cookie). Each
+server tells its pages `prepare` as an `md2doc-update` event on /api/alive (`roundPrepare(`); a page resolves what is
+open, asks 「有未儲存的變更」 when dirty (`askToSaveForUpdate(`), notes its place (`updatePlace(`: the top block by
+source line + its offset, the caret as captureCaretForSave() gives it, mtime) in sessionStorage AND
+`POST /api/update/prepared`, and waits (`.ed-update-leave`). All ready → each server's resume note
+(`sessions/resume-<pid>.json`), a plan, the peers end, `md2doc.exe --update-apply --resume-plan <plan>`; the
+launcher swaps and runs `md2doc.exe --resume-session <note>` per session (the folder's exe: new or put back), which
+starts node on the old port with MD2DOC_RESUME (cli.js `readResumeNote(`: old token, places; the note is deleted).
+The waiting tab pings /api/ping until the address answers, reloads, and `restoreUpdatePlace(` scrolls and puts the
+caret back (after `load`: the browser's own scroll restoration would undo it), then `POST /api/resume-ack`; the 「已更新」 note is then pinned under the toolbar (`.ed-update-pinned`, out of the flow, drawn before the place is measured) until × or `RESUMED_NOTE_MS` (10 s; owner choice B). No ack in
+60 s, or the port taken: a new tab (`RESUME_WAIT_MS`); the old tab gives up after 90 s (`updateGaveUp(`). A
+declined / blocked / timed-out round is `abort`ed everywhere and nothing is swapped.
 
 **Code signing: not done (owner decision 2026-12-17); revisit before wide external distribution.**
 `md2doc.exe` is unsigned, so a downloaded zip meets SmartScreen's 「Windows 已保護您的電腦」 on first run;

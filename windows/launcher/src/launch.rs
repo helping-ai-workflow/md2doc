@@ -93,6 +93,33 @@ pub fn child_args(layout: &AppLayout, file: &OsStr, mode: Mode, no_open: bool) -
     }
 }
 
+/// v3.36.0 batch 2: what a resume note (lib/editor/update-install.js
+/// writeResume) gives the launcher: the old port and the files. The token and
+/// the places stay in the note, which node reads (MD2DOC_RESUME) and removes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumeNote {
+    pub port: u16,
+    pub files: Vec<OsString>,
+}
+
+pub fn read_resume_note(text: &str) -> Option<ResumeNote> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let port = u16::try_from(v.get("port")?.as_u64()?).ok().filter(|p| *p > 0)?;
+    let files: Vec<OsString> = v.get("files")?.as_array()?.iter().filter_map(|f| f.as_str().map(OsString::from)).collect();
+    (!files.is_empty()).then_some(ResumeNote { port, files })
+}
+
+/// `[script, "--edit", files…, "--port", P, "--no-open"]`: node opens a new
+/// tab itself only when the old one cannot be reused (lib/editor/cli.js).
+pub fn resume_args(layout: &AppLayout, note: &ResumeNote) -> Vec<OsString> {
+    let mut v = vec![layout.script.clone().into_os_string(), OsString::from("--edit")];
+    v.extend(note.files.iter().cloned());
+    v.push(OsString::from("--port"));
+    v.push(OsString::from(note.port.to_string()));
+    v.push(OsString::from("--no-open"));
+    v
+}
+
 /// The first line that is md2doc's editor URL.
 pub fn find_url(log_text: &str) -> Option<String> {
     log_text
@@ -161,7 +188,7 @@ pub fn env_flag(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub use self::win::run_files;
+pub use self::win::{run_files, run_resume};
 
 #[cfg(windows)]
 mod win {
@@ -313,6 +340,70 @@ mod win {
         }
     }
 
+    /// `--resume-session <note>` (batch 2): one session of an update round,
+    /// started again on its old port; node finds its token and places in the
+    /// note. A failure is said like a failed open.
+    pub fn run_resume(note_path: &Path) -> i32 {
+        let exe = match std::env::current_exe() {
+            Ok(e) => e,
+            Err(_) => return 1,
+        };
+        let mut log = match open_log(&exe, 0) {
+            Ok(l) => l,
+            Err(_) => return 1,
+        };
+        log.line(&format!("md2doc launcher {} (resume after an update)", crate::VERSION));
+        let Some(note) = std::fs::read_to_string(note_path).ok().and_then(|t| read_resume_note(&t)) else {
+            log.line(&format!("unreadable resume note: {}", note_path.display()));
+            return 1;
+        };
+        let first = note.files[0].clone();
+        let wsl = note.files.iter().any(|f| paths::is_wsl_path(&f.to_string_lossy()));
+        let layout = AppLayout::from_exe(&exe);
+        let args = resume_args(&layout, &note);
+        let mut cmd = Command::new(&layout.node);
+        cmd.args(&args).creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS).stdin(Stdio::null());
+        cmd.env("MD2DOC_PORTABLE", &layout.root);
+        cmd.env("MD2DOC_RESUME", note_path);
+        if let Some(p) = edge::locate() {
+            cmd.env("PUPPETEER_EXECUTABLE_PATH", p);
+        }
+        log.line(&format!("resume on port {} with {} file(s)", note.port, note.files.len()));
+        let spawned = (|| {
+            let out = log.file.try_clone()?;
+            let err = log.file.try_clone()?;
+            cmd.stdout(out).stderr(err).spawn()
+        })();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(e) => {
+                log.line(&format!("could not start node: {e}"));
+                let msg = failure_message(&first, &log.path);
+                tell(&mut log, &msg);
+                return Outcome::Exited(None).exit_code();
+            }
+        };
+        let outcome = wait_for_url(
+            &log.path,
+            || match child.try_wait() {
+                Ok(Some(status)) => Some(status.code()),
+                Ok(None) => None,
+                Err(_) => Some(None),
+            },
+            url_timeout(wsl),
+            URL_TICK,
+        );
+        match &outcome {
+            Outcome::Url(u) => log.line(&format!("editor at {u}")),
+            _ => {
+                log.line("md2doc did not come back after the update");
+                let msg = failure_message(&first, &log.path);
+                tell(&mut log, &msg);
+            }
+        }
+        outcome.exit_code()
+    }
+
     fn run_file(exe: &Path, file: &OsStr, index: usize, mode: Mode) -> i32 {
         let (mut log, mut child, file, wsl) = match start(exe, file, index, mode) {
             Ok(s) => s,
@@ -388,6 +479,21 @@ mod tests {
                 OsString::from("--out"), OsString::from(r"C:\docs\a.pdf"),
             ]);
         }
+    }
+
+    #[test]
+    fn resume_notes() {
+        let n = read_resume_note(r#"{"port":53111,"token":"x","files":["C:\\d\\a.md","C:\\d\\b.md"],"resume":{}}"#).unwrap();
+        assert_eq!(n, ResumeNote { port: 53111, files: vec![OsString::from(r"C:\d\a.md"), OsString::from(r"C:\d\b.md")] });
+        assert_eq!(read_resume_note(r#"{"port":0,"files":["a"]}"#), None);
+        assert_eq!(read_resume_note(r#"{"port":70000,"files":["a"]}"#), None);
+        assert_eq!(read_resume_note(r#"{"port":1,"files":[]}"#), None);
+        assert_eq!(read_resume_note("nope"), None);
+        let l = layout();
+        assert_eq!(resume_args(&l, &n), vec![
+            l.script.clone().into_os_string(), OsString::from("--edit"), OsString::from(r"C:\d\a.md"), OsString::from(r"C:\d\b.md"),
+            OsString::from("--port"), OsString::from("53111"), OsString::from("--no-open"),
+        ]);
     }
 
     #[test]
