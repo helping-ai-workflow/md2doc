@@ -16,6 +16,8 @@ mod logs;
 mod paths;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod registry;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod update;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

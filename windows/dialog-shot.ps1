@@ -2,14 +2,18 @@
 # owner's: windows.yml only), saves a screenshot, checks its command links
 # through UI Automation, then closes it with WM_CLOSE (the dialog's ✕ / Esc path).
 #
-#   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered>
+#   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered|update>
+#
+# `update` (v3.33.0): a settings.json in a temporary MD2DOC_CONFIG_DIR holds an
+# update result the edit page would have kept (version 99.0.0), so the dialog
+# shows 有新版本 and its 下載新版 link first (update.rs; it is never pressed).
 #
 # MD2DOC_REG_ROOT must be set: the dialog reads the registry test root, and
 # its buttons are never pressed here. Windows PowerShell 5.1 (UIAutomationClient).
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
   [Parameter(Mandatory = $true)][string]$Out,
-  [Parameter(Mandatory = $true)][ValidateSet('registered', 'unregistered')][string]$State
+  [Parameter(Mandatory = $true)][ValidateSet('registered', 'unregistered', 'update')][string]$State
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:MD2DOC_REG_ROOT) { throw 'MD2DOC_REG_ROOT is not set: refusing to show a dialog over the real HKCU' }
@@ -24,8 +28,17 @@ Add-Type -Namespace Md2doc -Name Win -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 '@
 
-# Top to bottom, as dialog.rs's BUTTONS lists them.
+# Top to bottom, as dialog.rs's BUTTONS lists them (dialog_buttons()).
 $want = @('設為 .md 的預設程式', '取消登記', '開啟 Windows 預設應用程式設定', '關閉')
+$cfg = $null
+if ($State -eq 'update') {
+  $want = @('下載新版 99.0.0') + $want
+  $cfg = Join-Path $env:RUNNER_TEMP ('md2doc-cfg-' + [guid]::NewGuid())
+  New-Item -ItemType Directory -Force -Path $cfg | Out-Null
+  $json = '{"update":{"latest":"99.0.0","asset":"https://github.com/helping-ai-workflow/md2doc/releases/download/v99.0.0/md2doc-win-x64-v99.0.0.zip"}}'
+  [System.IO.File]::WriteAllText((Join-Path $cfg 'settings.json'), $json)
+  $env:MD2DOC_CONFIG_DIR = $cfg
+}
 $proc = Start-Process -FilePath $Exe -PassThru
 try {
   $hwnd = [IntPtr]::Zero
@@ -99,13 +112,14 @@ try {
     if ([math]::Abs($rects[$i].Width - $rects[0].Width) -gt 2) { throw "'$($want[$i])' width $($rects[$i].Width) vs $($rects[0].Width)" }
   }
   Write-Host "links stacked at y = $(($rects | ForEach-Object { [int]$_.Top }) -join ', ')"
-  $unregEnabled = $links[1].Current.IsEnabled
+  $unregEnabled = $links[[array]::IndexOf($want, '取消登記')].Current.IsEnabled
   if ($State -eq 'registered' -and -not $unregEnabled) { throw '取消登記 is disabled while registered' }
   if ($State -eq 'unregistered' -and $unregEnabled) { throw '取消登記 is enabled while not registered' }
   $texts = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
     ForEach-Object { $_.Current.Name } | Where-Object { $_ })
   $all = $texts -join "`n"
-  $status = if ($State -eq 'registered') { '已登記為 .md 與 .markdown 的開啟程式：' } else { '尚未登記為 .md 的開啟程式。' }
+  $status = if ($State -eq 'registered') { '已登記為 .md 與 .markdown 的開啟程式：' }
+    elseif ($State -eq 'update') { '有新版本：md2doc 99.0.0' } else { '尚未登記為 .md 的開啟程式。' }
   foreach ($s in @($status, '取消登記也會清除 .md 與 .markdown 的預設程式')) {
     if ($all -notlike "*$s*") { throw "the dialog does not show '$s'; it shows: $all" }
   }
@@ -115,4 +129,5 @@ try {
   if ($proc.ExitCode -ne 0) { throw "md2doc.exe exited $($proc.ExitCode) after the dialog" }
 } finally {
   if (-not $proc.HasExited) { $proc.Kill() }
+  if ($cfg) { Remove-Item Env:MD2DOC_CONFIG_DIR -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force $cfg -ErrorAction SilentlyContinue }
 }

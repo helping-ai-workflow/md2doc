@@ -17,6 +17,8 @@ const ID_REGISTER: i32 = 100;
 const ID_UNREGISTER: i32 = 101;
 const ID_SETTINGS: i32 = 102;
 const ID_CLOSE: i32 = 103;
+/// v3.33.0: 下載新版, first, only when settings.json offers a newer version.
+const ID_DOWNLOAD: i32 = 104;
 
 pub const BUTTONS: [(i32, &str); 4] = [
     (ID_REGISTER, "設為 .md 的預設程式"),
@@ -76,6 +78,14 @@ pub fn status_text(version: &str, command: Option<&str>) -> String {
     }
 }
 
+/// The command links top to bottom: 下載新版 first when there is an offer,
+/// then the four of `BUTTONS`.
+pub fn dialog_buttons(download: Option<String>) -> Vec<(i32, String)> {
+    let mut out: Vec<(i32, String)> = download.into_iter().map(|l| (ID_DOWNLOAD, l)).collect();
+    out.extend(BUTTONS.iter().map(|(id, l)| (*id, l.to_string())));
+    out
+}
+
 /// A modal error box titled "md2doc".
 #[cfg(windows)]
 pub fn error(text: &str) {
@@ -111,6 +121,8 @@ mod win {
     struct State {
         root: RegRoot,
         exe: PathBuf,
+        /// v3.33.0: the newer version the edit page found, if any (update.rs).
+        offer: Option<crate::update::Offer>,
         /// Kept alive while the dialog may still be reading it.
         content: Vec<u16>,
     }
@@ -120,6 +132,10 @@ mod win {
             let cmd = registry::read_command(&self.root);
             let state = registry::read_default_state(&self.root);
             let mut text = full_status(crate::VERSION, cmd.as_deref(), state);
+            if let Some(o) = &self.offer {
+                text.push('\n');
+                text.push_str(&crate::update::offer_line(o));
+            }
             if let Some(n) = note {
                 text.push_str("\n\n");
                 text.push_str(&n);
@@ -189,6 +205,16 @@ mod win {
                     state.refresh(hwnd, note);
                     S_FALSE
                 }
+                ID_DOWNLOAD => {
+                    if let Some(o) = &state.offer {
+                        let (verb, uri) = (wide("open"), wide(&o.url));
+                        // SAFETY: NUL-terminated buffers that outlive the call.
+                        unsafe {
+                            ShellExecuteW(hwnd, verb.as_ptr(), uri.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+                        }
+                    }
+                    S_FALSE
+                }
                 ID_SETTINGS => {
                     let (verb, uri) = (wide("open"), wide(SETTINGS_URI));
                     // SAFETY: NUL-terminated buffers that outlive the call.
@@ -207,13 +233,16 @@ mod win {
     /// unregister / settings / close), with what Unregister does to the default app
     /// in the footer.
     pub fn show_main(root: &RegRoot, exe: &Path) {
-        let mut state = State { root: root.clone(), exe: exe.to_path_buf(), content: Vec::new() };
+        let app_root = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+        let offer = crate::update::current_offer(&app_root, crate::VERSION);
+        let mut state = State { root: root.clone(), exe: exe.to_path_buf(), offer, content: Vec::new() };
         let (text, _) = state.status(None);
         state.content = wide(&text);
         let title = wide(TITLE);
         let footer = wide(UNREGISTER_NOTE);
-        let labels: Vec<Vec<u16>> = BUTTONS.iter().map(|(_, l)| wide(l)).collect();
-        let buttons: Vec<TASKDIALOG_BUTTON> = BUTTONS
+        let ids = dialog_buttons(state.offer.as_ref().map(crate::update::offer_button));
+        let labels: Vec<Vec<u16>> = ids.iter().map(|(_, l)| wide(l)).collect();
+        let buttons: Vec<TASKDIALOG_BUTTON> = ids
             .iter()
             .zip(&labels)
             .map(|((id, _), l)| TASKDIALOG_BUTTON { nButtonID: *id, pszButtonText: l.as_ptr() })
@@ -284,6 +313,16 @@ mod tests {
             UNREGISTER_NOTE,
             "取消登記也會清除 .md 與 .markdown 的預設程式，之後 Windows 會再問你要用哪個程式開啟。"
         );
+    }
+
+    #[test]
+    fn download_link_only_with_an_offer() {
+        assert_eq!(dialog_buttons(None).iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![ID_REGISTER, ID_UNREGISTER, ID_SETTINGS, ID_CLOSE]);
+        let with = dialog_buttons(Some("下載新版 3.32.0\nx".into()));
+        assert_eq!(with.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![ID_DOWNLOAD, ID_REGISTER, ID_UNREGISTER, ID_SETTINGS, ID_CLOSE]);
+        assert_eq!(with[0].1, "下載新版 3.32.0\nx");
     }
 
     #[test]

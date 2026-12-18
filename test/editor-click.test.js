@@ -13381,6 +13381,9 @@ check('print: Ctrl+P on the edit page prints what screenshot mode shows', DESKTO
         page.on('pageerror', (e) => errs.push(String(e)));
         trackRenders(page);
         try {
+          // v3.33.0: set-up that must happen before the page loads (a faked
+          // GitHub, a settings.json) — opts.before(page, boot, context).
+          if (c.opts.before) await c.opts.before(page, boot, context);
           await page.goto(boot.url, { waitUntil: 'load' });
           await page.waitForSelector('.ed-toolbar');
           await wait(400);
@@ -18719,3 +18722,159 @@ check('v3320 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place s
   await gutterMenu(page, '.ed-block[data-block-type="blockquote"]', 'MD 原始碼');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-raw-hint').textContent), 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消');
 }, { md: V3320_MD });
+
+// ── v3.33.0: 「有新版本」 on the Windows zip's edit page ─────────────────────
+// (approved preview KkuZwMgiDxKuceVPsEWrh4, option A). GitHub is faked by
+// page.route (nothing leaves this machine); each check gets its own
+// settings.json, written before the page loads (opts.before).
+const V3330_ZIP = 'https://github.com/helping-ai-workflow/md2doc/releases/download/v3.32.0/md2doc-win-x64-v3.32.0.zip';
+const V3330_RELEASE = { tag_name: 'v3.32.0', assets: [{ name: 'md2doc-win-x64-v3.32.0.zip', browser_download_url: V3330_ZIP }] };
+const V3330_MD = '# Doc\n\nAlpha.\n\nOmega.\n';
+function v3330(o) {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-upd-'));
+  const opts = {
+    md: V3330_MD,
+    srv: Object.assign({ configDir: cfg }, o.zip === false ? {} : { updateCheck: { current: '3.31.0' } }),
+    before: async (page, boot, context) => {
+      const file = path.join(cfg, 'settings.json');
+      if (o.state) fs.writeFileSync(file, JSON.stringify({ update: typeof o.state === 'function' ? o.state() : o.state }));
+      else if (fs.existsSync(file)) fs.unlinkSync(file);
+      page.__ghReqs = [];
+      await page.route('https://api.github.com/**', (route) => {
+        const r = route.request();
+        page.__ghReqs.push({ url: r.url(), method: r.method(), headers: r.headers() });
+        if (o.reply === 'offline') return route.abort('internetdisconnected');
+        const reply = o.reply || { status: 200, body: V3330_RELEASE };
+        return route.fulfill({ status: reply.status, headers: Object.assign({ 'content-type': 'application/json',
+          'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After, X-RateLimit-Reset' }, reply.headers || {}),
+        body: JSON.stringify(reply.body || {}) });
+      });
+      await context.route('https://github.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: 'zip' }));
+    },
+  };
+  opts.cfg = cfg;
+  return opts;
+}
+const v3330Settings = (opts) => JSON.parse(fs.readFileSync(path.join(opts.cfg, 'settings.json'), 'utf8')).update;
+const v3330Banner = (page) => page.evaluate(() => {
+  const b = document.querySelector('.ed-update');
+  if (!b) return null;
+  const tb = document.querySelector('.ed-toolbar').getBoundingClientRect();
+  const r = b.getBoundingClientRect();
+  return { text: b.querySelector('.ed-update-text').textContent, dl: b.querySelector('.ed-update-dl').href,
+    log: b.querySelector('.ed-update-log').href, belowToolbar: Math.round(r.top) === Math.round(tb.bottom),
+    layoutBelow: Math.round(document.querySelector('.page-layout').getBoundingClientRect().top) === Math.round(r.bottom),
+    steps: !b.querySelector('.ed-update-steps').hidden };
+});
+const V3330_A = v3330({});
+check('v3330 update: a newer release shows the banner under the toolbar after one plain GET', DESKTOP, async (page) => {
+  await wait(2200);
+  assert.strictEqual(page.__ghReqs.length, 1, 'one request');
+  const q = page.__ghReqs[0];
+  assert.strictEqual(q.method + ' ' + q.url, 'GET https://api.github.com/repos/helping-ai-workflow/md2doc/releases/latest');
+  assert.deepStrictEqual(['cookie', 'referer', 'authorization'].filter((h) => q.headers[h] !== undefined), [], 'no cookie, referrer or login');
+  assert.ok(!/3\.31\.0/.test(JSON.stringify(q)), 'the running version is not sent');
+  assert.deepStrictEqual(await v3330Banner(page), { text: 'md2doc 3.32.0 已推出　你用的是 3.31.0。', dl: V3330_ZIP,
+    log: 'https://github.com/helping-ai-workflow/md2doc/blob/main/CHANGELOG.md', belowToolbar: true, layoutBelow: true, steps: false });
+  const st = v3330Settings(V3330_A);
+  assert.deepStrictEqual([st.latest, st.asset, st.backoffUntil, Math.abs(Date.now() - st.lastCheck) < 60000], ['3.32.0', V3330_ZIP, 0, true]);
+}, V3330_A);
+const V3330_DL = v3330({});
+check('v3330 update: 下載新版 opens the zip in a new tab and shows the three steps; the caret stays', DESKTOP, async (page, boot) => {
+  await wait(2200);
+  await focusSurface(page, 'Alpha.', 3);
+  const popup = page.context().waitForEvent('page');
+  await page.click('.ed-update-dl');
+  const tab = await popup;
+  assert.strictEqual(tab.url(), V3330_ZIP);
+  const b = await v3330Banner(page);
+  assert.strictEqual(b.steps, true, 'the steps are shown');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-update-steps ol').textContent),
+    '把 zip 解壓到新資料夾（例如 下載\\md2doc-3.32.0\\）。打開新資料夾裡的 md2doc.exe，按 設為 .md 的預設程式。關掉所有 md2doc 編輯頁，再刪掉舊資料夾。');
+  await page.bringToFront();
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpZha.\n\nOmega.\n');
+}, V3330_DL);
+const V3330_X = v3330({});
+check('v3330 update: × hides it until tomorrow; a reload today asks nothing and shows nothing', DESKTOP, async (page, boot) => {
+  await wait(2200);
+  await page.click('.ed-update-close'); await wait(300);
+  assert.strictEqual(await v3330Banner(page), null);
+  const tomorrow = new Date(); tomorrow.setHours(24, 0, 0, 0);
+  assert.strictEqual(v3330Settings(V3330_X).snoozeUntil, tomorrow.getTime());
+  await page.goto(boot.url, { waitUntil: 'load' }); await wait(2200);
+  assert.strictEqual(await v3330Banner(page), null);
+  assert.strictEqual(page.__ghReqs.length, 1, 'no second request the same day');
+}, V3330_X);
+const V3330_SKIP = v3330({});
+check('v3330 update: ⋯ → 這一版不再提醒 keeps that version quiet; ⋯ → 不再檢查更新 switches the check off', DESKTOP, async (page, boot) => {
+  await wait(2200);
+  await page.click('.ed-update-more'); await wait(150);
+  assert.strictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-update-pop button')].map((b) => b.textContent).join('|')),
+    '這一版不再提醒|不再檢查更新');
+  await page.click('.ed-update-skip'); await wait(300);
+  assert.strictEqual(await v3330Banner(page), null);
+  assert.strictEqual(v3330Settings(V3330_SKIP).skip, '3.32.0');
+  // A newer one than the skipped version is offered again.
+  fs.writeFileSync(path.join(V3330_SKIP.cfg, 'settings.json'), JSON.stringify({ update: Object.assign(v3330Settings(V3330_SKIP), { latest: '3.33.0' }) }));
+  await page.goto(boot.url, { waitUntil: 'load' }); await wait(600);
+  assert.strictEqual((await v3330Banner(page)).text, 'md2doc 3.33.0 已推出　你用的是 3.31.0。');
+  await page.click('.ed-update-more'); await wait(150);
+  await page.click('.ed-update-off'); await wait(300);
+  assert.strictEqual(v3330Settings(V3330_SKIP).enabled, false);
+  await page.goto(boot.url, { waitUntil: 'load' }); await wait(600);
+  assert.strictEqual(await v3330Banner(page), null);
+}, V3330_SKIP);
+check('v3330 update: a check already made today asks nothing; its result still shows', DESKTOP, async (page) => {
+  await wait(2200);
+  assert.strictEqual(page.__ghReqs.length, 0);
+  assert.strictEqual((await v3330Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
+}, v3330({ state: () => ({ lastCheck: Date.now() - 1000, latest: '3.32.0', asset: V3330_ZIP }) }));
+const V3330_RL = v3330({ reply: { status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'retry-after': '7200' } } });
+check('v3330 update: GitHub\'s rate limit shows nothing and waits as long as it says', DESKTOP, async (page) => {
+  await wait(2200);
+  assert.strictEqual(await v3330Banner(page), null);
+  const st = v3330Settings(V3330_RL);
+  assert.ok(Math.abs(st.backoffUntil - (Date.now() + 7200 * 1000)) < 60000, 'backoffUntil ' + st.backoffUntil);
+  assert.ok(Math.abs(Date.now() - st.lastCheck) < 60000, 'lastCheck');
+  assert.strictEqual(st.latest, undefined);
+}, V3330_RL);
+const V3330_OFF = v3330({ reply: 'offline' });
+check('v3330 update: offline shows nothing and tries again a day later', DESKTOP, async (page) => {
+  await wait(2200);
+  assert.strictEqual(page.__ghReqs.length, 1);
+  assert.strictEqual(await v3330Banner(page), null);
+  const st = v3330Settings(V3330_OFF);
+  assert.deepStrictEqual([st.backoffUntil, Math.abs(Date.now() - st.lastCheck) < 60000], [0, true]);
+}, V3330_OFF);
+check('v3330 update: the same version shows nothing', DESKTOP, async (page) => {
+  await wait(2200);
+  assert.strictEqual(await v3330Banner(page), null);
+}, v3330({ reply: { status: 200, body: { tag_name: 'v3.31.0', assets: [] } } }));
+check('v3330 update: an npm install never asks GitHub and has no switch', DESKTOP, async (page) => {
+  await wait(2200);
+  assert.strictEqual(page.__ghReqs.length, 0);
+  await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
+  assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('#ed-update-switch'), document.querySelector('.ed-shortcuts-foot').textContent]),
+    [false, 'Mac 上 Ctrl 換成 ⌘。']);
+}, v3330({ zip: false }));
+const V3330_SW = v3330({ state: { enabled: false } });
+check('v3330 update: the shortcut sheet shows this version and the 檢查更新 switch; switching it on checks at once', DESKTOP, async (page) => {
+  await wait(2200);
+  assert.strictEqual(page.__ghReqs.length, 0, 'switched off: no request');
+  await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
+  assert.deepStrictEqual(await page.evaluate(() => {
+    const cb = document.querySelector('#ed-update-switch');
+    return [document.querySelector('.ed-shortcuts-update').textContent, cb.checked, cb.getAttribute('role')];
+  }), ['md2doc 3.31.0 · 檢查更新', false, 'switch']);
+  await page.click('#ed-update-switch'); await wait(1200);
+  assert.strictEqual(v3330Settings(V3330_SW).enabled, true);
+  assert.strictEqual(page.__ghReqs.length, 1, 'checked at once');
+  await page.keyboard.press('Escape'); await wait(300);
+  assert.strictEqual((await v3330Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
+}, V3330_SW);
+check('v3330 update: the screenshot mode hides the banner', DESKTOP, async (page) => {
+  await wait(600);
+  await page.locator('.reader-sidebar #capture-mode-toggle').click(); await wait(300);
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update')).display), 'none');
+}, v3330({ state: () => ({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }) }));

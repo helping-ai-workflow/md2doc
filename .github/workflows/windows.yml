@@ -397,6 +397,8 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--register exited $($p.ExitCode)" }
           & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-registered.png') -State registered
+          # v3.33.0: with an update result in settings.json (下載新版 first).
+          & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-update.png') -State update
           $p = Start-Process -FilePath $exe -ArgumentList '--unregister' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--unregister exited $($p.ExitCode)" }
 
