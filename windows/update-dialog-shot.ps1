@@ -56,17 +56,19 @@ function Texts($hwnd) {
 # TaskDialog is a new window: the handle changes between dialogs).
 function Wait-Dialog($proc, $like, $seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
+  $seen = ''
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 200
     $proc.Refresh()
-    if ($proc.HasExited) { throw "md2doc.exe exited ($($proc.ExitCode)) while waiting for '$like'" }
+    if ($proc.HasExited) { throw "md2doc.exe exited ($($proc.ExitCode)) while waiting for '$like'; last seen: $seen" }
     $h = $proc.MainWindowHandle
     if ($h -ne [IntPtr]::Zero) {
       $t = Texts $h
+      $seen = $t -replace "`n", ' | '
       if ($t -like "*$like*") { return $h }
     }
   }
-  throw "no dialog showing '$like' within $seconds s"
+  throw "no dialog showing '$like' within $seconds s; last seen: $seen"
 }
 
 function Press-Link($hwnd, $label) {
@@ -75,8 +77,8 @@ function Press-Link($hwnd, $label) {
   $link = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) |
     Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq $label } | Select-Object -First 1
   if (-not $link) { throw "no command link '$label'" }
-  $p = $null
-  if ($link.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return }
+  # A real click on the link's middle (as a person does): UI Automation's
+  # Invoke on a TaskDialog's DirectUI command link is not dependable.
   $r = $link.Current.BoundingRectangle
   [void][Md2doc.UWin]::SetForegroundWindow($hwnd)
   [void][Md2doc.UWin]::SetCursorPos([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
