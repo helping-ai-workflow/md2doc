@@ -1146,9 +1146,9 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   // v3.30.0: lists (in the file's own style) and fenced code islands.
   const { quoteListStyleOf } = require('../lib/editor/inline-md.js');
   const styled = (lines, ...kids) => el('div', { 'data-ed-list-style': JSON.stringify(quoteListStyleOf(lines)) }, ...kids);
-  assert.deepStrictEqual(quoteListStyleOf(['a', '', '- b', '  - c']), { bullet: '-', delim: '.', same: false, nest: 'content', tight: false, taskX: 'x' });
+  assert.deepStrictEqual(quoteListStyleOf(['a', '', '- b', '  - c']), { bullet: '-', delim: '.', same: false, nest: 'content', tight: false, taskX: 'x', qtight: false });
   assert.deepStrictEqual(quoteListStyleOf(['a', '* b', '    * c', '', '1) x', '1) y']),
-    { bullet: '*', delim: ')', same: true, nest: 4, tight: true, taskX: 'x' });
+    { bullet: '*', delim: ')', same: true, nest: 4, tight: true, taskX: 'x', qtight: false });
   assert.deepStrictEqual(serializeQuoteBody(styled(['- x'], el('p', {}, 'a'),
     el('ul', {}, el('li', {}, 'b', el('ul', {}, el('li', {}, '- c'))), el('li', {}, el('code', {}, 'd'))))),
     { md: 'a\n\n- b\n  - \\- c\n- `d`', unsupported: [] }, 'an item that reads as a marker is escaped');
@@ -1188,6 +1188,31 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   assert.ok(q.length === 1 && q[0].type === 'blockquote' && !q[0].callout, 'escaped marker: a plain quote');
   const c = lexed(quoteBlockText('a\n\nb', '> [!WARNING]'));
   assert.ok(c.length === 1 && c[0].type === 'blockquote' && c[0].callout === 'warning', 'a callout stays one');
+  // v3.35.0: a nested quote is a body of its own, one more `>` column, in the
+  // file's spelling (`> >`, or `>>` when quoteListStyleOf() saw it).
+  const { quoteNestLines } = require('../lib/editor/inline-md.js');
+  assert.strictEqual(quoteNestLines('a\n\n> b\n>\n> c', false), '> a\n>\n> > b\n> >\n> > c');
+  assert.strictEqual(quoteNestLines('a\n\n> b\n>\n> c', true), '> a\n>\n>> b\n>>\n>> c');
+  assert.strictEqual(quoteListStyleOf(['a', '', '> b'], ['> a', '>', '> > b']).qtight, false);
+  assert.strictEqual(quoteListStyleOf(['a', '', '> b'], ['> a', '>', '>> b']).qtight, true);
+  assert.strictEqual(quoteListStyleOf(['> - x', '>   - y']).nest, 'content', 'a nested quote\'s list is read without its markers');
+  const nested = el('div', {}, el('p', {}, 'a'), ws,
+    el('blockquote', {}, ws, el('p', {}, 'b'), el('blockquote', {}, el('p', {}, 'c')), el('p', {}, '[!NOTE]')), el('p', {}, 'd'));
+  assert.deepStrictEqual(serializeQuoteBody(nested), { md: 'a\n\n> b\n>\n> > c\n>\n> \\[!NOTE\\]\n\nd', unsupported: [] },
+    'three levels; a `[!NOTE]` paragraph inside stays text');
+  assert.strictEqual(quoteBlockText(serializeQuoteBody(nested).md, ''), '> a\n>\n> > b\n> >\n> > > c\n> >\n> > \\[!NOTE\\]\n>\n> d');
+  const tightBody = el('div', { 'data-ed-list-style': JSON.stringify({ qtight: true }) }, el('blockquote', {}, el('p', {}, 'x')));
+  assert.strictEqual(quoteBlockText(serializeQuoteBody(tightBody).md, '', tightBody), '>> x');
+  assert.strictEqual(serializeQuoteBody(el('div', {}, el('p', {}, 'a'), el('blockquote', {}, el('p', {})))).md, 'a',
+    'a nested quote with nothing in it goes');
+  assert.deepStrictEqual(serializeQuoteBody(el('div', {}, el('blockquote', { class: 'callout co-note' }, el('p', {}, 'x')))).unsupported,
+    ['BLOCKQUOTE'], 'a callout inside a quote keeps MD 原始碼');
+  assert.deepStrictEqual(serializeQuoteBody(el('div', {}, el('blockquote', {}, el('table', {})))).unsupported, ['BLOCKQUOTE>TABLE']);
+  const n2 = lexed(quoteBlockText(serializeQuoteBody(nested).md, ''));
+  assert.ok(n2.length === 1 && n2[0].type === 'blockquote' && n2[0].tokens.filter((t) => t.type === 'blockquote').length === 1,
+    'it reads back as one quote holding one quote');
+  const n3 = lexed(quoteBlockText(serializeQuoteBody(nested).md, '> [!NOTE]'));
+  assert.ok(n3.length === 1 && n3[0].callout === 'note' && n3[0].tokens.some((t) => t.type === 'blockquote'), 'a callout holding a quote');
 }
 
 console.log('inline-md.test.js OK');

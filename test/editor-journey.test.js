@@ -8920,9 +8920,9 @@ async function main() {
   // 的第一格。
   if (seg.scenario('Tab skips degraded blocks and lands in the next table')) {
     const ctx = await newPage('| A | B |\n|---|---|\n| c1 | c2 |\n\nLanding.\n\n```js\nconst x = 1;\n```\n\n' +
-      // v3.28.0: a quote holding a quote — still degraded (a plain quote is
+      // v3.28.0: a quote holding a heading (v3.35.0; a nested quote types in place) — still degraded (a plain quote is
       // typed in place now, so Tab lands in it like in a paragraph).
-      '> > a quote\n\n---\n\n| P | Q |\n|---|---|\n| p1 | q1 |\n');
+      '> # a quote\n\n---\n\n| P | Q |\n|---|---|\n| p1 | q1 |\n');
     await ctx.page.evaluate(() => {
       const t = document.querySelectorAll('.ed-wys-table')[1];
       t.querySelectorAll('th, td')[0].focus();
@@ -16800,6 +16800,35 @@ async function main() {
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await p.close(); ctx.srv.close();
     console.log('journey: v3.34.0 quote tasks: a task list inside a callout, toggled and extended in place on a CRLF document — OK');
+  }
+
+  if (seg.scenario('v3.35.0 nested quote: a quote inside a callout, typed in, nested again and its code edited in place on a CRLF document')) {
+    const doc = '# Spec\r\n\r\n> [!NOTE]\r\n> Quoted:\r\n>\r\n> > Inner.\r\n> >\r\n> > ```js\r\n> > a();\r\n> > ```\r\n>\r\n> Next.\r\n\r\nTail.\r\n';
+    const ctx = await newPage(doc);
+    const p = ctx.page;
+    const settle = () => new Promise((r) => setTimeout(r, 700));
+    const at = (text, end) => p.evaluate(([t, e]) => {
+      const el = [...document.querySelectorAll('.ed-quote-body p')].find((x) => x.textContent.trim() === t);
+      el.closest('.ed-quote-body').focus();
+      const r = document.createRange(); r.selectNodeContents(el); r.collapse(!e);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    }, [text, end]);
+    // The inner paragraph: typed in, then `Next.` moved in one level with `> `.
+    await at('Inner.', true); await p.keyboard.type('!');
+    await at('Next.', false); await p.keyboard.type('> ');
+    // The inner quote's code, from a press on it (the typing is written first).
+    await p.click('.ed-qcode pre'); await settle();
+    await p.keyboard.press('End'); await p.keyboard.type(' // b'); await p.keyboard.press('Escape'); await settle();
+    const want = doc.replace('Inner.', 'Inner.!').replace('a();', 'a(); // b').replace('> > ```\r\n>\r\n> Next.', '> > ```\r\n> >\r\n> > Next.');
+    assert.strictEqual(await saveAndRead(ctx), want, 'three edits, CRLF kept');
+    for (const back of [want.replace('a(); // b', 'a();'), doc]) {
+      await p.keyboard.down('Control'); await p.keyboard.press('KeyZ'); await p.keyboard.up('Control');
+      await settle();
+      assert.strictEqual(await saveAndRead(ctx), back);
+    }
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await p.close(); ctx.srv.close();
+    console.log('journey: v3.35.0 nested quote: a quote inside a callout, typed in, nested again and its code edited in place on a CRLF document — OK');
   }
 
   await seg.done();

@@ -189,7 +189,7 @@ paragraph leaves the box (`settleEnterSource` + `openEdgeParagraph`). An island 
 (`editCodeInPlace(` on the `.ed-qcode`): `codeBlockRange(` gives its lines (quote start + offset, `> ` prefix), the commit
 writes `quotePrefixed(` lines, the body is DISARMED while it is open (`data-ed-qcode-open`, so no surface handler's
 `closest('.ed-wys-armed')` takes the host's keys) and re-armed by `endCodeEditVisual(`. Anything else in a quote (table,
-nested quote = batch 2, task item, diagram, loose item) keeps MD 原始碼, and the box says why (`quoteRawReason(`, ahead of
+diagram; nested quotes since v3.35.0, task items and loose items since v3.34.0) keeps MD 原始碼, and the box says why (`quoteRawReason(`, ahead of
 the hint; not when opened from ⠿ → MD 原始碼). Tests: `v3320 quote` rows in editor-click (both engines; the IME row Chromium only),
 the `v3.32.0 quote` journey scenario (CRLF, two edits, undo), rows in inline-md.test.js.
 Since v3.34.0 (owner follow-up) task lists and loose lists too: `prepareQuoteBody(` swaps the reader's disabled `<input>`
@@ -200,6 +200,23 @@ item, a loose item's `<p>`), Backspace at a top-level item's start makes it a pa
 as outside: the list splits, its children rise, a numbered tail restarts at 1), a press on a box is `toggleQuoteTask(` (written first, then ONE op over the quote, caret kept,
 found again by identity and box index), and the file's `[x]` / `[X]` (`taskX`) and a loose list's blank lines are written
 back. Rows: `v3340 quote` in editor-click, the `v3.34.0 quote tasks` journey scenario.
+
+**Nested quotes in place (v3.35.0, approved preview BACzkzWkha4NPPveTbkhKq, choice A; batch 2).** A `<blockquote>` inside
+`.ed-quote-body` is part of the body's one surface (drawn by the reader's own `blockquote` rule: the grey line only), at any depth.
+`serializeQuoteBody(` (inline-md.js) writes a nested quote as a body of its own (`serializeQuoteBody(n, style)`, the root's style
+handed down) with one more column (`quoteNestLines(`), `[!NOTE]` & co. escaped; a callout inside a quote is unsupported. The file's
+`>>` spelling is `qtight` in `data-ed-list-style` (`quoteListStyleOf(srcLines, rawLines)`, which also reads list style with every
+marker off), so `quoteBlockText(md, marker, bodyEl)` takes the body: every caller passes it. `prepareQuoteBody(` now runs for any
+body holding a list, a `<pre>` or a quote, so the exact round-trip in `canWysiwygForQuote(` guards nested quotes too (a lazy line, a
+mixed spelling: MD 原始碼). Code islands are numbered in document order over every level (`quoteFenceRangesDeep(` /
+`quoteIslandPres(`); `codeBlockRange(` strips `depth` columns (`quoteStripDepth(`) and writes a prefix of every column. Keys
+(`handleQuoteKeydown(`; `quoteParaOf(` finds a paragraph at any depth): Enter in a nested quote's empty LAST paragraph moves it out
+one level (`quoteUnnestLast(`); Backspace at a nested quote's first paragraph moves it out above the rest (`quoteUnnestFirst(`);
+Backspace right after a nested quote joins its last paragraph (an empty one goes back in, `quoteJoinIntoNested(`); `> ` typed at a
+paragraph's start moves it in one level, merging with a nested quote above or below (`wireQuoteNestShortcut(` / `quoteNestPara(`).
+Tab does nothing to a paragraph (choice A; Tab stays the list's). Raw-box test rows that needed a quote opening MD 原始碼 hold
+`> # X` (a heading in a quote, same length as `> > X`) since this release. Tests: `v3350 nested quote` rows in editor-click (both
+engines; the IME row Chromium only), the `v3.35.0 nested quote` journey scenario, rows in inline-md.test.js.
 
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
@@ -600,7 +617,8 @@ option (⠿ → MD 原始碼) or for diagram sources. Any block that can only be
 box is a gap to report to the owner, not a finished feature. v3.28.0 moved blockquotes and callouts
 to in-place editing because of this rule (before, a click on a quote opened the raw box, and the
 first draft of callouts did the same; the owner rejected it). Still source-only today, and reported:
-footnote definitions with continuation lines, and a quote holding a table, a nested quote (batch 2), a diagram or an item of two paragraphs.
+footnote definitions with continuation lines, and a quote holding a table, a diagram, an item of two paragraphs, a quote inside a list item,
+a callout inside a quote, or a lazy (`>`-less) continuation line.
 
 ### Reader and Edit Page Stay Consistent
 

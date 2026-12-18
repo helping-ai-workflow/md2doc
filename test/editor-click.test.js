@@ -7800,7 +7800,7 @@ for (const [label, holds, fails] of [
 // v3.28.0: a quote HOLDING a quote — a plain quote types in place (owner
 // rule), a nested one is still edited through its raw box, which is what
 // these checks drive.
-const Q3_MD = P3_MD.replace('Alpha para one.', '> > Alpha para one.');
+const Q3_MD = P3_MD.replace('Alpha para one.', '> # Alpha para one.');
 async function openQuoteBox(page) {
   const box = await page.locator('.ed-block[data-block-type="blockquote"]').first().boundingBox();
   assert.ok(box, 'openQuoteBox: no blockquote');
@@ -7828,9 +7828,9 @@ check('render-guard: a quote clicked during a split\'s render opens once it land
   await page.keyboard.press('Control+Enter');
   await renderIdle(page); await wait(300); await renderIdle(page);
   const box = await rawBox(page);
-  assert.deepStrictEqual(box && box.value, '> > Alpha para one. typed', 'the box keeps its text after the failed commit: ' + JSON.stringify(box));
+  assert.deepStrictEqual(box && box.value, '> # Alpha para one. typed', 'the box keeps its text after the failed commit: ' + JSON.stringify(box));
   assert.strictEqual(await noticeText(page), '這次修改沒有套用：HTTP 500。文件維持修改前的樣子。', 'the failure card stays up');
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> > Alpha para one. typed\n\nBravo\n\nparagraph text.\n\nOmega.\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> # Alpha para one. typed\n\nBravo\n\nparagraph text.\n\nOmega.\n');
   assert.strictEqual(await allBlocksHaveIds(page), true, 'every block is a rendered one');
 }, { md: Q3_MD });
 
@@ -7853,15 +7853,15 @@ for (const typed of ['', ' ab']) {
     assert.strictEqual(await rawOpen(page), false, 'no box opens while the late render is out');
     await renderIdle(page); await wait(300); await renderIdle(page);
     assert.strictEqual(renderTotal(page) - t0, 2, 'two renders, no redraw');
-    assert.strictEqual((await rawBox(page) || {}).value, '> > Alpha para one.', 'the box opened on the quote\'s own lines');
+    assert.strictEqual((await rawBox(page) || {}).value, '> # Alpha para one.', 'the box opened on the quote\'s own lines');
     await page.focus('textarea.ed-raw'); await page.keyboard.press('End');
     if (typed) await page.keyboard.type(typed);
     const box = await rawBox(page);
-    assert.strictEqual(box && box.value, '> > Alpha para one.' + typed, 'the box is open as typed: ' + JSON.stringify(box));
+    assert.strictEqual(box && box.value, '> # Alpha para one.' + typed, 'the box is open as typed: ' + JSON.stringify(box));
     await page.focus('textarea.ed-raw'); await page.keyboard.type('!'); await page.keyboard.press('Control+Enter');
     await renderIdle(page);
     assert.strictEqual(renderTotal(page) - t0, 3, 'the commit is the only render after them');
-    assert.strictEqual(await saveAndRead(page, boot), Q3_MD.replace('> > Alpha para one.', '> > Alpha para one.' + typed + '!'));
+    assert.strictEqual(await saveAndRead(page, boot), Q3_MD.replace('> # Alpha para one.', '> # Alpha para one.' + typed + '!'));
   }, { md: Q3_MD });
 }
 // R83, as gated by R100. Order: the split's render (A, 300 ms, ok) is
@@ -7891,15 +7891,15 @@ for (const before of ['', ' ab']) {
     assert.deepStrictEqual({ box: await rawOpen(page), notice: await noticeText(page), ids: await allBlocksHaveIds(page) },
       { box: false, notice: '文件已更新，請重試這個操作', ids: true }, 'refused once the redraw replaced the quote');
     await openQuoteBox(page);
-    assert.strictEqual((await rawBox(page) || {}).value, '> > Alpha para one.', 'the next click opens the quote\'s own lines');
+    assert.strictEqual((await rawBox(page) || {}).value, '> # Alpha para one.', 'the next click opens the quote\'s own lines');
     await page.focus('textarea.ed-raw'); await page.keyboard.press('End');
     await page.keyboard.type(before + ' cd');
     const box = await rawBox(page);
-    assert.strictEqual(box && box.value, '> > Alpha para one.' + before + ' cd', 'the box holds everything typed: ' + JSON.stringify(box));
+    assert.strictEqual(box && box.value, '> # Alpha para one.' + before + ' cd', 'the box holds everything typed: ' + JSON.stringify(box));
     assert.strictEqual(await allBlocksHaveIds(page), true, 'every block is a rendered one');
     await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+Enter');
     await renderIdle(page);
-    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> > Alpha para one.' + before + ' cd\n\nBravo\n\nparagraph text.\n\nOmega.\n');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> # Alpha para one.' + before + ' cd\n\nBravo\n\nparagraph text.\n\nOmega.\n');
   }, { md: Q3_MD });
 }
 // R84: the reconciliation redraw itself fails (the server is down), so the
@@ -8121,17 +8121,17 @@ check('render-guard: a raw-box commit after a failed reconciliation waits for th
   await settleR86(page);
   assert.strictEqual(renderTotal(page) - t0, 3, 'guard: split, undo, and the reconciliation that failed');
   assert.strictEqual(await noticeText(page), R86_CARD, 'guard: the card is up');
-  assert.strictEqual((await rawBox(page) || {}).value, '> > Alpha para one. ab', 'guard: the box is open');
+  assert.strictEqual((await rawBox(page) || {}).value, '> # Alpha para one. ab', 'guard: the box is open');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+Enter');
   await settleR86(page);
   assert.strictEqual(renderTotal(page) - t0, 4, 'the commit was refused and ran the reconciliation');
-  assert.strictEqual((await rawBox(page) || {}).value, '> > Alpha para one. ab', 'the box is back on its text');
+  assert.strictEqual((await rawBox(page) || {}).value, '> # Alpha para one. ab', 'the box is back on its text');
   assert.strictEqual(await allBlocksHaveIds(page), true, 'every block is a rendered one');
   assert.strictEqual(await noticeText(page), R86_CARD, 'the card stays up');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+Enter');
   await settleR86(page);
   assert.strictEqual(await rawBox(page), null, 'the second commit closed the box');
-  assert.strictEqual(await saveAndRead(page, boot), R86_SPLIT_MD.replace('Alpha para one.', '> > Alpha para one. ab'));
+  assert.strictEqual(await saveAndRead(page, boot), R86_SPLIT_MD.replace('Alpha para one.', '> # Alpha para one. ab'));
 }, { md: Q3_MD });
 
 // ── followup (v3.15.0 T10) ──
@@ -8378,7 +8378,7 @@ const openedEditorSel = (type) => (type === 'code' ? 'pre[data-ed-code-edit]' : 
 // v3.28.0: the quote holds a quote, so its click still opens the raw box (a
 // plain quote types in place).
 for (const [label, md, type, seed, typed, want] of [
-  ['a quote', '# D\n\nAlpha para one.\n\nMiddle.\n\n> > Omega.\n', 'blockquote', '> > Omega.', '> NEW', '> NEW'],
+  ['a quote', '# D\n\nAlpha para one.\n\nMiddle.\n\n> # Omega.\n', 'blockquote', '> # Omega.', '> NEW', '> NEW'],
   ['a code block', '# D\n\nAlpha para one.\n\nMiddle.\n\n\x60\x60\x60\ncode\n\x60\x60\x60\n', 'code', 'code', 'NEW', '\x60\x60\x60\nNEW\n\x60\x60\x60']]) {
   check('raw-box: ' + label + ' clicked below a split that is still rendering waits for the render and opens its own lines (R100, v3.17.4 E4)', DESKTOP, async (page, boot) => {
     const clickBlock = async () => {
@@ -8414,9 +8414,9 @@ for (const [label, md, type, seed, typed, want] of [
 // by the epoch / drawn-content rule (the node survives, so it is R102's
 // guard that refuses, not a lost node); a later click, once the owed
 // reconciliation is settled (settleR86), opens the quote's own lines.
-// v3.28.0: `> > Omega.`, a quote holding a quote: its click still opens the box.
+// v3.28.0: `> # Omega.`, a quote holding a heading (v3.35.0; a quote holding a quote types in place): its click still opens the box.
 check('raw-box: a quote below a split clicked while the undo renders, whose redraw then fails, is refused and writes nothing over another block (R102, I-R1)', DESKTOP, async (page, boot) => {
-  const MD = '# D\n\nAlpha para one.\n\nBravo paragraph text.\n\n> > Omega.\n';
+  const MD = '# D\n\nAlpha para one.\n\nBravo paragraph text.\n\n> # Omega.\n';
   const SPLIT = '# D\n\nAlpha para one.\n\nBravo\n\nparagraph text.\n\n';
   const rawValue = () => page.evaluate(() => { const t = document.querySelector('textarea.ed-raw'); return t ? t.value : null; });
   const clickQuote = async () => {
@@ -8433,15 +8433,15 @@ check('raw-box: a quote below a split clicked while the undo renders, whose redr
   assert.strictEqual(renderTotal(page) - t0, 3, 'guard: split, undo, and the redraw that failed');
   assert.deepStrictEqual({ box: await rawValue(), notice: await noticeText(page) },
     { box: null, notice: '文件已更新，請重試這個操作' }, 'refused: no box on the stale screen');
-  assert.strictEqual(await saveAndRead(page, boot), SPLIT + '> > Omega.\n', 'nothing written');
+  assert.strictEqual(await saveAndRead(page, boot), SPLIT + '> # Omega.\n', 'nothing written');
   let opened = null;
   for (let k = 0; k < 3 && opened === null; k++) { await clickQuote(); await settleR86(page); opened = await rawValue(); }
-  assert.strictEqual(opened, '> > Omega.', 'a later click opens the quote\'s own lines');
+  assert.strictEqual(opened, '> # Omega.', 'a later click opens the quote\'s own lines');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
   await page.keyboard.press('Control+Enter'); await settleR86(page);
   if (await rawValue() !== null) { await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+Enter'); await settleR86(page); }
   assert.strictEqual(await saveAndRead(page, boot), SPLIT + '> NEW\n', 'the quote is written; paragraph text. survives');
-}, { md: '# D\n\nAlpha para one.\n\nBravo paragraph text.\n\n> > Omega.\n' });
+}, { md: '# D\n\nAlpha para one.\n\nBravo paragraph text.\n\n> # Omega.\n' });
 // R102 (M-R2): the everyday click. Typing in a paragraph and then clicking
 // a quote or code block: the paragraph's own commit render replaces the
 // block before the click is resolved. With nothing in flight at the press,
@@ -8450,9 +8450,9 @@ check('raw-box: a quote below a split clicked while the undo renders, whose redr
 // v3.17.0 T2: the code block's click opens the in-place edit on its body
 // (`seed`), and `want` is what its commit writes.
 for (const [label, md, type, seed, typed, want] of [
-  // v3.28.0: a plain quote types in place; a quote holding a quote is still
+  // v3.28.0: a plain quote types in place; a quote holding a heading (v3.35.0; a quote holding a quote types in place) is still
   // edited through its box, which is what this row needs.
-  ['a quote', '# D\n\nAlpha para one.\n\nMiddle.\n\n> > Omega.\n', 'blockquote', '> > Omega.', '> NEW', '> NEW'],
+  ['a quote', '# D\n\nAlpha para one.\n\nMiddle.\n\n> # Omega.\n', 'blockquote', '> # Omega.', '> NEW', '> NEW'],
   ['a code block', '# D\n\nAlpha para one.\n\nMiddle.\n\n\x60\x60\x60\ncode\n\x60\x60\x60\n', 'code', 'code', 'NEW', '\x60\x60\x60\nNEW\n\x60\x60\x60']]) {
   check('raw-box: ' + label + ' clicked right after typing in a paragraph opens on the first click (R102, M-R2)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha para one.', 2); await page.keyboard.type('X');
@@ -8496,20 +8496,20 @@ check('render-guard: text typed into a raw box while the redraw its commit start
   await page.waitForSelector('textarea.ed-raw', { timeout: 10000 });
   await page.focus('textarea.ed-raw'); await page.keyboard.press('End'); await page.keyboard.type(' ab');
   await settleR86(page);
-  assert.strictEqual(await rawValue(), '> > Alpha para one. ab', 'guard: the box is open on the stale screen');
+  assert.strictEqual(await rawValue(), '> # Alpha para one. ab', 'guard: the box is open on the stale screen');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+Enter');
   const deadline = Date.now() + 8000;
   while (renderTotal(page) - t0 < 4 && Date.now() < deadline) await wait(10);
   assert.strictEqual(renderTotal(page) - t0, 4, 'guard: the redraw the commit started is out');
   await wait(200);
   assert.deepStrictEqual({ box: await rawValue(), focused: await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ed-raw')) },
-    { box: '> > Alpha para one. ab', focused: true }, 'guard: the box is open and focused while the redraw is out');
+    { box: '> # Alpha para one. ab', focused: true }, 'guard: the box is open and focused while the redraw is out');
   await page.keyboard.press('End'); await page.keyboard.type(' cd');
   await settleR86(page); await wait(300); await settleR86(page);
-  assert.strictEqual(await rawValue(), '> > Alpha para one. ab cd', 'what was typed during the redraw survives it');
+  assert.strictEqual(await rawValue(), '> # Alpha para one. ab cd', 'what was typed during the redraw survives it');
   assert.strictEqual(await allBlocksHaveIds(page), true, 'every block is a rendered one');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+Enter'); await settleR86(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> > Alpha para one. ab cd\n\nBravo\n\nparagraph text.\n\nOmega.\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> # Alpha para one. ab cd\n\nBravo\n\nparagraph text.\n\nOmega.\n');
 }, { md: Q3_MD });
 
 // R104 (final re-review 3, I-R2 / M-R4): R102's re-locate matched start line
@@ -8533,7 +8533,7 @@ const ffGutterNth = async (page, type, nth, label) => {
   }, [type, nth]);
   await gutterMenu(page, sel, label);
 };
-// v3.28.0: the quotes hold a quote, so a click still opens their box (a
+// v3.28.0: the quotes hold a heading (v3.35.0: a nested quote types in place), so a click still opens their box (a
 // plain quote types in place).
 for (const via of ['click', '⠿ MD 原始碼']) {
   check('raw-box: after emptying the paragraph above, ' + via + ' on the first of two identical quotes is refused and writes nothing (R104, I-R2)', DESKTOP, async (page, boot) => {
@@ -8543,19 +8543,19 @@ for (const via of ['click', '⠿ MD 原始碼']) {
     else await ffGutterNth(page, 'blockquote', 0, 'MD 原始碼');
     await settleR86(page);
     assert.deepStrictEqual({ box: await ffRaw(page), notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-      { box: null, notice: '文件已更新，請重試這個操作', disk: '# D\n\n> > Q\n\n> > Q\n\nEnd.\n' });
-  }, { md: '# D\n\nAlpha.\n\n> > Q\n\n> > Q\n\nEnd.\n' });
+      { box: null, notice: '文件已更新，請重試這個操作', disk: '# D\n\n> # Q\n\n> # Q\n\nEnd.\n' });
+  }, { md: '# D\n\nAlpha.\n\n> # Q\n\n> # Q\n\nEnd.\n' });
   check('raw-box: after emptying the paragraph above, ' + via + ' on a quote that is the only one opens it on the first try (R104, I-R2)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
     if (via === 'click') { const b = await ffNthBox(page, 'blockquote', 0); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); }
     else await ffGutterNth(page, 'blockquote', 0, 'MD 原始碼');
     await settleR86(page);
-    assert.deepStrictEqual({ box: await ffRaw(page), notice: await noticeText(page) }, { box: '> > Q', notice: null }, 'the box opened on the quote');
+    assert.deepStrictEqual({ box: await ffRaw(page), notice: await noticeText(page) }, { box: '> # Q', notice: null }, 'the box opened on the quote');
     await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
     await page.keyboard.press('Control+Enter'); await settleR86(page);
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> NEW\n\nEnd.\n');
-  }, { md: '# D\n\nAlpha.\n\n> > Q\n\nEnd.\n' });
+  }, { md: '# D\n\nAlpha.\n\n> # Q\n\nEnd.\n' });
 }
 // v3.17.0 T9a (M-R5, R35): the ⠿ actions take R104's rule too. Their
 // re-find matched start line + type + source, so after R95's unlogged
@@ -8604,7 +8604,7 @@ const focusAfterLeave = (page) => page.evaluate(() => {
     transient: !!b && b.hasAttribute('data-ed-transient'), text: b ? a.textContent : null };
 });
 // v3.28.0: the `> ` shortcut opens no box any more (a quote types in place),
-// so the box is a quote holding a quote, opened by its click.
+// so the box is a quote holding a heading (v3.35.0; a quote holding a quote types in place), opened by its click.
 // v3.27.0 (4A): Esc applies the box like Ctrl+Enter (it used to discard).
 for (const [key, want] of [['Escape', '> Q'], ['Control+Enter', '> Q']]) {
   check('raw-box: ' + (key === 'Escape' ? 'Esc' : 'Ctrl+Enter') + ' out of a quote box leaves the caret in the next paragraph (M-f)', DESKTOP, async (page, boot) => {
@@ -8614,7 +8614,7 @@ for (const [key, want] of [['Escape', '> Q'], ['Control+Enter', '> Q']]) {
     assert.deepStrictEqual(await focusAfterLeave(page), { tag: 'P', armed: true, transient: false, text: 'Omega.' });
     await page.keyboard.type('z');
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n' + want + '\n\nzOmega.\n');
-  }, { md: '# D\n\nAlpha.\n\n> > P\n\nOmega.\n' });
+  }, { md: '# D\n\nAlpha.\n\n> # P\n\nOmega.\n' });
 }
 // T9a fix round 1 (C1): the gesture's own commit rewrites the block it names
 // (typed into, then ⠿ / ＋ / 🖼 / a drop onto it), so its identity's source
@@ -8717,14 +8717,14 @@ check('gutter-unique: the toolbar 🖼 whose anchor was redrawn while the picker
 // leave that discards an untouched insert: the span it ends is gone, and the
 // caret goes to what follows it (`Omega.`); the file is unchanged.
 check('raw-box: Ctrl+Enter out of a quote box above a code block leaves the caret in a new paragraph between them (M-f, M2)', DESKTOP, async (page, boot) => {
-  // v3.28.0: the box is a quote holding a quote (`> ` makes a quote typed in place).
+  // v3.28.0: the box is a quote holding a heading (v3.35.0; a quote holding a quote types in place) (`> ` makes a quote typed in place).
   await page.locator('.content blockquote').first().click(); await renderIdle(page);
   await page.keyboard.press('Control+a'); await page.keyboard.type('> Q'); await page.keyboard.press('Control+Enter'); await renderIdle(page);
   assert.deepStrictEqual(await focusAfterLeave(page), { tag: 'P', armed: true, transient: true, text: '' });
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'blockquote:Q', '~paragraph:', 'code:code'], 'the new paragraph sits between the quote and the code');
   await page.keyboard.type('z');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n> Q\n\nz\n\n```\ncode\n```\n');
-}, { md: '# D\n\nAlpha.\n\n> > P\n\n```\ncode\n```\n' });
+}, { md: '# D\n\nAlpha.\n\n> # P\n\n```\ncode\n```\n' });
 check('code-edit: Esc out of an untouched "/" 程式碼 insert discards it and hands the caret to the paragraph below (M-f, M2)', DESKTOP, async (page, boot) => {
   await newParaBelowAlpha(page);
   await page.keyboard.type('/code'); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -8743,7 +8743,7 @@ check('code-edit: Esc out of an untouched "/" 程式碼 insert discards it and h
 // start line and source) and its next commit wrote there (measured at
 // 63d1bcb, identical back to a13af72). Now the reopen needs a unique match:
 // with two `> Q`, no box reopens and the text goes to the failure card.
-// v3.28.0: `> > Q`, a quote holding a quote, so the click still opens a box.
+// v3.28.0: `> # Q`, a quote holding a heading (v3.35.0; a quote holding a quote types in place), so the click still opens a box.
 check('render-guard: a raw box reopened after a forced redraw needs a unique block; two identical quotes put its text on the card, not on the other quote (R104, I-R3)', DESKTOP, async (page, boot) => {
   await scriptRenders(page, [300, 2000, 1000], [false, true, true]);
   await focusSurface(page, 'Bravo para.', 5); await page.keyboard.press('Enter');
@@ -8751,14 +8751,14 @@ check('render-guard: a raw box reopened after a forced redraw needs a unique blo
   await wait(600);
   const b = await ffNthBox(page, 'blockquote', 1); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await wait(200);
   await settleR86(page); await wait(300); await settleR86(page);
-  assert.strictEqual(await ffRaw(page), '> > Q', 'guard: the box opened on the stale screen');
+  assert.strictEqual(await ffRaw(page), '> # Q', 'guard: the box opened on the stale screen');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
   await page.keyboard.press('Control+Enter'); await settleR86(page);
   const notice = await noticeText(page);
   assert.deepStrictEqual({ box: await ffRaw(page), textOnCard: !!notice && notice.indexOf('「> NEW」') !== -1 },
     { box: null, textOnCard: true }, 'no box reopened on a guessed quote; the text is on the card: ' + notice);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha para one.\n\nBravo\n\npara.\n\n> > Q\n\n> > Q\n', 'nothing written to either quote');
-}, { md: '# D\n\nAlpha para one.\n\nBravo para.\n\n> > Q\n\n> > Q\n' });
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha para one.\n\nBravo\n\npara.\n\n> # Q\n\n> # Q\n', 'nothing written to either quote');
+}, { md: '# D\n\nAlpha para one.\n\nBravo para.\n\n> # Q\n\n> # Q\n' });
 
 // R95 (I3, L130): a real paragraph emptied and left commits as its removal
 // (one op), never as a `<br>` line. Measured at ffbdd7c: `<br>` on disk.
@@ -10334,11 +10334,11 @@ check('degraded-press: a click on a quote straight after typing in a paragraph o
   assert.strictEqual(await pressTextAcrossRender(page, 'Quote line.'), true, 'guard: the paragraph\'s commit render replaced the pressed block before the release');
   await renderIdle(page); await wait(300);
   const box = await page.evaluate(() => { const t = document.querySelector('textarea.ed-raw'); return t ? { value: t.value, focused: document.activeElement === t } : null; });
-  assert.deepStrictEqual({ box, notice: await noticeText(page) }, { box: { value: '> > Quote line.', focused: true }, notice: null }, 'the press opened the box');
+  assert.deepStrictEqual({ box, notice: await noticeText(page) }, { box: { value: '> # Quote line.', focused: true }, notice: null }, 'the press opened the box');
   await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
   await page.keyboard.press('Control+Enter'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n> NEW\n\nOmega.\n');
-}, { md: '# D\n\nAlpha.\n\n> > Quote line.\n\nOmega.\n' }); // v3.28.0: a quote holding a quote still opens its box
+}, { md: '# D\n\nAlpha.\n\n> # Quote line.\n\nOmega.\n' }); // v3.28.0: a quote holding a heading (v3.35.0; a quote holding a quote types in place) still opens its box
 // The re-find is R104's: with an identical twin the press cannot tell which
 // one it was on, so it opens neither and says so (it used to say nothing).
 check('degraded-press: a lost click on the first of two identical code blocks opens neither and shows the retry notice (R50, R104)', DESKTOP, async (page, boot) => {
@@ -10356,21 +10356,22 @@ check('degraded-press: a lost click on the first of two identical code blocks op
 // Ctrl+Enter does, and the history steps back the way it does after Ctrl+Enter
 // (measured, both keys alike): the first Ctrl+Z takes the empty paragraph the
 // caret was handed to, the second the applied text.
-// v3.28.0: a quote holding a quote (a plain one types in place).
+// v3.28.0: a quote holding a heading (v3.35.0; a quote holding a quote types in place) (a plain one types in place).
 check('raw-box: Esc out of a quote box above a code block applies it, and Ctrl+Z from the handed-on caret steps back as after Ctrl+Enter (4A, M-f, T10)', DESKTOP, async (page, boot) => {
-  const MD = '# D\n\nAlpha.\n\n> > Quote line.\n\n```\nc\n```\n\nOmega.\n';
+  const MD = '# D\n\nAlpha.\n\n> # Quote line.\n\n```\nc\n```\n\nOmega.\n';
   await page.locator('.content blockquote').first().click(); await renderIdle(page);
   assert.strictEqual((await rawBox(page) || {}).focused, true, 'guard: the box is open');
   await page.keyboard.type(' KEPT'); await page.keyboard.press('Escape'); await renderIdle(page);
   assert.deepStrictEqual({ box: await rawBox(page), transients: await transientCount(page) }, { box: null, transients: 1 }, 'Esc applied the box and left a transient with the caret');
-  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote').textContent.trim()), 'Quote line. KEPT', 'the quote shows the applied text');
+  // v3.35.0: the quote holds a heading (`> # …`); its anchor link is chrome, not text.
+  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote h1').firstChild.textContent.trim()), 'Quote line. KEPT', 'the quote shows the applied text');
   await page.keyboard.press('Control+z'); await renderIdle(page); await wait(300);
-  assert.deepStrictEqual({ transients: await transientCount(page), quote: await page.evaluate(() => document.querySelector('blockquote').textContent.trim()) },
+  assert.deepStrictEqual({ transients: await transientCount(page), quote: await page.evaluate(() => document.querySelector('blockquote h1').firstChild.textContent.trim()) },
     { transients: 0, quote: 'Quote line. KEPT' }, 'the first Ctrl+Z takes the empty paragraph');
   await page.keyboard.press('Control+z'); await renderIdle(page); await wait(300);
-  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote').textContent.trim()), 'Quote line.', 'the second takes the applied text back');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote h1').firstChild.textContent.trim()), 'Quote line.', 'the second takes the applied text back');
   assert.strictEqual(await saveAndRead(page, boot), MD, 'the file is as it was');
-}, { md: '# D\n\nAlpha.\n\n> > Quote line.\n\n```\nc\n```\n\nOmega.\n' });
+}, { md: '# D\n\nAlpha.\n\n> # Quote line.\n\n```\nc\n```\n\nOmega.\n' });
 // v3.17.0 T10 (M1): the release path takes the click router's gutter-band
 // rule. The press is in the band left of the code block (the block's own
 // box), held until the paragraph's commit render replaced the block, released
@@ -10416,8 +10417,8 @@ check('degraded-press: a click with no press after a release that opened the edi
   await page.evaluate(() => document.querySelector('blockquote').click());
   await renderIdle(page); await wait(300);
   assert.deepStrictEqual({ box: await rawBox(page) && (await rawBox(page)).value, edit: await codeEdit(page) },
-    { box: '> > Quote line.', edit: null }, 'the programmatic click opened the quote');
-}, { md: '# D\n\nAlpha.\n\n```verilog\nmodule m;\nendmodule\n```\n\n> > Quote line.\n\nOmega.\n' });
+    { box: '> # Quote line.', edit: null }, 'the programmatic click opened the quote');
+}, { md: '# D\n\nAlpha.\n\n```verilog\nmodule m;\nendmodule\n```\n\n> # Quote line.\n\nOmega.\n' });
 
 // The /api/save answers, in the order they arrived (node side), for the
 // checks below; `slowSaves` holds every save 300 ms before it reaches the
@@ -10557,15 +10558,15 @@ const dirtyMarks = (page) => page.evaluate(() => {
   return { status: document.querySelector('.ed-toolbar-status').getAttribute('data-state'),
     dot: document.title.indexOf('●') === 0, guard: e.defaultPrevented };
 });
-// v3.28.0: a quote holding a quote, so a click still opens its raw box.
-const QUOTE_MD = '# D\n\nAlpha.\n\n> > Quote line.\n\nOmega.\n';
+// v3.28.0: a quote holding a heading (v3.35.0; a quote holding a quote types in place), so a click still opens its raw box.
+const QUOTE_MD = '# D\n\nAlpha.\n\n> # Quote line.\n\nOmega.\n';
 // B1 (v3.17.0 final review T2 L74): text typed into an open raw box is
 // unsaved work. Before: clean status, no dot and no unload guard, so closing
 // the tab threw it away without a word.
 // v3.27.0 (4A): ✕ is the discard now (Esc applies the box).
 check('dirty (v3.17.2 B1): typing in a raw box marks the document unsaved; ✕ makes it clean again', DESKTOP, async (page, boot) => {
   await page.click('blockquote'); await renderIdle(page);
-  assert.deepStrictEqual(await rawBox(page), { value: '> > Quote line.', caret: 15, focused: true }, 'guard: the quote opened in the raw box');
+  assert.deepStrictEqual(await rawBox(page), { value: '> # Quote line.', caret: 15, focused: true }, 'guard: the quote opened in the raw box');
   assert.deepStrictEqual(await dirtyMarks(page), { status: 'clean', dot: false, guard: false }, 'guard: an opened box is not an edit');
   await page.keyboard.type('Z'); await wait(100);
   assert.deepStrictEqual(await dirtyMarks(page), { status: 'dirty', dot: true, guard: true }, 'typed text is unsaved');
@@ -12662,9 +12663,9 @@ check('v3174 E4: clicking a quote while a split renders opens its raw box after 
   assert.deepStrictEqual(await page.evaluate(() => ({
     raw: [...document.querySelectorAll('textarea.ed-raw')].map((t) => t.value),
     active: !!(document.activeElement && document.activeElement.matches('textarea.ed-raw')) })),
-  { raw: ['> > Quote line.'], active: true });
+  { raw: ['> # Quote line.'], active: true });
   assert.strictEqual(await noticeText(page), null, 'no notice');
-}, { md: '# D\n\nAlpha bravo.\n\n> > Quote line.\n\nOmega.\n' });
+}, { md: '# D\n\nAlpha bravo.\n\n> # Quote line.\n\nOmega.\n' });
 check('v3174 E4: the same with a fenced code block opens the in-place code edit', DESKTOP, async (page) => {
   await splitThenClick(page, '.ed-block[data-block-type="code"]');
   assert.deepStrictEqual(await page.evaluate(() => ({
@@ -12677,8 +12678,8 @@ check('v3174 E4: two identical quotes — refused with the notice', DESKTOP, asy
   await splitThenClick(page, '.ed-block[data-block-type="blockquote"]');
   assert.deepStrictEqual(await page.evaluate(() => ({ raw: document.querySelectorAll('textarea.ed-raw').length })), { raw: 0 });
   assert.strictEqual(await noticeText(page), '文件已更新，請重試這個操作');
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha\n\nbravo.\n\n> > Twin.\n\n> > Twin.\n\nOmega.\n');
-}, { md: '# D\n\nAlpha bravo.\n\n> > Twin.\n\n> > Twin.\n\nOmega.\n' }); // v3.28.0: quotes holding a quote still open a box
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha\n\nbravo.\n\n> # Twin.\n\n> # Twin.\n\nOmega.\n');
+}, { md: '# D\n\nAlpha bravo.\n\n> # Twin.\n\n> # Twin.\n\nOmega.\n' }); // v3.28.0: quotes holding a heading still open a box (v3.35.0)
 // Final review I3: the press comes during the write and the write lands while
 // the button is still down. The render replaces the pressed node, no click
 // follows (R50), and the release opens the block, found again by the print the
@@ -12701,15 +12702,15 @@ async function splitThenHold(page, sel) {
   await page.mouse.up();
   await wait(300); await renderIdle(page);
 }
-// v3.28.0: a quote holding a quote (a plain one types in place, next check).
+// v3.28.0: a quote holding a heading (v3.35.0; a quote holding a quote types in place) (a plain one types in place, next check).
 check('v3174 E4: a quote pressed during a split\'s render and released after it lands opens its raw box', DESKTOP, async (page) => {
   await splitThenHold(page, '.ed-block[data-block-type="blockquote"]');
   assert.deepStrictEqual(await page.evaluate(() => ({
     raw: [...document.querySelectorAll('textarea.ed-raw')].map((t) => t.value),
     active: !!(document.activeElement && document.activeElement.matches('textarea.ed-raw')),
     notice: (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || null })),
-  { raw: ['> > Quote line.'], active: true, notice: null });
-}, { md: '# D\n\n> > Quote line.\n\nAlpha bravo.\n\nOmega.\n' });
+  { raw: ['> # Quote line.'], active: true, notice: null });
+}, { md: '# D\n\n> # Quote line.\n\nAlpha bravo.\n\nOmega.\n' });
 check('v3174 E4 (v3.28.0): a plain quote pressed during a split\'s render and released after it lands takes the caret in place', DESKTOP, async (page, boot) => {
   await splitThenHold(page, '.ed-block[data-block-type="blockquote"]');
   assert.deepStrictEqual(await page.evaluate(() => ({
@@ -12733,8 +12734,8 @@ check('v3174 E4: two identical quotes pressed during a split\'s render and relea
   await splitThenHold(page, '.ed-block[data-block-type="blockquote"]');
   assert.deepStrictEqual(await page.evaluate(() => ({ raw: document.querySelectorAll('textarea.ed-raw').length })), { raw: 0 });
   assert.strictEqual(await noticeText(page), '文件已更新，請重試這個操作');
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> > Twin.\n\n> > Twin.\n\nAlpha\n\nbravo.\n\nOmega.\n');
-}, { md: '# D\n\n> > Twin.\n\n> > Twin.\n\nAlpha bravo.\n\nOmega.\n' });
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> # Twin.\n\n> # Twin.\n\nAlpha\n\nbravo.\n\nOmega.\n');
+}, { md: '# D\n\n> # Twin.\n\n> # Twin.\n\nAlpha bravo.\n\nOmega.\n' });
 
 // ── v3.17.5 M1 + R1 + R2: marks whose edges CommonMark would not take ──
 // Every way a user reached it on 4d7669f, in one document: Delete down to a
@@ -13716,8 +13717,8 @@ const rawStateV31714 = (page) => page.evaluate(() => {
   const t = document.querySelector('textarea.ed-raw');
   return t ? { value: t.value, caret: t.selectionStart, focused: document.activeElement === t } : null;
 });
-// v3.28.0: the quotes these rows open hold a quote (`> > Alpha`): a plain
-// quote types in place (owner rule), a nested one still opens its raw box on
+// v3.28.0: the quotes these rows open hold a heading (`> # Alpha`; v3.35.0, a nested quote types in place): a plain
+// quote types in place (owner rule), one holding a heading still opens its raw box on
 // a click, the gesture these rows were written against.
 async function openQuoteBoxV31714(page, caret) {
   await page.locator('.content blockquote').first().click(); await renderIdle(page); await wait(200);
@@ -13741,30 +13742,30 @@ async function saveLandedV31714(page, boot) {
   await ctrlSLandedV31714(page);
   return fs.readFileSync(boot.mdPath, 'utf8');
 }
-const V31714_Q = '# Doc\n\nPrev.\n\n> > Alpha\n\nNext.\n';
+const V31714_Q = '# Doc\n\nPrev.\n\n> # Alpha\n\nNext.\n';
 check('v31714 K4: Ctrl+S after an edit in a quote box keeps the box open at the caret', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.type('x'); await wait(100);
   await ctrlSLandedV31714(page);
-  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> > Alphax\n\nNext.\n', 'saved');
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > Alphax', caret: 10, focused: true });
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'saved');
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # Alphax', caret: 10, focused: true });
   await page.keyboard.type('W'); await wait(100);
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > AlphaxW\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # AlphaxW\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 check('v31714 K4: Ctrl+S after an edit mid-text in a two-line quote box keeps the caret there', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 6);
   await page.keyboard.type('x'); await wait(100);
   await ctrlSLandedV31714(page);
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > Alxpha\n> > beta', caret: 7, focused: true });
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # Alxpha\n> # beta', caret: 7, focused: true });
   await page.keyboard.type('W'); await wait(100);
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > AlxWpha\n> > beta\n\nNext.\n', 'the bytes on disk');
-}, { md: '# Doc\n\nPrev.\n\n> > Alpha\n> > beta\n\nNext.\n' });
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # AlxWpha\n> # beta\n\nNext.\n', 'the bytes on disk');
+}, { md: '# Doc\n\nPrev.\n\n> # Alpha\n> # beta\n\nNext.\n' });
 check('v31714 K4: Ctrl+S with no edit in a quote box keeps the box open', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
   await ctrlSLandedV31714(page);
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > Alpha', caret: 9, focused: true });
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # Alpha', caret: 9, focused: true });
   await page.keyboard.type('W'); await wait(100);
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > AlphaW\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # AlphaW\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 check('v31714 K4: Ctrl+S in a quote box, W typed during the commit render, is kept', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
@@ -13774,8 +13775,8 @@ check('v31714 K4: Ctrl+S in a quote box, W typed during the commit render, is ke
   await page.keyboard.press('Control+s'); await page.keyboard.type('W');
   assert.ok(renderTotal(page) > before && renderCounters.get(page).n > 0, 'W was typed while the render was out');
   await renderIdle(page); await wait(900);
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > AlphaxW', caret: 11, focused: true });
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > AlphaxW\n\nNext.\n', 'the bytes on disk');
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # AlphaxW', caret: 11, focused: true });
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # AlphaxW\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 check('v31714 K4: two Ctrl+S in a quote box while its render is out save both rounds, the box stays open', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
@@ -13792,9 +13793,9 @@ check('v31714 K4: two Ctrl+S in a quote box while its render is out save both ro
     await wait(25);
   }
   await renderIdle(page);
-  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> > AlphaxW\n\nNext.\n', 'the second round saved');
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > AlphaxWY', caret: 12, focused: true });
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > AlphaxWY\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> # AlphaxW\n\nNext.\n', 'the second round saved');
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # AlphaxWY', caret: 12, focused: true });
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # AlphaxWY\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 check('v31714 K4: Esc after Ctrl+S in a quote box closes it, nothing lost', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
@@ -13803,16 +13804,16 @@ check('v31714 K4: Esc after Ctrl+S in a quote box closes it, nothing lost', DESK
   await page.keyboard.press('Escape'); await renderIdle(page); await wait(200);
   assert.strictEqual(await rawStateV31714(page), null, 'the box closed');
   assert.strictEqual(await noticeText(page), null, 'no notice');
-  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> > Alphax\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 check('v31714 K4: Ctrl+S in a quote box after typing a blank line keeps the box open over both blocks', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('New'); await wait(100);
   await ctrlSLandedV31714(page);
-  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> > Alpha\n\nNew\n\nNext.\n', 'saved');
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > Alpha\n\nNew', caret: 14, focused: true });
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nPrev.\n\n> # Alpha\n\nNew\n\nNext.\n', 'saved');
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # Alpha\n\nNew', caret: 14, focused: true });
   await page.keyboard.type('W'); await wait(100);
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > Alpha\n\nNewW\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # Alpha\n\nNewW\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 check('v31714 K4: Ctrl+S in a paragraph\'s MD 原始碼 box keeps the box open at the caret', DESKTOP, async (page, boot) => {
   await gutterMenu(page, await blockByText(page, 'Alpha'), 'MD 原始碼');
@@ -13908,13 +13909,13 @@ check('v31714 K6: ⠿ 刪除 on a middle item below an empty transient writes th
 // (a press after it proves nothing about the hold).
 const V31714_I1_ROWS = [
   // label, md, what is open, press, the first block as it must stay
-  ['a quote box', '# Doc\n\n> > Alpha\n\n> > Beta\n', 'quote', 'quote', '> > Alphax'],
-  ['the code edit', '# Doc\n\n```\nAlpha\n```\n\n> > Beta\n', 'code', 'quote', '```\nAlphax\n```'],
-  ['a quote box', '# Doc\n\n> > Alpha\n\n```\nBeta\n```\n', 'quote', 'lang chip', '> > Alphax'],
+  ['a quote box', '# Doc\n\n> # Alpha\n\n> # Beta\n', 'quote', 'quote', '> # Alphax'],
+  ['the code edit', '# Doc\n\n```\nAlpha\n```\n\n> # Beta\n', 'code', 'quote', '```\nAlphax\n```'],
+  ['a quote box', '# Doc\n\n> # Alpha\n\n```\nBeta\n```\n', 'quote', 'lang chip', '> # Alphax'],
   // re-review 2: the table's add bars (also on document.body). A guard: green
   // before R4c too — the add bar's own focus move took the reopening box down
   // first, so W was dropped with the notice rather than written into the quote.
-  ['a quote box', '# Doc\n\n> > Alpha\n\n| a | b |\n|---|---|\n| one | two |\n', 'quote', 'table add-row bar', '> > Alphax'],
+  ['a quote box', '# Doc\n\n> # Alpha\n\n| a | b |\n|---|---|\n| one | two |\n', 'quote', 'table add-row bar', '> # Alphax'],
 ];
 for (const [label, md, open, press, want] of V31714_I1_ROWS) {
   check('v31714 I-1: Ctrl+S in ' + label + ', a press on another block\'s ' + press + ' during the render, W never lands in the first block', DESKTOP, async (page, boot) => {
@@ -13954,7 +13955,7 @@ for (const [label, md, open, press, want] of V31714_I1_ROWS) {
     // how the chip row first read green), then save once more and read
     const box = await rawStateV31714(page);
     await page.keyboard.press(box && box.focused ? 'Control+Enter' : 'Escape'); await renderIdle(page);
-    await page.locator('.content h1').click(); await renderIdle(page);
+    await page.locator('.content h1').first().click(); await renderIdle(page);
     const before = sent;
     await page.keyboard.press('Control+s');
     while (sent === before || answered < sent) {
@@ -13973,13 +13974,13 @@ check('v31714 R5: Ctrl+Z right after Ctrl+S in a quote box takes the edit back, 
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.type('x'); await wait(100);
   await ctrlSLandedV31714(page);
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > Alphax', caret: 10, focused: true }, 'the box opened again');
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # Alphax', caret: 10, focused: true }, 'the box opened again');
   await page.keyboard.press('Control+z'); await renderIdle(page); await wait(200);
-  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alpha', 'undone on screen');
+  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.querySelector('h1').firstChild.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alpha', 'undone on screen');
   await page.keyboard.press('Control+y'); await renderIdle(page); await wait(200);
-  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alphax', 'redone on screen');
-  await page.locator('.content h1').click(); await renderIdle(page);
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > Alphax\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.querySelector('h1').firstChild.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alphax', 'redone on screen');
+  await page.locator('.content h1').first().click(); await renderIdle(page);
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 // a guard: once something is typed in the reopened box, Ctrl+Z is the box's own
 check('v31714 R5: after typing in the reopened box, Ctrl+Z takes back only that typing', DESKTOP, async (page, boot) => {
@@ -13988,8 +13989,8 @@ check('v31714 R5: after typing in the reopened box, Ctrl+Z takes back only that 
   await ctrlSLandedV31714(page);
   await page.keyboard.type('W'); await wait(100);
   await page.keyboard.press('Control+z'); await wait(300);
-  assert.deepStrictEqual(await rawStateV31714(page), { value: '> > Alphax', caret: 10, focused: true }, 'the box took back W only');
-  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> > Alphax\n\nNext.\n', 'the bytes on disk');
+  assert.deepStrictEqual(await rawStateV31714(page), { value: '> # Alphax', caret: 10, focused: true }, 'the box took back W only');
+  assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 
 // ── v3.17.15: what the re-entry does with a press that starts a paragraph
@@ -14016,7 +14017,7 @@ async function settleAndReadV31715(page, boot, c) {
   await page.unroute('**/api/render');
   const box = await rawStateV31714(page);
   if (box && box.focused) { await page.keyboard.press('Control+Enter'); await renderIdle(page); }
-  await page.locator('.content h1').click(); await renderIdle(page);
+  await page.locator('.content h1').first().click(); await renderIdle(page);
   const before = c.sent;
   await page.keyboard.press('Control+s');
   const deadline = Date.now() + 15000;
@@ -14050,7 +14051,7 @@ async function openForV31715(page, open) {
   await page.locator('.content pre').first().click(); await wait(300); await page.keyboard.press('End');
 }
 function wantV31715(open, press) {
-  const first = open === 'quote' ? '> > Alphax' : '```\nAlphax\n```';
+  const first = open === 'quote' ? '> # Alphax' : '```\nAlphax\n```';
   if (press === '在上方插入') return '# Doc\n\nPrev.\n\nW\n\n' + first + '\n\nNext.\n';
   if (press === '在下方插入') return '# Doc\n\nPrev.\n\n' + first + '\n\nW\n\nNext.\n';
   return '# Doc\n\nPrev.\n\n' + first + '\n\nNext.\n\nW\n';
@@ -14100,7 +14101,7 @@ for (const press of ['below the last block', '在下方插入']) {
     await renderIdle(page); await wait(200);
     await page.keyboard.type('W'); await wait(100);
     const { disk } = await settleAndReadV31715(page, boot, c);
-    assert.strictEqual(disk, press === '在下方插入' ? '# Doc\n\nPrev.\n\n> > Alphax\n\nW\n\nNext.\n' : '# Doc\n\nPrev.\n\n> > Alphax\n\nNext.\n\nW\n', 'the bytes on disk');
+    assert.strictEqual(disk, press === '在下方插入' ? '# Doc\n\nPrev.\n\n> # Alphax\n\nW\n\nNext.\n' : '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n\nW\n', 'the bytes on disk');
   }, { md: V31714_Q });
 }
 // K8: the Ctrl+S render superseded by a newer one (a press on the paragraph
@@ -14120,7 +14121,7 @@ check('v31715 K8: Ctrl+S in a quote box superseded by an Enter elsewhere, every 
   await wait(300); await renderIdle(page);
   await page.keyboard.type('Z'); await wait(100);
   const { disk, box } = await settleAndReadV31715(page, boot, c);
-  assert.strictEqual(disk, '# Doc\n\nPrev.ab\n\ncdZ\n\n> > Alphax\n\nNext.\n', 'the bytes on disk (box left: ' + JSON.stringify(box) + ')');
+  assert.strictEqual(disk, '# Doc\n\nPrev.ab\n\ncdZ\n\n> # Alphax\n\nNext.\n', 'the bytes on disk (box left: ' + JSON.stringify(box) + ')');
 }, { md: V31714_Q });
 // final review I1: a press on another paragraph AFTER the claim ends it
 // again. W (held after the claim) was replayed behind that press's own
@@ -14141,7 +14142,7 @@ check('v31715 K7: claimed by a press below, then a press in another paragraph, k
   await wait(300); await renderIdle(page);
   const notice = await noticeText(page);
   const { disk } = await settleAndReadV31715(page, boot, c);
-  assert.strictEqual(disk, '# Doc\n\nPrZev.\n\n> > Alphax\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(disk, '# Doc\n\nPrZev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
   assert.strictEqual(notice, '重新整理期間打的字沒有地方放，已略過', 'W went with the notice');
 }, { md: V31714_Q });
 // review M2: the Ctrl+S render fails under a claim. The box stays open on its
@@ -14162,14 +14163,14 @@ check('v31715 K7: the Ctrl+S render fails after a press below, the box keeps its
   await renderIdle(page); await wait(300);
   assert.strictEqual(failed, 1, 'the Ctrl+S render failed');
   const box = await rawStateV31714(page);
-  assert.ok(box && box.value === '> > Alphax', 'the box kept its text: ' + JSON.stringify(box));
+  assert.ok(box && box.value === '> # Alphax', 'the box kept its text: ' + JSON.stringify(box));
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-transient]')), false, 'no paragraph opened');
   // re-review m3: W went with the notice, not silently (the failed render's
   // red card may stand in front of it, so either one says so)
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('.ed-conflict')].some((el) => el.textContent.indexOf('重新整理期間打的字沒有地方放') !== -1)) ||
     await noticeText(page) === '重新整理期間打的字沒有地方放，已略過', 'W went with the notice: ' + JSON.stringify(await noticeText(page)));
   const { disk } = await settleAndReadV31715(page, boot, c);
-  assert.strictEqual(disk, '# Doc\n\nPrev.\n\n> > Alphax\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(disk, '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 
 // ── v3.17.16 K5: Ctrl+S on an untouched block a "/" item just inserted, then W.
@@ -14331,7 +14332,7 @@ check('v31716 I2: the panel\'s Ctrl+S render fails after a press below, the pane
 // the rule, 表格 → `> AlphaxW` and no table, no notice.
 const V31716_TABLE = '| A | B | C |\n|---|---|---|\n| W |  |  |\n|  |  |  |';
 function wantV31716K9(open, tb) {
-  const first = open === 'quote' ? '> > Alphax' : '```\nAlphax\n```';
+  const first = open === 'quote' ? '> # Alphax' : '```\nAlphax\n```';
   return '# Doc\n\nPrev.\n\n' + first + '\n\n' + (tb === 'line' ? '---W' : V31716_TABLE) + '\n\nNext.\n';
 }
 const V31716_K9_ROWS = [];
@@ -14377,11 +14378,11 @@ check('v31716 K9: the Ctrl+S render fails after 分隔線, the box keeps its tex
   await renderIdle(page); await wait(300);
   assert.strictEqual(failed, 1, 'the Ctrl+S render failed');
   const box = await rawStateV31714(page);
-  assert.ok(box && box.value === '> > Alphax', 'the box kept its text: ' + JSON.stringify(box));
+  assert.ok(box && box.value === '> # Alphax', 'the box kept its text: ' + JSON.stringify(box));
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('.ed-conflict')].some((el) => el.textContent.indexOf('重新整理期間打的字沒有地方放') !== -1)) ||
     await noticeText(page) === '重新整理期間打的字沒有地方放，已略過', 'W went with the notice: ' + JSON.stringify(await noticeText(page)));
   const { disk } = await settleAndReadV31715(page, boot, c);
-  assert.strictEqual(disk, '# Doc\n\nPrev.\n\n> > Alphax\n\nNext.\n', 'the bytes on disk');
+  assert.strictEqual(disk, '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 for (const tb of ['line', 'table']) {
   check('v31716 K9 guard: in a quote box, ' + (tb === 'line' ? '分隔線' : '表格') + ' with no render out, W goes into the new block', DESKTOP, async (page, boot) => {
@@ -17413,13 +17414,13 @@ check('v324 caption: 圖說 left unchanged writes nothing', DESKTOP, async (page
 // included: Ctrl+E, Ctrl+Shift+↑/↓, Ctrl+D, Ctrl+Alt+0–3, v3.24.0).
 // v3.28.0: the quote holds a quote, so it still opens its raw box (the
 // 套用原始碼 / 離開編輯 rows below need one; a plain quote types in place).
-const V24_KEYS_MD = '# D\n\nAlpha beta.\n\n- one\n- two\n\n> > Quote.\n\nOmega.\n';
+const V24_KEYS_MD = '# D\n\nAlpha beta.\n\n- one\n- two\n\n> # Quote.\n\nOmega.\n';
 for (const [row, run] of [
   ['行內程式碼 Ctrl+E', async (page, boot) => { await selectInSurface(page, 'Alpha beta.', 0, 5); await page.keyboard.press('Control+e'); assert.ok((await commitAndRead(page, boot)).includes('`Alpha` beta.')); }],
   ['上移／下移區塊 Ctrl+Shift+↑／↓', async (page, boot) => {
     await focusSurface(page, 'Omega.', 2);
     await page.keyboard.press('Control+Shift+ArrowUp'); await renderIdle(page); await wait(200);
-    assert.ok((await saveAndRead(page, boot)).endsWith('- two\n\nOmega.\n\n> > Quote.\n'), 'up: ' + fs.readFileSync(boot.mdPath, 'utf8'));
+    assert.ok((await saveAndRead(page, boot)).endsWith('- two\n\nOmega.\n\n> # Quote.\n'), 'up: ' + fs.readFileSync(boot.mdPath, 'utf8'));
     await page.keyboard.press('Control+Shift+ArrowDown'); await renderIdle(page); await wait(200);
     assert.strictEqual(await saveAndRead(page, boot), V24_KEYS_MD, 'down');
   }],
@@ -17446,8 +17447,8 @@ for (const [row, run] of [
   }],
   ['插入選單 /', async (page) => { await focusSurface(page, 'Omega.', 6); await page.keyboard.press('Enter'); await renderIdle(page); await page.keyboard.type('/'); assert.strictEqual((await slashMenu(page)).open, true); }],
   ['縮排 Tab', async (page, boot) => { await focusSurface(page, 'two', 3); await page.keyboard.press('Tab'); await renderIdle(page); assert.ok((await commitAndRead(page, boot)).includes('- one\n  - two')); }],
-  ['套用原始碼 Ctrl+Enter', async (page, boot) => { await page.locator('.content blockquote').first().click(); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Control+Enter'); await renderIdle(page); assert.ok((await saveAndRead(page, boot)).includes('> > Quote.!')); }],
-  ['離開編輯 Esc', async (page, boot) => { await page.locator('.content blockquote').first().click(); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Escape'); await renderIdle(page); assert.strictEqual(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')), false); assert.ok((await saveAndRead(page, boot)).includes('> > Quote.!')); }],
+  ['套用原始碼 Ctrl+Enter', async (page, boot) => { await page.locator('.content blockquote').first().click(); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Control+Enter'); await renderIdle(page); assert.ok((await saveAndRead(page, boot)).includes('> # Quote.!')); }],
+  ['離開編輯 Esc', async (page, boot) => { await page.locator('.content blockquote').first().click(); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Escape'); await renderIdle(page); assert.strictEqual(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')), false); assert.ok((await saveAndRead(page, boot)).includes('> # Quote.!')); }],
   ['在上方插入 Alt+點 ＋', async (page) => { await plusClick(page, 'Omega.', { alt: true }); assert.deepStrictEqual((await blockList(page)).slice(-2), ['~paragraph:', 'paragraph:Omega.']); }],
   ['儲存 Ctrl+S', async (page, boot) => { await focusSurface(page, 'Omega.', 6); await page.keyboard.type('S'); await page.keyboard.press('Control+s'); await wait(900); assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes('Omega.S')); }],
   ['復原／重做 Ctrl+Z／Ctrl+Y', async (page, boot) => {
@@ -18714,7 +18715,7 @@ check('v3320 quote code: a new item typed in the list above (the quote below mov
   assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('> - three', '> - three\n>   - four') + '\n' +
     V3320_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
 }, { md: V3320_MD + '\n' + V3320_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
-check('v3320 quote raw: a quote holding a table, a nested quote or a two-paragraph item opens MD 原始碼 and says why', DESKTOP, async (page) => {
+check('v3320 quote raw: a quote holding a table, a diagram or a two-paragraph item opens MD 原始碼 and says why (a nested quote is typed in place since v3.35.0)', DESKTOP, async (page) => {
   const why = [];
   for (const i of [0, 1, 2]) {
     await page.locator('.ed-block[data-block-type="blockquote"]').nth(i).locator('blockquote').first().click({ position: { x: 30, y: 12 } });
@@ -18724,14 +18725,168 @@ check('v3320 quote raw: a quote holding a table, a nested quote or a two-paragra
   }
   assert.deepStrictEqual(why, [
     '引用框裡有表格，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
-    '引用框裡有巢狀引用，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
+    '引用框裡有圖表，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
     '引用框裡有不支援的格式，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
   ]);
-}, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> > inner\n\n> - a\n>\n>   second paragraph\n\nOmega.\n' });
+}, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> Plot <svg width="40" height="20" xmlns="http://www.w3.org/2000/svg"><text x="2" y="14">S</text></svg>\n\n> - a\n>\n>   second paragraph\n\nOmega.\n' });
 check('v3320 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place says nothing extra', DESKTOP, async (page) => {
   await gutterMenu(page, '.ed-block[data-block-type="blockquote"]', 'MD 原始碼');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-raw-hint').textContent), 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消');
 }, { md: V3320_MD });
+// ── v3.35.0: a quote nested in a quote / callout, in place ────────────────
+// (approved preview BACzkzWkha4NPPveTbkhKq, choice A). Every row reads the
+// bytes on disk. Levels are left in two steps (Enter in an empty last
+// paragraph), Backspace at a level's first paragraph moves it out one level,
+// `> ` at a paragraph's start moves it in one.
+const V3350_MD = '# Doc\n\n> Outer one.\n>\n> > Inner one.\n> >\n> > Inner two.\n>\n> Outer two.\n\nOmega.\n';
+const v3350At = async (page, text, where) => {
+  await page.evaluate(([t, w]) => {
+    const p = [...document.querySelectorAll('.ed-quote-body p')].find((x) => x.textContent.trim() === t);
+    p.closest('.ed-quote-body').focus();
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    r.collapse(w === 'start');
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  }, [text, where]);
+  await wait(100);
+};
+const v3350Depth = (page, text) => page.evaluate((t) => {
+  const p = [...document.querySelectorAll('.ed-quote-body p')].find((x) => x.textContent.trim() === t);
+  let d = 0;
+  for (let n = p && p.parentNode; n && !n.classList.contains('ed-quote-body'); n = n.parentNode) if (n.nodeName === 'BLOCKQUOTE') d++;
+  return p ? d : -1;
+}, text);
+check('v3350 nested quote: a press in the inner quote types in place, no raw box; the inner level is the reader\'s grey line', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-quote-body blockquote p').filter({ hasText: 'Inner two.' }).click(); await wait(200);
+  const st = await page.evaluate(() => {
+    const inner = document.querySelector('.ed-quote-body blockquote');
+    const cs = getComputedStyle(inner);
+    return { raw: !!document.querySelector('textarea.ed-raw'), editable: document.querySelector('.ed-quote-body').getAttribute('contenteditable'),
+      line: cs.borderLeftStyle + ' ' + cs.borderLeftWidth, bg: cs.backgroundColor, focus: document.activeElement.classList.contains('ed-quote-body') };
+  });
+  assert.deepStrictEqual(st, { raw: false, editable: 'true', line: 'solid 4px', bg: 'rgba(0, 0, 0, 0)', focus: true });
+  await page.keyboard.press('End'); await page.keyboard.type('!');
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('Inner two.', 'Inner two.!'));
+}, { md: V3350_MD });
+check('v3350 nested quote: Enter in the middle of an inner paragraph splits it inside the inner quote', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Inner one.', 'start');
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('> > Inner one.', '> > Inn\n> >\n> > er one.'));
+}, { md: V3350_MD });
+check('v3350 nested quote: Enter, Enter at the inner quote\'s end leaves it for the outer quote (the first step out)', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Inner two.', 'end');
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-quote-body blockquote > p').length), 3, 'an empty inner paragraph');
+  await page.keyboard.press('Enter'); await page.keyboard.type('Mid.');
+  assert.strictEqual(await v3350Depth(page, 'Mid.'), 0, 'the new paragraph is the outer quote\'s');
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('> > Inner two.\n>\n', '> > Inner two.\n>\n> Mid.\n>\n'));
+}, { md: V3350_MD });
+check('v3350 nested quote: from an inner quote that ends the box, two more Enters leave the box (two steps, as a list)', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Inner.', 'end');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').lastElementChild.nodeName), 'P', 'first step: a paragraph of the outer quote');
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('Out.');
+  assert.strictEqual(await page.evaluate(() => !document.activeElement.closest('.ed-block').querySelector('blockquote')), true, 'the caret left the box');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> Outer.\n>\n> > Inner.\n\nOut.\n\nOmega.\n');
+}, { md: '# Doc\n\n> Outer.\n>\n> > Inner.\n\nOmega.\n' });
+check('v3350 nested quote: Backspace at the inner quote\'s first paragraph makes it a paragraph of the outer quote', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Inner one.', 'start');
+  await page.keyboard.press('Backspace'); await page.keyboard.type('Z');
+  assert.strictEqual(await v3350Depth(page, 'ZInner one.'), 0);
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('> > Inner one.\n> >\n', '> ZInner one.\n>\n'));
+}, { md: V3350_MD });
+check('v3350 nested quote: Backspace at a paragraph right after the inner quote joins it to the inner quote\'s last paragraph', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Outer two.', 'start');
+  await page.keyboard.press('Backspace'); await page.keyboard.type('X');
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('> > Inner two.\n>\n> Outer two.', '> > Inner two.XOuter two.'));
+}, { md: V3350_MD });
+check('v3350 nested quote: Backspace in the empty paragraph the first step out left puts it back in the inner quote', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Inner.', 'end');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.press('Backspace');
+  await page.keyboard.type('Back.');
+  assert.strictEqual(await v3350Depth(page, 'Back.'), 1);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> Outer.\n>\n> > Inner.\n> >\n> > Back.\n\nOmega.\n');
+}, { md: '# Doc\n\n> Outer.\n>\n> > Inner.\n\nOmega.\n' });
+check('v3350 nested quote: `> ` typed at a paragraph\'s start moves it in one level (into the quote above it)', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Outer two.', 'start');
+  await page.keyboard.type('> ');
+  assert.strictEqual(await v3350Depth(page, 'Outer two.'), 1);
+  assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-quote-body blockquote').length), 1, 'one inner quote, not two');
+  await page.keyboard.type('Y');
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('> > Inner two.\n>\n> Outer two.', '> > Inner two.\n> >\n> > YOuter two.'));
+}, { md: V3350_MD });
+check('v3350 nested quote: `> ` in a plain quote makes a new inner quote', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'b', 'start');
+  await page.keyboard.type('> ');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> a\n>\n> > b\n>\n> c\n\nOmega.\n');
+}, { md: '# Doc\n\n> a\n>\n> b\n>\n> c\n\nOmega.\n' });
+check('v3350 nested quote: a callout holding a plain quote is typed in place; Enter, Enter goes back to the callout\'s level', DESKTOP, async (page, boot) => {
+  const md = '# Doc\n\n> [!NOTE]\n> 引用：\n>\n> > 規格以 v2.3 為準。\n\nOmega.\n';
+  await page.locator('.ed-quote-body blockquote p').click(); await wait(200);
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')), false, 'no raw box');
+  await page.keyboard.press('End'); await page.keyboard.type('!');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('好。');
+  assert.strictEqual(await commitAndRead(page, boot), md.replace('為準。', '為準。!').replace('\n\nOmega.', '\n>\n> 好。\n\nOmega.'));
+}, { md: '# Doc\n\n> [!NOTE]\n> 引用：\n>\n> > 規格以 v2.3 為準。\n\nOmega.\n' });
+check('v3350 nested quote: three levels: each Enter, Enter goes out one level', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'C', 'end');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('D');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('E');
+  assert.deepStrictEqual([await v3350Depth(page, 'C'), await v3350Depth(page, 'D'), await v3350Depth(page, 'E')], [2, 1, 0]);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> A\n>\n> > B\n> >\n> > > C\n> >\n> > D\n>\n> E\n\nOmega.\n');
+}, { md: '# Doc\n\n> A\n>\n> > B\n> >\n> > > C\n\nOmega.\n' });
+check('v3350 nested quote: the file\'s `>>` spelling is kept', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'B', 'end');
+  await page.keyboard.type('!'); await page.keyboard.press('Enter'); await page.keyboard.type('C');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> A\n>\n>> B!\n>>\n>> C\n\nOmega.\n');
+}, { md: '# Doc\n\n> A\n>\n>> B\n\nOmega.\n' });
+check('v3350 nested quote: a list inside the inner quote keeps its keys', DESKTOP, async (page, boot) => {
+  await v3320PressEnd(page, 'b');
+  await page.keyboard.press('Enter'); await page.keyboard.type('c'); await page.keyboard.press('Tab');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> A\n>\n> > - a\n> > - b\n> >   - c\n\nOmega.\n');
+}, { md: '# Doc\n\n> A\n>\n> > - a\n> > - b\n\nOmega.\n' });
+check('v3350 nested quote: code inside the inner quote opens the in-place code edit and is written with both columns', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-qcode pre').click(); await wait(300);
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-qcode [data-ed-code-edit]')), true, 'the code edit opened');
+  await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('y;');
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n> A\n>\n> > ```js\n> > x;\n> >\n> > y;\n> > ```\n\nOmega.\n');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').getAttribute('contenteditable')), 'true', 'the body is armed again');
+}, { md: '# Doc\n\n> A\n>\n> > ```js\n> > x;\n> > ```\n\nOmega.\n' });
+check('v3350 nested quote: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-quote-body blockquote p').first().click(); await wait(150);
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD);
+}, { md: V3350_MD });
+check('v3350 nested quote: Ctrl+Z takes back what was done in the box in one step', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Inner two.', 'end');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('Mid.');
+  await v3350At(page, 'Outer two.', 'start'); await page.keyboard.type('> ');
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  await page.keyboard.press('Control+z'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3350_MD);
+}, { md: V3350_MD });
+check('v3350 nested quote: a lazy line or a quote inside a list item still opens MD 原始碼', DESKTOP, async (page) => {
+  const opened = [];
+  for (const i of [0, 1]) {
+    await page.locator('.ed-block[data-block-type="blockquote"]').nth(i).locator('blockquote').first().click({ position: { x: 30, y: 12 } });
+    await wait(300);
+    opened.push(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')));
+    await page.click('.ed-cancel'); await renderIdle(page);
+  }
+  assert.deepStrictEqual(opened, [true, true]);
+}, { md: '# Doc\n\n> a\n>\n> > b\nlazy\n\n> - x\n>\n>   > y\n\nOmega.\n' });
+check('v3350 nested quote: an IME composition in the inner quote is not taken as Enter', DESKTOP, async (page, boot) => {
+  await v3350At(page, 'Inner two.', 'end');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄙ', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: '三' });
+  await wait(150);
+  assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-quote-body blockquote > p').length), 2, 'no new paragraph');
+  assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('Inner two.', 'Inner two.三'));
+}, { md: V3350_MD, engines: ['chromium'] });
 
 // ── v3.33.0: 「有新版本」 on the Windows zip's edit page ─────────────────────
 // (approved preview KkuZwMgiDxKuceVPsEWrh4, option A). GitHub is faked by
