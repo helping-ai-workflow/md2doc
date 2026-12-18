@@ -53,6 +53,16 @@ pub fn switched_off(var: impl Fn(&str) -> Option<String>, app_root: &Path) -> bo
     var("MD2DOC_NO_UPDATE_CHECK").as_deref() == Some("1") || app_root.join("no-update-check").exists()
 }
 
+/// v3.36.0: whether 「更新到 X.Y.Z」 may install by itself. Off with the
+/// check (above), with MD2DOC_NO_AUTO_INSTALL=1, or with an empty
+/// `no-auto-install` file beside md2doc.exe: the notice stays and only offers
+/// the browser download (a company that deploys versions itself).
+pub fn auto_install_off(var: impl Fn(&str) -> Option<String>, app_root: &Path) -> bool {
+    switched_off(&var, app_root)
+        || var("MD2DOC_NO_AUTO_INSTALL").as_deref() == Some("1")
+        || app_root.join("no-auto-install").exists()
+}
+
 /// What settings.json offers this version, or None.
 pub fn offer_from_settings(json: &str, current: &str) -> Option<Offer> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -94,9 +104,14 @@ pub fn offer_line(o: &Offer) -> String {
 }
 
 /// The command link: label, then its note (a command link draws the text
-/// after the first newline as its smaller second line).
-pub fn offer_button(o: &Offer) -> String {
-    format!("下載新版 {}\n用瀏覽器下載 zip，解壓到新資料夾後打開裡面的 md2doc.exe", o.version)
+/// after the first newline as its smaller second line). With `install` (the
+/// folder takes writes and nobody switched it off) it installs in place.
+pub fn offer_button(o: &Offer, install: bool) -> String {
+    if install {
+        format!("更新到 {}\n下載、驗證後換進這個資料夾，你的文件和設定不受影響", o.version)
+    } else {
+        format!("下載新版 {}\n用瀏覽器下載 zip，解壓到新資料夾後打開裡面的 md2doc.exe", o.version)
+    }
 }
 
 #[cfg(test)]
@@ -142,8 +157,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert!(!switched_off(env(&[]), &dir));
         assert!(switched_off(env(&[("MD2DOC_NO_UPDATE_CHECK", "1")]), &dir));
+        assert!(!auto_install_off(env(&[]), &dir));
+        assert!(auto_install_off(env(&[("MD2DOC_NO_AUTO_INSTALL", "1")]), &dir));
+        assert!(!switched_off(env(&[("MD2DOC_NO_AUTO_INSTALL", "1")]), &dir), "the notice stays");
+        assert!(auto_install_off(env(&[("MD2DOC_NO_UPDATE_CHECK", "1")]), &dir), "no check, no install");
+        std::fs::write(dir.join("no-auto-install"), "").unwrap();
+        assert!(auto_install_off(env(&[]), &dir) && !switched_off(env(&[]), &dir));
+        std::fs::remove_file(dir.join("no-auto-install")).unwrap();
         std::fs::write(dir.join("no-update-check"), "").unwrap();
         assert!(switched_off(env(&[]), &dir));
+        assert!(auto_install_off(env(&[]), &dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -151,6 +174,7 @@ mod tests {
     fn texts() {
         let o = Offer { version: "3.32.0".into(), url: RELEASE_URL.into() };
         assert_eq!(offer_line(&o), "有新版本：md2doc 3.32.0");
-        assert_eq!(offer_button(&o), "下載新版 3.32.0\n用瀏覽器下載 zip，解壓到新資料夾後打開裡面的 md2doc.exe");
+        assert_eq!(offer_button(&o, false), "下載新版 3.32.0\n用瀏覽器下載 zip，解壓到新資料夾後打開裡面的 md2doc.exe");
+        assert_eq!(offer_button(&o, true), "更新到 3.32.0\n下載、驗證後換進這個資料夾，你的文件和設定不受影響");
     }
 }

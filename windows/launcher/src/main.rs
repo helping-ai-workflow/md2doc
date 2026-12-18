@@ -17,7 +17,10 @@ mod paths;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod registry;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod selfupdate;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod update;
+mod update_dialog;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -38,6 +41,11 @@ enum Command {
     Register,
     Unregister,
     StatusJson(PathBuf),
+    /// v3.36.0: download, check and stage the newest release (the edit page's
+    /// 「更新到 X.Y.Z」 through POST /api/update/start).
+    UpdateDownload,
+    /// v3.36.0: swap the staged release in, then open these files again.
+    UpdateApply(Vec<OsString>),
     /// An unknown flag, or `--status-json` without its path.
     Usage,
 }
@@ -54,6 +62,14 @@ fn parse_args(args: Vec<OsString>) -> Command {
                 files.remove(0);
             }
             if files.is_empty() { Command::Usage } else { Command::Pdf(files) }
+        }
+        Some("--update-download") if it.len() == 0 => Command::UpdateDownload,
+        Some("--update-apply") => {
+            let mut files: Vec<OsString> = it.collect();
+            if files.first().is_some_and(|f| f == "--") {
+                files.remove(0);
+            }
+            Command::UpdateApply(files)
         }
         Some("--status-json") => match (it.next(), it.next()) {
             (Some(p), None) => Command::StatusJson(p.into()),
@@ -121,9 +137,19 @@ fn run(cmd: Command) -> i32 {
             );
             std::fs::write(path, json).map_or(1, |_| 0)
         }
-        Command::Files(files) => launch::run_files(&files, launch::Mode::Edit),
+        Command::UpdateDownload => selfupdate::run::download_mode(&exe),
+        Command::UpdateApply(files) => selfupdate::run::apply_mode(&exe, &files),
+        Command::Files(files) => {
+            if !before_launch(&exe, &files) {
+                return 0;
+            }
+            launch::run_files(&files, launch::Mode::Edit)
+        }
         Command::Pdf(files) => launch::run_files(&files, launch::Mode::Pdf),
         Command::Dialog => {
+            if !before_launch(&exe, &[]) {
+                return 0;
+            }
             // Development and CI never open a window (owner rule).
             if !launch::env_flag("MD2DOC_LAUNCHER_NO_DIALOG") {
                 dialog::show_main(&root, &exe);
@@ -131,6 +157,23 @@ fn run(cmd: Command) -> i32 {
             0
         }
         Command::Usage => 1,
+    }
+}
+
+/// v3.36.0: a swap cut short is put back (and said once), and a staged update
+/// is swapped in when nothing runs from the folder. False when the new
+/// version took over this launch (it was started with the same files).
+#[cfg(windows)]
+fn before_launch(exe: &std::path::Path, files: &[OsString]) -> bool {
+    match selfupdate::run::at_launch(exe, files) {
+        selfupdate::run::AtLaunch::Continue => true,
+        selfupdate::run::AtLaunch::Handed => false,
+        selfupdate::run::AtLaunch::RolledBack { from } => {
+            if !launch::env_flag("MD2DOC_LAUNCHER_NO_DIALOG") {
+                dialog::notice(selfupdate::text::INTERRUPTED_TITLE, &selfupdate::text::interrupted_body(&from));
+            }
+            true
+        }
     }
 }
 
@@ -156,6 +199,10 @@ mod tests {
         assert_eq!(parse_args(os(&["--status-json", r"C:\s.json"])), Command::StatusJson(r"C:\s.json".into()));
         assert_eq!(parse_args(os(&["--status-json"])), Command::Usage);
         assert_eq!(parse_args(os(&["--bogus"])), Command::Usage);
+        assert_eq!(parse_args(os(&["--update-download"])), Command::UpdateDownload);
+        assert_eq!(parse_args(os(&["--update-download", "x"])), Command::Usage);
+        assert_eq!(parse_args(os(&["--update-apply"])), Command::UpdateApply(vec![]));
+        assert_eq!(parse_args(os(&["--update-apply", "--", r"C:.md"])), Command::UpdateApply(os(&[r"C:.md"])));
     }
 
     #[test]

@@ -3,6 +3,25 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.36.0 — 2026-12-18
+
+### Added
+
+Windows 免安裝版可以**原地自動更新**（介面提案 Q7zivfCKm1TPshW3ZxDbzX，方案 A 的第 1 批：下載、驗證、換版、換回）。
+
+- 「有新版本」橫幅的主要按鈕改成 **更新到 X.Y.Z**：在背景下載（進度、取消），確認大小、SHA-256 與發行簽章後，
+  解壓到資料夾裡的 `_update\`；**儲存並更新** 先存檔，md2doc 關閉、換上新版，再在新分頁重新開啟這份文件，
+  顯示「已更新到 md2doc X」。也可以 **稍後**：下次雙擊 `.md` 時先換好再開檔。
+- 換版在原本的資料夾裡做，路徑不變：`.md` 的預設程式、右鍵選單、`logs\`、`settings.json` 與你自己放的檔案都不動。
+- 還有其他編輯頁開著時不換版，橫幅列出是哪幾份文件。
+- 失敗時一律保留舊版：連不到 GitHub、驗證不符、資料夾不能寫入、硬碟空間不夠、檔案被防毒軟體隔離、換版中斷電、
+  新版開不起來（自動換回、這一版不再提醒），各有一句說明與 **重試**／**改用瀏覽器下載**／**回報問題**。
+- `md2doc.exe` 的狀態對話框同樣有 **更新到 X.Y.Z**，按下後顯示 Windows 的進度對話框與結果。
+- IT：`no-update-check`（或 `MD2DOC_NO_UPDATE_CHECK=1`）提醒與安裝都關；新的 `no-auto-install`（或
+  `MD2DOC_NO_AUTO_INSTALL=1`）保留提醒、只提供瀏覽器下載。
+- 發行流程：Windows zip 附上 `.zip.sig`（ed25519，私鑰只在 repository secret `MD2DOC_UPDATE_SIGNING_KEY`）；
+  沒設定這把鑰匙時 `publish.yml` 在打 tag 前就停下並說明原因。
+
 ## v3.35.0 — 2026-12-18
 
 ### Added

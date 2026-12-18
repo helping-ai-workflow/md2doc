@@ -1,0 +1,7 @@
+# md2doc's update-signing key, public half (v3.36.0): 64 hex digits on one line.
+# The launcher installs an update only when its zip carries a signature made with
+# the private half, which lives in the repository secret MD2DOC_UPDATE_SIGNING_KEY
+# and nowhere else. Generate the pair with `node windows/update-key.js generate`
+# (see the steps in that file); replace this comment-only file's key line with the
+# printed public key. While no key line is here, nothing is ever installed
+# automatically and publish.yml refuses to release.

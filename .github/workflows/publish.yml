@@ -87,6 +87,16 @@ jobs:
         if: steps.rel.outputs.make != 'nothing'
         run: node scripts/release-check.js "${{ steps.rel.outputs.tag }}" --on-main
 
+      # v3.36.0: the Windows zip installs its updates in place, and only a zip
+      # signed with the update key (windows/update-key.js). A release without
+      # that key would ship a zip no installed copy can take: stop here, before
+      # the tag and npm, and say why (the job turns red with ::error:: lines).
+      - name: Update-signing key is set (windows/update-key.js check)
+        if: steps.rel.outputs.make != 'nothing'
+        env:
+          MD2DOC_UPDATE_SIGNING_KEY: ${{ secrets.MD2DOC_UPDATE_SIGNING_KEY }}
+        run: node windows/update-key.js check
+
       - name: Install
         if: steps.rel.outputs.make != 'nothing'
         run: npm ci || npm install
@@ -164,13 +174,26 @@ jobs:
         shell: bash
         run: node windows/smoke.js "$RUNNER_TEMP/pkg/md2doc"
 
-      - name: Attach the zip to the GitHub Release
+      # v3.36.0: <zip>.sig, which installed copies check before they install it
+      # in place (windows/launcher/src/selfupdate/). `sign` runs the same checks
+      # as the publish job's preflight and fails the job loudly without the key.
+      - name: Sign the zip for in-place updates
+        shell: bash
+        env:
+          MD2DOC_UPDATE_SIGNING_KEY: ${{ secrets.MD2DOC_UPDATE_SIGNING_KEY }}
+        run: |
+          zip="$RUNNER_TEMP/pkg/md2doc-win-x64-$TAG.zip"
+          node windows/update-key.js sign "$zip" "${TAG#v}"
+          node windows/update-key.js verify "$zip" "${TAG#v}"
+
+      - name: Attach the zip and its signature to the GitHub Release
         shell: bash
         run: |
           zip="$RUNNER_TEMP/pkg/md2doc-win-x64-$TAG.zip"
           test -s "$zip"
+          test -s "$zip.sig"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "See CHANGELOG.md"
-          gh release upload "$TAG" "$zip" --clobber
+          gh release upload "$TAG" "$zip" "$zip.sig" --clobber
 
       # Only the newest release is kept (owner decision 2026-12-10): every other
       # GitHub Release and its zip is deleted, so old binaries take no storage.

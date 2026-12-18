@@ -58,6 +58,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             windows/launcher/target
+            windows/launcher/target-test
           key: cargo-${{ runner.os }}-${{ hashFiles('windows/launcher/Cargo.toml', 'windows/launcher/Cargo.lock') }}
 
       - name: Launcher unit tests (registry round-trip on the test root)
@@ -69,6 +70,14 @@ jobs:
       - name: Build the launcher
         working-directory: windows/launcher
         run: cargo build --release
+
+      # v3.36.0: a second md2doc.exe for the in-place update's tests only
+      # (windows/update-smoke.js, windows/update-dialog-shot.ps1): it reads a
+      # fake GitHub address, a throw-away key and the forced failures from the
+      # environment. Its own target folder; never packaged, never released.
+      - name: Build the test-update launcher (tests only)
+        working-directory: windows/launcher
+        run: cargo build --release --features test-update --target-dir target-test
 
       # build.rs rasterizes windows/icon/*.svg and embeds two icons: index 0 the
       # app, index 1 the .md file icon that DefaultIcon names. ExtractIconEx with
@@ -116,6 +125,17 @@ jobs:
       - name: Smoke-test the unzipped folder
         shell: bash
         run: node windows/smoke.js "$RUNNER_TEMP/pkg/md2doc"
+
+      # v3.36.0: 「更新到 X.Y.Z」 end to end against a fake GitHub on 127.0.0.1:
+      # download (redirect, resume), checks (signature, digest), the swap and
+      # its rollback (busy, killed mid-swap, a new version that does not
+      # start), antivirus / disk / read-only folder / no-auto-install, the
+      # double-click that swaps a staged update, and the edit page's routes.
+      - name: In-place update (fake GitHub, forced failures, rollback)
+        shell: bash
+        env:
+          MD2DOC_LAUNCHER_NO_DIALOG: '1'
+        run: node windows/update-smoke.js "$RUNNER_TEMP/pkg" windows/launcher/target-test/release/md2doc.exe
 
       # Informational, never fails the job: how long the zip takes to unpack
       # on Windows, this build against the newest published release (the
@@ -397,8 +417,16 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--register exited $($p.ExitCode)" }
           & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-registered.png') -State registered
-          # v3.33.0: with an update result in settings.json (下載新版 first).
+          # v3.33.0: with an update result in settings.json; since v3.36.0 the
+          # offer installs in place (更新到 first), or with MD2DOC_NO_AUTO_INSTALL=1
+          # it is the browser's 下載新版 again.
           & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-update.png') -State update
+          & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-update-off.png') -State update-off
+          # v3.36.0: 更新到 pressed for real: the progress dialog, then the result
+          # (installed; and a signature the release key did not make).
+          $test = (Resolve-Path 'windows\launcher\target-test\release\md2doc.exe').Path
+          & .\windows\update-dialog-shot.ps1 -Pkg (Join-Path $env:RUNNER_TEMP 'pkg') -TestExe $test -OutDir $shots -Mode ok
+          & .\windows\update-dialog-shot.ps1 -Pkg (Join-Path $env:RUNNER_TEMP 'pkg') -TestExe $test -OutDir $shots -Mode bad-signature
           $p = Start-Process -FilePath $exe -ArgumentList '--unregister' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--unregister exited $($p.ExitCode)" }
 
