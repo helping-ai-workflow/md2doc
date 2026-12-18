@@ -176,6 +176,23 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
 - Tests: `v3290` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.29.0 in place` journey
   scenario (one CRLF document, four edits, undo), `front-matter-edit.test.js`, rows in `inline-md.test.js` / `md2doc.test.js`.
 
+**Lists and fenced code inside a quote / callout, in place (v3.32.0, approved preview Gnp7vmRxo9F7T6jkx9rGpT, batch 1).**
+The quote stays ONE block whose `.ed-quote-body` is one surface (v3.28.0); it may now hold `<ul>` / `<ol>` (tight, inline items,
+one sublist at an item's end) and fenced code. `prepareQuoteBody(` (client.js, at arm time) writes the file's list style onto the
+body (`data-ed-list-style`, from inline-md.js's `quoteListStyleOf(`: bullet, `.`/`)`, `1. 2.` or `1. 1.`, the sublist indent,
+a list right after a paragraph) and wraps each top-level fenced `<pre>` in a `.ed-qcode` island (contenteditable=false,
+`data-ed-fence` = its lines without `> `, `data-ed-qcode` = its index). `serializeQuoteBody(` writes lists in that style and an
+island verbatim; such a body is armed only when, untouched, it writes back exactly its own lines (`canWysiwygForQuote(`).
+The keys live in `quoteLiKeydown(` / `handleQuoteKeydown(` (DOM in the burst, like the paragraph keys): Enter / Tab / Shift+Tab /
+Backspace / Delete as on a list outside; the empty-item Enter makes a paragraph after the list, and Enter in an empty LAST
+paragraph leaves the box (`settleEnterSource` + `openEdgeParagraph`). An island is the in-place code edit
+(`editCodeInPlace(` on the `.ed-qcode`): `codeBlockRange(` gives its lines (quote start + offset, `> ` prefix), the commit
+writes `quotePrefixed(` lines, the body is DISARMED while it is open (`data-ed-qcode-open`, so no surface handler's
+`closest('.ed-wys-armed')` takes the host's keys) and re-armed by `endCodeEditVisual(`. Anything else in a quote (table,
+nested quote = batch 2, task item, diagram, loose item) keeps MD 原始碼, and the box says why (`quoteRawReason(`, ahead of
+the hint; not when opened from ⠿ → MD 原始碼). Tests: `v3320 quote` rows in editor-click (both engines; the IME row Chromium only),
+the `v3.32.0 quote` journey scenario (CRLF, two edits, undo), rows in inline-md.test.js.
+
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
 `pushListItemBlocks()`; both ask the same `continuationPlan(item)` whether an item splits. A split
@@ -574,7 +591,7 @@ option (⠿ → MD 原始碼) or for diagram sources. Any block that can only be
 box is a gap to report to the owner, not a finished feature. v3.28.0 moved blockquotes and callouts
 to in-place editing because of this rule (before, a click on a quote opened the raw box, and the
 first draft of callouts did the same; the owner rejected it). Still source-only today, and reported:
-footnote definitions (`[^id]: …`) and the front matter (文件資訊).
+footnote definitions with continuation lines, and a quote holding a table, a nested quote (batch 2) or a task list.
 
 ### Reader and Edit Page Stay Consistent
 

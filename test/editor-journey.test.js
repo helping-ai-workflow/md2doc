@@ -16749,6 +16749,34 @@ async function main() {
     console.log('journey: v3.30.0 diff renders: mixed gestures leave the page equal to a fresh open — OK');
   }
 
+  if (seg.scenario('v3.32.0 quote: a list and a code block inside a callout, edited in place on a CRLF document')) {
+    const doc = '# Spec\r\n\r\n> [!NOTE]\r\n> Check:\r\n>\r\n> - one\r\n> - two\r\n>\r\n> ```js\r\n> a();\r\n> ```\r\n\r\nTail.\r\n';
+    const ctx = await newPage(doc);
+    const p = ctx.page;
+    const settle = () => new Promise((r) => setTimeout(r, 700));
+    // The list: a new item after `two`, nested under it.
+    await p.evaluate(() => {
+      const li = [...document.querySelectorAll('.ed-quote-body li')].pop();
+      li.closest('.ed-quote-body').focus();
+      const r = document.createRange(); r.selectNodeContents(li); r.collapse(false);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await p.keyboard.press('Enter'); await p.keyboard.type('three'); await p.keyboard.press('Tab');
+    // The code, from a press on it (the list's typing is written first).
+    await p.click('.ed-qcode pre'); await settle();
+    await p.keyboard.press('End'); await p.keyboard.type(' // b'); await p.keyboard.press('Escape'); await settle();
+    const want = doc.replace('> - two\r\n', '> - two\r\n>   - three\r\n').replace('a();', 'a(); // b');
+    assert.strictEqual(await saveAndRead(ctx), want, 'two edits, CRLF kept');
+    for (const back of [want.replace('a(); // b', 'a();'), doc]) {
+      await p.keyboard.down('Control'); await p.keyboard.press('KeyZ'); await p.keyboard.up('Control');
+      await settle();
+      assert.strictEqual(await saveAndRead(ctx), back);
+    }
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await p.close(); ctx.srv.close();
+    console.log('journey: v3.32.0 quote: a list and a code block inside a callout, edited in place on a CRLF document — OK');
+  }
+
   await seg.done();
   await browser.close();
 }
