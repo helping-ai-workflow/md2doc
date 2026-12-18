@@ -10363,12 +10363,13 @@ check('raw-box: Esc out of a quote box above a code block applies it, and Ctrl+Z
   assert.strictEqual((await rawBox(page) || {}).focused, true, 'guard: the box is open');
   await page.keyboard.type(' KEPT'); await page.keyboard.press('Escape'); await renderIdle(page);
   assert.deepStrictEqual({ box: await rawBox(page), transients: await transientCount(page) }, { box: null, transients: 1 }, 'Esc applied the box and left a transient with the caret');
-  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote').textContent.trim()), 'Quote line. KEPT', 'the quote shows the applied text');
+  // v3.35.0: the quote holds a heading (`> # …`); its anchor link is chrome, not text.
+  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote h1').firstChild.textContent.trim()), 'Quote line. KEPT', 'the quote shows the applied text');
   await page.keyboard.press('Control+z'); await renderIdle(page); await wait(300);
-  assert.deepStrictEqual({ transients: await transientCount(page), quote: await page.evaluate(() => document.querySelector('blockquote').textContent.trim()) },
+  assert.deepStrictEqual({ transients: await transientCount(page), quote: await page.evaluate(() => document.querySelector('blockquote h1').firstChild.textContent.trim()) },
     { transients: 0, quote: 'Quote line. KEPT' }, 'the first Ctrl+Z takes the empty paragraph');
   await page.keyboard.press('Control+z'); await renderIdle(page); await wait(300);
-  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote').textContent.trim()), 'Quote line.', 'the second takes the applied text back');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('blockquote h1').firstChild.textContent.trim()), 'Quote line.', 'the second takes the applied text back');
   assert.strictEqual(await saveAndRead(page, boot), MD, 'the file is as it was');
 }, { md: '# D\n\nAlpha.\n\n> # Quote line.\n\n```\nc\n```\n\nOmega.\n' });
 // v3.17.0 T10 (M1): the release path takes the click router's gutter-band
@@ -13954,7 +13955,7 @@ for (const [label, md, open, press, want] of V31714_I1_ROWS) {
     // how the chip row first read green), then save once more and read
     const box = await rawStateV31714(page);
     await page.keyboard.press(box && box.focused ? 'Control+Enter' : 'Escape'); await renderIdle(page);
-    await page.locator('.content h1').click(); await renderIdle(page);
+    await page.locator('.content h1').first().click(); await renderIdle(page);
     const before = sent;
     await page.keyboard.press('Control+s');
     while (sent === before || answered < sent) {
@@ -13975,10 +13976,10 @@ check('v31714 R5: Ctrl+Z right after Ctrl+S in a quote box takes the edit back, 
   await ctrlSLandedV31714(page);
   assert.deepStrictEqual(await rawStateV31714(page), { value: '> # Alphax', caret: 10, focused: true }, 'the box opened again');
   await page.keyboard.press('Control+z'); await renderIdle(page); await wait(200);
-  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alpha', 'undone on screen');
+  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.querySelector('h1').firstChild.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alpha', 'undone on screen');
   await page.keyboard.press('Control+y'); await renderIdle(page); await wait(200);
-  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alphax', 'redone on screen');
-  await page.locator('.content h1').click(); await renderIdle(page);
+  assert.strictEqual(await page.evaluate(() => { const q = document.querySelector('.content blockquote'); const t = document.querySelector('textarea.ed-raw'); return q ? q.querySelector('h1').firstChild.textContent.trim() : 'box: ' + (t ? t.value : null); }), 'Alphax', 'redone on screen');
+  await page.locator('.content h1').first().click(); await renderIdle(page);
   assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 // a guard: once something is typed in the reopened box, Ctrl+Z is the box's own
@@ -14016,7 +14017,7 @@ async function settleAndReadV31715(page, boot, c) {
   await page.unroute('**/api/render');
   const box = await rawStateV31714(page);
   if (box && box.focused) { await page.keyboard.press('Control+Enter'); await renderIdle(page); }
-  await page.locator('.content h1').click(); await renderIdle(page);
+  await page.locator('.content h1').first().click(); await renderIdle(page);
   const before = c.sent;
   await page.keyboard.press('Control+s');
   const deadline = Date.now() + 15000;
@@ -18727,7 +18728,7 @@ check('v3320 quote raw: a quote holding a table, a diagram or a two-paragraph it
     '引用框裡有圖表，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
     '引用框裡有不支援的格式，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
   ]);
-}, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> ```mermaid\n> graph LR\n>   A --> B\n> ```\n\n> - a\n>\n>   second paragraph\n\nOmega.\n' });
+}, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> Plot <svg width="40" height="20" xmlns="http://www.w3.org/2000/svg"><text x="2" y="14">S</text></svg>\n\n> - a\n>\n>   second paragraph\n\nOmega.\n' });
 check('v3320 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place says nothing extra', DESKTOP, async (page) => {
   await gutterMenu(page, '.ed-block[data-block-type="blockquote"]', 'MD 原始碼');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-raw-hint').textContent), 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消');
