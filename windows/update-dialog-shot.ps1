@@ -56,17 +56,19 @@ function Texts($hwnd) {
 # TaskDialog is a new window: the handle changes between dialogs).
 function Wait-Dialog($proc, $like, $seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
+  $seen = ''
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 200
     $proc.Refresh()
-    if ($proc.HasExited) { throw "md2doc.exe exited ($($proc.ExitCode)) while waiting for '$like'" }
+    if ($proc.HasExited) { throw "md2doc.exe exited ($($proc.ExitCode)) while waiting for '$like'; last seen: $seen" }
     $h = $proc.MainWindowHandle
     if ($h -ne [IntPtr]::Zero) {
       $t = Texts $h
+      $seen = $t -replace "`n", ' | '
       if ($t -like "*$like*") { return $h }
     }
   }
-  throw "no dialog showing '$like' within $seconds s"
+  throw "no dialog showing '$like' within $seconds s; last seen: $seen"
 }
 
 function Press-Link($hwnd, $label) {
@@ -75,8 +77,8 @@ function Press-Link($hwnd, $label) {
   $link = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) |
     Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq $label } | Select-Object -First 1
   if (-not $link) { throw "no command link '$label'" }
-  $p = $null
-  if ($link.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return }
+  # A real click on the link's middle (as a person does): UI Automation's
+  # Invoke on a TaskDialog's DirectUI command link is not dependable.
   $r = $link.Current.BoundingRectangle
   [void][Md2doc.UWin]::SetForegroundWindow($hwnd)
   [void][Md2doc.UWin]::SetCursorPos([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
@@ -100,19 +102,23 @@ try {
   Start-Sleep -Milliseconds 600
   Press-Link $main "更新到 $v"
 
-  $prog = Wait-Dialog $proc "正在下載 md2doc $v" 20
+  # A TaskDialog's main instruction is not exposed to UI Automation (measured on
+  # windows-latest): each dialog is found by its buttons; the screenshots show
+  # the main instruction.
+  $prog = Wait-Dialog $proc '取消' 20
   Start-Sleep -Milliseconds 1200
   [void][Md2doc.UWin]::SetForegroundWindow($prog)
   if ($Mode -eq 'ok') { Shot $prog (Join-Path $OutDir 'dialog-update-progress.png') }
 
   if ($Mode -eq 'ok') {
-    $done = Wait-Dialog $proc "已更新到 md2doc $v。" 120
+    $done = Wait-Dialog $proc '看更新內容' 120
     Start-Sleep -Milliseconds 600
     Shot $done (Join-Path $OutDir 'dialog-update-done.png')
     $t = Texts $done
     foreach ($s in @('看更新內容', '關閉')) { if ($t -notlike "*$s*") { throw "the result dialog lacks '$s': $t" } }
+    if ($t -like '*改用瀏覽器下載*') { throw "the installed dialog offers a failure's buttons: $t" }
   } else {
-    $failed = Wait-Dialog $proc '下載的檔案驗證不符，已刪除，沒有安裝。' 120
+    $failed = Wait-Dialog $proc '改用瀏覽器下載' 120
     Start-Sleep -Milliseconds 600
     Shot $failed (Join-Path $OutDir 'dialog-update-failed.png')
     $t = Texts $failed

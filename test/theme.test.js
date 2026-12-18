@@ -107,6 +107,10 @@ check('mermaid dark variables are the spec values and keep the light fontFamily'
   assert.deepStrictEqual(T.MERMAID_DARK_VARS, Object.assign({}, T.MERMAID_LIGHT_VARS, {
     primaryColor: '#24364f', primaryBorderColor: '#6ea8f5', primaryTextColor: '#f5f6f7', lineColor: '#a3a6ab',
     secondaryColor: '#2a2a2d', tertiaryColor: '#1b1b1d', edgeLabelBackground: '#1b1b1d',
+    // v3.35.1: what mermaid would otherwise derive for a light page (ER rows, xychart, kanban, packet).
+    background: '#1b1b1d', rowOdd: '#1c2a3d', rowEven: '#141e2c',
+    packet: { startByteColor: '#f5f6f7', endByteColor: '#f5f6f7', labelColor: '#f5f6f7', titleColor: '#f5f6f7',
+      blockStrokeColor: '#a3a6ab', blockFillColor: '#2a2a2d' },
   }));
 });
 
