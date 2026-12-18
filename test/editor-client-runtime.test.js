@@ -17370,9 +17370,10 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // the "after" element happens to be where focus already was.
     if (seg.scenario('S3 every ⠿ menu item leads with one 16px icon that inherits the menu colour')) {
       const { srv: tabSrv, url: tabUrl, mdPath: tabMdPath } =
-        // v3.28.0: `> > quoted`, a quote holding a quote, keeps a raw editor on
+        // v3.28.0: `> # quoted`, a quote holding a heading (v3.35.0: a quote holding
+        // a quote types in place), keeps a raw editor on
         // its click (a plain quote types in place), which the last block needs.
-        await setupListDoc(['# Doc', '', '- alpha', '- beta', '', '> > quoted', '']);
+        await setupListDoc(['# Doc', '', '- alpha', '- beta', '', '> # quoted', '']);
       try {
         // Class B — armed surface, null burst.
         {
@@ -17813,9 +17814,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    change meaning because of it ─────────────────────────────────────
     if (seg.also()) {
       const { srv: bandSrv, url: bandUrl } =
-        // v3.28.0: a quote holding a quote — still degraded (a plain quote
+        // v3.28.0: a quote holding a heading (v3.35.0; a nested quote types in place) — still degraded (a plain quote
         // types in place since v3.28.0).
-        await setupListDoc(['# Doc', '', 'A paragraph.', '', '> > quoted block', '']);
+        await setupListDoc(['# Doc', '', 'A paragraph.', '', '> # quoted block', '']);
       try {
         const page = await newPage(browser);
         await page.setViewport({ width: 1400, height: 900 });
