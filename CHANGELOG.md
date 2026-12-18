@@ -17,6 +17,8 @@ All notable changes to this project will be documented here. This project adhere
 - 分頁沒辦法沿用時（原本的連接埠被占走、分頁被關掉、一分鐘內沒有回來）改開新分頁，一樣回到原位；
   舊分頁顯示「md2doc 已更新，這份文件在新分頁開啟了。這一頁可以關掉。」。
 - 換版期間不再出現「編輯伺服器已停止」。
+- `md2doc.exe` 的更新進度與結果對話框，標題列換成 md2doc 自己的圖示。
+- 更新橫幅的樣式只放在編輯頁（閱讀頁不再帶著它們）。
 
 ## v3.36.0 — 2026-12-18
 

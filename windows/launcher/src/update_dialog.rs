@@ -19,7 +19,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, S_OK, WPARAM};
 use windows_sys::Win32::UI::Controls::{
     TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDE_CONTENT, TDE_MAIN_INSTRUCTION,
     TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_SHOW_PROGRESS_BAR, TDF_USE_COMMAND_LINKS, TDM_SET_ELEMENT_TEXT,
-    TDM_SET_PROGRESS_BAR_POS, TDN_TIMER,
+    TDM_SET_PROGRESS_BAR_POS, TDN_CREATED, TDN_TIMER,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW, SW_SHOWNORMAL, WM_CLOSE};
@@ -46,6 +46,14 @@ fn open_uri(uri: &str) {
     unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
 }
 
+/// md2doc's own icon in the title bar (the status dialog's), not the generic one.
+unsafe extern "system" fn icon_cb(hwnd: HWND, msg: TASKDIALOG_NOTIFICATIONS, _w: WPARAM, _l: LPARAM, _d: isize) -> HRESULT {
+    if msg == TDN_CREATED {
+        crate::dialog::set_window_icon(hwnd);
+    }
+    S_OK
+}
+
 /// A dialog with these buttons (command links when `links`); the pressed id,
 /// or ID_CLOSE for Esc / the title bar's ✕.
 pub fn choose(main: &str, content: &str, buttons: &[(i32, &str)], links: bool) -> i32 {
@@ -63,6 +71,7 @@ pub fn choose(main: &str, content: &str, buttons: &[(i32, &str)], links: bool) -
     cfg.cButtons = b.len() as u32;
     cfg.pButtons = b.as_ptr();
     cfg.nDefaultButton = buttons.first().map(|(id, _)| *id).unwrap_or(0);
+    cfg.pfCallback = Some(icon_cb);
     let mut pressed = 0;
     // SAFETY: every pointer refers to locals that outlive the call.
     unsafe { TaskDialogIndirect(&cfg, &mut pressed, std::ptr::null_mut(), std::ptr::null_mut()) };
@@ -85,6 +94,9 @@ struct Progress {
 unsafe extern "system" fn progress_cb(hwnd: HWND, msg: TASKDIALOG_NOTIFICATIONS, _w: WPARAM, _l: LPARAM, data: isize) -> HRESULT {
     // SAFETY: `data` is the &mut Progress passed by run_progress, alive for the whole dialog.
     let st = unsafe { &mut *(data as *mut Progress) };
+    if msg == TDN_CREATED {
+        crate::dialog::set_window_icon(hwnd);
+    }
     if msg == TDN_TIMER {
         if st.done.load(Ordering::SeqCst) {
             // SAFETY: the live dialog; WM_CLOSE ends it like Esc.
