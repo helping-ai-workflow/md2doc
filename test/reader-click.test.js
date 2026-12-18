@@ -1758,6 +1758,125 @@ check('desktop: printing while dark shows the light mermaid render, then restore
   assert.strictEqual(await mermaidFill(page), 'rgb(36, 54, 79)', 'dark again after print');
 });
 
+// ── v3.35.1: mermaid in dark, the diagram kinds whose colours or width came out
+// for a light page. An ER entity's odd attribute rows (the first one included)
+// were near-white under near-white text (1.02:1), an xychart's plate and a
+// kanban card mermaid's light #f4f4f4, a packet's numbers black, a C4 relation
+// #444444 on the dark page; a gantt was drawn dark at the window's width (1440)
+// instead of its column's, so it ran off the right of the column. Measured from
+// the page, baked (render time) and live (the page's own engine) alike.
+const MERMAID_DARK_MD = ['# Mermaid dark', '',
+  '## ER', '', '\x60\x60\x60mermaid', 'erDiagram', '  CUSTOMER ||--o{ ORDER : places',
+  '  CUSTOMER {', '    string name', '    string custNumber PK', '    string sector', '  }',
+  '  ORDER {', '    int orderNumber PK', '    string deliveryAddress', '  }', '\x60\x60\x60', '',
+  '## Gantt', '', '\x60\x60\x60mermaid', 'gantt', '  title A Gantt Diagram', '  dateFormat YYYY-MM-DD',
+  '  section Section', '    A task :a1, 2024-01-01, 30d', '    Another task :after a1, 20d',
+  '  section Another', '    Task in Another :2024-01-12, 12d', '    another task :24d', '\x60\x60\x60', '',
+  '## XY', '', '\x60\x60\x60mermaid', 'xychart-beta', '  title "Sales"', '  x-axis [jan, feb, mar]',
+  '  y-axis "Revenue" 4000 --> 11000', '  bar [5000, 6000, 7500]', '\x60\x60\x60', '',
+  '## Kanban', '', '\x60\x60\x60mermaid', 'kanban', '  Todo', '    [Write docs]', '  Done', '    [Ship]', '\x60\x60\x60', '',
+  '## Packet', '', '\x60\x60\x60mermaid', 'packet-beta', '  0-15: "Source Port"', '  16-31: "Destination Port"', '\x60\x60\x60', '',
+  '## C4', '', '\x60\x60\x60mermaid', 'C4Context', '  title System Context', '  Person(customer, "Customer", "A customer")',
+  '  System(sys, "Banking", "Allows customers")', '  Rel(customer, sys, "Uses")', '\x60\x60\x60', ''];
+const MERMAID_DARK_KINDS = ['er', 'gantt', 'xychart', 'kanban', 'packet', 'c4'];
+let mermaidDarkUrl = null; let mermaidDarkLiveUrl = null;
+const mermaidDark = () => mermaidDarkUrl || (mermaidDarkUrl = fixtureUrl('mermaid-dark', MERMAID_DARK_MD));
+const mermaidDarkLive = () => mermaidDarkLiveUrl || (mermaidDarkLiveUrl = fixtureUrl('mermaid-dark-live', MERMAID_DARK_MD,
+  { PUPPETEER_EXECUTABLE_PATH: path.join(tmpDir, 'no-such-browser') }));
+// Every label of one diagram, with the colour it is drawn in over what is painted
+// under its centre (elementsFromPoint: the shapes a press would reach, the label's
+// own elements skipped), each layer's fill alpha x fill-opacity x opacity composited
+// over the page. → [{ text, ratio }] for the labels on screen.
+const MERMAID_INK_JS = `(() => {
+  function rgba(s) { const m = /rgba?\\(([^)]+)\\)/.exec(s || ''); if (!m) return null; const n = m[1].split(/[ ,\\/]+/).filter(Boolean).map(Number); return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1]; }
+  function over(t, b) { const a = t[3]; return [t[0] * a + b[0] * (1 - a), t[1] * a + b[1] * (1 - a), t[2] * a + b[2] * (1 - a), 1]; }
+  function lum(c) { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); }
+  function alphaOf(e) { let a = 1; for (let x = e; x && x.nodeType === 1; x = x.parentElement) a *= +getComputedStyle(x).opacity; return a; }
+  function bgAt(x, y, label) {
+    const layers = [];
+    for (const e of document.elementsFromPoint(x, y)) {
+      if (label.contains(e) || e.closest('text')) continue;
+      const cs = getComputedStyle(e); let c = null;
+      if (e instanceof SVGElement) { if (/^(rect|path|polygon|circle|ellipse)$/.test(e.tagName)) { c = rgba(cs.fill); if (c) c[3] *= +cs.fillOpacity * alphaOf(e); } }
+      else c = rgba(cs.backgroundColor);
+      if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+    }
+    let base = rgba(getComputedStyle(document.body).backgroundColor);
+    if (layers.length && layers[layers.length - 1][3] >= 1) base = layers.pop();
+    while (layers.length) base = over(layers.pop(), base);
+    return base;
+  }
+  window.__mermaidInk = (svg) => {
+    const out = [];
+    svg.querySelectorAll('text, tspan, foreignObject p, foreignObject span').forEach((t) => {
+      if (t.tagName === 'text' && t.querySelector('tspan')) return;
+      if (!(t instanceof SVGElement) && t.querySelector('p, span')) return;
+      const s = (t.textContent || '').trim(); if (!s) return;
+      const cs = getComputedStyle(t); if (cs.visibility === 'hidden' || cs.display === 'none') return;
+      const r = t.getBoundingClientRect(); if (!r.width || r.top < 0 || r.bottom > innerHeight) return;
+      const label = t.closest('foreignObject') || t;
+      const bg = bgAt(r.left + r.width / 2, r.top + r.height / 2, label);
+      const ink = rgba(t instanceof SVGElement ? cs.fill : cs.color); if (!ink) return;
+      ink[3] *= alphaOf(t);
+      const fg = over(ink, bg); const x = lum(fg), y = lum(bg);
+      out.push({ text: s, ratio: +((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)).toFixed(2) });
+    });
+    return out;
+  };
+})();`;
+async function mermaidInk(page) {
+  await page.addScriptTag({ content: MERMAID_INK_JS });
+  const out = {};
+  for (const kind of MERMAID_DARK_KINDS) {
+    out[kind] = await page.evaluate((k) => {
+      const svg = document.querySelector('.content .mermaid svg[aria-roledescription="' + k + '"]');
+      if (!svg) return null;
+      svg.closest('.mermaid').scrollIntoView({ block: 'center' });
+      return window.__mermaidInk(svg);
+    }, kind);
+  }
+  return out;
+}
+function assertMermaidInk(ink, theme) {
+  for (const kind of MERMAID_DARK_KINDS) {
+    assert.ok(Array.isArray(ink[kind]) && ink[kind].length > 0, theme + ' ' + kind + ' has labels measured: ' + JSON.stringify(ink[kind]));
+    for (const l of ink[kind]) assert.ok(l.ratio >= 4.5, theme + ' ' + kind + ' "' + l.text + '" ' + l.ratio + ':1 ' + JSON.stringify(ink[kind]));
+  }
+  // The reported row by name: the ER's first attribute row (CUSTOMER's "string name").
+  const first = ink.er.filter((l) => l.text === 'name');
+  assert.strictEqual(first.length, 1, theme + ' the first attribute row is measured: ' + JSON.stringify(ink.er));
+}
+async function liveDarkDrawn(page) {
+  return page.evaluate(() => [].slice.call(document.querySelectorAll('.content .mermaid svg')).filter((s) => s.hasAttribute('data-md2doc-live')).length);
+}
+for (const [label, url] of [['baked', mermaidDark], ['live', mermaidDarkLive]]) {
+  check('desktop: mermaid labels meet 4.5:1 in light and dark (ER attribute rows, xychart, kanban, packet, C4; ' + label + ')', DESKTOP, async (page) => {
+    await gotoTheme(page, url()); await wait(label === 'live' ? 1500 : 300);
+    assertMermaidInk(await mermaidInk(page), 'light');
+    await page.click('#md2doc-theme-toggle'); await wait(label === 'live' ? 2500 : 500);
+    assert.strictEqual((await themeState(page)).attr, 'dark');
+    assert.strictEqual(await liveDarkDrawn(page), MERMAID_DARK_KINDS.length, 'every diagram shows its dark render');
+    assertMermaidInk(await mermaidInk(page), 'dark');
+  });
+  check('desktop: a dark gantt is laid out for its column like its light twin and fits it (' + label + ')', DESKTOP, async (page) => {
+    await gotoTheme(page, url()); await wait(label === 'live' ? 1500 : 300);
+    const geo = () => page.evaluate(() => {
+      const svg = document.querySelector('.content .mermaid svg[aria-roledescription="gantt"]'); const host = svg.closest('.mermaid');
+      const s = svg.getBoundingClientRect(); const h = host.getBoundingClientRect();
+      return { vbWidth: svg.viewBox.baseVal.width, live: svg.hasAttribute('data-md2doc-live'), overRight: +(s.right - h.right).toFixed(1),
+        overLeft: +(h.left - s.left).toFixed(1), hostScroll: host.scrollWidth - host.clientWidth, hostWidth: host.clientWidth };
+    });
+    const light = await geo();
+    assert.strictEqual(light.live, false, 'light first');
+    await page.click('#md2doc-theme-toggle'); await wait(label === 'live' ? 2500 : 500);
+    const dark = await geo();
+    assert.strictEqual(dark.live, true, 'the dark render is shown: ' + JSON.stringify(dark));
+    assert.strictEqual(dark.vbWidth, light.vbWidth, "dark drawn at the light one's width: " + JSON.stringify({ light, dark }));
+    assert.ok(dark.overRight <= 0.5 && dark.overLeft <= 0.5, 'the svg sits inside its column: ' + JSON.stringify({ light, dark }));
+    assert.strictEqual(dark.hostScroll, 0, 'nothing to scroll sideways: ' + JSON.stringify({ light, dark }));
+  });
+}
+
 async function gvState(page) {
   return page.$eval('.content .graphviz svg', (svg) => {
     const node = svg.querySelector('g.node polygon'); const text = svg.querySelector('g.node text'); const edge = svg.querySelector('g.edge path');
