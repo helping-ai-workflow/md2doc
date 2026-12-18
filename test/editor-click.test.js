@@ -19160,6 +19160,8 @@ check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab
   s.update.installed = { version: '3.31.0', from: '3.30.0', at: Date.now() };
   fs.writeFileSync(path.join(V3360_READY.cfg, 'settings.json'), JSON.stringify(s));
   fs.rmSync(path.join(V3360_READY.root, '_update', 'progress.json'), { force: true });
+  // The pinned note's 10 s, shortened for the reloaded page.
+  await page.addInitScript(() => { window.__md2docResumedNoteMs = 4000; });
   const again = await createEditorServer({ files: [boot.mdPath], clientJs: CLIENT_SRC, listenPort: note.port, sessionToken: note.token,
     resume: note.resume, configDir: V3360_READY.cfg, updateCheck: { current: '3.31.0', install: 'install', root: V3360_READY.root },
     updateHooks: { spawn: () => {}, alive: () => true } });
@@ -19183,11 +19185,33 @@ check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab
     ['/edit/0', before.text, 'ParaZ 17 text.', 5, false], 'the same block at the top, the caret after the Z');
   assert.ok(Math.abs(after.top - before.top) <= 2, 'the same place on screen: ' + before.top + ' → ' + after.top);
   assert.deepStrictEqual((await v3360Bar(page)).text, '已更新到 md2doc 3.31.0　已回到你剛才的位置。');
+  // Owner's choice B: the note is pinned right under the toolbar, seen at this
+  // scroll position, and out of the flow (the place above was measured with it).
+  const pin = await page.evaluate(() => {
+    const w = document.querySelector('.ed-update');
+    const bar = w.getBoundingClientRect();
+    const tb = document.querySelector('.ed-toolbar').getBoundingClientRect();
+    const x = bar.left + bar.width / 2;
+    const y = bar.top + bar.height / 2;
+    return { pinned: w.classList.contains('ed-update-pinned'), position: getComputedStyle(w).position, scrolled: window.scrollY > 300,
+      gap: Math.round(bar.top - tb.bottom), hit: !!(document.elementFromPoint(x, y) && document.elementFromPoint(x, y).closest('.ed-update')) };
+  });
+  assert.deepStrictEqual(pin, { pinned: true, position: 'fixed', scrolled: true, gap: 0, hit: true });
   // Typing goes on where it was.
   await page.keyboard.type('Y');
   await page.keyboard.press('Control+s');
   await wait(1200);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3360_MD.replace('Para 17 text.', 'ParaZY 17 text.'));
+  // It goes by itself (10 s; 4 s here), as × does: the install note is cleared,
+  // and the page under it does not move.
+  const topBefore = await page.evaluate(() => Math.round([...document.querySelectorAll('.ed-block')].find((b) => b.getBoundingClientRect().bottom > 60).getBoundingClientRect().top));
+  await wait(2500);
+  assert.strictEqual(await v3360Bar(page), null, 'the pinned note went by itself');
+  const topAfter = await page.evaluate(() => Math.round([...document.querySelectorAll('.ed-block')].find((b) => b.getBoundingClientRect().bottom > 60).getBoundingClientRect().top));
+  assert.strictEqual(topAfter, topBefore, 'nothing moved when it went');
+  await wait(300);
+  const st = JSON.parse(fs.readFileSync(path.join(V3360_READY.cfg, 'settings.json'), 'utf8'));
+  assert.ok(!st.update.installed, 'the install note is cleared: ' + JSON.stringify(st.update));
 }, V3360_READY);
 const V3360_ASK = v3360({ progress: { phase: 'ready', version: '3.32.0' } });
 check('v3360 update: a page with unsaved changes is asked first; 先不要更新 calls the round off, 儲存並更新 saves', DESKTOP, async (page, boot) => {

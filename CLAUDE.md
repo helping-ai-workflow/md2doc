@@ -305,7 +305,7 @@ source line + its offset, the caret as captureCaretForSave() gives it, mtime) in
 launcher swaps and runs `md2doc.exe --resume-session <note>` per session (the folder's exe: new or put back), which
 starts node on the old port with MD2DOC_RESUME (cli.js `readResumeNote(`: old token, places; the note is deleted).
 The waiting tab pings /api/ping until the address answers, reloads, and `restoreUpdatePlace(` scrolls and puts the
-caret back (after `load`: the browser's own scroll restoration would undo it), then `POST /api/resume-ack`. No ack in
+caret back (after `load`: the browser's own scroll restoration would undo it), then `POST /api/resume-ack`; the 「已更新」 note is then pinned under the toolbar (`.ed-update-pinned`, out of the flow, drawn before the place is measured) until × or `RESUMED_NOTE_MS` (10 s; owner choice B). No ack in
 60 s, or the port taken: a new tab (`RESUME_WAIT_MS`); the old tab gives up after 90 s (`updateGaveUp(`). A
 declined / blocked / timed-out round is `abort`ed everywhere and nothing is swapped.
 
