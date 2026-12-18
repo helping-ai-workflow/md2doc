@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(parse_args(os(&["--update-download"])), Command::UpdateDownload);
         assert_eq!(parse_args(os(&["--update-download", "x"])), Command::Usage);
         assert_eq!(parse_args(os(&["--update-apply"])), Command::UpdateApply(vec![]));
-        assert_eq!(parse_args(os(&["--update-apply", "--", r"C:.md"])), Command::UpdateApply(os(&[r"C:.md"])));
+        assert_eq!(parse_args(os(&["--update-apply", "--", r"C:\a.md"])), Command::UpdateApply(os(&[r"C:\a.md"])));
     }
 
     #[test]

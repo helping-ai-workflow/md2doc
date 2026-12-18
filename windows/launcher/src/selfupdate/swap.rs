@@ -179,7 +179,24 @@ pub fn commit(p: &Paths) {
         let _ = std::fs::remove_file(f);
     }
     let _ = std::fs::remove_dir_all(p.stage());
-    let _ = std::fs::remove_dir_all(p.old());
+    remove_old(p);
+}
+
+/// `_old\` item by item: on Windows a whole-folder delete stops at the first
+/// file it cannot remove (the old md2doc.exe while it runs), which left the
+/// rest behind (measured on windows-latest).
+fn remove_old(p: &Paths) {
+    if let Ok(list) = std::fs::read_dir(p.old()) {
+        for e in list.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(p.old());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +214,7 @@ pub fn recover(p: &Paths) -> Recovered {
     match read_journal(p) {
         None => {
             if p.old().exists() && !p.journal().exists() {
-                let _ = std::fs::remove_dir_all(p.old());
+                remove_old(p);
             }
             Recovered::Nothing
         }

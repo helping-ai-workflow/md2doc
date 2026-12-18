@@ -152,6 +152,8 @@ impl Net for WinNet {
         let length = query_u32(req.0, WINHTTP_QUERY_CONTENT_LENGTH).map(u64::from);
         if status16 == 200 || status16 == 206 {
             let mut buf = vec![0u8; 64 * 1024];
+            let mut got: u64 = 0;
+            let mut stopped = false;
             loop {
                 let mut n: u32 = 0;
                 // SAFETY: a buffer of the size given.
@@ -159,8 +161,21 @@ impl Net for WinNet {
                 if ok == 0 {
                     return Err(last_error("WinHttpReadData"));
                 }
-                if n == 0 || !body(status16, &buf[..n as usize]) {
+                if n == 0 {
                     break;
+                }
+                got += u64::from(n);
+                if !body(status16, &buf[..n as usize]) {
+                    stopped = true;
+                    break;
+                }
+            }
+            // A connection that closed early reads as a clean end of data
+            // (measured on windows-latest): shorter than its Content-Length is
+            // a transport failure, so the part is kept and the next try resumes.
+            if let Some(len) = length {
+                if !stopped && got < len {
+                    return Err(format!("connection closed after {got} of {len} bytes"));
                 }
             }
         }
