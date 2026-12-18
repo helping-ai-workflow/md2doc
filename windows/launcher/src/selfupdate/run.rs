@@ -112,9 +112,14 @@ pub fn can_install(root: &Path) -> bool {
 }
 
 /// `_update\update.log`: one English line per step, beside the progress.
+/// Started afresh past 1 MB, so years of updates never grow it without end.
 pub fn log(p: &Paths, line: &str) {
     let _ = std::fs::create_dir_all(&p.dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p.dir.join("update.log")) {
+    let file = p.dir.join("update.log");
+    if std::fs::metadata(&file).map(|m| m.len() > 1 << 20).unwrap_or(false) {
+        let _ = std::fs::remove_file(&file);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
         let _ = writeln!(f, "{} [{}] {line}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), std::process::id());
     }
 }

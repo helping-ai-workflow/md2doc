@@ -3344,6 +3344,9 @@ async function main() {
     { sel: '.ed-find',                 after: 'live' },
     { sel: '.ed-shortcuts-scrim',      after: 'live' },
     { sel: '.ed-shortcuts',            after: 'live' },
+    // v3.36.0：「儲存並更新」之後，md2doc 關閉換版時蓋住整頁的說明（inset: 0，
+    // 與捲動無關；之後這一頁只剩這句話）。由 editor-click 的 v3360 update 檢查斷言。
+    { sel: '.ed-update-leave',         after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
