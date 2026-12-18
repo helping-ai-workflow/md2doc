@@ -244,7 +244,8 @@ mod win {
     /// in the footer.
     pub fn show_main(root: &RegRoot, exe: &Path) {
         let app_root = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-        let offer = crate::update::current_offer(&app_root, crate::VERSION);
+        // The version updates compare against (a test-update build may pretend to be older).
+        let offer = crate::update::current_offer(&app_root, &crate::selfupdate::run::current_version());
         let install = offer.is_some() && crate::selfupdate::run::can_install(&app_root);
         let mut state = State { root: root.clone(), exe: exe.to_path_buf(), offer, install, chosen_install: false, content: Vec::new() };
         let (text, _) = state.status(None);
