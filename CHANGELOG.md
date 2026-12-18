@@ -3,6 +3,19 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.35.1 — 2026-12-18
+
+### Fixed
+
+深色主題下的 Mermaid 圖表：看不清的字與被切掉的甘特圖（閱讀頁、編輯頁、放大檢視都一樣；PDF 一律淺色，不受影響）。
+
+- ER 圖：實體的第一列屬性（以及每個奇數列）底色近乎白色、字也是白色，對比只有 1.02:1；現在是深色列底，對比 11:1 以上。
+- 甘特圖：深色版是照整個視窗寬度（1440px）畫的，比內文欄寬 380px，右邊跑出欄外；現在和淺色版一樣照所在欄的寬度畫。
+- 一併檢查所有 Mermaid 圖表種類後修正：xychart 的底板與 kanban 卡片原本是 Mermaid 淺色預設的 #f4f4f4（白字看不見），
+  packet 的位元編號與標題原本是黑字，C4 的關係線與標籤原本是 #444444（在深色頁面上 1.77:1）。
+- 原因：深色主題傳給 Mermaid 的變數少了頁面底色、ER 列底色與 packet 顏色，Mermaid 便用淺色頁面的預設值推算；
+  深色版又是在頁面 body 裡畫，而不是在和淺色版一樣寬的欄裡。淺色主題畫出的圖不變。
+
 ## v3.35.0 — 2026-12-18
 
 ### Added
