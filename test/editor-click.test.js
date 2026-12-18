@@ -19053,8 +19053,19 @@ function v3360(o) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-zip-'));
   fs.mkdirSync(path.join(root, '_update'));
   fs.writeFileSync(path.join(root, 'md2doc.exe'), 'MZ');
-  if (o.progress) fs.writeFileSync(path.join(root, '_update', 'progress.json'), JSON.stringify(Object.assign({ from: '3.31.0', pid: process.pid, at: Date.now() }, o.progress)));
   const spawned = [];
+  // Before each page (each engine runs the same check): the launcher's files
+  // as the check starts from, nothing a previous engine's run left.
+  const baseBefore = opts.before;
+  opts.before = async (page, boot, context) => {
+    await baseBefore(page, boot, context);
+    spawned.length = 0;
+    const upd = path.join(root, '_update');
+    for (const f of ['progress.json', 'cancel']) fs.rmSync(path.join(upd, f), { force: true });
+    if (o.progress) fs.writeFileSync(path.join(upd, 'progress.json'), JSON.stringify(Object.assign({ from: '3.31.0', pid: process.pid, at: Date.now() }, o.progress)));
+    const sessions = path.join(opts.cfg, 'sessions');
+    if (fs.existsSync(sessions)) for (const n of fs.readdirSync(sessions)) if (n !== process.pid + '.json') fs.rmSync(path.join(sessions, n), { force: true });
+  };
   opts.srv = Object.assign({}, opts.srv, {
     updateCheck: { current: '3.31.0', install: o.install || 'install', root },
     updateHooks: { spawn: (cmd, args) => spawned.push([path.basename(cmd)].concat(args)), alive: (pid) => pid === process.pid || (o.alive || []).includes(pid) },
@@ -19153,9 +19164,8 @@ V3360_FAILS.forEach(([code, tone, text, buttons]) => {
 const V3360_RETRY = v3360({ progress: { phase: 'error', version: '3.32.0', error: 'network' } });
 check('v3360 update: 重試 starts the launcher again; 改用瀏覽器下載 opens the zip', DESKTOP, async (page) => {
   await wait(800);
-  const popup = page.context().waitForEvent('page');
-  await page.click('.ed-update-browser');
-  assert.strictEqual((await popup).url(), V3330_ZIP);
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click('.ed-update-browser')]);
+  assert.strictEqual(tab.url(), V3330_ZIP);
   await page.bringToFront();
   await page.click('.ed-update-retry'); await wait(600);
   assert.deepStrictEqual(V3360_RETRY.spawned, [['md2doc.exe', '--update-download']]);
