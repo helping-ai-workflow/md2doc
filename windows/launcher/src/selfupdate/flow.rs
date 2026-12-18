@@ -161,6 +161,14 @@ fn is_disk_full(e: &std::io::Error) -> bool {
     matches!(e.raw_os_error(), Some(112) | Some(39)) || (cfg!(not(windows)) && e.raw_os_error() == Some(28))
 }
 
+/// A rename refused because something still holds the file: access denied
+/// (5) or a sharing violation (32) on Windows.
+fn is_busy(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5) | Some(32)) || e.kind() == std::io::ErrorKind::PermissionDenied
+}
+const SWAP_TRIES: u32 = 20;
+const SWAP_RETRY: Duration = Duration::from_millis(500);
+
 fn io_fail(e: &std::io::Error) -> Fail {
     if is_disk_full(e) { Fail::Disk } else { Fail::Io }
 }
@@ -423,10 +431,21 @@ pub fn apply(env: &Env, running: &dyn Fn() -> usize, wait: Duration, verify_new:
         return Applied::Failed(rep.fail(Fail::Quarantine, first.clone()));
     }
     let top = unzip::top_level(&list);
-    let journal = match swap::swap(p, &env.current, &version, &top, env.hooks.crash_after) {
-        Ok(Ok(j)) => j,
-        Ok(Err(e)) => return Applied::Failed(rep.fail(io_fail(&e), format!("swap: {e}"))),
-        Err(swap::Crashed) => std::process::exit(9),
+    // A process that has just exited can still hold its files for a moment
+    // (its image, an antivirus scan of the new ones): measured on
+    // windows-latest right after the edit server ended. A refused rename is
+    // undone by swap() itself, so the whole swap is tried again for a while.
+    let mut tries = 0;
+    let journal = loop {
+        match swap::swap(p, &env.current, &version, &top, env.hooks.crash_after) {
+            Ok(Ok(j)) => break j,
+            Ok(Err(e)) if is_busy(&e) && tries < SWAP_TRIES => {
+                tries += 1;
+                std::thread::sleep(SWAP_RETRY);
+            }
+            Ok(Err(e)) => return Applied::Failed(rep.fail(io_fail(&e), format!("swap: {e}"))),
+            Err(swap::Crashed) => std::process::exit(9),
+        }
     };
     let answer = if env.hooks.new_fails { Err("forced by MD2DOC_UPDATE_TEST_NEW_FAILS".into()) } else { verify_new(&p.root) };
     match answer {

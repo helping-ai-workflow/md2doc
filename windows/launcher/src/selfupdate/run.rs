@@ -128,6 +128,13 @@ fn root_of(exe: &Path) -> PathBuf {
     exe.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
+/// After a failed apply, what progress.json says (the OS error, the file).
+fn log_detail(p: &Paths, out: &Applied) {
+    if matches!(out, Applied::Failed(_)) {
+        log(p, &format!("detail: {}", std::fs::read_to_string(p.progress()).unwrap_or_default()));
+    }
+}
+
 /// `--update-download`: exit 0 when staged (or nothing newer), 1 otherwise.
 pub fn download_mode(exe: &Path) -> i32 {
     let root = root_of(exe);
@@ -191,6 +198,7 @@ pub fn apply_mode(exe: &Path, files: &[OsString]) -> i32 {
     log(&p, &format!("apply: from {}", env.current));
     let out = flow::apply(&env, &|| win::running_from(&root), busy_wait(), &win::verify_new);
     log(&p, &format!("apply: {out:?}"));
+    log_detail(&p, &out);
     drop(lock);
     reopen(&root, files, false);
     if matches!(out, Applied::Installed(_)) { 0 } else { 1 }
@@ -276,6 +284,7 @@ pub fn at_launch(exe: &Path, files: &[OsString]) -> AtLaunch {
     log(&p, "launch: swapping the staged update before opening");
     let out = flow::apply(&env, &|| win::running_from(&root), Duration::ZERO, &win::verify_new);
     log(&p, &format!("launch: {out:?}"));
+    log_detail(&p, &out);
     drop(lock);
     match out {
         Applied::Installed(_) => {
