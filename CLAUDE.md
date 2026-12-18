@@ -196,7 +196,8 @@ Since v3.34.0 (owner follow-up) task lists and loose lists too: `prepareQuoteBod
 for the editor's `.ed-li-check` (`quoteTaskBox(`; the gap after it is CSS, a typed-into item loses the space node), an item's
 text lives in its text holder (`quoteLiHost(`: the `<li>`, its one `<p>` in a loose list, `span.task-text` in a task item;
 inline-md.js `quoteItemOwn(` reads the same), Enter makes an item of the same shape (`quoteItemShell(`: an unchecked task
-item, a loose item's `<p>`), a press on a box is `toggleQuoteTask(` (written first, then ONE op over the quote, caret kept,
+item, a loose item's `<p>`), Backspace at a top-level item's start makes it a paragraph where it stands (owner decision,
+as outside: the list splits, its children rise, a numbered tail restarts at 1), a press on a box is `toggleQuoteTask(` (written first, then ONE op over the quote, caret kept,
 found again by identity and box index), and the file's `[x]` / `[X]` (`taskX`) and a loose list's blank lines are written
 back. Rows: `v3340 quote` in editor-click, the `v3.34.0 quote tasks` journey scenario.
 

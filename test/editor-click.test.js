@@ -18584,18 +18584,28 @@ check('v3320 quote list: Enter in the middle of an item takes the rest of it (an
   await page.keyboard.press('Enter');
   assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('> - two\n>   - deep', '> - t\n> - wo\n>   - deep'));
 }, { md: V3320_MD });
-check('v3320 quote list: Backspace at an item\'s start lifts a nested one, joins a top-level one, makes the first a paragraph', DESKTOP, async (page, boot) => {
+check('v3320 quote list: Backspace at an item\'s start lifts a nested one and turns a top-level one into a paragraph where it stands (v3.34.0)', DESKTOP, async (page, boot) => {
   await v3320PressEnd(page, 'deep'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
   assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('>   - deep', '> - deep'));
   await v3320PressEnd(page, 'three'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
-  assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('>   - deep\n> - three', '> - deepthree'));
+  assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('>   - deep\n> - three', '> - deep\n>\n> three'));
   await v3320PressEnd(page, 'one'); await page.keyboard.press('Home');
   await page.keyboard.press('Backspace');
   assert.strictEqual(await commitAndRead(page, boot),
-    '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> one\n>\n> - two\n> - deepthree\n\nOmega.\n');
+    '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> one\n>\n> - two\n> - deep\n>\n> three\n\nOmega.\n');
 }, { md: V3320_MD });
+check('v3340 quote list: Backspace at a top-level item with children: the item a paragraph, its children rise ahead of the items after it (as outside)', DESKTOP, async (page, boot) => {
+  await v3320PressEnd(page, 'two'); await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace'); await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('> - two\n>   - deep\n> - three', '>\n> Ztwo\n>\n> - deep\n> - three'));
+}, { md: V3320_MD });
+check('v3340 quote list: Backspace at a numbered item: the items after it start again at 1 (as outside)', DESKTOP, async (page, boot) => {
+  await v3320PressEnd(page, 'b'); await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> 1. a\n>\n> b\n>\n> 1. c\n\nOmega.\n');
+}, { md: '# Doc\n\n> 1. a\n> 2. b\n> 3. c\n\nOmega.\n' });
 check('v3320 quote list: an empty item under Enter becomes a paragraph in the box, then an empty paragraph under Enter leaves it', DESKTOP, async (page, boot) => {
   await v3320PressEnd(page, 'three');
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
