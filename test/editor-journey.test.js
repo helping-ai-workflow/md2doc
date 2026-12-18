@@ -3347,6 +3347,10 @@ async function main() {
     // v3.36.0：「儲存並更新」之後，md2doc 關閉換版時蓋住整頁的說明（inset: 0，
     // 與捲動無關；之後這一頁只剩這句話）。由 editor-click 的 v3360 update 檢查斷言。
     { sel: '.ed-update-leave',         after: 'live' },
+    // v3.37.0：換版回到原位後的「已更新」提示，釘在工具列正下方（owner 選 B），
+    // 視窗座標與捲動無關，× 或 10 秒後自己收起。由 editor-click 的 v3360 update
+    // 同分頁檢查斷言（捲動後仍在工具列下、自己收起、底下不動）。
+    { sel: '.ed-update.ed-update-pinned', after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
