@@ -32,7 +32,19 @@ name: browser
 # proves the shards of each suite are disjoint and add up to the whole run.
 on:
   pull_request:
+  # By hand, the run can be narrowed to the engine a question is about (e.g.
+  # engines ["webkit"], perf off: 4 jobs instead of 9; CI minutes are paid).
+  # A pull request always runs everything: there the inputs are empty. With
+  # perf off the `click` aggregate reports perf as not green; read the jobs.
   workflow_dispatch:
+    inputs:
+      engines:
+        description: 'click-checks engines, a JSON list'
+        default: '["chromium","webkit"]'
+      perf:
+        description: 'run the timing suites'
+        type: boolean
+        default: true
 
 # CI minutes are paid (CLAUDE.md): a new push to a pull request cancels the
 # run still going for the previous one. publish.yml never cancels.
@@ -76,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        engine: ${{ fromJSON(inputs.engines || '["chromium","webkit"]') }}
         # shards: reader-click=4
         # shards: editor-click=4
         shard: [1, 2, 3, 4]
@@ -111,7 +123,7 @@ jobs:
 
   perf:
     needs: scope
-    if: needs.scope.outputs.docs_only != 'true'
+    if: needs.scope.outputs.docs_only != 'true' && (github.event_name != 'workflow_dispatch' || inputs.perf)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

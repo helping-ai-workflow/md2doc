@@ -262,10 +262,11 @@ const checks = [];
 // classic scrollbars back on that the default headless launch hides.
 // What the drawer looked like, for a failure message. PR #123: on CI's
 // runner, Playwright 1.66's WebKit (27.2) reported the drawer's transform
-// transition "finished" while its computed transform stayed frozen 2-4% into
-// the slide (-325 of -331.5 px), data-sidebar-open set and the media query
-// matching; no local run reproduced it, and 1.63's WebKit never showed it in
-// 30 CI runs, so the PR kept Playwright 1.63.
+// transition "finished" while its computed transform stayed 2-4% into the
+// slide (-325 of -331.5 px), data-sidebar-open set and the media query
+// matching. The cause (measured here, see warmUpFrames below): the browser
+// drew no frame for about a second while Mesa compiled its GL shaders, and a
+// read in that gap sees the last frame's sample.
 function drawerFacts(page) {
   return page.evaluate(() => {
     const s = document.querySelector('.reader-sidebar');
@@ -287,19 +288,62 @@ function drawerFacts(page) {
 // geometry, or presses a point measured inside it, waits for the slide to end
 // rather than for a fixed time, so a geometry read never races the 0.2 s
 // slide. Bounded; a slide still running after 3 s fails here, with that
-// message.
+// message. Read only inside a frame (requestAnimationFrame), never in the
+// call itself: while WebKit draws no frame (see warmUpFrames) the animation
+// can already read "finished" while the drawer's computed transform is still
+// the last frame's, and the first frame after the gap applies the end state
+// before its callbacks run.
 async function sidebarSettled(page) {
   const done = await page.evaluate(() => new Promise((resolve) => {
     const s = document.querySelector('.reader-sidebar');
     if (!s) return resolve(true);
     const t0 = performance.now();
-    (function poll() {
+    function poll() {
       const busy = s.getAnimations().some((a) => a.playState !== 'finished');
       if (!busy || performance.now() - t0 > 3000) return resolve(!busy);
       requestAnimationFrame(poll);
-    })();
+    }
+    requestAnimationFrame(poll);
   }));
   assert.ok(done, 'the sidebar slide finished within 3 s');
+}
+
+// PR #123 / Playwright 1.66 (WebKit 27.2): the first composited animation in a
+// freshly launched WebKit draws no frame for about a second while Mesa
+// compiles its GL shaders with an empty shader cache (~/.cache/mesa_shader_cache),
+// which every new CI runner has. Measured on the cloud container with that
+// folder removed: no requestAnimationFrame at all from 65 ms to 958 ms after
+// the click, then the drawer at its end; the same with a 'left' or 'translate'
+// transition, with will-change, and without the folder removed (warm) never.
+// The drawer's box-shadow blur is what compiles: this warm-up took 240 ms
+// cold without it and 737-812 ms with it. Once per browser process: the
+// second page of the same browser slid normally. So each browser draws one
+// throwaway transition with that shadow first, and whichever check comes
+// first in a worker measures the page, not the cache.
+// Not a product defect: no state waits for the transition, and the drawer
+// lands open when the frames resume.
+async function warmUpFrames(browser, engine) {
+  const context = await browser.newContext({ viewport: PHONE });
+  try {
+    const page = await context.newPage();
+    await page.setContent('<style>#w{width:200px;height:200px;background:#06c;transform:translateX(-100%);transition:transform .2s ease}.on #w{box-shadow:2px 0 12px rgba(0,0,0,.15)}' +
+      '.on #w{transform:none}</style><div id="w"></div>');
+    const ms = await page.evaluate(() => new Promise((resolve) => {
+      const w = document.getElementById('w');
+      const t0 = performance.now();
+      requestAnimationFrame(() => {
+        document.body.className = 'on';
+        (function poll() {
+          const done = getComputedStyle(w).transform === 'none' || /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(getComputedStyle(w).transform);
+          if (done || performance.now() - t0 > 15000) return resolve(Math.round(performance.now() - t0));
+          requestAnimationFrame(poll);
+        })();
+      });
+    }));
+    if (ms > 600) console.log('note [' + engine + '] the warm-up transition took ' + ms + ' ms (first frames of this browser)');
+  } finally {
+    await context.close();
+  }
 }
 
 function check(name, viewport, fn, ctx, opts) { checks.push({ name, viewport, fn, ctx, opts: opts || {} }); }
@@ -757,26 +801,49 @@ check('sidebar: a scroll, a resize or a second click mid-slide lands the toggle 
     };
     requestAnimationFrame(look);
   }), what);
-  const interrupts = [
-    ['scroll', null],
-    ['resize', async (dir) => {
-      await page.setViewportSize({ width: DESKTOP.width - 40, height: DESKTOP.height });
-      // A resize event is dispatched in the next rendering update.
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
-      const t = await page.evaluate(() => ({ at: window.__resizeAt, end: window.__slideEnd }));
-      assert.ok(t.at !== null && t.at < t.end, 'resize / ' + dir + ': the resize arrived before the slide would have ended, ' + JSON.stringify(t));
-    }],
-    ['second click', null],
-  ];
+  // The resize comes from Playwright (setViewportSize), a round trip the page
+  // cannot time: on a loaded runner it reached the page after the 240 ms
+  // slide had ended (run 49880613862: at 3317 ms, the slide ending at 3185
+  // ms), so the check failed its own precondition. An attempt whose resize
+  // did not arrive mid-slide proves nothing either way, so it is void: the
+  // toggle is put back once that slide has settled and the attempt made
+  // again, up to RESIZE_TRIES times. Only an attempt whose resize event was
+  // dispatched before the running slide would have ended reaches the
+  // assertions below; a run in which none did fails, with every attempt's
+  // times.
+  const RESIZE_TRIES = 6;
+  const resizeMidSlide = async (dir) => {
+    await page.setViewportSize({ width: DESKTOP.width - 40, height: DESKTOP.height });
+    // A resize event is dispatched in the next rendering update.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    const t = await page.evaluate(() => ({ at: window.__resizeAt, end: window.__slideEnd }));
+    return { ok: t.at !== null && t.at < t.end, t };
+  };
+  const interrupts = ['scroll', 'resize', 'second click'];
   let collapsed = false;
-  for (const [what, act] of interrupts) {
+  for (const what of interrupts) {
     for (const dir of ['collapse', 'expand']) {
-      await page.setViewportSize(DESKTOP);
-      await wait(300);
-      const mid = await midSlide(what);
-      assert.strictEqual(mid.anim, dir === 'collapse' ? 'closing' : 'opening', what + ' / ' + dir + ': still sliding when interrupted');
-      assert.ok(mid.slides > 0, what + ' / ' + dir + ': the on-screen blocks are sliding, ' + mid.slides);
-      if (act) await act(dir);
+      const late = [];
+      for (;;) {
+        await page.setViewportSize(DESKTOP);
+        await wait(300);
+        const mid = await midSlide(what);
+        assert.strictEqual(mid.anim, dir === 'collapse' ? 'closing' : 'opening', what + ' / ' + dir + ': still sliding when interrupted');
+        assert.ok(mid.slides > 0, what + ' / ' + dir + ': the on-screen blocks are sliding, ' + mid.slides);
+        if (what !== 'resize') break;
+        const r = await resizeMidSlide(dir);
+        if (r.ok) break;
+        late.push(r.t);
+        assert.ok(late.length < RESIZE_TRIES, 'resize / ' + dir + ': no resize arrived before the slide would have ended in '
+          + RESIZE_TRIES + ' attempts, ' + JSON.stringify(late));
+        // Void: let that slide settle on its own, then put the toggle back
+        // where this direction starts from.
+        await wait(1200);
+        await page.click('#toc-collapse-toggle');
+        await wait(1200);
+        await sidebarSettled(page);
+      }
+      if (late.length) console.log('note resize / ' + dir + ': ' + late.length + ' attempt(s) void, the resize arrived after the slide, ' + JSON.stringify(late));
       const s = await settled();
       collapsed = dir === 'collapse';
       assert.deepStrictEqual({ anim: s.anim, hold: s.hold, collapsed: s.collapsed, clip: s.clip, running: s.running },
@@ -3183,9 +3250,11 @@ check('desktop: v3240 a11y: task checkboxes are named and axe finds no serious o
   for (const engine of engines) {
     const browser = await playwright[engine].launch();
     try {
+      await warmUpFrames(browser, engine);
       for (const { c } of shard.selected(checks, engine, only)) {
         ran++;
         const own = c.opts.launch ? await playwright[engine].launch(c.opts.launch) : null;
+        if (own) await warmUpFrames(own, engine);
         const context = await (own || browser).newContext(Object.assign({ viewport: c.viewport }, c.ctx));
         const page = await context.newPage();
         try {
