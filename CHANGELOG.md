@@ -3,6 +3,17 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.34.0 — 2026-12-18
+
+### Added
+
+引用框與提示框裡的**待辦清單**和**鬆散清單**（項目之間空一行）也在原處編輯，行為和框外的待辦清單一樣（介面提案 Gnp7vmRxo9F7T6jkx9rGpT 的後續，業主要求）。
+
+- 點方框打勾或取消勾選：先寫入正在打的字，再把整個框寫成一個復原步驟，游標留在原處；勾選的項目變灰並加刪除線。
+- 在待辦項目按 Enter 新增一個未勾選的待辦項目；空的待辦項目按 Enter 照清單的規則兩步離開。鬆散清單按 Enter 新增的項目也空一行。
+- 檔案原本的 `[x]` 或 `[X]` 寫法照舊；一般項目開頭的 `[x]` 文字維持文字，不會變成待辦。
+- 原始碼框的原因不再出現「待辦清單」；框裡有表格、圖表、巢狀引用或兩段文字的項目時才開 MD 原始碼。
+
 ## v3.33.0 — 2026-12-18
 
 ### Added

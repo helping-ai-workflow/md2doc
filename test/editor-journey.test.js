@@ -16777,6 +16777,31 @@ async function main() {
     console.log('journey: v3.32.0 quote: a list and a code block inside a callout, edited in place on a CRLF document — OK');
   }
 
+  if (seg.scenario('v3.34.0 quote tasks: a task list inside a callout, toggled and extended in place on a CRLF document')) {
+    const doc = '# Spec\r\n\r\n> [!NOTE]\r\n> Check:\r\n>\r\n> - [ ] one\r\n> - [x] two\r\n\r\nTail.\r\n';
+    const ctx = await newPage(doc);
+    const p = ctx.page;
+    const settle = () => new Promise((r) => setTimeout(r, 700));
+    await p.click('.ed-quote-body .ed-li-check'); await settle();
+    await p.evaluate(() => {
+      const t = [...document.querySelectorAll('.ed-quote-body .task-text')].pop();
+      t.closest('.ed-quote-body').focus();
+      const r = document.createRange(); r.selectNodeContents(t); r.collapse(false);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await p.keyboard.press('Enter'); await p.keyboard.type('three');
+    const want = doc.replace('> - [ ] one', '> - [x] one').replace('> - [x] two\r\n', '> - [x] two\r\n> - [ ] three\r\n');
+    assert.strictEqual(await saveAndRead(ctx), want, 'a toggle and a new task item, CRLF kept');
+    for (const back of [want.replace('> - [ ] three\r\n', ''), doc]) {
+      await p.keyboard.down('Control'); await p.keyboard.press('KeyZ'); await p.keyboard.up('Control');
+      await settle();
+      assert.strictEqual(await saveAndRead(ctx), back);
+    }
+    assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
+    await p.close(); ctx.srv.close();
+    console.log('journey: v3.34.0 quote tasks: a task list inside a callout, toggled and extended in place on a CRLF document — OK');
+  }
+
   await seg.done();
   await browser.close();
 }

@@ -18704,7 +18704,7 @@ check('v3320 quote code: a new item typed in the list above (the quote below mov
   assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('> - three', '> - three\n>   - four') + '\n' +
     V3320_CODE.split('\n\n').slice(1, 2).join('').replace('b;', 'b; // z') + '\n');
 }, { md: V3320_MD + '\n' + V3320_CODE.split('\n\n').slice(1, 2).join('') + '\n' });
-check('v3320 quote raw: a quote holding a table, a nested quote or a task list opens MD 原始碼 and says why', DESKTOP, async (page) => {
+check('v3320 quote raw: a quote holding a table, a nested quote or a two-paragraph item opens MD 原始碼 and says why', DESKTOP, async (page) => {
   const why = [];
   for (const i of [0, 1, 2]) {
     await page.locator('.ed-block[data-block-type="blockquote"]').nth(i).locator('blockquote').first().click({ position: { x: 30, y: 12 } });
@@ -18715,9 +18715,9 @@ check('v3320 quote raw: a quote holding a table, a nested quote or a task list o
   assert.deepStrictEqual(why, [
     '引用框裡有表格，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
     '引用框裡有巢狀引用，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
-    '引用框裡有待辦清單，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
+    '引用框裡有不支援的格式，請在原始碼修改 · Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消',
   ]);
-}, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> > inner\n\n> - [ ] task\n\nOmega.\n' });
+}, { md: '# Doc\n\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n\n> > inner\n\n> - a\n>\n>   second paragraph\n\nOmega.\n' });
 check('v3320 quote raw: ⠿ → MD 原始碼 on a quote that is typed in place says nothing extra', DESKTOP, async (page) => {
   await gutterMenu(page, '.ed-block[data-block-type="blockquote"]', 'MD 原始碼');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-raw-hint').textContent), 'Ctrl+Enter 或 Esc 套用 · 按 ✕ 取消');
@@ -18878,3 +18878,70 @@ check('v3330 update: the screenshot mode hides the banner', DESKTOP, async (page
   await page.locator('.reader-sidebar #capture-mode-toggle').click(); await wait(300);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update')).display), 'none');
 }, v3330({ state: () => ({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }) }));
+
+// ── v3.34.0: task lists and loose lists inside a quote / callout, in place ──
+// (owner follow-up to Gnp7vmRxo9F7T6jkx9rGpT: as task lists outside a quote).
+const V3340_MD = '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> - [ ] one\n> - [x] two\n>   - [ ] deep\n> - [ ] three\n\nOmega.\n';
+const V3340_LOOSE = '# Doc\n\n> - a\n>\n> - b\n\nOmega.\n';
+const v3340End = async (page, text) => {
+  await page.evaluate((t) => {
+    const host = [...document.querySelectorAll('.ed-quote-body .task-text, .ed-quote-body li > p')].find((x) => x.textContent.trim() === t);
+    host.closest('.ed-quote-body').focus();
+    const r = document.createRange(); r.selectNodeContents(host); r.collapse(false);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  }, text);
+  await wait(100);
+};
+check('v3340 quote task: the box is the editor\'s checkbox, a done item struck through, nothing opens a raw box', DESKTOP, async (page) => {
+  const st = await page.evaluate(() => {
+    const boxes = [...document.querySelectorAll('.ed-quote-body .ed-li-check')];
+    const done = document.querySelectorAll('.ed-quote-body .task-text')[1];
+    return { armed: document.querySelector('.ed-quote-body').getAttribute('contenteditable'), inputs: document.querySelectorAll('.ed-quote-body input').length,
+      boxes: boxes.map((b) => b.getAttribute('data-checked') + b.getAttribute('aria-checked')),
+      struck: getComputedStyle(done).textDecorationLine, raw: !!document.querySelector('textarea.ed-raw') };
+  });
+  assert.deepStrictEqual(st, { armed: 'true', inputs: 0, boxes: ['0false', '1true', '0false', '0false'], struck: 'line-through', raw: false });
+}, { md: V3340_MD });
+check('v3340 quote task: a press on a box toggles it as one undo step; the caret stays where it was', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Omega.', 2);
+  await page.locator('.ed-quote-body .ed-li-check').first().click(); await renderIdle(page); await wait(200);
+  assert.strictEqual(await page.evaluate(() => document.activeElement && document.activeElement.textContent), 'Omega.', 'the caret stayed in Omega.');
+  await page.keyboard.type('Z');
+  assert.strictEqual(await commitAndRead(page, boot), V3340_MD.replace('> - [ ] one', '> - [x] one').replace('Omega.', 'OmZega.'));
+  await page.keyboard.press('Control+z'); await renderIdle(page);
+  await page.keyboard.press('Control+z'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3340_MD);
+}, { md: V3340_MD });
+check('v3340 quote task: Enter in a task item makes an unchecked task item; Tab nests it', DESKTOP, async (page, boot) => {
+  await v3340End(page, 'two');
+  await page.keyboard.press('Enter'); await page.keyboard.type('new'); await page.keyboard.press('Tab');
+  // `two` holds a sublist, so the new item takes it and Tab makes it deep's sibling under two.
+  assert.strictEqual(await commitAndRead(page, boot), V3340_MD.replace('> - [x] two\n>   - [ ] deep', '> - [x] two\n>   - [ ] new\n>   - [ ] deep'));
+}, { md: V3340_MD });
+check('v3340 quote task: an empty task item under Enter leaves the list in two steps, as a plain item does', DESKTOP, async (page, boot) => {
+  await v3340End(page, 'three');
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('After.');
+  assert.strictEqual(await commitAndRead(page, boot), V3340_MD.replace('> - [ ] three', '> - [ ] three\n>\n> After.'));
+}, { md: V3340_MD });
+check('v3340 quote task: a checked item keeps the file\'s [X]; a plain item typed as [x] stays text', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-quote-body .ed-li-check').first().click(); await renderIdle(page); await wait(200);
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n> - [X] a\n> - [X] b\n\nOmega.\n');
+}, { md: '# Doc\n\n> - [ ] a\n> - [X] b\n\nOmega.\n' });
+check('v3340 quote loose: a loose list is typed in place and Enter adds a loose item', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-quote-body').getAttribute('contenteditable')), 'true');
+  await v3340End(page, 'b');
+  await page.keyboard.press('Enter'); await page.keyboard.type('c');
+  assert.strictEqual(await commitAndRead(page, boot), V3340_LOOSE.replace('> - b', '> - b\n>\n> - c'));
+}, { md: V3340_LOOSE });
+check('v3340 quote task: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
+  await v3340End(page, 'one'); await page.keyboard.press('ArrowDown');
+  assert.strictEqual(await commitAndRead(page, boot), V3340_MD);
+}, { md: V3340_MD });
+check('v3340 quote task: an IME composition in a task item is not taken as Enter', DESKTOP, async (page, boot) => {
+  await v3340End(page, 'three');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄙ', selectionStart: 1, selectionEnd: 1 });
+  await cdp.send('Input.insertText', { text: '三' });
+  await wait(150);
+  assert.strictEqual(await commitAndRead(page, boot), V3340_MD.replace('> - [ ] three', '> - [ ] three三'));
+}, { md: V3340_MD, engines: ['chromium'] });

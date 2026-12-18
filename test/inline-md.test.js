@@ -1146,9 +1146,9 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   // v3.30.0: lists (in the file's own style) and fenced code islands.
   const { quoteListStyleOf } = require('../lib/editor/inline-md.js');
   const styled = (lines, ...kids) => el('div', { 'data-ed-list-style': JSON.stringify(quoteListStyleOf(lines)) }, ...kids);
-  assert.deepStrictEqual(quoteListStyleOf(['a', '', '- b', '  - c']), { bullet: '-', delim: '.', same: false, nest: 'content', tight: false });
+  assert.deepStrictEqual(quoteListStyleOf(['a', '', '- b', '  - c']), { bullet: '-', delim: '.', same: false, nest: 'content', tight: false, taskX: 'x' });
   assert.deepStrictEqual(quoteListStyleOf(['a', '* b', '    * c', '', '1) x', '1) y']),
-    { bullet: '*', delim: ')', same: true, nest: 4, tight: true });
+    { bullet: '*', delim: ')', same: true, nest: 4, tight: true, taskX: 'x' });
   assert.deepStrictEqual(serializeQuoteBody(styled(['- x'], el('p', {}, 'a'),
     el('ul', {}, el('li', {}, 'b', el('ul', {}, el('li', {}, '- c'))), el('li', {}, el('code', {}, 'd'))))),
     { md: 'a\n\n- b\n  - \\- c\n- `d`', unsupported: [] }, 'an item that reads as a marker is escaped');
@@ -1160,9 +1160,20 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   assert.strictEqual(serializeQuoteBody(styled([], el('p', {}, 'a'), el('div', { 'data-ed-fence': '```js\nx\n```' }))).md,
     'a\n\n```js\nx\n```', 'a code island is written verbatim');
   assert.ok(serializeQuoteBody(el('div', {}, el('ul', {}, el('li', {}, el('input', {}), 'task')))).unsupported.indexOf('LI>INPUT') !== -1,
-    'a task item keeps MD 原始碼');
-  assert.ok(serializeQuoteBody(el('div', {}, el('ul', {}, el('li', {}, el('p', {}, 'loose'))))).unsupported.indexOf('LI>P') !== -1,
-    'a loose item keeps MD 原始碼');
+    'the reader\'s <input> is not a box the editor writes (the client swaps in its .ed-li-check)');
+  // v3.34.0: task items (the client's checkbox, the text in span.task-text) and loose lists.
+  const box = (v) => el('span', { class: 'ed-li-check', 'data-checked': v });
+  assert.deepStrictEqual(quoteListStyleOf(['- [X] a']).taskX, 'X');
+  assert.deepStrictEqual(serializeQuoteBody(styled(['- [X] a'],
+    el('ul', {}, el('li', { class: 'task-item' }, box('0'), el('span', { class: 'task-text' }, 'a')),
+      el('li', { class: 'task-item' }, box('1'), el('span', { class: 'task-text' }, 'b'), el('ul', {}, el('li', {}, 'c')))))),
+    { md: '- [ ] a\n- [X] b\n  - c', unsupported: [] }, 'the file\'s X, the sublist under a task item');
+  assert.strictEqual(serializeQuoteBody(el('div', {}, el('ul', {}, el('li', {}, el('p', {}, 'a')), el('li', {}, el('p', {}, box('0'), el('span', { class: 'task-text' }, 'b')))))).md,
+    '- a\n\n- [ ] b', 'a loose list keeps its blank lines, a loose task item its box');
+  assert.strictEqual(serializeQuoteBody(el('div', {}, el('ul', {}, el('li', {}, '[x] plain')))).md, '- \\[x\\] plain',
+    'a plain item that reads as a box stays text');
+  assert.ok(serializeQuoteBody(el('div', {}, el('ul', {}, el('li', {}, el('p', {}, 'a'), el('p', {}, 'b'))))).unsupported.indexOf('LI>P') !== -1,
+    'an item of two paragraphs keeps MD 原始碼');
   assert.deepStrictEqual(serializeQuoteBody(el('div', {}, el('pre', {}, 'x'))).unsupported, ['PRE'], 'a bare <pre> (no fence) too');
   assert.strictEqual(quoteBlockText('a\n\nb', ''), '> a\n>\n> b');
   assert.strictEqual(quoteBlockText('a', '> [!NOTE]'), '> [!NOTE]\n> a');
