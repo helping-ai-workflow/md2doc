@@ -227,7 +227,8 @@ async function main([pkgDir, testExe]) {
     const server = fork(__filename, ['--serve', zipFile, sigFile], { stdio: 'inherit' });
     const port = await new Promise((r) => server.once('message', (m) => r(m.port)));
     const config = (c) => request(port, 'POST', '/__config', { body: c || {} });
-    const serverLog = async () => JSON.parse((await request(port, 'GET', '/__log')).body);
+    // What the launcher asked (the harness's own /__ requests left out).
+    const serverLog = async () => JSON.parse((await request(port, 'GET', '/__log')).body).filter((l) => !/ \/__/.test(l));
 
     const results = [];
     const facts = {};
