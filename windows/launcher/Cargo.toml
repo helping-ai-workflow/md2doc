@@ -13,12 +13,21 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# v3.36.0, the in-place update (src/selfupdate/): CRC-32 and inflate for the
+# release zip, SHA-256 and ed25519 for its signature. Small, pure Rust.
+crc32fast = "1"
+ed25519-compact = { version = "2", default-features = false }
+miniz_oxide = "0.8"
 # v3.33.0: the dialog reads the edit page's update result from settings.json.
 serde_json = "1"
+sha2 = { version = "0.10", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_Security",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
@@ -27,6 +36,12 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# v3.36.0: windows.yml's update tests build a second md2doc.exe with this
+# feature: it reads a fake GitHub address, a test key and the forced failures
+# from the environment (src/selfupdate/run.rs). Never in a release build.
+[features]
+test-update = []
 
 [build-dependencies]
 serde_json = "1"

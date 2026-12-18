@@ -19044,6 +19044,160 @@ check('v3330 update: the screenshot mode hides the banner', DESKTOP, async (page
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update')).display), 'none');
 }, v3330({ state: () => ({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }) }));
 
+// ── v3.36.0: 「更新到 X.Y.Z」 installs in place (approved preview
+// Q7zivfCKm1TPshW3ZxDbzX, batch 1). The launcher is faked: updateHooks.spawn
+// records what the server would start, and each check writes the
+// `_update\progress.json` the launcher would write. GitHub is faked as above.
+function v3360(o) {
+  const opts = v3330({ state: () => Object.assign({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }, o.state || {}) });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-zip-'));
+  fs.mkdirSync(path.join(root, '_update'));
+  fs.writeFileSync(path.join(root, 'md2doc.exe'), 'MZ');
+  const spawned = [];
+  // Before each page (each engine runs the same check): the launcher's files
+  // as the check starts from, nothing a previous engine's run left.
+  const baseBefore = opts.before;
+  opts.before = async (page, boot, context) => {
+    await baseBefore(page, boot, context);
+    spawned.length = 0;
+    const upd = path.join(root, '_update');
+    for (const f of ['progress.json', 'cancel']) fs.rmSync(path.join(upd, f), { force: true });
+    if (o.progress) fs.writeFileSync(path.join(upd, 'progress.json'), JSON.stringify(Object.assign({ from: '3.31.0', pid: process.pid, at: Date.now() }, o.progress)));
+    const sessions = path.join(opts.cfg, 'sessions');
+    if (fs.existsSync(sessions)) for (const n of fs.readdirSync(sessions)) if (n !== process.pid + '.json') fs.rmSync(path.join(sessions, n), { force: true });
+  };
+  opts.srv = Object.assign({}, opts.srv, {
+    updateCheck: { current: '3.31.0', install: o.install || 'install', root },
+    updateHooks: { spawn: (cmd, args) => spawned.push([path.basename(cmd)].concat(args)), alive: (pid) => pid === process.pid || (o.alive || []).includes(pid) },
+  });
+  opts.root = root;
+  opts.spawned = spawned;
+  opts.progress = (p) => fs.writeFileSync(path.join(root, '_update', 'progress.json'),
+    JSON.stringify(Object.assign({ version: '3.32.0', from: '3.31.0', pid: process.pid, at: Date.now() }, p)));
+  return opts;
+}
+const v3360Bar = (page) => page.evaluate(() => {
+  const b = document.querySelector('.ed-update-bar');
+  if (!b) return null;
+  return { tone: b.className.replace('ed-update-bar', '').trim(), text: b.querySelector('.ed-update-text').textContent,
+    buttons: [...b.querySelectorAll(':scope > a, :scope > button, :scope > .ed-update-menu > .ed-update-more')]
+      .map((x) => x.textContent || x.getAttribute('aria-label')),
+    fill: b.querySelector('.ed-update-prog > i') ? b.querySelector('.ed-update-prog > i').style.width : null };
+});
+const V3360_GO = v3360({});
+check('v3360 update: the offer is 「更新到 X.Y.Z」; it starts the launcher, then the download shows its bar and 取消', DESKTOP, async (page) => {
+  await wait(800);
+  assert.deepStrictEqual(await v3360Bar(page), { tone: '', text: 'md2doc 3.32.0 已推出　你用的是 3.31.0。',
+    buttons: ['更新到 3.32.0', '看更新內容', '更多選項', '稍後再說'], fill: null });
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update-install')).backgroundColor),
+    'rgb(26, 127, 55)', 'green, as 下載新版 was');
+  await page.click('.ed-update-more'); await wait(150);
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-update-pop button')].map((b) => b.textContent)),
+    ['這一版不再提醒', '不再檢查更新', '改用瀏覽器下載']);
+  await page.click('.ed-update-more'); await wait(100);
+  await page.click('.ed-update-install'); await wait(400);
+  assert.deepStrictEqual(V3360_GO.spawned, [['md2doc.exe', '--update-download']]);
+  const waiting = await v3360Bar(page);
+  assert.deepStrictEqual([waiting.text, waiting.buttons], ['正在下載 md2doc 3.32.0　0.0 MB', ['取消']], 'shown before the launcher writes');
+  V3360_GO.progress({ phase: 'downloading', received: 13002342, total: 32505856 });
+  await wait(1300);
+  assert.deepStrictEqual(await v3360Bar(page), { tone: '', text: '正在下載 md2doc 3.32.0　12.4 / 31.0 MB', buttons: ['取消'], fill: '40%' });
+  await page.click('.ed-update-cancel'); await wait(300);
+  assert.ok(fs.existsSync(path.join(V3360_GO.root, '_update', 'cancel')), 'the cancel file the download checks');
+  V3360_GO.progress({ phase: 'canceled' });
+  await wait(1300);
+  assert.strictEqual((await v3360Bar(page)).buttons[0], '更新到 3.32.0', 'back to the offer');
+}, V3360_GO);
+const V3360_READY = v3360({ progress: { phase: 'verifying', version: '3.32.0' } });
+check('v3360 update: the checks, then ready: 儲存並更新 saves what is typed, hands over, and the page says what happens next', DESKTOP, async (page, boot) => {
+  await wait(800);
+  assert.deepStrictEqual((await v3360Bar(page)).text, '正在確認檔案是 md2doc 官方發行的…');
+  V3360_READY.progress({ phase: 'ready' });
+  await wait(1300);
+  const ready = await v3360Bar(page);
+  assert.deepStrictEqual([ready.tone, ready.text, ready.buttons],
+    ['', 'md2doc 3.32.0 已下載並驗證　更新時會先存檔，換好後重新開啟這份文件，大約 5 秒。', ['儲存並更新', '稍後', '稍後']]);
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('Z');
+  await page.click('.ed-update-apply');
+  await wait(1500);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3330_MD.replace('Alpha.', 'Alpha.Z'), 'saved first');
+  assert.deepStrictEqual(V3360_READY.spawned, [['md2doc.exe', '--update-apply', '--', boot.mdPath]]);
+  assert.deepStrictEqual(await page.evaluate(() => {
+    const l = document.querySelector('.ed-update-leave');
+    return [l && l.querySelector('b').textContent, l && l.querySelector('p').textContent, !!document.querySelector('.ed-update'),
+      !!document.querySelector('[data-server-stopped]')];
+  }), ['正在更新 md2doc…', '已儲存。換好後這份文件會在新分頁重新開啟，這一頁可以關掉。', false, false]);
+  await wait(1500);
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('[data-server-stopped]')), false, 'no 「伺服器已停止」 card after it ends');
+}, V3360_READY);
+const V3360_BUSY = v3360({ progress: { phase: 'ready', version: '3.32.0' }, alive: [999999995] });
+check('v3360 update: another document open from the folder: 儲存並更新 names it and swaps nothing', DESKTOP, async (page, boot) => {
+  const sessions = path.join(V3360_BUSY.cfg, 'sessions');
+  fs.writeFileSync(path.join(sessions, '999999995.json'), JSON.stringify({ pid: 999999995, root: V3360_BUSY.root, files: [path.join(os.tmpdir(), 'timing.md')] }));
+  await wait(800);
+  await page.click('.ed-update-apply'); await wait(800);
+  const b = await v3360Bar(page);
+  assert.deepStrictEqual([b.tone, b.text, b.buttons], ['warn',
+    '還不能換版：還有其他 md2doc 編輯頁開著（timing.md）。　關掉它們後再按一次，或下次打開 .md 檔時會自動換成新版。', ['再試一次', '關閉']]);
+  assert.deepStrictEqual(V3360_BUSY.spawned, [], 'nothing started');
+  fs.unlinkSync(path.join(sessions, '999999995.json'));
+  await page.click('.ed-update-retry'); await wait(800);
+  assert.deepStrictEqual(V3360_BUSY.spawned, [['md2doc.exe', '--update-apply', '--', boot.mdPath]]);
+}, V3360_BUSY);
+const V3360_FAILS = [
+  ['network', 'warn', '連不到 GitHub，沒辦法下載 3.32.0。可能是網路斷了，或公司網路擋住 GitHub。', ['重試', '改用瀏覽器下載', '關閉']],
+  ['signature', 'bad', '下載的檔案驗證不符，已刪除，沒有安裝。可能是下載不完整，或檔案在傳輸中被改過。', ['改用瀏覽器下載', '關閉']],
+  ['quarantine', 'bad', '有檔案在解壓後不見了（runtime\\node.exe），可能被防毒軟體隔離。沒有換版。', ['看說明', '改用瀏覽器下載', '關閉']],
+  ['disk', 'warn', '硬碟空間不夠：更新需要約 180 MB，這個磁碟 只剩 95 MB。', ['重試', '改用瀏覽器下載', '關閉']],
+];
+V3360_FAILS.forEach(([code, tone, text, buttons]) => {
+  const opts = v3360({ progress: { phase: 'error', version: '3.32.0', error: code, detail: 'runtime/node.exe', need: 180 * 1048576, free: 95 * 1048576 } });
+  check('v3360 update: a failed attempt (' + code + ') says so in the preview\'s words; × clears it', DESKTOP, async (page) => {
+    await wait(800);
+    assert.deepStrictEqual(await v3360Bar(page), { tone, text, buttons, fill: null });
+    await page.click('.ed-update-close'); await wait(500);
+    assert.ok(!fs.existsSync(path.join(opts.root, '_update', 'progress.json')), 'the attempt is cleared');
+    assert.strictEqual((await v3360Bar(page)).buttons[0], '更新到 3.32.0', 'the offer again');
+  }, opts);
+});
+const V3360_RETRY = v3360({ progress: { phase: 'error', version: '3.32.0', error: 'network' } });
+check('v3360 update: 重試 starts the launcher again; 改用瀏覽器下載 opens the zip', DESKTOP, async (page) => {
+  await wait(800);
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click('.ed-update-browser')]);
+  assert.strictEqual(tab.url(), V3330_ZIP);
+  await page.bringToFront();
+  await page.click('.ed-update-retry'); await wait(600);
+  assert.deepStrictEqual(V3360_RETRY.spawned, [['md2doc.exe', '--update-download']]);
+  assert.strictEqual((await v3360Bar(page)).text, '正在下載 md2doc 3.32.0　0.0 MB');
+}, V3360_RETRY);
+const V3360_DONE = v3360({ state: { installed: { version: '3.31.0', from: '3.30.0', at: Date.now() }, latest: '3.31.0' } });
+check('v3360 update: after an install the page says so once; × keeps it quiet', DESKTOP, async (page) => {
+  await wait(800);
+  assert.deepStrictEqual(await v3360Bar(page), { tone: 'ok', text: '已更新到 md2doc 3.31.0', buttons: ['看更新內容', '關閉'], fill: null });
+  await page.click('.ed-update-close'); await wait(500);
+  assert.strictEqual(await v3360Bar(page), null);
+  assert.strictEqual(v3330Settings(V3360_DONE).installed, null);
+}, V3360_DONE);
+const V3360_BACK = v3360({ state: { latest: '3.32.0', skip: '3.32.0', failed: { version: '3.32.0', from: '3.31.0', code: 'new-fails', at: Date.now() } } });
+check('v3360 update: a version that did not start was put back: said once, 回報問題', DESKTOP, async (page) => {
+  await wait(800);
+  assert.deepStrictEqual(await v3360Bar(page), { tone: 'bad', text: 'md2doc 3.32.0 開不起來，已自動換回 3.31.0。', buttons: ['回報問題', '關閉'], fill: null });
+  await page.click('.ed-update-close'); await wait(500);
+  assert.strictEqual(v3330Settings(V3360_BACK).failed, null);
+}, V3360_BACK);
+check('v3360 update: a folder that takes no writes says so and offers the browser download only', DESKTOP, async (page) => {
+  await wait(800);
+  const b = await v3360Bar(page);
+  assert.deepStrictEqual([b.text, b.buttons], ['md2doc 3.32.0 已推出　這個資料夾不能寫入（例如在 Program Files 或唯讀的網路磁碟），沒辦法自動更新。',
+    ['用瀏覽器下載', '看更新內容', '更多選項', '稍後再說']]);
+}, v3360({ install: 'unwritable' }));
+check('v3360 update: no-auto-install keeps the v3.33.0 banner', DESKTOP, async (page) => {
+  await wait(800);
+  const b = await v3360Bar(page);
+  assert.deepStrictEqual([b.text, b.buttons], ['md2doc 3.32.0 已推出　你用的是 3.31.0。', ['下載新版', '看更新內容', '更多選項', '稍後再說']]);
+}, v3360({ install: 'off' }));
+
 // ── v3.34.0: task lists and loose lists inside a quote / callout, in place ──
 // (owner follow-up to Gnp7vmRxo9F7T6jkx9rGpT: as task lists outside a quote).
 const V3340_MD = '# Doc\n\n> [!NOTE]\n> 確認：\n>\n> - [ ] one\n> - [x] two\n>   - [ ] deep\n> - [ ] three\n\nOmega.\n';

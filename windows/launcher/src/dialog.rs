@@ -100,6 +100,8 @@ pub fn error(text: &str) {
 
 #[cfg(windows)]
 pub use self::win::show_main;
+#[cfg(windows)]
+pub use crate::update_dialog::notice;
 
 #[cfg(windows)]
 mod win {
@@ -123,6 +125,10 @@ mod win {
         exe: PathBuf,
         /// v3.33.0: the newer version the edit page found, if any (update.rs).
         offer: Option<crate::update::Offer>,
+        /// v3.36.0: the offer installs in place (not switched off, folder writable).
+        install: bool,
+        /// Set when 「更新到 X.Y.Z」 was pressed: the dialog closes, then the update runs.
+        chosen_install: bool,
         /// Kept alive while the dialog may still be reading it.
         content: Vec<u16>,
     }
@@ -205,6 +211,10 @@ mod win {
                     state.refresh(hwnd, note);
                     S_FALSE
                 }
+                ID_DOWNLOAD if state.install => {
+                    state.chosen_install = true;
+                    S_OK // close; show_main runs the update after
+                }
                 ID_DOWNLOAD => {
                     if let Some(o) = &state.offer {
                         let (verb, uri) = (wide("open"), wide(&o.url));
@@ -234,13 +244,15 @@ mod win {
     /// in the footer.
     pub fn show_main(root: &RegRoot, exe: &Path) {
         let app_root = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-        let offer = crate::update::current_offer(&app_root, crate::VERSION);
-        let mut state = State { root: root.clone(), exe: exe.to_path_buf(), offer, content: Vec::new() };
+        // The version updates compare against (a test-update build may pretend to be older).
+        let offer = crate::update::current_offer(&app_root, &crate::selfupdate::run::current_version());
+        let install = offer.is_some() && crate::selfupdate::run::can_install(&app_root);
+        let mut state = State { root: root.clone(), exe: exe.to_path_buf(), offer, install, chosen_install: false, content: Vec::new() };
         let (text, _) = state.status(None);
         state.content = wide(&text);
         let title = wide(TITLE);
         let footer = wide(UNREGISTER_NOTE);
-        let ids = dialog_buttons(state.offer.as_ref().map(crate::update::offer_button));
+        let ids = dialog_buttons(state.offer.as_ref().map(|o| crate::update::offer_button(o, state.install)));
         let labels: Vec<Vec<u16>> = ids.iter().map(|(_, l)| wide(l)).collect();
         let buttons: Vec<TASKDIALOG_BUTTON> = ids
             .iter()
@@ -262,6 +274,11 @@ mod win {
         // SAFETY: every pointer in cfg refers to locals that outlive this call.
         unsafe {
             TaskDialogIndirect(&cfg, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+        }
+        if state.chosen_install {
+            if let Some(o) = &state.offer {
+                crate::update_dialog::install(exe, &o.version, &o.url);
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
-// 1. Embeds md2doc's version (package.json at the repo root) as MD2DOC_VERSION.
+// 1. Embeds md2doc's version (package.json at the repo root) as MD2DOC_VERSION,
+//    and the release key's public half (windows/update-key.pub) as MD2DOC_UPDATE_PUBKEY.
 // 2. On Windows targets, embeds md2doc.exe.manifest (Common Controls v6 for the
 //    TaskDialog, asInvoker). MSVC: the linker embeds it itself. GNU (the local
 //    cross build): windres compiles a one-line .rc into an object that is linked in.
@@ -19,6 +20,24 @@ fn main() {
     let json: serde_json::Value = serde_json::from_str(&text).expect("package.json is not JSON");
     let version = json["version"].as_str().expect("package.json has no \"version\" string");
     println!("cargo:rustc-env=MD2DOC_VERSION={version}");
+
+    // v3.36.0: the release key's public half (windows/update-key.pub, 64 hex
+    // digits on the first line that is not a # comment). Until the owner has
+    // generated the key it holds no such line: the launcher then embeds an
+    // empty key and installs nothing (the edit page offers the browser
+    // download instead), and publish.yml refuses to release.
+    let key_file = manifest_dir.join("../update-key.pub");
+    println!("cargo:rerun-if-changed={}", key_file.display());
+    let key_text = std::fs::read_to_string(&key_file)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", key_file.display()));
+    let key = key_text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|l| l.to_ascii_lowercase())
+        .unwrap_or_default();
+    println!("cargo:rustc-env=MD2DOC_UPDATE_PUBKEY={key}");
 
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let icon_dir = manifest_dir.join("../icon");

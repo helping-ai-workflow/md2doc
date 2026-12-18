@@ -15,6 +15,7 @@ const u = require('../lib/editor/update-notice.js');
 const settings = require('../lib/editor/settings.js');
 const { createEditorServer, sessionCookieFor } = require('../lib/editor/server.js');
 const { portableUpdateCheck } = require('../lib/editor/cli.js');
+const { installMode } = require('../lib/editor/update-install.js');
 
 const DAY = u.DAY_MS;
 const NOW = Date.UTC(2026, 11, 17, 6, 0, 0);
@@ -78,11 +79,58 @@ const mid = new Date(NOW); mid.setHours(24, 0, 0, 0);
 assert.strictEqual(u.nextLocalMidnight(NOW), mid.getTime());
 assert.ok(u.nextLocalMidnight(NOW) > NOW && u.nextLocalMidnight(NOW) - NOW <= DAY);
 
+// v3.36.0: the in-place update's banner (bannerOf) and its wording.
+{
+  const base = { current: '3.35.0', state: { latest: '3.36.0', asset: ZIP }, install: 'install', progress: null };
+  const b = (o) => u.bannerOf(Object.assign({}, base, o), NOW);
+  assert.deepStrictEqual(b({}), { kind: 'offer', version: '3.36.0', download: ZIP, install: true, unwritable: false });
+  assert.deepStrictEqual(b({ install: 'off' }), { kind: 'offer', version: '3.36.0', download: ZIP, install: false, unwritable: false });
+  assert.deepStrictEqual(b({ install: 'unwritable' }), { kind: 'offer', version: '3.36.0', download: ZIP, install: false, unwritable: true });
+  assert.deepStrictEqual(b({ progress: { phase: 'downloading', version: '3.36.0', received: 3, total: 9 } }),
+    { kind: 'downloading', version: '3.36.0', received: 3, total: 9 });
+  assert.strictEqual(b({ progress: { phase: 'verifying', version: '3.36.0' } }).kind, 'verifying');
+  assert.deepStrictEqual(b({ progress: { phase: 'ready', version: '3.36.0' } }), { kind: 'ready', version: '3.36.0' });
+  assert.strictEqual(b({ install: 'off', progress: { phase: 'ready', version: '3.36.0' } }).kind, 'offer', 'switched off since it was staged');
+  assert.strictEqual(b({ current: '3.36.0', progress: { phase: 'ready', version: '3.36.0' } }), null, 'already running it');
+  assert.deepStrictEqual(b({ progress: { phase: 'error', error: 'disk', version: '3.36.0', from: '3.35.0', need: 9, free: 1 } }),
+    { kind: 'error', code: 'disk', version: '3.36.0', from: '3.35.0', detail: '', need: 9, free: 1 });
+  assert.strictEqual(b({ progress: { phase: 'canceled', version: '3.36.0' } }).kind, 'offer', 'a cancel is back to the offer');
+  const inst = { installed: { version: '3.36.0', from: '3.35.0', at: NOW - 1000 } };
+  assert.deepStrictEqual(b({ current: '3.36.0', state: inst }), { kind: 'installed', version: '3.36.0' });
+  assert.strictEqual(b({ current: '3.36.0', state: { installed: { version: '3.36.0', at: NOW - 2 * DAY } } }), null, 'a day later');
+  const failed = { latest: '3.36.0', skip: '3.36.0', failed: { version: '3.36.0', from: '3.35.0', code: 'new-fails', at: NOW } };
+  assert.deepStrictEqual(b({ state: failed }), { kind: 'error', code: 'new-fails', version: '3.36.0', from: '3.35.0', detail: '',
+    need: 0, free: 0, note: true });
+  assert.strictEqual(u.bannerOf(null, NOW), null);
+  // What each failure offers.
+  assert.deepStrictEqual(u.failActions('network'), ['retry', 'browser']);
+  assert.deepStrictEqual(u.failActions('signature'), ['browser'], 'a refusal is not retried');
+  assert.deepStrictEqual(u.failActions('quarantine'), ['help', 'browser']);
+  assert.deepStrictEqual(u.failActions('new-fails'), ['report']);
+  assert.deepStrictEqual([u.failTone('network'), u.failTone('signature'), u.failTone('new-fails')], ['warn', 'bad', 'bad']);
+  assert.strictEqual(u.sizeText(13002342, 32505856), '12.4 / 31.0 MB');
+  // The launcher's dialogs say the same: each JS sentence (placeholders as {})
+  // is in windows/launcher/src/selfupdate/text.rs.
+  const rs = fs.readFileSync(path.join(__dirname, '..', 'windows', 'launcher', 'src', 'selfupdate', 'text.rs'), 'utf8').replace(/\\\\/g, '\\');
+  const ph = { version: '{}', from: '{}', detail: '{}', drive: '{}' };
+  ['network', 'digest', 'signature', 'not-signed', 'unwritable', 'busy', 'quarantine', 'new-fails', 'interrupted', 'io'].forEach((code) => {
+    const t = u.failText(code, ph);
+    assert.notStrictEqual(rs.indexOf(t), -1, code + ': ' + t);
+  });
+  const disk = u.failText('disk', { need: 180 * 1048576, free: 95 * 1048576, drive: 'C:' });
+  assert.strictEqual(disk, '硬碟空間不夠：更新需要約 180 MB，C: 只剩 95 MB。');
+  assert.notStrictEqual(rs.indexOf(disk), -1, 'the disk sentence');
+  assert.strictEqual(u.failText('quarantine', { detail: 'runtime/node.exe' }), '有檔案在解壓後不見了（runtime\\node.exe），可能被防毒軟體隔離。沒有換版。');
+}
+
 // What /api/update keeps from a page.
 assert.deepStrictEqual(u.cleanPatch({ enabled: true, lastCheck: NOW, latest: 'v3.32.0', asset: ZIP, skip: null, theme: 'dark', snoozeUntil: -1 }),
   { enabled: true, lastCheck: NOW, latest: '3.32.0', asset: ZIP, skip: null });
 assert.deepStrictEqual(u.cleanPatch({ enabled: 'yes', asset: 'https://evil.example/x', latest: '<b>' }), {});
 assert.deepStrictEqual(u.cleanPatch(null), {});
+// v3.36.0: the launcher's notes may only be cleared by the page.
+assert.deepStrictEqual(u.cleanPatch({ installed: null, failed: null }), { installed: null, failed: null });
+assert.deepStrictEqual(u.cleanPatch({ installed: { version: '9.9.9' }, failed: 'x' }), {});
 
 // settings.json: the update object beside the theme, each kept.
 const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-updn-'));
@@ -98,7 +146,19 @@ assert.strictEqual(settings.readTheme(cfg), 'dark');
 const portable = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-portable-'));
 const version = require('../package.json').version;
 assert.strictEqual(portableUpdateCheck({}), null, 'npm installs: off');
-assert.deepStrictEqual(portableUpdateCheck({ MD2DOC_PORTABLE: portable }), { current: version });
+// v3.36.0: what 「更新到」 may do there (update-install.js installMode).
+assert.deepStrictEqual(portableUpdateCheck({ MD2DOC_PORTABLE: portable }), { current: version, install: 'off', root: portable },
+  'no md2doc.exe in the folder: not the zip, never installs');
+fs.writeFileSync(path.join(portable, 'md2doc.exe'), 'MZ');
+assert.deepStrictEqual(portableUpdateCheck({ MD2DOC_PORTABLE: portable }), { current: version, install: 'install', root: portable });
+assert.strictEqual(portableUpdateCheck({ MD2DOC_PORTABLE: portable, MD2DOC_NO_AUTO_INSTALL: '1' }).install, 'off',
+  'IT keeps the notice, takes the install away');
+fs.writeFileSync(path.join(portable, 'no-auto-install'), '');
+assert.strictEqual(portableUpdateCheck({ MD2DOC_PORTABLE: portable }).install, 'off', 'the file beside md2doc.exe');
+fs.unlinkSync(path.join(portable, 'no-auto-install'));
+// A folder that takes no writes (Program Files, a read-only share). /proc stands
+// in: not even root can create a file there.
+assert.strictEqual(installMode({}, '/proc', { existsSync: (f) => /md2doc\.exe$/.test(f) }), 'unwritable');
 assert.strictEqual(portableUpdateCheck({ MD2DOC_PORTABLE: portable, MD2DOC_NO_UPDATE_CHECK: '1' }), null);
 fs.writeFileSync(path.join(portable, 'no-update-check'), '');
 assert.strictEqual(portableUpdateCheck({ MD2DOC_PORTABLE: portable }), null, 'the file beside md2doc.exe');
@@ -138,7 +198,9 @@ const payloadOf = (html) => JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script
   settings.writeUpdate(cfgB, { latest: '3.32.0', lastCheck: 5 });
   const zip = await createEditorServer({ files: [md], configDir: cfgB, updateCheck: { current: '3.31.0' } });
   const p1 = await req(zip.port, 'GET', '/edit/0');
-  assert.deepStrictEqual(payloadOf(p1.body).update, { current: '3.31.0', state: { latest: '3.32.0', lastCheck: 5 } });
+  assert.deepStrictEqual(payloadOf(p1.body).update, { current: '3.31.0', state: { latest: '3.32.0', lastCheck: 5 },
+    install: 'off', progress: null, drive: '這個磁碟' }, 'no root: the v3.33.0 banner, nothing installs');
+  assert.strictEqual((await req(zip.port, 'POST', '/api/update/start', {})).status, 404, 'no in-place update without a root');
   assert.notStrictEqual(p1.body.indexOf('md2docUpdateNotice'), -1);
   const r = await req(zip.port, 'POST', '/api/update', { skip: '3.32.0', theme: 'light', asset: 'https://evil.example/x' });
   assert.strictEqual(r.status, 200);
@@ -146,5 +208,71 @@ const payloadOf = (html) => JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cfgB, 'settings.json'), 'utf8')),
     { update: { latest: '3.32.0', lastCheck: 5, skip: '3.32.0' } }, 'nothing else written');
   zip.close();
+
+  // v3.36.0: the in-place update's routes, the launcher faked (updateHooks).
+  const root = path.join(dir, 'md2doc');
+  fs.mkdirSync(path.join(root, '_update'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'md2doc.exe'), 'MZ');
+  const cfgC = path.join(dir, 'cfg-c');
+  const spawned = [];
+  const liveOthers = new Set();
+  const hooks = { spawn: (cmd, args) => spawned.push([path.relative(root, cmd), args]), alive: (pid) => pid === process.pid || liveOthers.has(pid) };
+  const progressFile = path.join(root, '_update', 'progress.json');
+  const writeProgress = (o) => fs.writeFileSync(progressFile, JSON.stringify(Object.assign({ version: '3.36.0', from: '3.35.0', pid: process.pid, at: Date.now() }, o)));
+  const inst = await createEditorServer({ files: [md], configDir: cfgC, updateHooks: hooks,
+    updateCheck: { current: '3.35.0', install: 'install', root } });
+  const p2 = payloadOf((await req(inst.port, 'GET', '/edit/0')).body).update;
+  assert.deepStrictEqual([p2.install, p2.progress, p2.drive], ['install', null, '這個磁碟']);
+  // The session note other servers read.
+  const sessions = path.join(cfgC, 'sessions');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(sessions, process.pid + '.json'), 'utf8')),
+    { pid: process.pid, root, files: [path.resolve(md)] });
+  // start: md2doc.exe --update-download, nothing else.
+  assert.strictEqual((await req(inst.port, 'POST', '/api/update/start', {})).status, 200);
+  assert.deepStrictEqual(spawned, [['md2doc.exe', ['--update-download']]]);
+  // status: what the launcher wrote; a stopped updater reads as an error.
+  writeProgress({ phase: 'downloading', received: 5, total: 10 });
+  const st1 = JSON.parse((await req(inst.port, 'POST', '/api/update/status', {})).body).progress;
+  assert.deepStrictEqual([st1.phase, st1.received, st1.total], ['downloading', 5, 10]);
+  writeProgress({ phase: 'downloading', pid: 999999991 });
+  const st2 = JSON.parse((await req(inst.port, 'POST', '/api/update/status', {})).body).progress;
+  assert.deepStrictEqual([st2.phase, st2.error], ['error', 'network'], 'a download that died');
+  writeProgress({ phase: 'applying', pid: 999999991 });
+  assert.strictEqual(JSON.parse((await req(inst.port, 'POST', '/api/update/status', {})).body).progress.error, 'interrupted');
+  // cancel: the file the download checks between chunks.
+  assert.strictEqual((await req(inst.port, 'POST', '/api/update/cancel', {})).status, 200);
+  assert.ok(fs.existsSync(path.join(root, '_update', 'cancel')));
+  // apply: refused until something is staged, and while another document is open.
+  writeProgress({ phase: 'downloading' });
+  assert.strictEqual((await req(inst.port, 'POST', '/api/update/apply', {})).status, 409, 'not ready');
+  writeProgress({ phase: 'ready' });
+  const otherPid = 999999992;
+  liveOthers.add(otherPid);
+  fs.writeFileSync(path.join(sessions, otherPid + '.json'), JSON.stringify({ pid: otherPid, root, files: [path.join(dir, 'timing.md')] }));
+  fs.writeFileSync(path.join(sessions, '999999993.json'), JSON.stringify({ pid: 999999993, root, files: ['gone.md'] }));
+  fs.writeFileSync(path.join(sessions, '999999994.json'), JSON.stringify({ pid: 999999994, root: path.join(dir, 'other'), files: ['x.md'] }));
+  liveOthers.add(999999994);
+  const busy = await req(inst.port, 'POST', '/api/update/apply', {});
+  assert.strictEqual(busy.status, 409);
+  assert.deepStrictEqual(JSON.parse(busy.body), { error: 'busy', files: ['timing.md'] }, 'only this folder\'s live sessions');
+  assert.ok(!fs.existsSync(path.join(sessions, '999999993.json')), 'a dead session note is dropped');
+  liveOthers.delete(otherPid);
+  // clear: a failed attempt's banner ×; a staged update is never cleared by it.
+  assert.strictEqual(JSON.parse((await req(inst.port, 'POST', '/api/update/clear', {})).body).progress.phase, 'ready');
+  spawned.length = 0;
+  const closed = new Promise((resolve) => inst.server.on('close', resolve));
+  const reasons = [];
+  inst.server.on('md2doc-auto-close', (why) => reasons.push(why));
+  assert.strictEqual((await req(inst.port, 'POST', '/api/update/apply', {})).status, 200);
+  assert.deepStrictEqual(spawned, [['md2doc.exe', ['--update-apply', '--', path.resolve(md)]]]);
+  await closed;
+  assert.deepStrictEqual(reasons, ['update'], 'the server ends so the launcher can swap');
+  assert.ok(!fs.existsSync(path.join(sessions, process.pid + '.json')), 'its session note goes with it');
+  // A folder where 「更新到」 is off: the routes that change things refuse.
+  const off = await createEditorServer({ files: [md], configDir: cfgC, updateHooks: hooks, updateCheck: { current: '3.35.0', install: 'off', root } });
+  assert.strictEqual((await req(off.port, 'POST', '/api/update/start', {})).status, 409);
+  assert.strictEqual((await req(off.port, 'POST', '/api/update/apply', {})).status, 409);
+  assert.strictEqual((await req(off.port, 'POST', '/api/update/status', {})).status, 200, 'status still answers');
+  off.close();
   console.log('update-notice.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
