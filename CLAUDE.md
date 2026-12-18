@@ -192,6 +192,14 @@ writes `quotePrefixed(` lines, the body is DISARMED while it is open (`data-ed-q
 nested quote = batch 2, task item, diagram, loose item) keeps MD 原始碼, and the box says why (`quoteRawReason(`, ahead of
 the hint; not when opened from ⠿ → MD 原始碼). Tests: `v3320 quote` rows in editor-click (both engines; the IME row Chromium only),
 the `v3.32.0 quote` journey scenario (CRLF, two edits, undo), rows in inline-md.test.js.
+Since v3.34.0 (owner follow-up) task lists and loose lists too: `prepareQuoteBody(` swaps the reader's disabled `<input>`
+for the editor's `.ed-li-check` (`quoteTaskBox(`; the gap after it is CSS, a typed-into item loses the space node), an item's
+text lives in its text holder (`quoteLiHost(`: the `<li>`, its one `<p>` in a loose list, `span.task-text` in a task item;
+inline-md.js `quoteItemOwn(` reads the same), Enter makes an item of the same shape (`quoteItemShell(`: an unchecked task
+item, a loose item's `<p>`), Backspace at a top-level item's start makes it a paragraph where it stands (owner decision,
+as outside: the list splits, its children rise, a numbered tail restarts at 1), a press on a box is `toggleQuoteTask(` (written first, then ONE op over the quote, caret kept,
+found again by identity and box index), and the file's `[x]` / `[X]` (`taskX`) and a loose list's blank lines are written
+back. Rows: `v3340 quote` in editor-click, the `v3.34.0 quote tasks` journey scenario.
 
 **Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
 the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
@@ -592,7 +600,7 @@ option (⠿ → MD 原始碼) or for diagram sources. Any block that can only be
 box is a gap to report to the owner, not a finished feature. v3.28.0 moved blockquotes and callouts
 to in-place editing because of this rule (before, a click on a quote opened the raw box, and the
 first draft of callouts did the same; the owner rejected it). Still source-only today, and reported:
-footnote definitions with continuation lines, and a quote holding a table, a nested quote (batch 2) or a task list.
+footnote definitions with continuation lines, and a quote holding a table, a nested quote (batch 2), a diagram or an item of two paragraphs.
 
 ### Reader and Edit Page Stay Consistent
 
