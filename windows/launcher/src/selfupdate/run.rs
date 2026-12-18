@@ -196,6 +196,45 @@ pub fn apply_mode(exe: &Path, files: &[OsString]) -> i32 {
     if matches!(out, Applied::Installed(_)) { 0 } else { 1 }
 }
 
+/// The resume notes a plan lists (lib/editor/update-install.js writePlan).
+pub fn plan_sessions(text: &str) -> Vec<PathBuf> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v.get("sessions").and_then(|s| s.as_array()).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|x| x.as_str().map(PathBuf::from))
+        .collect()
+}
+
+/// `--update-apply --resume-plan <plan>` (batch 2): the swap, then every
+/// session of the round started again by the folder's md2doc.exe (the new
+/// version, or the old one when it was put back), each from its note.
+pub fn apply_plan_mode(exe: &Path, plan: &Path) -> i32 {
+    let root = root_of(exe);
+    let env = env_for(&root);
+    let p = env.paths.clone();
+    let notes = plan_sessions(&std::fs::read_to_string(plan).unwrap_or_default());
+    let _ = std::fs::remove_file(plan);
+    let out = match win::try_lock(&p.dir) {
+        Some(lock) => {
+            log(&p, &format!("apply (plan of {} session(s)): from {}", notes.len(), env.current));
+            let out = flow::apply(&env, &|| win::running_from(&root), busy_wait(), &win::verify_new);
+            log(&p, &format!("apply: {out:?}"));
+            drop(lock);
+            Some(out)
+        }
+        None => {
+            log(&p, "apply: another update is running");
+            None
+        }
+    };
+    for note in &notes {
+        let _ = std::process::Command::new(win::root_exe(&root)).arg("--resume-session").arg(note).spawn();
+    }
+    if matches!(out, Some(Applied::Installed(_))) { 0 } else { 1 }
+}
+
 /// What the double-click found before opening anything.
 pub enum AtLaunch {
     /// Nothing to do (or an install the new exe now opens: the caller exits).

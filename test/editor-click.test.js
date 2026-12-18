@@ -19108,43 +19108,143 @@ check('v3360 update: the offer is 「更新到 X.Y.Z」; it starts the launcher,
   await wait(1300);
   assert.strictEqual((await v3360Bar(page)).buttons[0], '更新到 3.32.0', 'back to the offer');
 }, V3360_GO);
+// Batch 2 (approved preview v2): the round, and the same tab back at its place.
+// The page's server is asked from node with its own cookie (what a peer does).
+const v3360Post = (srv, what, body) => fetch('http://127.0.0.1:' + srv.port + '/api/update/' + what, {
+  method: 'POST', headers: { cookie: srv.cookie, 'content-type': 'application/json' }, body: JSON.stringify(body || {}),
+}).then((r) => r.json());
+const v3360Leave = (page) => page.evaluate(() => {
+  const l = document.querySelector('.ed-update-leave:not(.ed-update-ask)');
+  return l ? [...l.querySelectorAll('b, p')].map((x) => x.textContent) : null;
+});
+const V3360_MD = '# Doc\n\n' + Array.from({ length: 30 }, (_, i) => 'Para ' + i + ' text.').join('\n\n') + '\n';
 const V3360_READY = v3360({ progress: { phase: 'verifying', version: '3.32.0' } });
-check('v3360 update: the checks, then ready: 儲存並更新 saves what is typed, hands over, and the page says what happens next', DESKTOP, async (page, boot) => {
+V3360_READY.md = V3360_MD;
+check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab comes back at its place with the caret', DESKTOP, async (page, boot) => {
   await wait(800);
   assert.deepStrictEqual((await v3360Bar(page)).text, '正在確認檔案是 md2doc 官方發行的…');
   V3360_READY.progress({ phase: 'ready' });
   await wait(1300);
   const ready = await v3360Bar(page);
   assert.deepStrictEqual([ready.tone, ready.text, ready.buttons],
-    ['', 'md2doc 3.32.0 已下載並驗證　更新時會先存檔，換好後重新開啟這份文件，大約 5 秒。', ['儲存並更新', '稍後', '稍後']]);
-  await focusSurface(page, 'Alpha.', 6);
+    ['', 'md2doc 3.32.0 已下載並驗證　更新時會先存檔，換好後回到這裡，大約 5 秒。', ['儲存並更新', '稍後', '稍後']]);
+  // A place below the first screen, and the caret in the middle of a paragraph.
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await wait(200);
+  await focusSurface(page, 'Para 17 text.', 4);
   await page.keyboard.type('Z');
-  await page.click('.ed-update-apply');
-  await wait(1500);
-  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3330_MD.replace('Alpha.', 'Alpha.Z'), 'saved first');
-  assert.deepStrictEqual(V3360_READY.spawned, [['md2doc.exe', '--update-apply', '--', boot.mdPath]]);
-  assert.deepStrictEqual(await page.evaluate(() => {
-    const l = document.querySelector('.ed-update-leave');
-    return [l && l.querySelector('b').textContent, l && l.querySelector('p').textContent, !!document.querySelector('.ed-update'),
-      !!document.querySelector('[data-server-stopped]')];
-  }), ['正在更新 md2doc…', '已儲存。換好後這份文件會在新分頁重新開啟，這一頁可以關掉。', false, false]);
-  await wait(1500);
-  assert.strictEqual(await page.evaluate(() => !!document.querySelector('[data-server-stopped]')), false, 'no 「伺服器已停止」 card after it ends');
-}, V3360_READY);
-const V3360_BUSY = v3360({ progress: { phase: 'ready', version: '3.32.0' }, alive: [999999995] });
-check('v3360 update: another document open from the folder: 儲存並更新 names it and swaps nothing', DESKTOP, async (page, boot) => {
-  const sessions = path.join(V3360_BUSY.cfg, 'sessions');
-  fs.writeFileSync(path.join(sessions, '999999995.json'), JSON.stringify({ pid: 999999995, root: V3360_BUSY.root, files: [path.join(os.tmpdir(), 'timing.md')] }));
+  const before = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.ed-block')].find((b) => b.getBoundingClientRect().bottom > 60);
+    return { text: el.textContent.trim(), top: Math.round(el.getBoundingClientRect().top) };
+  });
+  // The round reaches this page as it reaches any open page (a press on this
+  // banner would scroll to it first): unsaved, so it asks, then saves.
+  const applied = v3360Post(boot.srv, 'apply');
   await wait(800);
-  await page.click('.ed-update-apply'); await wait(800);
+  await page.click('.ed-update-ask-yes');
+  assert.deepStrictEqual(await applied, { ok: true });
+  await wait(700);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3360_MD.replace('Para 17 text.', 'ParaZ 17 text.'), 'saved first');
+  const [cmd, a1, a2, plan] = V3360_READY.spawned[0] || [];
+  assert.deepStrictEqual([cmd, a1, a2], ['md2doc.exe', '--update-apply', '--resume-plan']);
+  const note = JSON.parse(fs.readFileSync(JSON.parse(fs.readFileSync(plan, 'utf8')).sessions[0], 'utf8'));
+  assert.deepStrictEqual([note.port, note.files], [boot.srv.port, [boot.mdPath]]);
+  const place = note.resume[boot.mdPath];
+  assert.ok(place && place.top && place.caret && place.caret.line === 37, 'the place, by line: ' + JSON.stringify(place));
+  assert.deepStrictEqual(await v3360Leave(page), ['正在更新 md2doc…', '已儲存。換好後這一頁會自動回來，回到你剛才的位置。', '請不要關掉這個分頁。']);
+  await wait(1500);
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('[data-server-stopped]')), false, 'no 「伺服器已停止」 card');
+  // The launcher's part, here: the session again on its old port with its old
+  // token, and settings.json saying the install happened (version = current).
+  const s = JSON.parse(fs.readFileSync(path.join(V3360_READY.cfg, 'settings.json'), 'utf8'));
+  s.update.installed = { version: '3.31.0', from: '3.30.0', at: Date.now() };
+  fs.writeFileSync(path.join(V3360_READY.cfg, 'settings.json'), JSON.stringify(s));
+  fs.rmSync(path.join(V3360_READY.root, '_update', 'progress.json'), { force: true });
+  const again = await createEditorServer({ files: [boot.mdPath], clientJs: CLIENT_SRC, listenPort: note.port, sessionToken: note.token,
+    resume: note.resume, configDir: V3360_READY.cfg, updateCheck: { current: '3.31.0', install: 'install', root: V3360_READY.root },
+    updateHooks: { spawn: () => {}, alive: () => true } });
+  servers.push(again);
+  const acked = new Promise((r) => again.server.once('md2doc-resume-ack', () => r(true)));
+  const ok = await Promise.race([acked, wait(15000).then(() => false)]);
+  assert.strictEqual(ok, true, 'the same tab reloaded itself and said so');
+  await wait(800);
+  const after = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.ed-block')].find((b) => b.getBoundingClientRect().bottom > 60);
+    const sel = getSelection();
+    const host = sel.focusNode && (sel.focusNode.nodeType === 1 ? sel.focusNode : sel.focusNode.parentElement);
+    const r = document.createRange();
+    const block = host && host.closest('.ed-block');
+    if (block) { r.selectNodeContents(block); r.setEnd(sel.focusNode, sel.focusOffset); }
+    return { url: location.pathname, text: el.textContent.trim(), top: Math.round(el.getBoundingClientRect().top),
+      caretBlock: block ? block.textContent.trim() : null, caretAt: block ? r.toString().length : null,
+      leave: !!document.querySelector('.ed-update-leave') };
+  });
+  assert.deepStrictEqual([after.url, after.text, after.caretBlock, after.caretAt, after.leave],
+    ['/edit/0', before.text, 'ParaZ 17 text.', 5, false], 'the same block at the top, the caret after the Z');
+  assert.ok(Math.abs(after.top - before.top) <= 2, 'the same place on screen: ' + before.top + ' → ' + after.top);
+  assert.deepStrictEqual((await v3360Bar(page)).text, '已更新到 md2doc 3.31.0　已回到你剛才的位置。');
+  // Typing goes on where it was.
+  await page.keyboard.type('Y');
+  await page.keyboard.press('Control+s');
+  await wait(1200);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3360_MD.replace('Para 17 text.', 'ParaZY 17 text.'));
+}, V3360_READY);
+const V3360_ASK = v3360({ progress: { phase: 'ready', version: '3.32.0' } });
+check('v3360 update: a page with unsaved changes is asked first; 先不要更新 calls the round off, 儲存並更新 saves', DESKTOP, async (page, boot) => {
+  await wait(800);
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('Q');
+  // What a peer's round does to this page.
+  await v3360Post(boot.srv, 'prepare', { id: 'r1', version: '3.32.0' });
+  await wait(800);
+  assert.deepStrictEqual(await page.evaluate(() => {
+    const a = document.querySelector('.ed-update-ask');
+    return a ? [a.querySelector('b').textContent, a.querySelector('p').textContent, [...a.querySelectorAll('button')].map((b) => b.textContent)] : null;
+  }), ['「doc.md」有未儲存的變更', 'md2doc 要重新啟動才能換成 3.32.0。先儲存再更新嗎？換好後會回到這一頁的同一個位置。', ['先不要更新', '儲存並更新']]);
+  await page.click('.ed-update-ask-no'); await wait(600);
+  assert.deepStrictEqual((await v3360Post(boot.srv, 'round', { id: 'r1' })).states, [{ fileId: 0, state: 'declined' }]);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3330_MD, 'not saved');
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-update-ask, .ed-update-leave')), false);
+  await v3360Post(boot.srv, 'abort', { id: 'r1' });
+  await v3360Post(boot.srv, 'prepare', { id: 'r2', version: '3.32.0' });
+  await wait(800);
+  await page.click('.ed-update-ask-yes'); await wait(1500);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3330_MD.replace('Alpha.', 'Alpha.Q'), 'saved');
+  const r2 = await v3360Post(boot.srv, 'round', { id: 'r2' });
+  assert.deepStrictEqual([r2.done, r2.states], [true, [{ fileId: 0, state: 'ready' }]]);
+  assert.ok(r2.resume[0] && r2.resume[0].caret, 'its place');
+  assert.ok(await v3360Leave(page), 'the page waits for its server');
+  // The round is called off elsewhere: the page is back to work.
+  await v3360Post(boot.srv, 'abort', { id: 'r2' });
+  await wait(600);
+  assert.strictEqual(await v3360Leave(page), null);
+  await page.keyboard.type('W');
+  assert.strictEqual(await commitAndRead(page, boot), V3330_MD.replace('Alpha.', 'Alpha.QW'), 'the caret was kept');
+}, V3360_ASK);
+const V3360_NO = v3360({ progress: { phase: 'ready', version: '3.32.0' }, alive: [999999996] });
+V3360_NO.srv.updateHooks.remote = () => ({ prepare: async () => ({ ok: true }), round: async () => ({ done: true, states: [{ fileId: 0, state: 'declined' }], resume: {} }),
+  abort: async () => ({ ok: true }), shutdown: async () => ({ ok: true }) });
+check('v3360 update: another document says 先不要更新: nothing is swapped, the banner says which', DESKTOP, async (page) => {
+  fs.writeFileSync(path.join(V3360_NO.cfg, 'sessions', '999999996.json'), JSON.stringify({ pid: 999999996, root: V3360_NO.root,
+    files: [path.join(os.tmpdir(), 'timing.md')], port: 1, token: 'cd'.repeat(24) }));
+  await wait(800);
+  await page.click('.ed-update-apply'); await wait(1500);
   const b = await v3360Bar(page);
   assert.deepStrictEqual([b.tone, b.text, b.buttons], ['warn',
-    '還不能換版：還有其他 md2doc 編輯頁開著（timing.md）。　關掉它們後再按一次，或下次打開 .md 檔時會自動換成新版。', ['再試一次', '關閉']]);
-  assert.deepStrictEqual(V3360_BUSY.spawned, [], 'nothing started');
-  fs.unlinkSync(path.join(sessions, '999999995.json'));
-  await page.click('.ed-update-retry'); await wait(800);
-  assert.deepStrictEqual(V3360_BUSY.spawned, [['md2doc.exe', '--update-apply', '--', boot.mdPath]]);
-}, V3360_BUSY);
+    '這次沒有換版（timing.md 選了「先不要更新」）。　新版已保留，之後按一下就能換。', ['再試一次', '關閉']]);
+  assert.deepStrictEqual(V3360_NO.spawned, [], 'nothing started');
+  assert.strictEqual(await v3360Leave(page), null, 'the page is back to work');
+}, V3360_NO);
+const V3360_GONE = v3360({ progress: { phase: 'ready', version: '3.32.0' } });
+check('v3360 update: a tab whose server never comes back says the file opened in a new tab', DESKTOP, async (page) => {
+  await wait(800);
+  await page.evaluate(() => { window.__md2docResumeGiveUpMs = 2500; });
+  await page.click('.ed-update-apply');
+  await wait(6000);
+  const b = await v3360Bar(page);
+  assert.deepStrictEqual([b && b.text, b && b.buttons], ['md2doc 已更新，這份文件在新分頁開啟了。　這一頁可以關掉。', ['關閉這頁', '關閉']]);
+  assert.strictEqual(await v3360Leave(page), null);
+}, V3360_GONE);
 const V3360_FAILS = [
   ['network', 'warn', '連不到 GitHub，沒辦法下載 3.32.0。可能是網路斷了，或公司網路擋住 GitHub。', ['重試', '改用瀏覽器下載', '關閉']],
   ['signature', 'bad', '下載的檔案驗證不符，已刪除，沒有安裝。可能是下載不完整，或檔案在傳輸中被改過。', ['改用瀏覽器下載', '關閉']],

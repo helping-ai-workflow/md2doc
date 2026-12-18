@@ -46,6 +46,11 @@ enum Command {
     UpdateDownload,
     /// v3.36.0: swap the staged release in, then open these files again.
     UpdateApply(Vec<OsString>),
+    /// v3.36.0 batch 2: swap, then start every session of the round again
+    /// (each on its old port, from its resume note).
+    UpdateApplyPlan(PathBuf),
+    /// v3.36.0 batch 2: start one session from its resume note.
+    ResumeSession(PathBuf),
     /// An unknown flag, or `--status-json` without its path.
     Usage,
 }
@@ -64,6 +69,17 @@ fn parse_args(args: Vec<OsString>) -> Command {
             if files.is_empty() { Command::Usage } else { Command::Pdf(files) }
         }
         Some("--update-download") if it.len() == 0 => Command::UpdateDownload,
+        Some("--update-apply") if it.as_slice().first().is_some_and(|a| a == "--resume-plan") => {
+            it.next();
+            match (it.next(), it.next()) {
+                (Some(p), None) => Command::UpdateApplyPlan(p.into()),
+                _ => Command::Usage,
+            }
+        }
+        Some("--resume-session") => match (it.next(), it.next()) {
+            (Some(p), None) => Command::ResumeSession(p.into()),
+            _ => Command::Usage,
+        },
         Some("--update-apply") => {
             let mut files: Vec<OsString> = it.collect();
             if files.first().is_some_and(|f| f == "--") {
@@ -139,6 +155,8 @@ fn run(cmd: Command) -> i32 {
         }
         Command::UpdateDownload => selfupdate::run::download_mode(&exe),
         Command::UpdateApply(files) => selfupdate::run::apply_mode(&exe, &files),
+        Command::UpdateApplyPlan(plan) => selfupdate::run::apply_plan_mode(&exe, &plan),
+        Command::ResumeSession(note) => launch::run_resume(&note),
         Command::Files(files) => {
             if !before_launch(&exe, &files) {
                 return 0;
@@ -202,7 +220,11 @@ mod tests {
         assert_eq!(parse_args(os(&["--update-download"])), Command::UpdateDownload);
         assert_eq!(parse_args(os(&["--update-download", "x"])), Command::Usage);
         assert_eq!(parse_args(os(&["--update-apply"])), Command::UpdateApply(vec![]));
-        assert_eq!(parse_args(os(&["--update-apply", "--", r"C:.md"])), Command::UpdateApply(os(&[r"C:.md"])));
+        assert_eq!(parse_args(os(&["--update-apply", "--", r"C:\a.md"])), Command::UpdateApply(os(&[r"C:\a.md"])));
+        assert_eq!(parse_args(os(&["--update-apply", "--resume-plan", r"C:\p.json"])), Command::UpdateApplyPlan(r"C:\p.json".into()));
+        assert_eq!(parse_args(os(&["--update-apply", "--resume-plan"])), Command::Usage);
+        assert_eq!(parse_args(os(&["--resume-session", r"C:\n.json"])), Command::ResumeSession(r"C:\n.json".into()));
+        assert_eq!(parse_args(os(&["--resume-session"])), Command::Usage);
     }
 
     #[test]
