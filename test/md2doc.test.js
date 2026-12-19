@@ -52,12 +52,12 @@ assert.doesNotMatch(
 );
 assert.match(
   html,
-  /<ul class="toc-list toc-list-level-1">\s*<li class="toc-item toc-level-1 toc-parent">\s*<details>\s*<summary><a href="#heading-ref-and-code"/,
+  /<ul class="toc-list toc-list-level-1">\s*<li class="toc-item toc-level-1 toc-parent">\s*<details>\s*<summary tabindex="-1"><button type="button" class="toc-twisty" aria-expanded="false" aria-label="[^"]*" title="展開／收合"><svg[^>]*><path d="m9 18 6-6-6-6"\/><\/svg><\/button><a href="#heading-ref-and-code"/,
   'expected the first section to head the TOC, collapsed by default'
 );
 assert.match(
   html,
-  /<details>\s*<summary><a href="#heading-ref-and-code" title="Heading ref and code">Heading ref and code<\/a><\/summary>/,
+  /<details>\s*<summary tabindex="-1"><button type="button" class="toc-twisty"[^>]*>[\s\S]*?<\/button><a href="#heading-ref-and-code" title="Heading ref and code">Heading ref and code<\/a><\/summary>/,
   'expected nested TOC section to be collapsible'
 );
 assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Section<\/a>/, 'expected deeper heading to appear in TOC');

@@ -374,21 +374,86 @@ check('desktop: TOC links jump and light exactly one blue row, path bold', DESKT
   }
   assert.ok((await overflowX(page)) <= 0, 'no horizontal page scroll');
 });
-// v3.19.0 (issue 92): the desktop TOC has no caret (a left track instead);
-// the drawer keeps it, so the caret is clicked there.
-check('phone: clicking a section caret in the drawer toggles it without navigating', PHONE, async (page) => {
+// v3.38.0: every parent row has its chevron button, on the desktop sidebar
+// and in the drawer; a tap on it opens / closes the branch and never follows
+// the link, and its target is 40 x 40 in the drawer.
+check('phone: tapping a section chevron in the drawer toggles it without navigating (40px target)', PHONE, async (page) => {
   await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
   const hash = await page.evaluate(() => location.hash);
-  const box = await page.$eval('.toc-list a[href="#4-section-4"]', (a) => { const s = a.closest('summary').getBoundingClientRect(); return { x: s.left + 4, y: s.top + s.height / 2 }; });
-  const open = () => page.$eval('.toc-list a[href="#4-section-4"]', (a) => a.closest('details').open);
-  const before = await open();
-  await page.mouse.click(box.x, box.y);
-  await wait(150);
-  if (await open() === before) assert.fail('caret click did not toggle the section (pressed at ' + JSON.stringify(box) + '); ' + await drawerFacts(page));
-  await page.mouse.click(box.x, box.y);
-  await wait(150);
-  assert.strictEqual(await open(), before, 'second click toggles it back');
-  assert.strictEqual(await page.evaluate(() => location.hash), hash, 'caret click does not navigate');
+  const tw = '.toc-list li:has(> details > summary > a[href="#4-section-4"]) > details > summary > .toc-twisty';
+  const facts = () => page.$eval(tw, (b) => { const r = b.getBoundingClientRect(); const d = b.closest('details');
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { open: d.open, aria: b.getAttribute('aria-expanded'), w: r.width, h: r.height, x: r.left + r.width / 2, y: r.top + r.height / 2, hit: !!hit && b.contains(hit) }; });
+  const before = await facts();
+  assert.ok(before.w >= 40 - 0.5 && before.h >= 40 - 0.5, 'chevron target at least 40 x 40, got ' + JSON.stringify(before));
+  assert.ok(before.hit, 'the chevron is what a press at its centre hits ' + JSON.stringify(before));
+  assert.strictEqual(before.aria, String(before.open), 'aria-expanded matches the branch');
+  await page.touchscreen.tap(before.x, before.y);
+  await wait(200);
+  const after = await facts();
+  if (after.open === before.open) assert.fail('chevron tap did not toggle the section; ' + await drawerFacts(page));
+  assert.strictEqual(after.aria, String(after.open), 'aria-expanded follows the tap');
+  await page.touchscreen.tap(after.x, after.y);
+  await wait(200);
+  assert.strictEqual((await facts()).open, before.open, 'second tap toggles it back');
+  assert.strictEqual(await page.evaluate(() => location.hash), hash, 'chevron tap does not navigate');
+  assert.ok(await onScreen(page, tw), 'drawer stays open on the chevron tap');
+}, { hasTouch: true, isMobile: true });
+check('toc: every parent row shows a chevron and no leaf row does, desktop and drawer', DESKTOP, async (page) => {
+  const read = () => page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('.toc .toc-item'));
+    return rows.map((li) => {
+      const tw = li.querySelector(':scope > details > summary > .toc-twisty');
+      const shown = !!tw && getComputedStyle(tw).display !== 'none' && tw.getBoundingClientRect().width >= 14 && getComputedStyle(tw.querySelector('svg')).visibility !== 'hidden';
+      return { parent: li.classList.contains('toc-parent'), kids: !!li.querySelector(':scope > details > .toc-list > .toc-item'), shown };
+    });
+  });
+  await page.click('#toc-expand-all');
+  for (const vp of [DESKTOP, { width: 900, height: 800 }]) {
+    await page.setViewportSize(vp); await wait(300);
+    if (vp !== DESKTOP) { await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page); }
+    const rows = await read();
+    assert.ok(rows.length > 8, 'rows read');
+    for (const r of rows) assert.strictEqual(r.shown, r.kids, vp.width + 'px: chevron exactly on the rows with children ' + JSON.stringify(r));
+  }
+});
+check('desktop: a chevron opens and closes its branch without following the link, aria-expanded kept', DESKTOP, async (page) => {
+  const tw = '.toc-list li:has(> details > summary > a[href="#6-section-6"]) > details > summary > .toc-twisty';
+  const st = () => page.$eval(tw, (b) => ({ open: b.closest('details').open, aria: b.getAttribute('aria-expanded') }));
+  const before = await st();
+  const y0 = await page.evaluate(() => scrollY);
+  assert.deepStrictEqual(before, { open: false, aria: 'false' }, 'section 6 starts closed');
+  await page.click(tw);
+  await wait(250);
+  assert.deepStrictEqual(await st(), { open: true, aria: 'true' }, 'the chevron opens the branch');
+  assert.ok(await onScreen(page, '.toc-list a[href="#6-1-child-of-6"]'), 'its child row shows');
+  assert.strictEqual(await page.evaluate(() => scrollY), y0, 'the page did not move');
+  assert.strictEqual(await page.evaluate(() => location.hash), '', 'no navigation');
+  await page.click(tw);
+  await wait(250);
+  assert.deepStrictEqual(await st(), { open: false, aria: 'false' }, 'a second press closes it');
+  await page.click('#toc-expand-all');
+  await wait(100);
+  assert.strictEqual(await page.$eval(tw, (b) => b.getAttribute('aria-expanded')), 'true', 'Expand all updates aria-expanded');
+});
+check('desktop: the chevron is a keyboard button (Tab reaches it, Enter and Space toggle, the summary is no tab stop)', DESKTOP, async (page) => {
+  const tw = '.toc-list li:has(> details > summary > a[href="#7-section-7"]) > details > summary > .toc-twisty';
+  const roles = await page.$eval(tw, (b) => ({ tag: b.tagName, type: b.getAttribute('type'), label: b.getAttribute('aria-label'), sumTab: b.closest('summary').tabIndex }));
+  assert.deepStrictEqual(roles, { tag: 'BUTTON', type: 'button', label: '7. Section 7 的子節', sumTab: -1 });
+  await page.focus(tw);
+  const open = () => page.$eval(tw, (b) => [b.closest('details').open, b.getAttribute('aria-expanded')]);
+  const a = await open();
+  await page.keyboard.press('Enter'); await wait(150);
+  const b = await open();
+  assert.deepStrictEqual(b, [!a[0], String(!a[0])], 'Enter toggles');
+  await page.keyboard.press('Space'); await wait(150);
+  assert.deepStrictEqual(await open(), a, 'Space toggles back');
+  assert.strictEqual(await page.evaluate(() => location.hash), '', 'no navigation');
+  // Tab order through a parent row: chevron, then its link, then the next row's chevron.
+  await page.keyboard.press('Tab');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.getAttribute('href')), '#7-section-7', 'Tab goes from the chevron to its link');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await page.evaluate((sel) => document.activeElement === document.querySelector(sel), tw), 'Shift+Tab goes back to the chevron, not the summary');
 });
 check('desktop: Expand all / Collapse all', DESKTOP, async (page) => {
   await page.click('#toc-expand-all');
@@ -763,7 +828,10 @@ check('sidebar: a scroll, a resize or a second click mid-slide lands the toggle 
     const s = document.querySelector('.reader-sidebar');
     r({ anim: s.getAttribute('data-toc-anim'), hold: s.hasAttribute('data-toc-hold'), collapsed: document.body.hasAttribute('data-toc-collapsed'),
       w: Math.round(s.getBoundingClientRect().width), clip: getComputedStyle(s).clipPath,
-      running: document.querySelector('.page-layout').getAnimations({ subtree: true }).filter((a) => a.playState === 'running' || a.playState === 'paused').length });
+      // A TOC chevron turning (v3.38.0, the accordion following the resized
+      // reading line) is not the slide.
+      running: document.querySelector('.page-layout').getAnimations({ subtree: true }).filter((a) => (a.playState === 'running' || a.playState === 'paused') &&
+        !(a.effect && a.effect.target && a.effect.target.closest('.toc-twisty'))).length });
   })));
   // The first frame in which a slide is running (its pending start resolved,
   // not finished): the scroll and the second click land right there, in the
@@ -916,32 +984,42 @@ check('sidebar D1: the TOC tools follow Contents and show on hover or keyboard f
   assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown while focus is in the header');
 });
 
-check('sidebar D1: the TOC is a left track (no caret, 14 / 28px indent, blue active edge)', DESKTOP, async (page) => {
+// v3.38.0: the track is a parent row's summary (its chevron sits between the
+// track and the text) and a leaf's link; text 14px further right per level.
+check('sidebar D1: the TOC is a left track (chevron on parents, 14px per level, blue active edge)', DESKTOP, async (page) => {
   await page.click('#toc-expand-all');
   const s = await page.evaluate(() => {
     const top = document.querySelector('.toc > .toc-list > .toc-item.toc-parent > details > summary > a');
-    const sub = document.querySelector('.toc-list-level-2 > .toc-item > a, .toc-list-level-2 > .toc-item > details > summary > a');
+    const sub = document.querySelector('.toc-list-level-2 > .toc-item:not(.toc-parent) > a');
     const nested = getComputedStyle(document.querySelector('.toc details > .toc-list'));
     const c = (e) => getComputedStyle(e);
+    const textLeft = (a) => { const r = document.createRange(); r.selectNodeContents(a); return r.getBoundingClientRect().left; };
+    const sum = top.closest('summary');
+    const tw = sum.querySelector(':scope > .toc-twisty');
     return {
-      caret: getComputedStyle(top.closest('summary'), '::before').display,
-      border: c(top).borderLeftWidth + ' ' + c(top).borderLeftStyle, radius: c(top).borderTopLeftRadius,
-      pad: [c(top).paddingTop, c(top).paddingBottom], indent: [c(top).paddingLeft, c(sub).paddingLeft],
-      nested: [nested.borderLeftWidth, nested.marginLeft, nested.paddingLeft],
-      x: [top.getBoundingClientRect().left, sub.getBoundingClientRect().left],
+      track: c(sum).borderLeftWidth + ' ' + c(sum).borderLeftStyle, linkBorder: c(top).borderLeftWidth,
+      leaf: c(sub).borderLeftWidth + ' ' + c(sub).borderLeftStyle, radius: c(sum).borderTopLeftRadius,
+      pad: [c(top).paddingTop, c(top).paddingBottom], nested: [nested.borderLeftWidth, nested.marginLeft, nested.paddingLeft],
+      x: [sum.getBoundingClientRect().left, sub.getBoundingClientRect().left],
+      text: textLeft(sub) - textLeft(top),
+      tw: tw && { shown: c(tw).display !== 'none' && tw.getBoundingClientRect().width > 0, l: tw.getBoundingClientRect().left - sum.getBoundingClientRect().left,
+        r: tw.getBoundingClientRect().right, t: textLeft(top) },
     };
   });
-  assert.deepStrictEqual({ caret: s.caret, border: s.border, radius: s.radius, pad: s.pad, indent: s.indent, nested: s.nested },
-    { caret: 'none', border: '2px solid', radius: '0px', pad: ['4px', '4px'], indent: ['14px', '28px'], nested: ['0px', '0px', '0px'] });
+  assert.deepStrictEqual({ track: s.track, linkBorder: s.linkBorder, leaf: s.leaf, radius: s.radius, pad: s.pad, nested: s.nested },
+    { track: '2px solid', linkBorder: '0px', leaf: '2px solid', radius: '0px', pad: ['4px', '4px'], nested: ['0px', '0px', '0px'] });
   assert.ok(Math.abs(s.x[0] - s.x[1]) <= 0.5, 'one track: every level starts on the same edge, ' + s.x);
+  assert.ok(Math.abs(s.text - 14) <= 0.5, 'a child row\'s text starts 14px right of its parent\'s, got ' + s.text);
+  assert.ok(s.tw && s.tw.shown, 'the parent row shows its chevron');
+  assert.ok(s.tw.r <= s.tw.t + 0.5, 'the chevron sits left of the text ' + JSON.stringify(s.tw));
   await page.click('.toc-list a[href="#2-section-2"]', { position: { x: 24, y: 10 } });
   await wait(400);
-  const act = await page.$eval('.toc a.is-active', (a) => { const c = getComputedStyle(a); return [a.getAttribute('href'), c.color, c.backgroundColor, c.borderLeftColor]; });
+  const act = await page.$eval('.toc a.is-active', (a) => { const c = getComputedStyle(a); const t = getComputedStyle(a.closest('summary') || a); return [a.getAttribute('href'), c.color, c.backgroundColor, t.borderLeftColor]; });
   assert.deepStrictEqual(act, ['#2-section-2', 'rgb(9, 105, 218)', 'rgba(0, 0, 0, 0)', 'rgb(9, 105, 218)']);
   const row = await box(page, '.toc-list a[href="#3-section-3"]');
   await page.mouse.move(row.l + 30, row.cy);
   await wait(200);
-  const hov = await page.$eval('.toc-list a[href="#3-section-3"]', (a) => { const c = getComputedStyle(a); return [c.color, c.backgroundColor, c.borderLeftColor]; });
+  const hov = await page.$eval('.toc-list a[href="#3-section-3"]', (a) => { const c = getComputedStyle(a); return [c.color, c.backgroundColor, getComputedStyle(a.closest('summary')).borderLeftColor]; });
   assert.deepStrictEqual(hov, ['rgb(31, 35, 40)', 'rgba(0, 0, 0, 0)', 'rgb(201, 206, 212)']);
 });
 
@@ -1038,7 +1116,9 @@ check('sidebar: dark mode themes the pill, the track, the active row and the rai
   const open = await page.evaluate(() => {
     const c = (sel) => getComputedStyle(document.querySelector(sel));
     return { panel: c('.reader-sidebar').backgroundColor, pill: c('#doc-search-input').backgroundColor, pillEdge: c('#doc-search-input').borderTopColor,
-      row: c('.toc-list a[href="#3-section-3"]').borderLeftColor, active: [c('.toc a.is-active').color, c('.toc a.is-active').borderLeftColor] };
+      // 3 and 2 are parent rows: their track is the summary (v3.38.0).
+      row: c('.toc-list li:has(> details > summary > a[href="#3-section-3"]) > details > summary').borderLeftColor,
+      active: [c('.toc a.is-active').color, getComputedStyle(document.querySelector('.toc a.is-active').closest('summary')).borderLeftColor] };
   });
   assert.deepStrictEqual(open, { panel: 'rgba(0, 0, 0, 0)', pill: 'rgb(42, 42, 45)', pillEdge: 'rgb(56, 57, 60)', row: 'rgb(56, 57, 60)', active: ['rgb(110, 168, 245)', 'rgb(110, 168, 245)'] });
   await collapseRail(page);
@@ -1125,7 +1205,7 @@ check('phone: a stored collapsed state leaves the drawer as it was (panel, paddi
     const r = s.getBoundingClientRect();
     const c = getComputedStyle(s);
     return { w: r.width, top: r.top, bg: c.backgroundColor, pad: c.padding, toggle: getComputedStyle(document.getElementById('toc-collapse-toggle')).display,
-      rail: getComputedStyle(document.querySelector('.toc-rail')).display, caret: getComputedStyle(document.querySelector('.toc summary'), '::before').display,
+      rail: getComputedStyle(document.querySelector('.toc-rail')).display, caret: getComputedStyle(document.querySelector('.toc .toc-twisty')).display,
       pill: getComputedStyle(document.getElementById('doc-search-input')).borderTopLeftRadius, search: getComputedStyle(document.querySelector('.reader-tools')).display };
   });
   await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
@@ -2582,6 +2662,38 @@ check('desktop: baked sequence arrowheads stay visible in dark', DESKTOP, async 
   }, CONTRAST_JS);
   assert.ok(r.seen > 0, 'guard: filled marker shapes were found ' + JSON.stringify(r));
   assert.deepStrictEqual(r.bad, [], 'invisible baked arrowheads');
+});
+// v3.38.0 (owner choice A): a branch the reader opens with its chevron stays
+// open while the reading line moves on (the accordion closes only what it
+// opened itself); an active-path branch the reader closes stays closed until
+// the reading moves into another section; Collapse all forgets both.
+check('desktop: the accordion keeps what the reader opened or closed with a chevron', TRACK_VIEW, async (page) => {
+  await page.goto(TRACK_URL, { waitUntil: 'load' }); await wait(500);
+  const tw = (n) => '.toc-list li:has(> details > summary > a[href="#' + n + '-section-' + n + '"]) > details > summary > .toc-twisty';
+  const open = (n) => page.$eval(tw(n), (b) => b.closest('details').open);
+  const readAt = async (id) => {
+    await page.evaluate((h) => { const el = document.getElementById(h); window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 40); }, id);
+    await wait(500);
+    return page.evaluate(() => (document.querySelector('.toc-list a.is-active') || {}).getAttribute('href'));
+  };
+  assert.strictEqual(await readAt('2-1-sub-2-1'), '#2-1-sub-2-1', 'reading 2.1');
+  assert.deepStrictEqual([await open(2), await open(9)], [true, false], 'guard: the accordion opened 2, 9 is closed');
+  await page.click(tw(9)); await wait(200);
+  assert.strictEqual(await open(9), true, 'the chevron opened 9');
+  assert.strictEqual(await readAt('4-2-sub-4-2'), '#4-2-sub-4-2', 'reading 4.2');
+  assert.deepStrictEqual([await open(2), await open(4), await open(9)], [false, true, true], 'the accordion closed 2 (its own) and kept 9 (the reader\'s)');
+  // The reader closes the active path's branch: a resize (same section) leaves it closed.
+  await page.click(tw(4)); await wait(200);
+  assert.strictEqual(await open(4), false, 'the chevron closed 4');
+  await page.setViewportSize({ width: TRACK_VIEW.width - 40, height: TRACK_VIEW.height }); await wait(500);
+  assert.strictEqual(await page.evaluate(() => (document.querySelector('.toc-list a.is-active') || {}).getAttribute('href')), '#4-2-sub-4-2', 'still reading 4.2');
+  assert.strictEqual(await open(4), false, 'a resize does not reopen what the reader closed');
+  assert.strictEqual(await readAt('5-1-sub-5-1'), '#5-1-sub-5-1', 'reading 5.1');
+  assert.deepStrictEqual([await open(4), await open(5), await open(9)], [false, true, true], 'a new section opens its own path as before');
+  await page.click('#toc-collapse-all'); await wait(150);
+  assert.strictEqual(await open(9), false, 'Collapse all closes the reader\'s branch too');
+  assert.strictEqual(await readAt('6-1-sub-6-1'), '#6-1-sub-6-1', 'reading 6.1');
+  assert.deepStrictEqual([await open(5), await open(6), await open(9)], [false, true, false], 'after Collapse all the accordion is plain again');
 });
 check('desktop: with reduced motion the TOC centres its row at once', TRACK_VIEW, async (page) => {
   await page.goto(TRACK_URL, { waitUntil: 'load' }); await wait(500);

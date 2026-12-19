@@ -377,7 +377,17 @@ check('toc: a single H1 title is not a TOC row; its sections are the top level',
   const { html } = render(SIDE_MD);
   const toc = html.slice(html.indexOf('<nav class="toc"'), html.indexOf('</nav>'));
   assert.ok(!toc.includes('href="#doc"'), 'title row removed');
-  assert.match(toc, /<ul class="toc-list toc-list-level-1">\s*<li class="toc-item toc-level-1 toc-parent">\s*<details>\s*<summary><a href="#1-alpha"/);
+  assert.match(toc, /<ul class="toc-list toc-list-level-1">\s*<li class="toc-item toc-level-1 toc-parent">\s*<details>\s*<summary tabindex="-1"><button type="button" class="toc-twisty" aria-expanded="false" aria-label="[^"]*" title="展開／收合"><svg[^>]*><path d="m9 18 6-6-6-6"\/><\/svg><\/button><a href="#1-alpha"/);
+});
+// v3.38.0: one chevron per parent row, none on a leaf.
+check('toc: every parent row has its chevron button and no leaf has one', async () => {
+  const { html } = render(['# One', '', '## One A', '', '### One A i', '', 'x', '', '## One B', '', 'y', '', '# Two', '', 'z', '']);
+  const toc = html.slice(html.indexOf('<nav class="toc"'), html.indexOf('</nav>'));
+  const parents = (toc.match(/<li class="toc-item[^"]*toc-parent">/g) || []).length;
+  const twisties = (toc.match(/class="toc-twisty"/g) || []).length;
+  assert.strictEqual(parents, 2, 'One and One A are parents');
+  assert.strictEqual(twisties, parents, 'one chevron per parent');
+  assert.ok(!/<li class="toc-item toc-level-\d">(?:(?!<\/li>)[\s\S])*toc-twisty/.test(toc), 'no leaf carries a chevron');
 });
 check('toc: a document with several H1s keeps every H1 row', async () => {
   const { html } = render(['# One', '', '## One A', '', 'x', '', '# Two', '', '## Two A', '', 'y', '']);
