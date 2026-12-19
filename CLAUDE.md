@@ -137,6 +137,24 @@ swaps the characters between two burst snapshots and moves the next input out of
 Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
 `paste-md.js`'s `plainTextAsMarkdown(`.
 
+**TOC chevrons (v3.38.0, approved preview 9RzX26q77iiYbrDGmsgiYd, option A).** `renderTocNodes(` writes every parent row as
+`<li class="toc-item … toc-parent"><div class="toc-row"><button class="toc-twisty" aria-expanded aria-controls="toc-sub-<id>"
+aria-label="<title> 的子節">` + `READER_ICONS.chevron` + the link `</div><details><summary hidden></summary><ul … id="toc-sub-<id>">`;
+a leaf is `li > a` as before. The row is OUTSIDE the `<details>` (which keeps only the open state and the child list): a link or a
+button inside a `<summary>` is axe's serious `nested-interactive`, and main had that on every parent row until the README demo's H3s
+made the a11y checks see one. So a parent's link is `li > .toc-row > a` (never `details > summary > a`), its branch is the row's
+`nextElementSibling` (`tocBranchOf(` / `tocRowOf(` / `tocKey(` in the runtime). The reader runtime's delegated click toggles the
+branch (never the link); a capture `toggle` listener plus `syncTocTwisties(` (after `__md2docRefreshToc`) keep `aria-expanded` true
+to `details.open` whatever opened it, and the chevron's turn is CSS on `[aria-expanded="true"]`. The desktop track (`border-left`)
+is on a `.toc-row` and a leaf's `a`, text 14px further per level; the drawer's rows are at least 40px and the button 40px wide (it
+lies over the link's 8px padding). Accordion (owner choice): `tocManualOpen` / `tocManualClosed`, keyed by the row's href so they
+survive the outline refresh: `collapseOtherTocDetails(` keeps what a chevron opened (and the branches holding it),
+`expandTocAncestors(` skips an active-path branch a chevron closed until `syncActiveHeading` moves to another section; Collapse all
+clears both. The edit page's `wireOutlineJumps(` prevents the chevron's mousedown (the caret stays). Rows: `toc:` / `desktop: a
+chevron` / `desktop: the chevron is a keyboard button` / `desktop: the accordion keeps` / `phone: tapping a section chevron` in
+reader-click, `v3380 toc` in editor-click, the markup rows in reader-design and md2doc.test, and both axe scans (the demo now has
+parent rows).
+
 **Formulas, footnote text and 文件資訊 edited in place (v3.29.0, approved preview X94XUfMDx519XZ6gWXeLY7).**
 - *Inline `$…$`*: on the edit page `renderMarkdown` draws each as one chip (the `inlineKatex` renderer under
   `inlineMathChips`, set beside `blockMathText`): `span.ed-math[data-md2doc-math="<source as written>"][contenteditable=false]`,
