@@ -1,0 +1,169 @@
+# Edit page features
+
+Split out of `CLAUDE.md` (its former Repo Layout section) on 2026-12-19, text unchanged. Read this file before touching screenshot mode, outline and keys, TOC chevrons, in-place editing of formulas, footnotes, 文件資訊, quotes and lists, the edit-mode list renderer.
+
+**Edit-page screenshot mode (v3.21.1; trigger moved in v3.21.3).** The reader's own
+`#capture-mode-toggle` (📷 in the outline's `.toc-header-actions`, beside Expand / Collapse all; on a
+phone inside the drawer the toolbar's ☰ opens) is drawn on the edit page too, marked
+`data-edit-capture`: the reader runtime skips its own click listener for a button with that
+attribute, and `client.js`'s delegated `isCaptureToggle(` click listener (its mousedown is
+`preventDefault`ed like a toolbar button's, so the caret stays put) calls `enterCaptureMode(`: one
+path per page. The toolbar has no `capture` item since v3.21.3 (22 buttons; 23 since v3.26.0's `export`; 25 since v3.27.0 added 尋找與取代 and 鍵盤快捷鍵). `enterCaptureMode(` resolves the open session
+(`switchAwayFrom()`), takes focus AND the selection off the page (a selection left in a block took a
+CDP IME composition with focus on BODY), then calls the reader runtime's `setCaptureMode` through
+`window.__md2docSetCaptureMode`. `captureGuard(` (window, capture phase) swallows every key, press,
+paste and drop while `body[data-capture-mode]` is set; Esc runs `exitCaptureMode(`, which puts the
+caret back with `restoreCaretForSave()` and the scroll position back. The CSS that hides the editor's
+chrome sits beside `.page-layout { padding-top: var(--ed-toolbar-h); }` in `editModeLayoutCss`.
+
+**Edit-page outline and keys (v3.24.0).** `/api/render` answers `{ parts, blocks, toc }`: `toc` is
+`renderMarkdown`'s `liveToc` (the TOC list HTML from `renderTocNodes`, the chapters flag, the search
+sections). `client.js`'s `scheduleOutlineRefresh(` (debounced, after a render lands in `rerenderAll`)
+hands it to the reader runtime's `window.__md2docRefreshToc`, which swaps `.toc > .toc-list` in place
+and rebuilds `tocLinks` / `sections` / the rail (`buildTocRail(`); the reader page never calls it.
+`wireOutlineJumps(` keeps a TOC press from taking the caret and scrolls the heading itself
+(`.content [id] { scroll-margin-top: calc(var(--ed-toolbar-h) + 12px) }` in `editModeLayoutCss`).
+Typed inline Markdown: `inline-md.js`'s pure `typedInlineMark(` decides, `wireInlineShortcuts(`
+swaps the characters between two burst snapshots and moves the next input out of the new mark
+(`moveTypedOutOfMark(`). Block keys: `blockKeysKeydown(` (Ctrl+Shift+↑/↓ through `performBlockDrop`,
+Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
+`paste-md.js`'s `plainTextAsMarkdown(`.
+
+**TOC chevrons (v3.38.0, approved preview 9RzX26q77iiYbrDGmsgiYd, option A).** `renderTocNodes(` writes every parent row as
+`<li class="toc-item … toc-parent"><div class="toc-row"><button class="toc-twisty" aria-expanded aria-controls="toc-sub-<id>"
+aria-label="<title> 的子節">` + `READER_ICONS.chevron` + the link `</div><details><summary hidden></summary><ul … id="toc-sub-<id>">`;
+a leaf is `li > a` as before. The row is OUTSIDE the `<details>` (which keeps only the open state and the child list): a link or a
+button inside a `<summary>` is axe's serious `nested-interactive`, and main had that on every parent row until the README demo's H3s
+made the a11y checks see one. So a parent's link is `li > .toc-row > a` (never `details > summary > a`), its branch is the row's
+`nextElementSibling` (`tocBranchOf(` / `tocRowOf(` / `tocKey(` in the runtime). The reader runtime's delegated click toggles the
+branch (never the link); a capture `toggle` listener plus `syncTocTwisties(` (after `__md2docRefreshToc`) keep `aria-expanded` true
+to `details.open` whatever opened it, and the chevron's turn is CSS on `[aria-expanded="true"]`. The desktop track (`border-left`)
+is on a `.toc-row` and a leaf's `a`, text 14px further per level; the drawer's rows are at least 40px and the button 40px wide (it
+lies over the link's 8px padding). Accordion (owner choice): `tocManualOpen` / `tocManualClosed`, keyed by the row's href so they
+survive the outline refresh: `collapseOtherTocDetails(` keeps what a chevron opened (and the branches holding it),
+`expandTocAncestors(` skips an active-path branch a chevron closed until `syncActiveHeading` moves to another section; Collapse all
+clears both. The edit page's `wireOutlineJumps(` prevents the chevron's mousedown (the caret stays). Rows: `toc:` / `desktop: a
+chevron` / `desktop: the chevron is a keyboard button` / `desktop: the accordion keeps` / `phone: tapping a section chevron` in
+reader-click, `v3380 toc` in editor-click, the markup rows in reader-design and md2doc.test, and both axe scans (the demo now has
+parent rows).
+
+**Formulas, footnote text and 文件資訊 edited in place (v3.29.0, approved preview X94XUfMDx519XZ6gWXeLY7).**
+- *Inline `$…$`*: on the edit page `renderMarkdown` draws each as one chip (the `inlineKatex` renderer under
+  `inlineMathChips`, set beside `blockMathText`): `span.ed-math[data-md2doc-math="<source as written>"][contenteditable=false]`,
+  so a paragraph (heading, item, cell, footnote text) holding a formula stays armed (before, its KaTeX markup made it
+  unsupported and the whole paragraph opened as a raw box). `inline-md.js` writes the chip back verbatim
+  (`mathChipPiece(`) and `settleMathChips(` adds ONE space where the inline rule would otherwise not read it as a
+  formula (a `$` right after a Latin letter or digit, or one of those right after it; not at the start or end of a mark's
+  or link's own content, which marked lexes on its own). The inline rule is md2doc's own since 3C (owner decision):
+  `inlineMathExtension(` / `INLINE_MATH_RULE` in `lib/md2doc.js`, marked-katex-extension's rule plus
+  `CJK_MATH_NEIGHBOUR` (CJK characters, fullwidth punctuation) on both sides, so `寬度$W$為` is math in the reader, the
+  PDF and the edit page; the extension's own inline rule is filtered out, its block rule kept. inline-md.js carries the
+  same class (a unit row compares the two sources). Audited when it went in: no `.md` in the repo and no test fixture
+  string rendered differently. The chip's sentinel is U+F8F1, NOT U+E000
+  (table-md.js's code-pipe placeholder). A press on a chip opens `.ed-mathpop` (`openMathChip(`): the change belongs to
+  the surface's burst (the document focusout exempts `.ed-mathpop`, like `.ed-linkbar`; `closeMathPop(` opens a burst
+  from the chip's original state when none holds the surface: a press during another edit's render lost it otherwise).
+  KaTeX for the live drawing is `GET /api/lib/katex.js` (`loadDiagramEngine('katex.js')`).
+- *`$$` blocks*: `editMathInPlace(` (from `openDegradedBlock(`), an `activeEditor` session like the in-place code edit
+  (`mathEditState`, `commitFencedRangeAndRender`, the `$$` lines kept). The raw box stays on ⠿ → MD 原始碼.
+- *Footnote text*: `.fn-def > .fn-def-t` is an ordinary armed surface of block type `footnoteDef` (one-line definitions
+  only, `footnoteDefArmable(`); `blockDepthOf(` returns its LABEL and `commitTextOf(` writes `[^label]: `. Enter / Shift+Enter
+  do nothing there, a paste lands on its one line, and `toolbar-model.js` turns the block buttons off.
+  `blockEdgeDelete` / `mergeSurfaceOf` already skip any type but paragraph / heading / li, so nothing merges into it.
+- *文件資訊*: `armFrontMatter(` redraws the card from `lines` (front-matter-edit.js), one `.ed-fm-field` per value
+  (contenteditable plaintext-only), a nested value as `.ed-fm-lock` (opens the raw box AFTER the click's dispatch,
+  `openFmRawLater(`: the click delegator runs after it with a microtask checkpoint between). A field is an
+  `activeEditor` session (`startFmEdit(` / `commitFmEdit(`) writing ONE line. Owner's A/B 3tCiHBXEuVFPaYWHMJNq2E: 1A
+  `＋ 新增欄位` adds a DOM-only row (`openFmNewRow(`, its own `activeEditor`), the name typed first, its line inserted above
+  the closing `---` when left with a name, dropped without one; 2B the row's `×` (`deleteFmRow(`, on hover; none on the last
+  field) removes the key and its nested lines. Both rewrite the block whole (`commitFmBlock(`), one undo step; an
+  emptied value stays an empty `key:`. Rows are `div.ed-fm-row` (display: contents) inside the dl. The click delegator leaves
+  `.ed-block[data-ed-fm]` and `[data-ed-math-edit]` to their own handlers, except their ⠿ / ＋.
+- CSS: every rule of the four lives in `editModeLayoutCss` (edit page only), not the shared stylesheet: shipped to the
+  reader page they cost its sidebar toggle's style recalc (15.4 vs 12.6 ms, Chromium under load) and PR #121's
+  WebKit `sidebar D1` went red twice. That check now reads the painted width every frame from the click
+  (`paintedSidebarFrames`), not at a fixed 100 ms: WebKit's first moving frame came ~95 ms after the click under load.
+- Tests: `v3290` rows in `editor-click` (both engines; the IME rows Chromium only), the `v3.29.0 in place` journey
+  scenario (one CRLF document, four edits, undo), `front-matter-edit.test.js`, rows in `inline-md.test.js` / `md2doc.test.js`.
+
+**Lists and fenced code inside a quote / callout, in place (v3.32.0, approved preview Gnp7vmRxo9F7T6jkx9rGpT, batch 1).**
+The quote stays ONE block whose `.ed-quote-body` is one surface (v3.28.0); it may now hold `<ul>` / `<ol>` (tight, inline items,
+one sublist at an item's end) and fenced code. `prepareQuoteBody(` (client.js, at arm time) writes the file's list style onto the
+body (`data-ed-list-style`, from inline-md.js's `quoteListStyleOf(`: bullet, `.`/`)`, `1. 2.` or `1. 1.`, the sublist indent,
+a list right after a paragraph) and wraps each top-level fenced `<pre>` in a `.ed-qcode` island (contenteditable=false,
+`data-ed-fence` = its lines without `> `, `data-ed-qcode` = its index). `serializeQuoteBody(` writes lists in that style and an
+island verbatim; such a body is armed only when, untouched, it writes back exactly its own lines (`canWysiwygForQuote(`).
+The keys live in `quoteLiKeydown(` / `handleQuoteKeydown(` (DOM in the burst, like the paragraph keys): Enter / Tab / Shift+Tab /
+Backspace / Delete as on a list outside; the empty-item Enter makes a paragraph after the list, and Enter in an empty LAST
+paragraph leaves the box (`settleEnterSource` + `openEdgeParagraph`). An island is the in-place code edit
+(`editCodeInPlace(` on the `.ed-qcode`): `codeBlockRange(` gives its lines (quote start + offset, `> ` prefix), the commit
+writes `quotePrefixed(` lines, the body is DISARMED while it is open (`data-ed-qcode-open`, so no surface handler's
+`closest('.ed-wys-armed')` takes the host's keys) and re-armed by `endCodeEditVisual(`. Anything else in a quote (table,
+diagram; nested quotes since v3.35.0, task items and loose items since v3.34.0) keeps MD 原始碼, and the box says why (`quoteRawReason(`, ahead of
+the hint; not when opened from ⠿ → MD 原始碼). Tests: `v3320 quote` rows in editor-click (both engines; the IME row Chromium only),
+the `v3.32.0 quote` journey scenario (CRLF, two edits, undo), rows in inline-md.test.js.
+Since v3.34.0 (owner follow-up) task lists and loose lists too: `prepareQuoteBody(` swaps the reader's disabled `<input>`
+for the editor's `.ed-li-check` (`quoteTaskBox(`; the gap after it is CSS, a typed-into item loses the space node), an item's
+text lives in its text holder (`quoteLiHost(`: the `<li>`, its one `<p>` in a loose list, `span.task-text` in a task item;
+inline-md.js `quoteItemOwn(` reads the same), Enter makes an item of the same shape (`quoteItemShell(`: an unchecked task
+item, a loose item's `<p>`), Backspace at a top-level item's start makes it a paragraph where it stands (owner decision,
+as outside: the list splits, its children rise, a numbered tail restarts at 1), a press on a box is `toggleQuoteTask(` (written first, then ONE op over the quote, caret kept,
+found again by identity and box index), and the file's `[x]` / `[X]` (`taskX`) and a loose list's blank lines are written
+back. Rows: `v3340 quote` in editor-click, the `v3.34.0 quote tasks` journey scenario.
+
+**Nested quotes in place (v3.35.0, approved preview BACzkzWkha4NPPveTbkhKq, choice A; batch 2).** A `<blockquote>` inside
+`.ed-quote-body` is part of the body's one surface (drawn by the reader's own `blockquote` rule: the grey line only), at any depth.
+`serializeQuoteBody(` (inline-md.js) writes a nested quote as a body of its own (`serializeQuoteBody(n, style)`, the root's style
+handed down) with one more column (`quoteNestLines(`), `[!NOTE]` & co. escaped; a callout inside a quote is unsupported. The file's
+`>>` spelling is `qtight` in `data-ed-list-style` (`quoteListStyleOf(srcLines, rawLines)`, which also reads list style with every
+marker off), so `quoteBlockText(md, marker, bodyEl)` takes the body: every caller passes it. `prepareQuoteBody(` now runs for any
+body holding a list, a `<pre>` or a quote, so the exact round-trip in `canWysiwygForQuote(` guards nested quotes too (a lazy line, a
+mixed spelling: MD 原始碼). Code islands are numbered in document order over every level (`quoteFenceRangesDeep(` /
+`quoteIslandPres(`); `codeBlockRange(` strips `depth` columns (`quoteStripDepth(`) and writes a prefix of every column. Keys
+(`handleQuoteKeydown(`; `quoteParaOf(` finds a paragraph at any depth): Enter in a nested quote's empty LAST paragraph moves it out
+one level (`quoteUnnestLast(`); Backspace at a nested quote's first paragraph moves it out above the rest (`quoteUnnestFirst(`);
+Backspace right after a nested quote joins its last paragraph (an empty one goes back in, `quoteJoinIntoNested(`); `> ` typed at a
+paragraph's start moves it in one level, merging with a nested quote above or below (`wireQuoteNestShortcut(` / `quoteNestPara(`).
+Tab does nothing to a paragraph (choice A; Tab stays the list's). Raw-box test rows that needed a quote opening MD 原始碼 hold
+`> # X` (a heading in a quote, same length as `> > X`) since this release. Tests: `v3350 nested quote` rows in editor-click (both
+engines; the IME row Chromium only), the `v3.35.0 nested quote` journey scenario, rows in inline-md.test.js.
+
+**Edit-mode list renderer (v3.18.0).** `renderEditModeList(` (above `renderMarkdown`, so outside
+the table's regions) walks a list token in lockstep with `lib/editor/blockmap.js`'s
+`pushListItemBlocks()`; both ask the same `continuationPlan(item)` whether an item splits. A split
+item's continuation paragraph (a second or later paragraph of the item, before, between or after its
+child lists) is a block of its own, written by `renderContinuationBlock(`:
+`data-block-type="paragraph"` **`data-list-para="1"`** `data-indent="k"` `style="--ed-indent:k"`, k
+being the parent item's depth + 1, drawn on the parent's text column by the
+`.ed-block[data-list-para="1"] > p` rule. The list's `data-list-loose` comes from
+`listLooseIgnoringContinuations(` (blockmap.js): a continuation's own blank lines do not make the list
+loose, the blank line between an item's last content and its next sibling does. In `client.js` such a
+block is an li-family block that is not an item (`liAttrs()` → `cont: true`, `isListParaEl()`), and
+its record carries `listPara: true`. The reader view is untouched.
+
+Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since v3.13.0, the next one since v3.15.0, the next one since v3.17.0, the next one since v3.17.3, the next one since v3.21.1, the next two since v3.22.1, the next one since v3.22.0, the next one since v3.27.0, the next four since v3.28.0, the next one since v3.29.0, the next two since v3.30.0, the next one since v3.31.0, the last one since v3.36.0):
+
+| File | Purpose | Anchor |
+|---|---|---|
+| `lib/highlight.js` | Fenced-code syntax colour at render time (highlight.js core + the registered languages); `renderer.code` calls it | `function highlightCode(` |
+| `lib/editor/icons.js` | The Lucide icons the editor draws (UMD: `window.md2docIcons`, injected by `lib/editor/server.js`) | `function svg(name, size)` |
+| `lib/editor/wave-canvas.js` | The wave editor's canvas, drawn by the WaveDrom engine itself (`RenderWaveForm` at scale 1.5, dark recolour via `window.md2docTheme.recolourSvg`), plus the client-coordinate bridge the interaction layer uses (`cellAt`, `boundaryAt`, `cellRectClient`, `anchorClient`, `labelBoxes`, `overflow`). Injected by `lib/editor/server.js` as `window.__md2docWave['wave-canvas.js']`; tested by `test/wave-canvas.test.js` (Playwright, in `test:browser`) | `function createCanvas(opts)` |
+| `lib/wave-overflow.js` | Data-label width estimate (Helvetica AFM table) and the labels wider than their segment: the CLI's stderr overflow warning (`renderMarkdown`'s `warnWaveOverflow` option) and the editor's 「改每拍 K×」 suggestion. In the browser it lands at `window.__md2docWave['wave-overflow.js']` (the server's CommonJS shim) | `function overflowOf(doc)` |
+| `lib/editor/block-catalog.js` | The block catalogue behind the editor's "/" menu (＋ and the toolbar's 在上方／在下方插入 open the same menu): the 25 items in five groups (基本 / 清單 / 區塊 / 提示框 / 圖表; 16 in four until v3.27.0), the menu filter (case-insensitive prefix match on each word of an item's label and keywords), the empty skeleton each item writes (`TABLE_SKELETON` is the one 3 × 2 table for every entry point), and the Markdown-shortcut matcher (`matchShortcut`, `shortcutLines`). Pure UMD, no DOM: `window.md2docBlockCatalog`, injected by `lib/editor/server.js` the same way as `convert-md.js`, interpolated raw into a `<script>` (so never a closing script tag in it); tested by `test/block-catalog.test.js` | `function filterSlashItems(` |
+| `lib/editor/code-edit.js` | The pure core of the editor's in-place code editing, no DOM and no editor state: the language table (`CODE_LANGS`, equal to `lib/highlight.js`'s registered list; a unit row keeps them in step) with `langLabel` / `filterLangs` / `setFenceLang` for the language chip and menu; `parseFence` / `buildFence` for the fence around the body (the fence is lengthened past any backtick run in the body, char and info string kept); `newlineWithIndent` (Enter keeps the indent) and `indentLines` (Tab / Shift+Tab); and `TextHistory`, the edit's own Ctrl+Z stack. UMD: `window.md2docCodeEdit`, injected by `lib/editor/server.js` the same way as `block-catalog.js`, so never a closing script tag in it; tested by `test/code-edit.test.js` | `function buildFence(` |
+| `lib/editor/dot-preview.js` + `lib/editor/dot-worker.js` | The Graphviz preview's worker thread: `dot-preview.js` keeps one `worker_threads` Worker alive (created on the first preview, `unref`'d while idle, recreated after a crash) and hands each source to `dot-worker.js`, which calls `renderDotSvg` off the main thread, so a large diagram's layout never blocks the editor server. An engine error comes back as an ordinary Error (the server answers 422); a dead worker is flagged `crashed` (the server answers 500). `/api/preview` is the only caller; tested by the `graphviz worker` row in `test/editor-server.test.js` | `function createDotPreview(` |
+| `lib/editor/settings.js` | The edit page's remembered theme, kept server-side in `settings.json` under `MD2DOC_CONFIG_DIR` or `~/.md2doc` (the home folder, not the Windows portable folder, which the next zip replaces). The editor's port is random, so its origin and its localStorage change every session; `createEditorServer({ configDir })` writes the stored theme onto the served page's `<html>` (`withStoredTheme(` in `server.js`, which also swaps the localStorage boot script for `window.__md2docThemeStore='server'`), and `lib/theme/runtime.js` then posts a toggle to `POST /api/theme`. Only `lib/editor/cli.js` passes a `configDir`; a server built without one (every test that does not ask for it) keeps the old localStorage behaviour and answers `/api/theme` 404. The reader page is untouched | `function writeTheme(` |
+| `lib/chromium.js` (v3.22.1) | How md2doc starts headless Chromium (PDF, the Mermaid and draw.io bakes): sandboxed unless root on Linux, `MD2DOC_NO_SANDBOX=1`, or a sandboxed launch failed on Linux (retried once without); and `noBrowserMessage(`, the CLI's one-line `[ERROR]` when no browser starts for a PDF | `function launchChromium(` |
+| `lib/utf8.js` (v3.22.1) | `isUtf8Bytes(`: the editor refuses to open or save a file that is not UTF-8 (GET /edit 422, /api/save 422 `not-utf8`), the CLI render warns | `function isUtf8Bytes(` |
+| `lib/wsl-path.js` (v3.22.0) | `isWslUncPath(` (a `\\wsl.localhost\…` / `\\wsl$\…` path, either slash, with or without `\\?\UNC\`) and `inputNotFoundMessage(` (bin's "input not found", plus the hint that Windows cannot follow a WSL symlink: measured lstat EISDIR / read ENOENT on WSL 1 and 2). `lib/editor/server.js`'s `writeDocument(` saves such a file IN PLACE (tmp copy first, then `r+` write + truncate through the file's own handle, tmp removed after), because the usual tmp + rename through the WSL file server gave a new inode with the default mode (640 → 644 measured) and Windows cannot chmod it back; elsewhere it keeps the rename and, off Windows, copies the old mode onto the tmp first. Since v3.22.1 it also resolves a symlink first (the link stays a link), writes a file with more than one hard link in place too, refuses a read-only file (`EREADONLY`, `/api/save` 403), and fsyncs the tmp and (POSIX) the folder. `/api/save`'s conflict guard is the mtime compare PLUS `baselineHashes` (SHA-256 of the bytes each baseline mtime was handed out with): same mtime, different bytes (`touch -r`) is a 409 | `function isWslUncPath(` |
+| `lib/editor/find-md.js` (v3.27.0) | The pure core of the edit page's 尋找與取代 (Ctrl+F / Ctrl+H, the toolbar's 🔍): `visibleText(src, kind)` builds a block's text as a reader sees it from its Markdown source (markers, URLs, images, raw HTML tags and inline math left out) with a map from each visible character back to its source offset; `findAll` (case / whole-word options), `sourceRange` and `replaceMatches`, which writes a replacement only where the match maps to consecutive source characters (never across a marker, an escape or an entity). Code blocks and Mermaid / Graphviz / WaveDrom / math sources are searched and replaced too (`kindOf`); a rule and a raw HTML block are not. The client (`computeFindMatches(` in `client.js`) marks the DOM with the CSS Custom Highlight API when a block's DOM text gives the same matches, and marks the whole block otherwise; a replacement is one `commitRangeEdit` (one undo step). UMD: `window.md2docFindMd` (reads `window.marked`, so it is injected after `MARKED_SRC`), never a closing script tag in it; tested by `test/find-md.test.js` | `function visibleText(` |
+| `lib/spec-syntax.js` (v3.28.0) | Front matter (a `---` block at byte 0 of simple `key: value` lines → one `frontMatter` token), footnotes (`footnoteDef` block token, `footnoteRef` inline token only when its id is defined) and callouts (a blockquote whose first line is `[!NOTE]` … gets `callout`), installed on marked's shared registry at require time like `lib/task-items.js`. Required by BOTH `lib/md2doc.js` and `lib/editor/blockmap.js`, so the two lex the same blocks; `blockmap.js`'s dropped-definition step skips a `[^id]:` line (it is a token, not a link definition). The byte-0 test is `Lexer.prototype.lex` recording the document it was given (`md2docDoc`). Footnote numbering is per render (`beginFootnotes` / `endFootnotes` around the synchronous parse, like `blockMathText`) | `function parseFrontMatter(` |
+| `lib/section-copy.js` (v3.28.0) | 複製此節: puts a section on the clipboard as text/html (computed styles inlined, svg → PNG through a canvas, images as data URIs; an svg the canvas refuses, e.g. Mermaid's foreignObject labels, stays svg) and text/plain (Markdown) in ONE `ClipboardItem` created inside the click. UMD: inlined into the reader page after the runtime (`installReader()`, data in `#md2doc-section-source`) and injected into the edit page by `server.js` (`window.md2docSectionCopy`), so never a closing script tag in it | `function copySection(` |
+| `lib/editor/renumber.js` (v3.28.0) | 重新編號標題's pure planner (`planRenumber`) and its two messages; `client.js`'s `renumberHeadingsViaMenu(` applies the plan as ONE `commitFencedRangeAndRender` op (one undo step). Tested by `test/renumber.test.js` | `function planRenumber(` |
+| `lib/spec-template.js` (v3.28.0) | `md2doc --new`'s template text (the owner-approved content verbatim, date = local today) | `function specTemplate(` |
+| `lib/editor/front-matter-edit.js` (v3.29.0) | 文件資訊 edited in place, the pure core: `fieldsOf(blockLines)` (each key with its line index in the block, nested values and comments kept out; the key / close patterns equal `spec-syntax.js`'s, a unit row compares them) and `fieldLine(key, value)` (one `key: value` line, double-quoted only where YAML would read it otherwise; every written value reads back through `parseFrontMatter`). UMD: `window.md2docFrontMatterEdit`, injected by `server.js` like `block-catalog.js`, never a closing script tag in it; tested by `test/front-matter-edit.test.js` | `function fieldsOf(` |
+| `lib/editor/render-delta.js` (v3.30.0) | POST /api/render's delta against a render the page holds: `encode` / `decode` (prefix, suffix, middle of parts, blocks and TOC sections; `shiftBlockIds` for a kept suffix part), `decodesTo` (the server's proof before it sends one), `snapshot` (the page's untouchable copy of its base). UMD: `window.md2docRenderDelta`, injected by `server.js` right after patchmap.js, never a closing script tag in it; tested by `test/render-delta.test.js` | `function decodesTo(` |
+| `lib/mermaid-bake.js` (v3.30.0) | Mermaid for the edit page, drawn by the server: `createMermaidMemo` (by SHA-256 of the source, LRU, `inflight`, `idle()`, `warm`), `bakeMermaidSources` (misses drawn in the background on one page per bake browser, light then dark, ids `md2doc-mermaid-<hash>-l` / `-d`), `BAKE_BODY_STYLE` (the reader's body font, compared with the page's by a unit row). Called by `bakeEditMermaidParts(` in `lib/md2doc.js` | `function bakeMermaidSources(` |
+| `lib/node-version.js` (v3.31.0) | The Node.js floor (22.12.0, = `package.json` engines; a `cli.test.js` row compares them): `nodeTooOld(version)` and the zh-TW + English `nodeTooOldMessage(`, checked by `bin/md2doc.js` before anything else loads | `function nodeTooOld(` |
+| `lib/editor/update-notice.js` (v3.33.0) | The Windows zip's 「有新版本」, the pure core (approved preview KkuZwMgiDxKuceVPsEWrh4, option A + B-lite): `CHECK_URL` (the ONE request: GET of GitHub's latest release, sent by the edit page with `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, no version), `shouldCheck` (once a day, not while off or backing off), `readRelease` (tag + the `md2doc-win-x64-vX.Y.Z.zip` asset, github.com only), `afterResponse` / `afterFailure` (silent; 403 / 429 back off by `Retry-After` / `X-RateLimit-Reset`, a week at most), `offerOf` (newer, not `skip`ped, not snoozed by ×), `cleanPatch` (what `POST /api/update` keeps). State: settings.json's `update` object (`readUpdate` / `writeUpdate` in settings.js), read by the launcher too (`windows/launcher/src/update.rs`, no network; its field names are a contract). On only when `lib/editor/cli.js`'s `portableUpdateCheck(` sees `MD2DOC_PORTABLE` (set by `launch.rs`) and neither `MD2DOC_NO_UPDATE_CHECK=1` nor a `no-update-check` file beside md2doc.exe; then the server injects this UMD (`window.md2docUpdateNotice`) and `ED.update`. client.js draws `.ed-update` before `.page-layout` (in flow; in `CAPTURE_HIDE_EDITOR`) and the 檢查更新 switch at the shortcut sheet's foot (`buildUpdateSwitch(`). Tests: `test/update-notice.test.js`, `v3330 update` rows in editor-click (GitHub faked by `page.route`, set up in the runner's `opts.before`), `update::tests` in the launcher | `function offerOf(` |
+| `lib/editor/update-install.js` (v3.36.0) | The edit server's side of the in-place update: `installMode(` (`'install'` / `'off'` for `no-auto-install` / `MD2DOC_NO_AUTO_INSTALL=1` / no md2doc.exe / `'unwritable'`), `createInstaller(` (`start` spawns `md2doc.exe --update-download`, `status` reads `_update\progress.json` and turns a dead updater into an error, `cancel` writes `_update\cancel`, `clear`, `apply` spawns `md2doc.exe --update-apply -- <files>`), and the session notes `<configDir>/sessions/<pid>.json` (`otherSessions(`: the other documents open from the same folder, so 儲存並更新 names them). Routes `POST /api/update/{start,status,cancel,clear,apply}` in `server.js` (404 without a root, 409 when install is off); `apply` answers then ends the server (`shutdownOnce(server, 'update')`). Test seam `updateHooks` ({ spawn, alive }). Tested by `test/update-notice.test.js` and the `v3360 update` rows in editor-click | `function createInstaller(` |
