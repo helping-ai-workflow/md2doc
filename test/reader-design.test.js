@@ -332,7 +332,7 @@ check('sidebar: current location is blue and its whole path is bold', async () =
   await new Promise((r) => setTimeout(r, 500));
   const s = await page.evaluate(() => {
     const active = document.querySelector('.toc a.is-active');
-    const parent = active.closest('li').parentElement.closest('li').querySelector(':scope > details > summary > a');
+    const parent = active.closest('li').parentElement.closest('li').querySelector(':scope > .toc-row > a');
     return { bg: getComputedStyle(active).backgroundColor, color: getComputedStyle(active).color, edge: getComputedStyle(active).borderLeftColor, parentWeight: getComputedStyle(parent).fontWeight, crumb: getComputedStyle(document.querySelector('.toc-breadcrumb')).display };
   });
   await page.close();
@@ -363,10 +363,10 @@ check('sidebar: an active PARENT row keeps the active colour', async () => {
   await new Promise((r) => setTimeout(r, 500));
   const s = await page.evaluate(() => {
     const a = document.querySelector('.toc a.is-active');
-    return { inSummary: a.parentElement.tagName, text: a.textContent.trim(), color: getComputedStyle(a).color, bg: getComputedStyle(a).backgroundColor };
+    return { inSummary: a.parentElement.className, text: a.textContent.trim(), color: getComputedStyle(a).color, bg: getComputedStyle(a).backgroundColor };
   });
   await page.close();
-  assert.strictEqual(s.inSummary, 'SUMMARY', 'active row is a parent row, got ' + JSON.stringify(s));
+  assert.strictEqual(s.inSummary, 'toc-row', 'active row is a parent row (v3.38.0: its .toc-row), got ' + JSON.stringify(s));
   // v3.19.0 (issue 92): the desktop active colour (no fill).
   assert.strictEqual(s.color, 'rgb(9, 105, 218)');
   assert.strictEqual(s.bg, 'rgba(0, 0, 0, 0)');
@@ -377,7 +377,17 @@ check('toc: a single H1 title is not a TOC row; its sections are the top level',
   const { html } = render(SIDE_MD);
   const toc = html.slice(html.indexOf('<nav class="toc"'), html.indexOf('</nav>'));
   assert.ok(!toc.includes('href="#doc"'), 'title row removed');
-  assert.match(toc, /<ul class="toc-list toc-list-level-1">\s*<li class="toc-item toc-level-1 toc-parent">\s*<details>\s*<summary><a href="#1-alpha"/);
+  assert.match(toc, /<ul class="toc-list toc-list-level-1">\s*<li class="toc-item toc-level-1 toc-parent">\s*<div class="toc-row"><button type="button" class="toc-twisty" aria-expanded="false" aria-controls="toc-sub-1-alpha" aria-label="[^"]*" title="展開／收合"><svg[^>]*><path d="m9 18 6-6-6-6"\/><\/svg><\/button><a href="#1-alpha"/);
+});
+// v3.38.0: one chevron per parent row, none on a leaf.
+check('toc: every parent row has its chevron button and no leaf has one', async () => {
+  const { html } = render(['# One', '', '## One A', '', '### One A i', '', 'x', '', '## One B', '', 'y', '', '# Two', '', 'z', '']);
+  const toc = html.slice(html.indexOf('<nav class="toc"'), html.indexOf('</nav>'));
+  const parents = (toc.match(/<li class="toc-item[^"]*toc-parent">/g) || []).length;
+  const twisties = (toc.match(/class="toc-twisty"/g) || []).length;
+  assert.strictEqual(parents, 2, 'One and One A are parents');
+  assert.strictEqual(twisties, parents, 'one chevron per parent');
+  assert.ok(!/<li class="toc-item toc-level-\d">(?:(?!<\/li>)[\s\S])*toc-twisty/.test(toc), 'no leaf carries a chevron');
 });
 check('toc: a document with several H1s keeps every H1 row', async () => {
   const { html } = render(['# One', '', '## One A', '', 'x', '', '# Two', '', '## Two A', '', 'y', '']);
@@ -389,7 +399,7 @@ check('toc: Collapse all at the top of the page keeps the top level visible', as
   const page = await openPage(htmlPath);
   await page.click('#toc-collapse-all');
   await new Promise((r) => setTimeout(r, 150));
-  const visible = await page.$$eval('.toc > .toc-list > li > details > summary > a, .toc > .toc-list > li > a', (as) => as.filter((a) => a.getBoundingClientRect().height > 0).length);
+  const visible = await page.$$eval('.toc > .toc-list > li > .toc-row > a, .toc > .toc-list > li > a', (as) => as.filter((a) => a.getBoundingClientRect().height > 0).length);
   await page.close();
   assert.strictEqual(visible, 2, 'both top-level sections still visible');
 });
