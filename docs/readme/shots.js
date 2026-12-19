@@ -74,13 +74,13 @@ async function setDark(page) {
   // Reading view, light: table and block diagram.
   let page = await open(DESKTOP);
   await scrollTo(page, '2. 介面訊號', 24);
-  await shot(page, 'reader.jpg');
+  await shot(page, 'reader.jpg', undefined, 77);   // v3.38.0: the TOC's chevrons
 
   // Search: the hits are marked in the text.
   await page.fill('#doc-search-input', 'tx_ready');
   await page.press('#doc-search-input', 'Enter');
   await wait(800);
-  await shot(page, 'search.jpg', undefined, 77);
+  await shot(page, 'search.jpg', undefined, 76);   // v3.38.0: the TOC's chevrons
   await page.context().close();
 
   // Dark: timing diagram and state machine.
@@ -114,7 +114,7 @@ async function setDark(page) {
   await shot(page, 'phone.jpg');
   await page.click('#sidebar-toggle');
   await wait(600);
-  await shot(page, 'phone-toc.jpg');
+  await shot(page, 'phone-toc.jpg', undefined, 77);   // v3.38.0: the drawer's chevrons and 40px rows
   await page.context().close();
 
   // Edit mode on a scratch copy, so the screenshots never write to demo.md.

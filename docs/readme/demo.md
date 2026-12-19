@@ -41,6 +41,8 @@ digraph uart_tx {
 
 ## 4. 狀態機
 
+### 4.1 狀態圖
+
 ```mermaid
 stateDiagram-v2
   [*] --> IDLE
@@ -50,6 +52,10 @@ stateDiagram-v2
   DATA --> STOP: bit_cnt == 7
   STOP --> IDLE: tick
 ```
+
+### 4.2 狀態說明
+
+IDLE 等待 `tx_valid`；START 送起始位元；DATA 依 `bit_cnt` 送出 8 個資料位元；STOP 送停止位元後回到 IDLE。
 
 ## 5. 時序
 
@@ -68,6 +74,8 @@ stateDiagram-v2
 ```
 
 ## 6. 參考實作
+
+### 6.1 狀態暫存器
 
 ```verilog
 always_ff @(posedge clk or negedge rst_n) begin
