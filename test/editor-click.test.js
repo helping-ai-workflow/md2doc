@@ -118,6 +118,54 @@ async function uploadThenRender(page, stem, action) {
 async function delayRender(page, ms) {
   await page.route('**/api/render', async (route) => { await wait(ms); await route.continue(); });
 }
+// Holds every `/api/render` until the row calls release(): the window in
+// which a commit is in flight, closed by the test, never by a clock. Paired with
+// the page's own record of what was out when each key and press reached it
+// (duringRender() below), it states "typed while the render was out" as a fact
+// of the page. delayRender() + renderCounters could not: under load the
+// window could close before the key, and Playwright's request event, which
+// renderCounters follows, could still be on its way to node when the key had
+// been typed (measured: 4 of 480 K1 rows read `total` unchanged after W, both
+// engines, 4 parallel runners). With `fail` only the first render is held, and
+// release() answers it with a 500; every later one goes straight through.
+async function holdRenders(page, fail) {
+  await page.evaluate(() => {
+    if (window.__ecRenders) return;
+    const st = window.__ecRenders = { out: 0, events: [] };
+    const f = window.fetch;
+    window.fetch = function (input) {
+      const u = typeof input === 'string' ? input : (input && input.url) || '';
+      if (new URL(u, location.href).pathname !== '/api/render') return f.apply(this, arguments);
+      st.out++;
+      const p = f.apply(this, arguments);
+      p.then(() => { st.out--; }, () => { st.out--; });
+      return p;
+    };
+    for (const type of ['keydown', 'mousedown']) {
+      window.addEventListener(type, (e) => { st.events.push({ type, key: type === 'keydown' ? e.key : null, out: st.out }); }, true);
+    }
+  });
+  let open = false; let release; let failed = 0; let held = 0;
+  const gate = new Promise((r) => { release = r; });
+  await page.route('**/api/render', async (route) => {
+    if (open || (fail && held)) { await route.continue(); return; }
+    held++; await gate;
+    if (fail) { failed++; await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
+    await route.continue();
+  });
+  return { held: () => held, failed: () => failed, release() { open = true; release(); } };
+}
+// `/api/render` fetches the page has out right now (holdRenders()'s probe).
+const rendersOutInPage = (page) => page.evaluate(() => window.__ecRenders.out);
+// Asserts that the last keydown of `key` (or, with key null, the last
+// mousedown) reached the page while a render it had sent was still out.
+// `count` > 1 asks the same of that many last ones.
+async function duringRender(page, key, msg, count) {
+  const evs = await page.evaluate(([k, n]) => window.__ecRenders.events
+    .filter((e) => (k === null ? e.type === 'mousedown' : e.type === 'keydown' && e.key === k)).slice(-n), [key, count || 1]);
+  assert.ok(evs.length === (count || 1) && evs.every((e) => e.out > 0),
+    msg + ' (the page at ' + (key === null ? 'each press' : key) + ': ' + JSON.stringify(evs) + ')');
+}
 
 check('theme: the edit page has a theme toggle and it turns the toolbar dark', DESKTOP, async (page) => {
   const btn = page.locator('#md2doc-theme-toggle');
@@ -13573,10 +13621,11 @@ for (const key of ['Enter', 'Backspace']) {
     const top = head === undefined ? '# Doc\n\n' : head;
     check('v31713 K1: ' + key + ' in ' + label + ' emptied, W typed during the render, is kept', DESKTOP, async (page, boot) => {
       await emptySurfaceV31712(page, /comment/.test(label) ? 'Alpha ' : 'Alpha', /comment/.test(label) ? ['<!-- k -->'] : []);
-      await delayRender(page, 300);
-      const before = renderTotal(page);
+      const hold = await holdRenders(page);
+      assert.strictEqual(await rendersOutInPage(page), 0, 'no render out before ' + key);
       await page.keyboard.press(key); await page.keyboard.type('W');
-      assert.ok(renderTotal(page) > before && renderCounters.get(page).n > 0, 'W was typed while the render was out');
+      await duringRender(page, 'W', 'W was typed while the render was out');
+      hold.release();
       await renderIdle(page);
       assert.strictEqual(await saveAndRead(page, boot), top + want, 'the bytes on disk');
     }, { md: top + body });
@@ -13770,10 +13819,11 @@ check('v31714 K4: Ctrl+S with no edit in a quote box keeps the box open', DESKTO
 check('v31714 K4: Ctrl+S in a quote box, W typed during the commit render, is kept', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.type('x'); await wait(100);
-  await delayRender(page, 300);
-  const before = renderTotal(page);
+  const hold = await holdRenders(page);
+  assert.strictEqual(await rendersOutInPage(page), 0, 'no render out before Ctrl+S');
   await page.keyboard.press('Control+s'); await page.keyboard.type('W');
-  assert.ok(renderTotal(page) > before && renderCounters.get(page).n > 0, 'W was typed while the render was out');
+  await duringRender(page, 'W', 'W was typed while the render was out');
+  hold.release();
   await renderIdle(page); await wait(900);
   assert.deepStrictEqual(await rawStateV31714(page), { value: '> # AlphaxW', caret: 11, focused: true });
   assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # AlphaxW\n\nNext.\n', 'the bytes on disk');
@@ -13927,7 +13977,7 @@ for (const [label, md, open, press, want] of V31714_I1_ROWS) {
     page.on('response', (r) => { if (new URL(r.url()).pathname === '/api/save') answered++; });
     if (press === 'lang chip') { await page.locator('.content pre').last().hover(); await wait(250); }
     if (press === 'table add-row bar') await hoverFirstBodyCell(page);
-    await delayRender(page, 600);
+    const hold = await holdRenders(page);
     await page.keyboard.press('Control+s');
     if (press === 'quote') {
       const b = await page.locator('.content blockquote').last().boundingBox();
@@ -13939,8 +13989,9 @@ for (const [label, md, open, press, want] of V31714_I1_ROWS) {
       assert.ok(b, 'the language chip of the second block is showing');
       await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
     }
-    assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+    await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
     await page.keyboard.type('W');
+    hold.release();
     await renderIdle(page);
     const deadline = Date.now() + 15000;
     while (sent === 0 || answered < sent) {
@@ -14067,12 +14118,13 @@ for (const [open, press, early] of V31715_K7_ROWS) {
     await openForV31715(page, open);
     await page.keyboard.type('x'); await wait(100);
     const c = saveCounterV31715(page);
-    await delayRender(page, 600);
+    const hold = await holdRenders(page);
     await page.keyboard.press('Control+s');
     if (early) await page.keyboard.type('q');
     await pressStartingParagraphV31715(page, press);
-    assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+    await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
     await page.keyboard.type('W');
+    hold.release();
     await savesAnsweredV31715(page, c, 'the Ctrl+S');
     await wait(300); await renderIdle(page);
     const seen = { notice: await noticeText(page), blocks: await blockList(page), caret: await caretNow(page) };
@@ -14112,11 +14164,12 @@ check('v31715 K8: Ctrl+S in a quote box superseded by an Enter elsewhere, every 
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.type('x'); await wait(100);
   const c = saveCounterV31715(page);
-  await delayRender(page, 800);
+  const hold = await holdRenders(page);
   await page.keyboard.press('Control+s');
   await focusSurface(page, 'Prev.', 5);
-  assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+  await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
   await page.keyboard.type('ab'); await page.keyboard.press('Enter'); await page.keyboard.type('cd');
+  hold.release();
   await savesAnsweredV31715(page, c, 'the Ctrl+S');
   await wait(300); await renderIdle(page);
   await page.keyboard.type('Z'); await wait(100);
@@ -14131,13 +14184,14 @@ check('v31715 K7: claimed by a press below, then a press in another paragraph, k
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.type('x'); await wait(100);
   const c = saveCounterV31715(page);
-  await delayRender(page, 800);
+  const hold = await holdRenders(page);
   await page.keyboard.press('Control+s');
   await pressStartingParagraphV31715(page, 'below the last block');
   await page.keyboard.type('W');
   await focusSurface(page, 'Prev.', 2);
-  assert.ok(renderCounters.get(page).n > 0, 'both presses landed while the Ctrl+S render was out');
+  await duringRender(page, null, 'both presses landed while the Ctrl+S render was out', 2);
   await page.keyboard.type('Z');
+  hold.release();
   await savesAnsweredV31715(page, c, 'the Ctrl+S');
   await wait(300); await renderIdle(page);
   const notice = await noticeText(page);
@@ -14151,17 +14205,14 @@ check('v31715 K7: the Ctrl+S render fails after a press below, the box keeps its
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.type('x'); await wait(100);
   const c = saveCounterV31715(page);
-  let failed = 0;
-  await page.route('**/api/render', async (route) => {
-    if (!failed) { failed++; await wait(600); await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
-    await route.continue();
-  });
+  const hold = await holdRenders(page, true);
   await page.keyboard.press('Control+s');
   await pressStartingParagraphV31715(page, 'below the last block');
-  assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+  await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
   await page.keyboard.type('W');
+  hold.release();
   await renderIdle(page); await wait(300);
-  assert.strictEqual(failed, 1, 'the Ctrl+S render failed');
+  assert.strictEqual(hold.failed(), 1, 'the Ctrl+S render failed');
   const box = await rawStateV31714(page);
   assert.ok(box && box.value === '> # Alphax', 'the box kept its text: ' + JSON.stringify(box));
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-transient]')), false, 'no paragraph opened');
@@ -14266,12 +14317,13 @@ for (const [press, early] of V31716_I2_ROWS) {
     await openDiagPanel(page, '.graphviz svg');
     await diagSelect(page, DOT_B, DOT_B + 1); await page.keyboard.type('c'); await wait(100);
     const c = saveCounterV31715(page);
-    await delayRender(page, 600);
+    const hold = await holdRenders(page);
     await page.keyboard.press('Control+s');
     if (early) await page.keyboard.type('q');
     await pressStartingParagraphV31715(page, press);
-    assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+    await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
     await page.keyboard.type('W');
+    hold.release();
     await savesAnsweredV31715(page, c, 'the Ctrl+S');
     await wait(300); await renderIdle(page);
     const seen = { notice: await noticeText(page), panel: await diagPanel(page) };
@@ -14287,11 +14339,12 @@ check('v31716 I2: Ctrl+S in the Mermaid panel, below the last block during the r
   const src = 'graph TD\n  A --> B';
   await diagSelect(page, src.length - 1, src.length); await page.keyboard.type('C'); await wait(100);
   const c = saveCounterV31715(page);
-  await delayRender(page, 600);
+  const hold = await holdRenders(page);
   await page.keyboard.press('Control+s');
   await pressStartingParagraphV31715(page, 'below the last block');
-  assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+  await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
   await page.keyboard.type('W');
+  hold.release();
   await savesAnsweredV31715(page, c, 'the Ctrl+S');
   await wait(300); await renderIdle(page);
   const seen = { notice: await noticeText(page), panel: await diagPanel(page) };
@@ -14305,17 +14358,14 @@ check('v31716 I2: the panel\'s Ctrl+S render fails after a press below, the pane
   await openDiagPanel(page, '.graphviz svg');
   await diagSelect(page, DOT_B, DOT_B + 1); await page.keyboard.type('c'); await wait(100);
   const c = saveCounterV31715(page);
-  let failed = 0;
-  await page.route('**/api/render', async (route) => {
-    if (!failed) { failed++; await wait(600); await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
-    await route.continue();
-  });
+  const hold = await holdRenders(page, true);
   await page.keyboard.press('Control+s');
   await pressStartingParagraphV31715(page, 'below the last block');
-  assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+  await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
   await page.keyboard.type('W');
+  hold.release();
   await renderIdle(page); await wait(300);
-  assert.strictEqual(failed, 1, 'the Ctrl+S render failed');
+  assert.strictEqual(hold.failed(), 1, 'the Ctrl+S render failed');
   const s = await diagPanel(page);
   assert.ok(s && s.value === 'digraph { a -> c }', 'the panel kept its text: ' + JSON.stringify(s));
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-transient]')), false, 'no paragraph opened');
@@ -14344,12 +14394,13 @@ for (const [open, tb, early] of V31716_K9_ROWS) {
     await openForV31715(page, open);
     await page.keyboard.type('x'); await wait(100);
     const c = saveCounterV31715(page);
-    await delayRender(page, 600);
+    const hold = await holdRenders(page);
     await page.keyboard.press('Control+s');
     if (early) await page.keyboard.type('q');
     await page.click('[data-ed-tb="' + tb + '"]');
-    assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+    await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
     await page.keyboard.type('W');
+    hold.release();
     await savesAnsweredV31715(page, c, 'the Ctrl+S');
     await wait(300); await renderIdle(page);
     const notice = await noticeText(page);
@@ -14366,17 +14417,14 @@ check('v31716 K9: the Ctrl+S render fails after 分隔線, the box keeps its tex
   await openQuoteBoxV31714(page, 'end');
   await page.keyboard.type('x'); await wait(100);
   const c = saveCounterV31715(page);
-  let failed = 0;
-  await page.route('**/api/render', async (route) => {
-    if (!failed) { failed++; await wait(600); await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
-    await route.continue();
-  });
+  const hold = await holdRenders(page, true);
   await page.keyboard.press('Control+s');
   await page.click('[data-ed-tb="line"]');
-  assert.ok(renderCounters.get(page).n > 0, 'the press landed while the Ctrl+S render was out');
+  await duringRender(page, null, 'the press landed while the Ctrl+S render was out');
   await page.keyboard.type('W');
+  hold.release();
   await renderIdle(page); await wait(300);
-  assert.strictEqual(failed, 1, 'the Ctrl+S render failed');
+  assert.strictEqual(hold.failed(), 1, 'the Ctrl+S render failed');
   const box = await rawStateV31714(page);
   assert.ok(box && box.value === '> # Alphax', 'the box kept its text: ' + JSON.stringify(box));
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('.ed-conflict')].some((el) => el.textContent.indexOf('重新整理期間打的字沒有地方放') !== -1)) ||
