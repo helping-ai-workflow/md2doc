@@ -32,6 +32,7 @@ name: browser
 # proves the shards of each suite are disjoint and add up to the whole run.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # By hand, the run can be narrowed to the engine a question is about (e.g.
   # engines ["webkit"], perf off: 4 jobs instead of 9; CI minutes are paid).
   # A pull request always runs everything: there the inputs are empty. With
@@ -54,6 +55,11 @@ concurrency:
 
 jobs:
   scope:
+    # Draft pull requests run nothing here (CLAUDE.md, "CI Minutes Are Paid"):
+    # the checks start when the PR is marked ready for review (the
+    # ready_for_review type above) and on every push after that. ci.yml still
+    # runs on drafts.
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -140,7 +146,7 @@ jobs:
     # concurrency group above) still reports here, and reports RED, so a
     # cancelled run can never leave a green `click` behind. The required check
     # is per commit; the newest commit's run is never cancelled by an older one.
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
