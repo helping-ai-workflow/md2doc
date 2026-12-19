@@ -13,3 +13,6 @@ package-lock.json
 
 # Brainstorming / planning spec drafts — local working state, never committed
 docs/superpowers/
+
+# Root-level pictures are scratch output (q1.png slipped into v3.28.0); docs/images/ is unaffected.
+/*.png
