@@ -166,6 +166,18 @@ async function quiet(page) {
   }
 }
 
+// pressSave(page, key): Ctrl+S waited for by the save itself. The page may
+// hold a save until a render or held keys have landed, so "nothing out" right
+// after the key proves nothing (a quiet() there read the file before the save
+// was sent): wait for the /api/save request the key starts, for its answer
+// (none when it fails), then quiet().
+async function pressSave(page, key) {
+  const isSave = (r) => { try { return new URL(r.url()).pathname === '/api/save'; } catch (e) { return false; } };
+  const [req] = await Promise.all([page.waitForRequest(isSave, { timeout: 20000 }), page.keyboard.press(key || 'Control+s')]);
+  await req.response().catch(() => null);
+  await quiet(page);
+}
+
 // until(read, ok): reads `read()` until `ok(value)` holds or UNTIL_MS has
 // passed, and returns the last value read. For state the page reaches on its
 // own clock (a notice's fade, a hint's timer): the caller asserts on what it
@@ -432,7 +444,7 @@ async function pressCamera(page) {
   if (page.viewportSize().width <= 1080) {
     await pressToolbar(page, 'outline');
     await page.waitForFunction(() => document.body.hasAttribute('data-sidebar-open'));
-    await quiet(page);   // the drawer's slide-in
+    await wait(300);   // the drawer's slide-in
   }
   await page.locator('.reader-sidebar #capture-mode-toggle').click();
 }
@@ -738,7 +750,7 @@ check('wave shell: title bar shows the save status', DESKTOP, async (page) => {
   const dirty = await read();
   assert.strictEqual(dirty.dirty, '1', 'a paint makes it dirty ' + JSON.stringify(dirty));
   assert.ok(dirty.text.includes('有未儲存的變更'), dirty.text);
-  await page.keyboard.press('Control+s'); await quiet(page);
+  await pressSave(page);
   const saved = await read();
   assert.strictEqual(saved.dirty, '0', 'Ctrl+S makes it clean ' + JSON.stringify(saved));
   assert.ok(saved.text.includes('已儲存'), saved.text);
@@ -767,7 +779,7 @@ check('wave shell: a notice never replaces an error card', DESKTOP, async (page)
   await page.locator('[data-focus-key="brush-1"]').click(); await quiet(page);
   const pt = await page.evaluate(() => window.__edWaveCellPoint(1, 2));
   await page.mouse.click(pt.x, pt.y); await quiet(page);
-  await page.keyboard.press('Control+s'); await quiet(page);
+  await pressSave(page);
   const card = await page.evaluate(() => (document.querySelector('.ed-conflict[data-level="error"] .ed-msg-text') || {}).textContent || null);
   assert.ok(card !== null && card.includes('無法儲存'), 'guard: the failed save raised the error card ' + card);
   // A refusal that changes nothing: Alt+→ while no dots are up (no A pick, 關聯線 off).
@@ -2942,7 +2954,7 @@ check('wave close: the whole-session undo is one step either way, and the stack 
   assert.strictEqual(await hasT(), false, 'Ctrl+Z again: T is undone');
   assert.strictEqual(await waveBlockText(page), before, 'and the drawing stays reverted (no ping-pong)');
   // Disk now holds neither T nor the drawing; from here every redo is unsaved work.
-  await page.keyboard.press('Control+s'); await quiet(page);
+  await pressSave(page);
   assert.strictEqual(await page.evaluate(() => window.__edTestWaveState().dirty), false, 'guard: saved');
   await page.keyboard.press('Control+y'); await quiet(page);
   assert.strictEqual(await hasT(), true, 'Ctrl+Y: T is back');
@@ -3132,7 +3144,7 @@ check('save status: clean, dirty with save lit, then saved after Ctrl+S', DESKTO
   await page.locator('.ed-block[data-block-type="heading"]').last().click(); await quiet(page);
   s = await st();
   assert.strictEqual(s.state, 'dirty'); assert.ok(s.text.includes('有未儲存的變更'), s.text); assert.strictEqual(s.pressed, 'true');
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s'); await quiet(page);
+  await pressSave(page, process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
   s = await st();
   assert.strictEqual(s.state, 'clean');
   assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes('(https://example.com). more'), 'file saved');
@@ -3314,13 +3326,13 @@ check('messages: a long error card uses the full 760px before it wraps', { width
   const ed = page.locator('.ed-block[data-block-type="paragraph"] .ed-wys-armed').first();
   await ed.click(); await page.keyboard.press('End'); await page.keyboard.type(' x');
   await page.locator('.ed-block[data-block-type="heading"]').last().click(); await quiet(page);
-  await page.keyboard.press('Control+s'); await quiet(page);
+  await pressSave(page);
   const r = await page.evaluate(() => { const e = document.querySelector('.ed-conflict[data-level="error"]'); const q = e.getBoundingClientRect(); return { w: Math.round(q.width), mid: Math.round((q.left + q.right) / 2) }; });
   assert.strictEqual(r.w, 760, 'card width ' + JSON.stringify(r));
   assert.ok(Math.abs(r.mid - 400) <= 2, 'card centred ' + JSON.stringify(r));
 });
 
-const saveAndRead = async (page, boot) => { await page.keyboard.press('Control+s'); await quiet(page); return fs.readFileSync(boot.mdPath, 'utf8'); };
+const saveAndRead = async (page, boot) => { await page.keyboard.press('Control+s'); await wait(900); return fs.readFileSync(boot.mdPath, 'utf8'); };
 check('tables: deleting every body row leaves a header-only table', DESKTOP, async (page, boot) => {
   for (let i = 0; i < 2; i++) await tableMenu(page, 'row', page.locator('.ed-block[data-block-type="table"] tbody tr').first(), '刪除列');
   const r = await page.evaluate(() => ({ rows: document.querySelectorAll('.ed-block[data-block-type="table"] tbody tr').length, notice: !!document.querySelector('.ed-conflict') }));
@@ -3658,12 +3670,12 @@ const blockByText = (page, text) => page.evaluate((t) => {
   return b ? '.ed-block[data-block-id="' + b.getAttribute('data-block-id') + '"]' : null;
 }, text);
 const gutterMenu = async (page, sel, path) => {
-  await page.hover(sel); await quiet(page);
-  await page.click(sel + ' > .ed-handle'); await quiet(page);
+  await page.hover(sel); await wait(150);
+  await page.click(sel + ' > .ed-handle'); await wait(300);
   const steps = Array.isArray(path) ? path : [path];
   for (const label of steps) {
     await page.evaluate((l) => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent.trim() === l || b.textContent.trim().startsWith(l + ' ')).click(), label);
-    await quiet(page);
+    await wait(500);
   }
 };
 const noticeText = (page) => page.evaluate(() => (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || null);
