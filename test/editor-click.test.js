@@ -17851,13 +17851,13 @@ check('v3240 outline: a collapsed row stays collapsed and the active row stays l
 // ── v3.38.0: the outline's chevrons (the reader's own TOC, same markup) ──
 const V338_MD = '# Doc\n\n## Sec 1\n\n### Sub 1a\n\nText 1a.\n\n### Sub 1b\n\nText 1b.\n\n## Sec 2\n\nPlain text two.\n\n## Sec 3\n\n### Sub 3a\n\n' +
   ('Para 3a text here. ').repeat(40).trim() + '\n\n## Sec 4\n\n' + 'Filler. '.repeat(400) + '\n';
-const v338Tw = (href) => '.toc-list li:has(> details > summary > a[href="' + href + '"]) > details > summary > .toc-twisty';
+const v338Tw = (href) => '.toc-list li:has(> .toc-row > a[href="' + href + '"]) > .toc-row > .toc-twisty';
 function v338Rows(page) {
   return page.evaluate(() => Array.from(document.querySelectorAll('.toc .toc-item')).map((li) => {
-    const tw = li.querySelector(':scope > details > summary > .toc-twisty');
+    const tw = li.querySelector(':scope > .toc-row > .toc-twisty');
     return { text: (li.querySelector('a') || {}).textContent, kids: !!li.querySelector(':scope > details > .toc-list > .toc-item'),
       shown: !!tw && getComputedStyle(tw).display !== 'none' && tw.getBoundingClientRect().width >= 14,
-      aria: tw ? tw.getAttribute('aria-expanded') : null, open: tw ? tw.closest('details').open : null };
+      aria: tw ? tw.getAttribute('aria-expanded') : null, open: tw ? tw.parentElement.nextElementSibling.open : null };
   }));
 }
 check('v3380 toc: every parent row of the outline has a chevron, no leaf has one', DESKTOP, async (page) => {
@@ -17869,7 +17869,7 @@ check('v3380 toc: every parent row of the outline has a chevron, no leaf has one
 check('v3380 toc: a chevron press toggles its branch, keeps the caret and the scroll, aria-expanded follows across a render', DESKTOP, async (page) => {
   await focusSurface(page, 'Plain text two.', 5);
   const y0 = await page.evaluate(() => scrollY);
-  const st = () => page.$eval(v338Tw('#sec-1'), (b) => ({ open: b.closest('details').open, aria: b.getAttribute('aria-expanded') }));
+  const st = () => page.$eval(v338Tw('#sec-1'), (b) => ({ open: b.parentElement.nextElementSibling.open, aria: b.getAttribute('aria-expanded') }));
   const before = await st();
   await page.locator(v338Tw('#sec-1')).click(); await wait(250);
   const after = await st();
@@ -17887,7 +17887,7 @@ check('v3380 toc: on a phone the drawer\'s chevron is a 40px target and a tap to
   await page.waitForFunction(() => document.body.hasAttribute('data-sidebar-open'));
   await wait(400);   // the drawer's slide-in
   const f = () => page.$eval(v338Tw('#sec-3'), (b) => { const r = b.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return { open: b.closest('details').open, aria: b.getAttribute('aria-expanded'), w: r.width, h: r.height, x: r.left + r.width / 2, y: r.top + r.height / 2, hit: !!hit && b.contains(hit) }; });
+    return { open: b.parentElement.nextElementSibling.open, aria: b.getAttribute('aria-expanded'), w: r.width, h: r.height, x: r.left + r.width / 2, y: r.top + r.height / 2, hit: !!hit && b.contains(hit) }; });
   // WebKit's first composited drawer frames can come late on a cold
   // shader cache (CLAUDE.md): read once the drawer has slid in.
   let a = await f();

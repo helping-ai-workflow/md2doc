@@ -380,8 +380,8 @@ check('desktop: TOC links jump and light exactly one blue row, path bold', DESKT
 check('phone: tapping a section chevron in the drawer toggles it without navigating (40px target)', PHONE, async (page) => {
   await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
   const hash = await page.evaluate(() => location.hash);
-  const tw = '.toc-list li:has(> details > summary > a[href="#4-section-4"]) > details > summary > .toc-twisty';
-  const facts = () => page.$eval(tw, (b) => { const r = b.getBoundingClientRect(); const d = b.closest('details');
+  const tw = '.toc-list li:has(> .toc-row > a[href="#4-section-4"]) > .toc-row > .toc-twisty';
+  const facts = () => page.$eval(tw, (b) => { const r = b.getBoundingClientRect(); const d = b.parentElement.nextElementSibling;
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { open: d.open, aria: b.getAttribute('aria-expanded'), w: r.width, h: r.height, x: r.left + r.width / 2, y: r.top + r.height / 2, hit: !!hit && b.contains(hit) }; });
   const before = await facts();
@@ -403,7 +403,7 @@ check('toc: every parent row shows a chevron and no leaf row does, desktop and d
   const read = () => page.evaluate(() => {
     const rows = Array.from(document.querySelectorAll('.toc .toc-item'));
     return rows.map((li) => {
-      const tw = li.querySelector(':scope > details > summary > .toc-twisty');
+      const tw = li.querySelector(':scope > .toc-row > .toc-twisty');
       const shown = !!tw && getComputedStyle(tw).display !== 'none' && tw.getBoundingClientRect().width >= 14 && getComputedStyle(tw.querySelector('svg')).visibility !== 'hidden';
       return { parent: li.classList.contains('toc-parent'), kids: !!li.querySelector(':scope > details > .toc-list > .toc-item'), shown };
     });
@@ -418,8 +418,8 @@ check('toc: every parent row shows a chevron and no leaf row does, desktop and d
   }
 });
 check('desktop: a chevron opens and closes its branch without following the link, aria-expanded kept', DESKTOP, async (page) => {
-  const tw = '.toc-list li:has(> details > summary > a[href="#6-section-6"]) > details > summary > .toc-twisty';
-  const st = () => page.$eval(tw, (b) => ({ open: b.closest('details').open, aria: b.getAttribute('aria-expanded') }));
+  const tw = '.toc-list li:has(> .toc-row > a[href="#6-section-6"]) > .toc-row > .toc-twisty';
+  const st = () => page.$eval(tw, (b) => ({ open: b.parentElement.nextElementSibling.open, aria: b.getAttribute('aria-expanded') }));
   const before = await st();
   const y0 = await page.evaluate(() => scrollY);
   assert.deepStrictEqual(before, { open: false, aria: 'false' }, 'section 6 starts closed');
@@ -436,12 +436,16 @@ check('desktop: a chevron opens and closes its branch without following the link
   await wait(100);
   assert.strictEqual(await page.$eval(tw, (b) => b.getAttribute('aria-expanded')), 'true', 'Expand all updates aria-expanded');
 });
-check('desktop: the chevron is a keyboard button (Tab reaches it, Enter and Space toggle, the summary is no tab stop)', DESKTOP, async (page) => {
-  const tw = '.toc-list li:has(> details > summary > a[href="#7-section-7"]) > details > summary > .toc-twisty';
-  const roles = await page.$eval(tw, (b) => ({ tag: b.tagName, type: b.getAttribute('type'), label: b.getAttribute('aria-label'), sumTab: b.closest('summary').tabIndex }));
-  assert.deepStrictEqual(roles, { tag: 'BUTTON', type: 'button', label: '7. Section 7 的子節', sumTab: -1 });
+check('desktop: the chevron is a keyboard button (Tab reaches it, Enter and Space toggle, it controls the child list)', DESKTOP, async (page) => {
+  const tw = '.toc-list li:has(> .toc-row > a[href="#7-section-7"]) > .toc-row > .toc-twisty';
+  const roles = await page.$eval(tw, (b) => { const list = document.getElementById(b.getAttribute('aria-controls'));
+    return { tag: b.tagName, type: b.getAttribute('type'), label: b.getAttribute('aria-label'),
+      controls: !!list && list.classList.contains('toc-list') && list.parentElement === b.parentElement.nextElementSibling,
+      // No other focusable element in the row's own box but its link (nested interactive content, axe).
+      stops: Array.from(b.closest('li').querySelectorAll(':scope > .toc-row *, :scope > details > summary')).filter((e) => e.tabIndex >= 0 && e.getClientRects().length).map((e) => e.tagName) }; });
+  assert.deepStrictEqual(roles, { tag: 'BUTTON', type: 'button', label: '7. Section 7 的子節', controls: true, stops: ['BUTTON', 'A'] });
   await page.focus(tw);
-  const open = () => page.$eval(tw, (b) => [b.closest('details').open, b.getAttribute('aria-expanded')]);
+  const open = () => page.$eval(tw, (b) => [b.parentElement.nextElementSibling.open, b.getAttribute('aria-expanded')]);
   const a = await open();
   await page.keyboard.press('Enter'); await wait(150);
   const b = await open();
@@ -453,7 +457,7 @@ check('desktop: the chevron is a keyboard button (Tab reaches it, Enter and Spac
   await page.keyboard.press('Tab');
   assert.strictEqual(await page.evaluate(() => document.activeElement.getAttribute('href')), '#7-section-7', 'Tab goes from the chevron to its link');
   await page.keyboard.press('Shift+Tab');
-  assert.ok(await page.evaluate((sel) => document.activeElement === document.querySelector(sel), tw), 'Shift+Tab goes back to the chevron, not the summary');
+  assert.ok(await page.evaluate((sel) => document.activeElement === document.querySelector(sel), tw), 'Shift+Tab goes back to the chevron');
 });
 check('desktop: Expand all / Collapse all', DESKTOP, async (page) => {
   await page.click('#toc-expand-all');
@@ -461,7 +465,7 @@ check('desktop: Expand all / Collapse all', DESKTOP, async (page) => {
   assert.ok(allOpen, 'every section open');
   await page.click('#toc-collapse-all');
   await wait(150);
-  const top = await page.$$eval('.toc > .toc-list > li > details > summary > a, .toc > .toc-list > li > a',
+  const top = await page.$$eval('.toc > .toc-list > li > .toc-row > a, .toc > .toc-list > li > a',
     (as) => as.filter((a) => a.getBoundingClientRect().height > 0).length);
   assert.strictEqual(top, 8, 'the eight top-level sections stay visible');
 });
@@ -924,12 +928,12 @@ check('sidebar: a scroll, a resize or a second click mid-slide lands the toggle 
 });
 
 check('sidebar D1: nothing jumps on expand (Contents and the first row keep their y)', DESKTOP, async (page) => {
-  const firstRow = '.toc > .toc-list > .toc-item > a, .toc > .toc-list > .toc-item > details > summary > a';
+  const firstRow = '.toc > .toc-list > .toc-item > a, .toc > .toc-list > .toc-item > .toc-row > a';
   const before = { title: (await box(page, '.toc-title')).t, row: (await box(page, firstRow)).t };
   await collapseRail(page);
   await startFrames(page, () => {
     const title = document.querySelector('.toc-title').getBoundingClientRect();
-    const row = document.querySelector('.toc > .toc-list > .toc-item > a, .toc > .toc-list > .toc-item > details > summary > a').getBoundingClientRect();
+    const row = document.querySelector('.toc > .toc-list > .toc-item > a, .toc > .toc-list > .toc-item > .toc-row > a').getBoundingClientRect();
     return { title: title.height ? title.top : null, row: row.height ? row.top : null };
   });
   await page.click('#toc-collapse-toggle');
@@ -984,17 +988,17 @@ check('sidebar D1: the TOC tools follow Contents and show on hover or keyboard f
   assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown while focus is in the header');
 });
 
-// v3.38.0: the track is a parent row's summary (its chevron sits between the
+// v3.38.0: the track is a parent's .toc-row (its chevron sits between the
 // track and the text) and a leaf's link; text 14px further right per level.
 check('sidebar D1: the TOC is a left track (chevron on parents, 14px per level, blue active edge)', DESKTOP, async (page) => {
   await page.click('#toc-expand-all');
   const s = await page.evaluate(() => {
-    const top = document.querySelector('.toc > .toc-list > .toc-item.toc-parent > details > summary > a');
+    const top = document.querySelector('.toc > .toc-list > .toc-item.toc-parent > .toc-row > a');
     const sub = document.querySelector('.toc-list-level-2 > .toc-item:not(.toc-parent) > a');
     const nested = getComputedStyle(document.querySelector('.toc details > .toc-list'));
     const c = (e) => getComputedStyle(e);
     const textLeft = (a) => { const r = document.createRange(); r.selectNodeContents(a); return r.getBoundingClientRect().left; };
-    const sum = top.closest('summary');
+    const sum = top.closest('.toc-row');
     const tw = sum.querySelector(':scope > .toc-twisty');
     return {
       track: c(sum).borderLeftWidth + ' ' + c(sum).borderLeftStyle, linkBorder: c(top).borderLeftWidth,
@@ -1014,12 +1018,12 @@ check('sidebar D1: the TOC is a left track (chevron on parents, 14px per level, 
   assert.ok(s.tw.r <= s.tw.t + 0.5, 'the chevron sits left of the text ' + JSON.stringify(s.tw));
   await page.click('.toc-list a[href="#2-section-2"]', { position: { x: 24, y: 10 } });
   await wait(400);
-  const act = await page.$eval('.toc a.is-active', (a) => { const c = getComputedStyle(a); const t = getComputedStyle(a.closest('summary') || a); return [a.getAttribute('href'), c.color, c.backgroundColor, t.borderLeftColor]; });
+  const act = await page.$eval('.toc a.is-active', (a) => { const c = getComputedStyle(a); const t = getComputedStyle(a.closest('.toc-row') || a); return [a.getAttribute('href'), c.color, c.backgroundColor, t.borderLeftColor]; });
   assert.deepStrictEqual(act, ['#2-section-2', 'rgb(9, 105, 218)', 'rgba(0, 0, 0, 0)', 'rgb(9, 105, 218)']);
   const row = await box(page, '.toc-list a[href="#3-section-3"]');
   await page.mouse.move(row.l + 30, row.cy);
   await wait(200);
-  const hov = await page.$eval('.toc-list a[href="#3-section-3"]', (a) => { const c = getComputedStyle(a); return [c.color, c.backgroundColor, getComputedStyle(a.closest('summary')).borderLeftColor]; });
+  const hov = await page.$eval('.toc-list a[href="#3-section-3"]', (a) => { const c = getComputedStyle(a); return [c.color, c.backgroundColor, getComputedStyle(a.closest('.toc-row')).borderLeftColor]; });
   assert.deepStrictEqual(hov, ['rgb(31, 35, 40)', 'rgba(0, 0, 0, 0)', 'rgb(201, 206, 212)']);
 });
 
@@ -1045,7 +1049,7 @@ check('sidebar D1: every painted sidebar element is at least 8px from its left e
 });
 
 check('sidebar I1: the rail has a mark per top-level section, a band for the viewport, and marks jump', DESKTOP, async (page) => {
-  const sections = await page.$$eval('.toc > .toc-list > .toc-item', (lis) => lis.map((li) => li.querySelector(':scope > a, :scope > details > summary > a').getAttribute('href').slice(1)));
+  const sections = await page.$$eval('.toc > .toc-list > .toc-item', (lis) => lis.map((li) => li.querySelector(':scope > a, :scope > .toc-row > a').getAttribute('href').slice(1)));
   await collapseRail(page);
   const rail = await page.evaluate(() => ({ marks: document.querySelectorAll('.toc-rail-mark').length, subs: document.querySelectorAll('.toc-rail-sub').length,
     level2: document.querySelectorAll('.toc > .toc-list > .toc-item > details > .toc-list > .toc-item').length }));
@@ -1116,9 +1120,9 @@ check('sidebar: dark mode themes the pill, the track, the active row and the rai
   const open = await page.evaluate(() => {
     const c = (sel) => getComputedStyle(document.querySelector(sel));
     return { panel: c('.reader-sidebar').backgroundColor, pill: c('#doc-search-input').backgroundColor, pillEdge: c('#doc-search-input').borderTopColor,
-      // 3 and 2 are parent rows: their track is the summary (v3.38.0).
-      row: c('.toc-list li:has(> details > summary > a[href="#3-section-3"]) > details > summary').borderLeftColor,
-      active: [c('.toc a.is-active').color, getComputedStyle(document.querySelector('.toc a.is-active').closest('summary')).borderLeftColor] };
+      // 3 and 2 are parent rows: their track is the .toc-row (v3.38.0).
+      row: c('.toc-list li:has(> .toc-row > a[href="#3-section-3"]) > .toc-row').borderLeftColor,
+      active: [c('.toc a.is-active').color, getComputedStyle(document.querySelector('.toc a.is-active').closest('.toc-row')).borderLeftColor] };
   });
   assert.deepStrictEqual(open, { panel: 'rgba(0, 0, 0, 0)', pill: 'rgb(42, 42, 45)', pillEdge: 'rgb(56, 57, 60)', row: 'rgb(56, 57, 60)', active: ['rgb(110, 168, 245)', 'rgb(110, 168, 245)'] });
   await collapseRail(page);
@@ -2669,8 +2673,8 @@ check('desktop: baked sequence arrowheads stay visible in dark', DESKTOP, async 
 // the reading moves into another section; Collapse all forgets both.
 check('desktop: the accordion keeps what the reader opened or closed with a chevron', TRACK_VIEW, async (page) => {
   await page.goto(TRACK_URL, { waitUntil: 'load' }); await wait(500);
-  const tw = (n) => '.toc-list li:has(> details > summary > a[href="#' + n + '-section-' + n + '"]) > details > summary > .toc-twisty';
-  const open = (n) => page.$eval(tw(n), (b) => b.closest('details').open);
+  const tw = (n) => '.toc-list li:has(> .toc-row > a[href="#' + n + '-section-' + n + '"]) > .toc-row > .toc-twisty';
+  const open = (n) => page.$eval(tw(n), (b) => b.parentElement.nextElementSibling.open);
   const readAt = async (id) => {
     await page.evaluate((h) => { const el = document.getElementById(h); window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 40); }, id);
     await wait(500);
@@ -3365,7 +3369,7 @@ check('frozen: after a small wheel inside a nested hit the row is revealed and c
     const br = sc.getBoundingClientRect();
     const rr = a.getBoundingClientRect();
     const closed = a.closest('details:not([open])');
-    return { href: a.getAttribute('href'), underClosed: !!closed && closed.querySelector('summary a') !== a, h: Math.round(rr.height),
+    return { href: a.getAttribute('href'), underClosed: !!closed, h: Math.round(rr.height),
       inBox: rr.top >= br.top - 1 && rr.bottom <= br.bottom + 1,
       mid: +(((rr.top + rr.bottom) / 2 - br.top) / sc.clientHeight).toFixed(2),
       atEdge: sc.scrollTop <= 1 || sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1 };
