@@ -289,6 +289,23 @@ async function wheelAt(page, dx, dy) {
   await settle(page);
 }
 
+// storedIn(page, key, want): a localStorage write of the page has reached the
+// browser, so a reload reads it back. Before, a fixed sleep stood between the
+// write and the reload; without one, a loaded Chromium (1 run in 5, 5 busy
+// loops) reloaded before the write had left the page and read the dark choice
+// back as null. Proven from a second page of the same context and origin,
+// which reads the stored value afresh, never from the writer's own copy.
+async function storedIn(page, key, want) {
+  const probe = await page.context().newPage();
+  try {
+    await probe.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    const v = await until(() => probe.evaluate((k) => { try { return localStorage.getItem(k); } catch (e) { return 'storage error: ' + e.message; } }, key), (got) => got === want);
+    assert.strictEqual(v, want, 'localStorage ' + key + ' as another page of the origin reads it');
+  } finally {
+    await probe.close();
+  }
+}
+
 // loaded(page): after a goto / reload with waitUntil 'load': the fonts the
 // page asked for are in (text widths move until then), a page that still
 // carries the WaveDrom engine (a fallback render) has had the last of its own
@@ -1280,6 +1297,7 @@ check('sidebar: with reduced motion the toggle switches at once both ways', DESK
 
 check('sidebar: the collapsed state persists, and a collapsed page load does not animate', DESKTOP, async (page) => {
   await collapseRail(page);
+  await storedIn(page, 'md2doc.toc.collapsed', '1');
   await page.addInitScript(() => {
     window.__loadFrames = [];
     const tick = () => {
@@ -1352,6 +1370,7 @@ check('phone: a stored collapsed state leaves the drawer as it was (panel, paddi
     { top: 44, bg: 'rgb(243, 245, 247)', pad: '16px', toggle: 'none', rail: 'none', pill: '6px' });
   assert.notStrictEqual(plain.caret, 'none', 'the drawer keeps its section carets');
   await page.evaluate(() => { try { localStorage.setItem('md2doc.toc.collapsed', '1'); } catch (e) { /* file:// */ } });
+  await storedIn(page, 'md2doc.toc.collapsed', '1');
   await page.reload({ waitUntil: 'load' }); await loaded(page);
   await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
   assert.deepStrictEqual(await drawer(), plain, 'the drawer ignores the desktop collapsed state');
@@ -1827,6 +1846,8 @@ check('desktop: the bubble toggles dark and back, bottom-right', DESKTOP, async 
 check('desktop: the dark choice survives a reload and is set before first paint', DESKTOP, async (page) => {
   await gotoTheme(page);
   await page.click('#md2doc-theme-toggle'); await themeSettled(page);
+  assert.strictEqual((await themeState(page)).attr, 'dark', 'guard: dark before the reload');
+  await storedIn(page, 'md2doc-theme', 'dark');
   await page.addInitScript(() => {
     document.addEventListener('DOMContentLoaded', () => { window.__attrAtDcl = document.documentElement.getAttribute('data-md2doc-theme'); });
   });
