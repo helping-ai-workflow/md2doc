@@ -1,0 +1,75 @@
+# Browser click checks and sharding
+
+Split out of `CLAUDE.md` (its former Repo Layout section) on 2026-12-19, text unchanged. Read this file before touching the reader and editor click-through checks, sharded and parallel test runs, timing budgets.
+
+**Reader click-through checks** — `npm run test:browser` (`test/reader-click.test.js`)
+clicks every reader control for real in Chromium and WebKit at 1440×900 and 390×844 and
+asserts from DOM geometry, never screenshots. One check is the exception: the drawer TOC
+jump runs in Chromium only, at 900×800 with classic (space-taking) scrollbars, in its own
+browser (`opts.engines` + `opts.launch`). It is not part of `npm test`; CI runs it in
+`.github/workflows/browser.yml`, which has no path filter: its `click` job is a required check and
+runs on every pull request (since the test-speed change it is an aggregate job, see **Sharded and
+parallel test runs** below). `test:browser` also runs `test/reader-anim-perf.test.js` (v3.20.1): the
+sidebar toggle's animation on a README-scale page and on a generated document the size of a real
+spec, asserting that the column width changes once per toggle, the layout budget, the latency from
+the click to the first moving frame, and no skipped frame while it moves (the timing bounds in
+Chromium only; WebKit prints its numbers). Any change to the reading
+view (sidebar, TOC, search, mobile bar, tables, focus, lightbox) adds or updates a click
+check in the same change and runs this suite before it is called done — the user should
+never be the one who finds a reader UI bug. One-time setup: `npx playwright install chromium webkit`.
+
+**Sharded and parallel test runs.** `test/tools/shard.js` splits `reader-click` and
+`editor-click` by check index, round-robin: `MD2DOC_SHARD=i/N` runs checks `i-1, i-1+N, …`;
+`MD2DOC_WORKERS=K` makes the file fork K such shards of itself and print their output in shard
+order (default one per core, at most 4); `MD2DOC_LIST=1` prints the checks without a browser.
+With both set, the K workers split shard i/N again (worker s runs `(i + N*(s-1))/(N*K)`), which is
+how a CI job uses its runner's cores. Checks stay independent (each has its own server, context and
+page; each worker its own browser), and the runners carry on past a failure, so every shard
+reports every failing check. `test/shard-partition.test.js` (in `npm test`) reads the shard counts
+from `browser.yml`'s matrix (`# shards: <suite>=N`) and `ci.yml`'s, and proves the shards are
+disjoint and add up to the unsharded run, and that nested workers cover exactly their shard.
+`test/tools/run-suites.js` splits `npm test` into groups derived from the `test` script: `runtime`
+(editor-client-runtime), `journey` (editor-journey) and `main` (every other file, script order).
+The two long suites are split again into **scenario shards** by `test/tools/segments.js` (the same
+`MD2DOC_SHARD` / `MD2DOC_WORKERS` / `MD2DOC_LIST`, plus `MD2DOC_ONLY=<text>` to run the scenarios
+whose name contains it and `MD2DOC_TIMES=1` for each scenario's seconds): every top-level scenario
+sits behind a `seg.scenario('name')` gate, numbered in source order. Inside a shard a suite still
+stops at its first throw; see "The Two Long Puppeteer Suites" in `CLAUDE.md` for what a new scenario owes
+the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long suite
+(`PARALLEL_WORKERS`); `main` never sees the split variables.
+
+CI: `browser.yml` runs a `scope` job (docs-only.sh), then `click-checks` per engine × 4 shards
+(each runs shard i/4 of `reader-click` and then of `editor-click`, `MD2DOC_WORKERS: 4` inside the
+job), and `perf` (the four timing suites plus the edit page's layout count and, since v3.30.0, its render timing (`editor-render-perf`), alone on a runner), then
+the required `click`, green only when every job was. `ci.yml` runs `scope`, then two jobs, one
+`- { run: '<part> + <part>' }` matrix line each (`run-suites.js --run`, which the partition test
+parses with the runner's own `parseRun`): `test (main + journey x4)` and `test (runtime x4)`, then the
+required `test`. Until 2026-12-16 it was `reader-click` per engine plus `editor-click` per engine × 5
+shards (3 workers each) and five `ci.yml` jobs: 18 jobs at once, under the free
+plan's 20 concurrent runners. Measured before (v3.21.2, run 48716948358 / 48716948307, from the
+job logs): the click step 2 h 53 min (editor-click 2 h 37 min of it), `npm test` 38 min 35 s
+(runtime 15 min 48 s, journey 18 min 40 s). After PR #105 (runs 48873257830 / 48873257965, wall
+clock of the workflow run): `click` 18 min 25 s (editor-click test steps 870–1010 s), `test`
+19 min 18 s (test steps: main 275 s, runtime 950 s, journey 1118 s). After the scenario shards and
+the in-job workers (PR #106, runs 49217830996 / 49217830896, same method): `test` 5 min 11 s (test
+steps: main 274 s, runtime 228 / 247 s, journey 166 / 174 s, so `main` is now the long pole),
+`click` 7 min 43 s (editor-click test steps 306–383 s, reader-click 141 / 154 s, perf 237 s; each
+browser job also spends 33–71 s on its browser setup step).
+
+Measured on the 4-core cloud container, 2026-12-11, wall clock of each command: editor-click
+Chromium in one process (main at 9151188, 1741 checks) 4654 s; with `MD2DOC_WORKERS=2` 2360 s, with
+4 1242 s (1742 checks); WebKit with 4 1348 s (1727 checks); `npm run test:browser` click part
+(reader-click 273 checks 215 s + editor-click 3469 checks 2605 s, both engines, 4 workers);
+`npm run test:parallel` 1141 s (main 305 s, runtime 990 s, journey 1141 s). Every one of those runs
+green. After the scenario shards (2026-12-14, same container, each run green): the two long suites
+unsplit, side by side, journey 1122 s and runtime 966 s (17a1f6c); `npm run test:parallel` 485 s
+(main 294 s, runtime 485 s and journey 460 s with 3 workers each). The slowest scenarios, measured
+with `MD2DOC_TIMES=1` under that load: runtime's S3 T8 sweep 148 s and S2 T8 conversion matrix
+99 s (both land in runtime's shard 2 of 3, hence its 484 s against 261 s for the other two),
+journey's V2 toolbar matrix 53 s and V4 mark property 52 s. `npm run test:browser` at the same
+commit: reader-click 273 checks 207 s and editor-click 3469 checks 2509 s (4 workers, green), then
+wave-canvas's WebKit redraw budget red again (medians 25 / 24 / 26 ms against 24 ms), the
+known-red above; diagram-load-perf and theme-toggle-perf, run by hand after it, green. **`wave-canvas`'s redraw budget fails on this container with or without the change**: on
+main at 9151188, idle machine, Chromium medians 15–23 ms against 16 ms (2 of 3 runs red) and WebKit
+26–48 ms against 24 ms (every run red). Do not loosen it from here; CI uses its own CI budgets on
+the `perf` runner.
