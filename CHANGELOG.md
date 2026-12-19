@@ -16,6 +16,12 @@ All notable changes to this project will be documented here. This project adhere
 - 手機目錄抽屜的每一列加高到 40px，箭頭的點擊範圍 40×40。
 - 用箭頭打開的章節，往下讀時不會再被自動收起；用箭頭收起目前所在的章節，讀到下一節前不會自己打開。「全部收合」回到原本的自動展開。
 
+### Fixed
+
+- 有子節的目錄列不再把連結包在 `<summary>` 裡（axe 的 serious「巢狀互動元件」，以前每個有子節的標題都有；README 示範文件以前沒有子節，所以檢查沒看到）。
+  外觀與行為不變；箭頭按鈕以 `aria-controls` 指向它的子清單。
+- README 的示範文件加了三個小節標題，截圖看得到箭頭。
+
 ## v3.37.0 — 2026-12-18
 
 ### Added
