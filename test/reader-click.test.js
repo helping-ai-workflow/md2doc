@@ -172,6 +172,137 @@ const SECTION_TEXT_URL = fixtureUrl('section-text', [
 // ── Helpers ─────────────────────────────────────────────────────────────────
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ── Deterministic waits (batch 1) ──
+// A check waits for the state its assertion needs, never for a fixed time: a
+// fixed sleep is too long on an idle machine and too short on a loaded runner.
+// Three helpers cover every wait in this file; a bare `wait(N)` is left only
+// where the time itself is under test ("nothing happens within N ms"), and
+// says so. None of them throws on its own: each returns once its condition
+// holds or its bound has passed, and the assertion after it reads the real
+// value, so a wrong expectation prints what the page showed, not "Timeout".
+//
+// settle(page): the page is still. Read once a frame, inside
+// requestAnimationFrame (see sidebarSettled for why never outside one), until
+// SETTLE_FRAMES frames in a row in which
+//   - no animation or transition anywhere in the document is running or
+//     pending (an infinite one is ignored: it never ends),
+//   - neither the window nor any element has scrolled (smooth scrolls: a TOC
+//     jump's own, the TOC box's ensureTocLinkVisible),
+//   - the sidebar carries neither data-toc-hold nor data-toc-anim (the
+//     collapse's settle has run and its 220 ms rail-in timer has fired).
+// Everything a click, a key, a hover, a resize or a scroll sets off in the
+// reader is either synchronous in the event or one of those three. Bounded by
+// SETTLE_MS; a page still busy then is noted in the log and the assertion
+// after it judges.
+const SETTLE_FRAMES = 3;
+const SETTLE_MS = 5000;
+async function settle(page) {
+  const r = await page.evaluate(([frames, ms]) => new Promise((resolve) => {
+    const t0 = performance.now();
+    const busy = (a) => (a.playState === 'running' || a.pending) &&
+      !(a.effect && a.effect.getComputedTiming().endTime === Infinity);
+    const sig = () => {
+      let s = scrollX + ',' + scrollY;
+      const all = document.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) if (all[i].scrollTop || all[i].scrollLeft) s += '|' + i + ':' + all[i].scrollTop + ',' + all[i].scrollLeft;
+      return s;
+    };
+    let last = null;
+    let still = 0;
+    function poll() {
+      const side = document.querySelector('.reader-sidebar');
+      const why = document.getAnimations().filter(busy).map((a) => a.transitionProperty || a.animationName || 'animation');
+      if (side && side.hasAttribute('data-toc-hold')) why.push('data-toc-hold');
+      if (side && side.hasAttribute('data-toc-anim')) why.push('data-toc-anim=' + side.getAttribute('data-toc-anim'));
+      const now = sig();
+      if (now !== last) why.push('scroll');
+      last = now;
+      still = why.length ? 0 : still + 1;
+      const t = Math.round(performance.now() - t0);
+      if (still >= frames) return resolve({ ok: true, t });
+      if (t > ms) return resolve({ ok: false, t, why });
+      requestAnimationFrame(poll);
+    }
+    requestAnimationFrame(poll);
+  }), [SETTLE_FRAMES, SETTLE_MS]);
+  if (!r.ok) console.log('note settle: the page was still busy after ' + r.t + ' ms: ' + r.why.join(', '));
+  return r;
+}
+
+// until(read, ok): reads `read()` until `ok(value)` holds, or UNTIL_MS has
+// passed, and returns the last value read. For state the reader reaches on its
+// own clock (a Mermaid redraw on the theme chain, the screenshot toast's 2 s,
+// a copy button's reset): the caller asserts on what it gets back, or reads
+// again, so a wrong guess fails with the page's actual value.
+const UNTIL_MS = 10000;
+async function until(read, ok, ms) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await read();
+    if (ok(v) || Date.now() - t0 > (ms || UNTIL_MS)) return v;
+    await wait(25); // the poll interval, not a guess at how long the page takes
+  }
+}
+
+// themeSettled(page): the theme runtime (lib/theme/runtime.js) has finished
+// what the last toggle, or the page's load, set off: no diagram still waits
+// for its dark recolour (its own test hook, __deferredCount), every Mermaid
+// host holds a drawing, and that drawing is the current theme's: in dark the
+// dark render (drawDark and the baked swap both mark it data-md2doc-live; a
+// source Mermaid cannot draw keeps its error box, which is not marked), in
+// light none is. Then the page is still (settle).
+async function themeSettled(page) {
+  const st = await until(() => page.evaluate(() => {
+    const dark = document.documentElement.getAttribute('data-md2doc-theme') === 'dark';
+    const t = window.md2docTheme;
+    const deferred = t && t.__deferredCount ? t.__deferredCount() : 0;
+    const wrong = [].filter.call(document.querySelectorAll('.content .mermaid'), (h) => {
+      const s = h.querySelector('svg');
+      if (!s) return true;
+      if (s.getAttribute('aria-roledescription') === 'error') return false;
+      return dark !== s.hasAttribute('data-md2doc-live');
+    }).length;
+    return { dark, deferred, wrong };
+  }), (s) => s.deferred === 0 && s.wrong === 0);
+  if (st.deferred || st.wrong) console.log('note themeSettled: still not drawn after ' + UNTIL_MS + ' ms: ' + JSON.stringify(st));
+  await settle(page);
+}
+
+// toastGone(page): screenshot mode's toast removes itself on its own 2 s
+// timer (setCaptureMode, so a capture tool's slices never show it): wait
+// for it to go, then for the page to be still.
+async function toastGone(page) {
+  await until(() => page.evaluate(() => !!document.querySelector('.capture-toast')), (there) => !there);
+  await settle(page);
+}
+
+// wheelAt(page, dx, dy): a real wheel at the pointer, waited for by the event
+// itself: Playwright's mouse.wheel does not wait for the page to handle it, so
+// the event is seen by a capture listener on the window first (whatever it
+// does to the freeze happens in that dispatch), then the page is let settle
+// (the scroll it may start).
+async function wheelAt(page, dx, dy) {
+  await page.evaluate(() => { window.__wheelSeen = 0; window.addEventListener('wheel', () => { window.__wheelSeen++; }, { capture: true, once: true }); });
+  await page.mouse.wheel(dx, dy);
+  const seen = await until(() => page.evaluate(() => window.__wheelSeen), (n) => n > 0);
+  assert.strictEqual(seen, 1, 'the wheel event reached the page');
+  await settle(page);
+}
+
+// loaded(page): after a goto / reload with waitUntil 'load': the fonts the
+// page asked for are in (text widths move until then), a page that still
+// carries the WaveDrom engine (a fallback render) has had the last of its own
+// scheduled draws (load + 1000 ms: a timer of ours with the same timeout,
+// started after it, runs after it), the diagrams are drawn in the theme on
+// screen, and the page is still.
+async function loaded(page) {
+  await page.evaluate(() => Promise.all([
+    document.fonts ? document.fonts.ready : null,
+    document.querySelector('script[data-md2doc-diagram-engine="wavedrom"]') ? new Promise((r) => setTimeout(r, 1000)) : null,
+  ]).then(() => null));
+  await themeSettled(page);
+}
+
 async function overflowX(page) {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
@@ -358,7 +489,7 @@ check('desktop: TOC links jump and light exactly one blue row, path bold', DESKT
     // can lie past the sidebar (3.3 with Inter installed: box 61..660 in a
     // 300px sidebar, centre over the content column, the click never landed).
     await page.click('.toc-list a[href="#' + id + '"]', { position: { x: 24, y: 10 } });
-    await wait(400);
+    await settle(page);
     const top = await topOf(page, id);
     assert.ok(top >= -1 && top <= 130, id + ' lands near the top, top=' + top);
     const rows = await activeRows(page);
@@ -378,7 +509,7 @@ check('desktop: TOC links jump and light exactly one blue row, path bold', DESKT
 // and in the drawer; a tap on it opens / closes the branch and never follows
 // the link, and its target is 40 x 40 in the drawer.
 check('phone: tapping a section chevron in the drawer toggles it without navigating (40px target)', PHONE, async (page) => {
-  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
+  await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
   const hash = await page.evaluate(() => location.hash);
   const tw = '.toc-list li:has(> .toc-row > a[href="#4-section-4"]) > .toc-row > .toc-twisty';
   const facts = () => page.$eval(tw, (b) => { const r = b.getBoundingClientRect(); const d = b.parentElement.nextElementSibling;
@@ -389,12 +520,12 @@ check('phone: tapping a section chevron in the drawer toggles it without navigat
   assert.ok(before.hit, 'the chevron is what a press at its centre hits ' + JSON.stringify(before));
   assert.strictEqual(before.aria, String(before.open), 'aria-expanded matches the branch');
   await page.touchscreen.tap(before.x, before.y);
-  await wait(200);
+  await settle(page);
   const after = await facts();
   if (after.open === before.open) assert.fail('chevron tap did not toggle the section; ' + await drawerFacts(page));
   assert.strictEqual(after.aria, String(after.open), 'aria-expanded follows the tap');
   await page.touchscreen.tap(after.x, after.y);
-  await wait(200);
+  await settle(page);
   assert.strictEqual((await facts()).open, before.open, 'second tap toggles it back');
   assert.strictEqual(await page.evaluate(() => location.hash), hash, 'chevron tap does not navigate');
   assert.ok(await onScreen(page, tw), 'drawer stays open on the chevron tap');
@@ -410,8 +541,8 @@ check('toc: every parent row shows a chevron and no leaf row does, desktop and d
   });
   await page.click('#toc-expand-all');
   for (const vp of [DESKTOP, { width: 900, height: 800 }]) {
-    await page.setViewportSize(vp); await wait(300);
-    if (vp !== DESKTOP) { await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page); }
+    await page.setViewportSize(vp); await settle(page);
+    if (vp !== DESKTOP) { await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page); }
     const rows = await read();
     assert.ok(rows.length > 8, 'rows read');
     for (const r of rows) assert.strictEqual(r.shown, r.kids, vp.width + 'px: chevron exactly on the rows with children ' + JSON.stringify(r));
@@ -424,16 +555,16 @@ check('desktop: a chevron opens and closes its branch without following the link
   const y0 = await page.evaluate(() => scrollY);
   assert.deepStrictEqual(before, { open: false, aria: 'false' }, 'section 6 starts closed');
   await page.click(tw);
-  await wait(250);
+  await settle(page);
   assert.deepStrictEqual(await st(), { open: true, aria: 'true' }, 'the chevron opens the branch');
   assert.ok(await onScreen(page, '.toc-list a[href="#6-1-child-of-6"]'), 'its child row shows');
   assert.strictEqual(await page.evaluate(() => scrollY), y0, 'the page did not move');
   assert.strictEqual(await page.evaluate(() => location.hash), '', 'no navigation');
   await page.click(tw);
-  await wait(250);
+  await settle(page);
   assert.deepStrictEqual(await st(), { open: false, aria: 'false' }, 'a second press closes it');
   await page.click('#toc-expand-all');
-  await wait(100);
+  await settle(page);
   assert.strictEqual(await page.$eval(tw, (b) => b.getAttribute('aria-expanded')), 'true', 'Expand all updates aria-expanded');
 });
 check('desktop: the chevron is a keyboard button (Tab reaches it, Enter and Space toggle, it controls the child list)', DESKTOP, async (page) => {
@@ -447,10 +578,10 @@ check('desktop: the chevron is a keyboard button (Tab reaches it, Enter and Spac
   await page.focus(tw);
   const open = () => page.$eval(tw, (b) => [b.parentElement.nextElementSibling.open, b.getAttribute('aria-expanded')]);
   const a = await open();
-  await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('Enter'); await settle(page);
   const b = await open();
   assert.deepStrictEqual(b, [!a[0], String(!a[0])], 'Enter toggles');
-  await page.keyboard.press('Space'); await wait(150);
+  await page.keyboard.press('Space'); await settle(page);
   assert.deepStrictEqual(await open(), a, 'Space toggles back');
   assert.strictEqual(await page.evaluate(() => location.hash), '', 'no navigation');
   // Tab order through a parent row: chevron, then its link, then the next row's chevron.
@@ -464,7 +595,7 @@ check('desktop: Expand all / Collapse all', DESKTOP, async (page) => {
   const allOpen = await page.$$eval('.toc details', (ds) => ds.every((d) => d.open));
   assert.ok(allOpen, 'every section open');
   await page.click('#toc-collapse-all');
-  await wait(150);
+  await settle(page);
   const top = await page.$$eval('.toc > .toc-list > li > .toc-row > a, .toc > .toc-list > li > a',
     (as) => as.filter((a) => a.getBoundingClientRect().height > 0).length);
   assert.strictEqual(top, 8, 'the eight top-level sections stay visible');
@@ -472,22 +603,22 @@ check('desktop: Expand all / Collapse all', DESKTOP, async (page) => {
 check('desktop: hide the sidebar and bring it back', DESKTOP, async (page) => {
   const wide = await page.$eval('.reader-sidebar', (s) => s.getBoundingClientRect().width);
   await page.click('#toc-collapse-toggle');
-  await wait(250);
-  await wait(450); // v3.19.0: the collapse animates, then the state lands
+  await settle(page);
+  await settle(page); // v3.19.0: the collapse animates, then the state lands
   const rail = await page.$eval('.reader-sidebar', (s) => s.getBoundingClientRect().width);
   assert.ok(Math.abs(rail - 32) <= 1, 'collapsed to the 32px rail, got ' + rail);
   assert.ok(await onScreen(page, '#toc-collapse-toggle'), 'toggle still on screen');
   const hit = await page.evaluate(() => { const r = document.getElementById('toc-collapse-toggle').getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!(e && e.closest('#toc-collapse-toggle')); });
   assert.ok(hit, 'nothing covers the toggle in the rail');
   await page.click('#toc-collapse-toggle');
-  await wait(450);
+  await settle(page);
   const back = await page.$eval('.reader-sidebar', (s) => s.getBoundingClientRect().width);
   assert.ok(Math.abs(back - wide) <= 1, 'restored to ' + wide + ', got ' + back);
 });
 check('desktop: search — Enter, step, pick a result, clear', DESKTOP, async (page) => {
   await page.fill('#doc-search-input', 'zebrafinch');
   await page.press('#doc-search-input', 'Enter');
-  await wait(300);
+  await settle(page);
   assert.ok(await onScreen(page, '#search-results'), 'results panel shown');
   const count = () => page.$eval('#search-result-count', (e) => e.textContent.trim());
   const n = Number((await count()).split('/')[1]);
@@ -495,20 +626,20 @@ check('desktop: search — Enter, step, pick a result, clear', DESKTOP, async (p
   assert.ok(n >= 2, 'both sections with the word are found, n=' + n);
   assert.ok(await onScreen(page, 'mark.search-hit.is-selected'), 'first hit scrolled into view');
   await page.click('#search-next');
-  await wait(300);
+  await settle(page);
   assert.strictEqual(await count(), '2/' + n);
   assert.ok(await onScreen(page, 'mark.search-hit.is-selected'), 'next hit on screen');
   await page.click('#search-prev');
-  await wait(300);
+  await settle(page);
   assert.strictEqual(await count(), '1/' + n);
   await page.click('.search-result-item >> nth=1');
-  await wait(300);
+  await settle(page);
   assert.strictEqual(await page.$eval('.search-result-item >> nth=1', (b) => b.classList.contains('is-active')), true);
   const hits = await page.$$eval('.toc a.is-match', (as) => as.map((a) => getComputedStyle(a).backgroundColor));
   assert.ok(hits.length >= 1 && hits.every((c) => c === HIT_BG), 'TOC hits are yellow: ' + JSON.stringify(hits));
   assert.ok(await onScreen(page, '#doc-search-clear'), 'clear button shown while there is text');
   await page.click('#doc-search-clear');
-  await wait(200);
+  await settle(page);
   const after = await page.evaluate(() => ({ value: document.getElementById('doc-search-input').value, hidden: document.getElementById('search-results').hidden, matches: document.querySelectorAll('.toc a.is-match').length, marks: document.querySelectorAll('mark.search-hit').length }));
   assert.deepStrictEqual(after, { value: '', hidden: true, matches: 0, marks: 0 });
 });
@@ -526,15 +657,15 @@ check('desktop: Tab through the sidebar — every control shows a full blue ring
 });
 check('desktop: heading anchor appears on hover and puts the hash in the URL', DESKTOP, async (page) => {
   await page.hover('[id="5-section-5"]');
-  await wait(250);
+  await settle(page);
   assert.strictEqual(await page.$eval('[id="5-section-5"] .heading-anchor', (a) => getComputedStyle(a).opacity), '1');
   await page.click('[id="5-section-5"] .heading-anchor');
-  await wait(300);
+  await settle(page);
   assert.strictEqual(await page.evaluate(() => location.hash), '#5-section-5');
   // The clicked anchor keeps focus; it still fades once the pointer leaves the heading.
   const h = await box(page, '[id="5-section-5"]');
   await page.mouse.move(h.l + 5, h.b + 200);
-  await wait(300);
+  await settle(page);
   assert.strictEqual(await page.$eval('[id="5-section-5"] .heading-anchor', (a) => getComputedStyle(a).opacity), '0', 'anchor hidden after the pointer leaves');
   const top = await topOf(page, '5-section-5');
   assert.ok(top >= -1 && top <= 130, 'heading near the top, top=' + top);
@@ -542,18 +673,18 @@ check('desktop: heading anchor appears on hover and puts the hash in the URL', D
 check('desktop: a diagram opens in the lightbox; ✕ and Esc close it', DESKTOP, async (page) => {
   const isOpen = () => page.evaluate(() => { const b = document.querySelector('.lightbox'); return !!b && !b.hidden; });
   await page.click('main.content .graphviz svg');
-  await wait(250);
+  await settle(page);
   assert.ok(await isOpen(), 'lightbox opens');
   const close = await page.evaluateHandle(() => [...document.querySelectorAll('.lightbox-bar button')].find((b) => b.textContent.trim() === '✕'));
   const box = await close.boundingBox();
   assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= DESKTOP.width && box.y + box.height <= DESKTOP.height, 'close button inside the screen');
   await close.click();
-  await wait(200);
+  await settle(page);
   assert.ok(!(await isOpen()), '✕ closes');
   await page.click('main.content .graphviz svg');
-  await wait(250);
+  await settle(page);
   await page.keyboard.press('Escape');
-  await wait(200);
+  await settle(page);
   assert.ok(!(await isOpen()), 'Esc closes');
 });
 // Screenshot mode (v3.16.0): the reader minus everything a scroll-and-stitch
@@ -595,7 +726,7 @@ async function captureCensus(page) {
   });
 }
 async function wideTablesInFull(page) {
-  await page.goto(WIDE_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(WIDE_URL, { waitUntil: 'load' }); await loaded(page);
   const pre = await captureCensus(page);
   const has = (list, tag) => list.filter((n) => n === tag || n.startsWith(tag + '.') || n.startsWith(tag + '#')).length;
   assert.ok(has(pre.clipped, 'table') >= 2 && has(pre.clipped, 'pre') >= 1,
@@ -603,8 +734,8 @@ async function wideTablesInFull(page) {
   assert.ok(has(pre.pinned, 'td') && has(pre.pinned, 'th'), 'the census sees the sticky first column outside the mode: ' + JSON.stringify(pre.pinned));
   const prose = () => page.$eval('main.content p', (p) => Math.round(p.getBoundingClientRect().width));
   const proseBefore = await prose();
-  if (await page.isVisible('#sidebar-toggle')) { await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page); } // phone: the button is in the drawer
-  await page.click('#capture-mode-toggle'); await wait(2600);
+  if (await page.isVisible('#sidebar-toggle')) { await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page); } // phone: the button is in the drawer
+  await page.click('#capture-mode-toggle'); await toastGone(page);
   const s = await captureCensus(page);
   assert.deepStrictEqual(s.pinned, [], 'no sticky or fixed element left for a capture tool to hide');
   assert.deepStrictEqual(s.clipped, [], 'nothing in the document scrolls sideways');
@@ -615,7 +746,7 @@ async function wideTablesInFull(page) {
   assert.deepStrictEqual(firstCells, ['RT_axis_chk_generator_0.sv', 'rg_0_status_word_0'], 'first columns still hold their text');
   const t = await page.$eval('main.content table', (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: document.documentElement.clientWidth - r.right }; });
   assert.ok(Math.abs(t.left - t.right) <= 1, 'the widened table is centred: ' + JSON.stringify(t));
-  await page.keyboard.press('Escape'); await wait(300);
+  await page.keyboard.press('Escape'); await settle(page);
   const back = await captureCensus(page);
   assert.deepStrictEqual(back.clipped, pre.clipped, 'Esc gives the tables their sideways scroll back');
   assert.deepStrictEqual(back.styled, [], 'Esc leaves no inline width or class behind');
@@ -625,9 +756,9 @@ check('desktop: screenshot mode shows every table and code block in full, first 
 check('phone: screenshot mode shows every table and code block in full, first column included', PHONE, wideTablesInFull);
 check('desktop: screenshot mode leaves only the document at its reading width; Esc brings the reader back', DESKTOP, async (page) => {
   assert.ok((await stuckWhileScrolling(page, 600)).includes('reader-sidebar'), 'the probe sees the sticky sidebar outside the mode');
-  await page.evaluate(() => window.scrollTo(0, 1500)); await wait(300);
+  await page.evaluate(() => window.scrollTo(0, 1500)); await settle(page);
   const before = await readerShape(page);
-  await page.click('#capture-mode-toggle'); await wait(300);
+  await page.click('#capture-mode-toggle'); await settle(page);
   const s = await readerShape(page);
   assert.strictEqual(s.sidebar, false, 'sidebar hidden, ' + JSON.stringify(s));
   assert.strictEqual(s.splitter, false, 'splitter hidden, ' + JSON.stringify(s));
@@ -636,10 +767,10 @@ check('desktop: screenshot mode leaves only the document at its reading width; E
   assert.ok(Math.abs(s.left - s.right) <= 1, 'centred, ' + JSON.stringify(s));
   assert.ok(Math.abs(s.y - before.y) <= 1, 'reading position kept: ' + before.y + ' -> ' + s.y);
   assert.match(String(s.toast), /Esc/, 'the toast says how to leave');
-  await wait(2600);
+  await toastGone(page);
   assert.deepStrictEqual(await stuckWhileScrolling(page, 600), [], 'nothing stays put while the page scrolls (toast gone too)');
   const y = (await readerShape(page)).y;
-  await page.keyboard.press('Escape'); await wait(300);
+  await page.keyboard.press('Escape'); await settle(page);
   const back = await readerShape(page);
   assert.strictEqual(back.sidebar, true, 'sidebar back, ' + JSON.stringify(back));
   assert.strictEqual(back.theme, true, 'theme bubble back, ' + JSON.stringify(back));
@@ -649,7 +780,7 @@ check('desktop: screenshot mode leaves only the document at its reading width; E
 check('desktop: the screenshot button sits between Collapse all and the sidebar toggle; the rail hides it', DESKTOP, async (page) => {
   const shown = () => page.$$eval('.toc-header-actions button', (bs) => bs.filter((b) => b.getClientRects().length > 0).map((b) => b.id));
   assert.deepStrictEqual(await shown(), ['toc-expand-all', 'toc-collapse-all', 'capture-mode-toggle', 'toc-collapse-toggle']);
-  await page.click('#toc-collapse-toggle'); await wait(700);
+  await page.click('#toc-collapse-toggle'); await settle(page);
   assert.deepStrictEqual(await shown(), ['toc-collapse-toggle'], 'the 32px rail keeps only its restore toggle');
 });
 
@@ -681,7 +812,7 @@ const toggleFrame = () => {
 };
 async function collapseRail(page) {
   await page.click('#toc-collapse-toggle');
-  await wait(700);
+  await settle(page);
   assert.ok(await page.evaluate(() => document.body.hasAttribute('data-toc-collapsed')), 'collapsed');
 }
 
@@ -712,12 +843,12 @@ check('sidebar D1: the toggle keeps its y in every frame of both animations and 
   const open = await box(page, '#toc-collapse-toggle');
   await startFrames(page, toggleFrame);
   await page.click('#toc-collapse-toggle');
-  await wait(700);
+  await settle(page);
   const closing = await stopFrames(page);
   const shut = await box(page, '#toc-collapse-toggle');
   await startFrames(page, toggleFrame);
   await page.click('#toc-collapse-toggle');
-  await wait(700);
+  await settle(page);
   const opening = await stopFrames(page);
   const back = await box(page, '#toc-collapse-toggle');
   assert.ok(closing.length >= 3 && opening.length >= 3, 'frames recorded: ' + closing.length + ' / ' + opening.length);
@@ -794,26 +925,27 @@ check('sidebar D1: collapse animates (the first frame that moves is painted betw
 // the machine is. The reader's place (the heading at the top) survives both.
 check('sidebar: the column width changes once per toggle and the reading position stays', DESKTOP, async (page) => {
   await page.evaluate(() => document.getElementById('5-section-5').scrollIntoView());
-  await wait(400);
+  await settle(page);
   const headTop = () => page.evaluate(() => document.getElementById('5-section-5').getBoundingClientRect().top);
   const top0 = await headTop();
-  const watch = () => page.evaluate(() => {
+  // Resolves once the observer has delivered its first (initial-size) entry,
+  // the one it skips, so the click below is never counted against it.
+  const watch = () => page.evaluate(() => new Promise((ready) => {
     window.__colWidths = [];
     const c = document.querySelector('.content');
     let first = true;
     window.__colRO = new ResizeObserver((es) => {
-      if (first) { first = false; return; }
+      if (first) { first = false; ready(); return; }
       for (const e of es) window.__colWidths.push(+e.contentRect.width.toFixed(2));
     });
     window.__colRO.observe(c);
-  });
+  }));
   const stop = () => page.evaluate(() => { window.__colRO.disconnect(); return window.__colWidths; });
   for (const dir of ['collapse', 'expand']) {
     const w0 = (await box(page, '.content')).w;
     await watch();
-    await wait(100);
     await page.click('#toc-collapse-toggle');
-    await wait(800);
+    await settle(page);
     const widths = await stop();
     const w1 = (await box(page, '.content')).w;
     assert.ok(Math.abs(w1 - w0) > 100, dir + ': the column changed width, ' + w0 + ' -> ' + w1);
@@ -898,7 +1030,7 @@ check('sidebar: a scroll, a resize or a second click mid-slide lands the toggle 
       const late = [];
       for (;;) {
         await page.setViewportSize(DESKTOP);
-        await wait(300);
+        await settle(page);
         const mid = await midSlide(what);
         assert.strictEqual(mid.anim, dir === 'collapse' ? 'closing' : 'opening', what + ' / ' + dir + ': still sliding when interrupted');
         assert.ok(mid.slides > 0, what + ' / ' + dir + ': the on-screen blocks are sliding, ' + mid.slides);
@@ -910,9 +1042,9 @@ check('sidebar: a scroll, a resize or a second click mid-slide lands the toggle 
           + RESIZE_TRIES + ' attempts, ' + JSON.stringify(late));
         // Void: let that slide settle on its own, then put the toggle back
         // where this direction starts from.
-        await wait(1200);
+        await settle(page);
         await page.click('#toc-collapse-toggle');
-        await wait(1200);
+        await settle(page);
         await sidebarSettled(page);
       }
       if (late.length) console.log('note resize / ' + dir + ': ' + late.length + ' attempt(s) void, the resize arrived after the slide, ' + JSON.stringify(late));
@@ -937,7 +1069,7 @@ check('sidebar D1: nothing jumps on expand (Contents and the first row keep thei
     return { title: title.height ? title.top : null, row: row.height ? row.top : null };
   });
   await page.click('#toc-collapse-toggle');
-  await wait(700);
+  await settle(page);
   const frames = (await stopFrames(page)).filter((f) => f.title !== null);
   const after = { title: (await box(page, '.toc-title')).t, row: (await box(page, firstRow)).t };
   assert.ok(frames.length >= 3, 'frames recorded: ' + frames.length);
@@ -963,27 +1095,27 @@ check('sidebar D1: the TOC tools follow Contents and show on hover or keyboard f
   assert.ok(last.r <= side.r - 8 + 0.5, 'tools end inside the panel: ' + last.r + ' / ' + side.r);
   for (const other of [tog, pill]) assert.ok(first.t >= other.b - 0.5, 'tools below the search row: ' + first.t + ' / ' + other.b);
   await page.mouse.move(side.r + 400, 450);
-  await wait(300);
+  await settle(page);
   assert.deepStrictEqual(await toolOpacity(page), ['0', '0', '0'], 'hidden with the pointer outside the sidebar');
   await page.mouse.move(side.l + side.w / 2, 600);
-  await wait(300);
+  await settle(page);
   assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown while the pointer is over the sidebar');
   await page.mouse.move(side.r + 400, 450);
-  await wait(300);
+  await settle(page);
   assert.deepStrictEqual(await toolOpacity(page), ['0', '0', '0'], 'hidden again when it leaves');
   // A mouse click leaves focus on the button it pressed; the tools still go
   // when the pointer leaves, without a click anywhere else first.
   for (const id of ['toc-collapse-all', 'toc-expand-all']) {
     await page.click('#' + id);
-    await wait(300);
+    await settle(page);
     assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown under the pointer after clicking ' + id);
     await page.mouse.move(side.r + 400, 450);
-    await wait(300);
+    await settle(page);
     assert.deepStrictEqual(await toolOpacity(page), ['0', '0', '0'], 'hidden once the pointer leaves after clicking ' + id);
   }
   await page.focus('#doc-search-input');
   await page.keyboard.press('Tab');
-  await wait(300);
+  await settle(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.id), 'toc-expand-all', 'Tab reaches the first tool');
   assert.deepStrictEqual(await toolOpacity(page), ['1', '1', '1'], 'shown while focus is in the header');
 });
@@ -1017,12 +1149,12 @@ check('sidebar D1: the TOC is a left track (chevron on parents, 14px per level, 
   assert.ok(s.tw && s.tw.shown, 'the parent row shows its chevron');
   assert.ok(s.tw.r <= s.tw.t + 0.5, 'the chevron sits left of the text ' + JSON.stringify(s.tw));
   await page.click('.toc-list a[href="#2-section-2"]', { position: { x: 24, y: 10 } });
-  await wait(400);
+  await settle(page);
   const act = await page.$eval('.toc a.is-active', (a) => { const c = getComputedStyle(a); const t = getComputedStyle(a.closest('.toc-row') || a); return [a.getAttribute('href'), c.color, c.backgroundColor, t.borderLeftColor]; });
   assert.deepStrictEqual(act, ['#2-section-2', 'rgb(9, 105, 218)', 'rgba(0, 0, 0, 0)', 'rgb(9, 105, 218)']);
   const row = await box(page, '.toc-list a[href="#3-section-3"]');
   await page.mouse.move(row.l + 30, row.cy);
-  await wait(200);
+  await settle(page);
   const hov = await page.$eval('.toc-list a[href="#3-section-3"]', (a) => { const c = getComputedStyle(a); return [c.color, c.backgroundColor, getComputedStyle(a.closest('.toc-row')).borderLeftColor]; });
   assert.deepStrictEqual(hov, ['rgb(31, 35, 40)', 'rgba(0, 0, 0, 0)', 'rgb(201, 206, 212)']);
 });
@@ -1030,7 +1162,7 @@ check('sidebar D1: the TOC is a left track (chevron on parents, 14px per level, 
 check('sidebar D1: every painted sidebar element is at least 8px from its left edge', DESKTOP, async (page) => {
   await page.click('#toc-expand-all');
   await page.mouse.move(150, 600);
-  await wait(300);
+  await settle(page);
   const bad = await page.evaluate(() => {
     const side = document.querySelector('.reader-sidebar');
     const left = side.getBoundingClientRect().left;
@@ -1071,7 +1203,7 @@ check('sidebar I1: the rail has a mark per top-level section, a band for the vie
   });
   for (let i = 0; i < sections.length; i++) {
     await page.click('.toc-rail-mark[data-rail-index="' + i + '"]');
-    await wait(450);
+    await settle(page);
     const top = await topOf(page, sections[i]);
     assert.ok(top >= -1 && top <= 130, 'mark ' + i + ' lands section ' + sections[i] + ' near the top, top=' + top);
     const r = await readRail();
@@ -1093,14 +1225,14 @@ check('sidebar I1: the rail has a mark per top-level section, a band for the vie
 check('sidebar I1: hovering the rail shows every label beside the track, the active one bold', DESKTOP, async (page) => {
   await collapseRail(page);
   await page.click('.toc-rail-mark[data-rail-index="2"]');
-  await wait(450);
+  await settle(page);
   await page.mouse.move(1000, 450);
-  await wait(250);
+  await settle(page);
   const hidden = await page.$$eval('.toc-rail-label', (ls) => ls.map((l) => getComputedStyle(l).opacity));
   assert.ok(hidden.every((o) => o === '0'), 'labels hidden at rest: ' + hidden);
   const track = await box(page, '.toc-rail-track');
   await page.mouse.move(track.l + 2, track.t + track.h * 0.9);
-  await wait(250);
+  await settle(page);
   const s = await page.evaluate(() => {
     const t = document.querySelector('.toc-rail-track').getBoundingClientRect();
     return { z: getComputedStyle(document.querySelector('.reader-sidebar')).zIndex,
@@ -1116,7 +1248,7 @@ check('sidebar I1: hovering the rail shows every label beside the track, the act
 check('sidebar: dark mode themes the pill, the track, the active row and the rail', DESKTOP, async (page) => {
   await page.evaluate(() => document.documentElement.setAttribute('data-md2doc-theme', 'dark'));
   await page.click('.toc-list a[href="#2-section-2"]', { position: { x: 24, y: 10 } });
-  await wait(400);
+  await settle(page);
   const open = await page.evaluate(() => {
     const c = (sel) => getComputedStyle(document.querySelector(sel));
     return { panel: c('.reader-sidebar').backgroundColor, pill: c('#doc-search-input').backgroundColor, pillEdge: c('#doc-search-input').borderTopColor,
@@ -1161,7 +1293,9 @@ check('sidebar: the collapsed state persists, and a collapsed page load does not
     requestAnimationFrame(tick);
   });
   await page.reload({ waitUntil: 'load' });
-  await wait(700);
+  // The recorder's own 30 frames (it stops there), then a still page.
+  await until(() => page.evaluate(() => window.__loadFrames.length), (n) => n >= 30);
+  await settle(page);
   const frames = await page.evaluate(() => window.__loadFrames);
   const side = await box(page, '.reader-sidebar');
   assert.ok(frames.length >= 5, 'frames recorded from load: ' + frames.length);
@@ -1182,13 +1316,13 @@ check('sidebar D1: the edit-mode sidebar (Screenshot button since v3.21.3) lines
   const out = path.join(tmpDir, 'editmode.html');
   fs.writeFileSync(out, html, 'utf8');
   await page.goto('file://' + out, { waitUntil: 'load' });
-  await wait(400);
+  await settle(page);
   // v3.21.3: the edit page draws the reader's Screenshot button in the same
   // place; its click belongs to lib/editor/client.js, so on this page (the
   // reader runtime alone, no editor) a press must not enter the mode.
   assert.ok(await page.$('#capture-mode-toggle[data-edit-capture]'), 'the Screenshot button, marked for the editor');
   await page.hover('.reader-sidebar');
-  await page.click('#capture-mode-toggle'); await wait(200);
+  await page.click('#capture-mode-toggle'); await settle(page);
   assert.strictEqual(await page.evaluate(() => document.body.hasAttribute('data-capture-mode')), false,
     'the reader runtime leaves the edit page\'s camera alone');
   const side = await box(page, '.reader-sidebar');
@@ -1212,23 +1346,23 @@ check('phone: a stored collapsed state leaves the drawer as it was (panel, paddi
       rail: getComputedStyle(document.querySelector('.toc-rail')).display, caret: getComputedStyle(document.querySelector('.toc .toc-twisty')).display,
       pill: getComputedStyle(document.getElementById('doc-search-input')).borderTopLeftRadius, search: getComputedStyle(document.querySelector('.reader-tools')).display };
   });
-  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
+  await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
   const plain = await drawer();
   assert.deepStrictEqual({ top: plain.top, bg: plain.bg, pad: plain.pad, toggle: plain.toggle, rail: plain.rail, pill: plain.pill },
     { top: 44, bg: 'rgb(243, 245, 247)', pad: '16px', toggle: 'none', rail: 'none', pill: '6px' });
   assert.notStrictEqual(plain.caret, 'none', 'the drawer keeps its section carets');
   await page.evaluate(() => { try { localStorage.setItem('md2doc.toc.collapsed', '1'); } catch (e) { /* file:// */ } });
-  await page.reload({ waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
+  await page.reload({ waitUntil: 'load' }); await loaded(page);
+  await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
   assert.deepStrictEqual(await drawer(), plain, 'the drawer ignores the desktop collapsed state');
 }, { hasTouch: true, isMobile: true });
 check('desktop: in screenshot mode Esc closes an open diagram first and stays in the mode', DESKTOP, async (page) => {
-  await page.click('#capture-mode-toggle'); await wait(300);
-  await page.click('main.content .graphviz svg'); await wait(250);
-  await page.keyboard.press('Escape'); await wait(250);
+  await page.click('#capture-mode-toggle'); await settle(page);
+  await page.click('main.content .graphviz svg'); await settle(page);
+  await page.keyboard.press('Escape'); await settle(page);
   const s = await page.evaluate(() => ({ lightbox: !document.querySelector('.lightbox').hidden, sidebar: document.querySelector('.reader-sidebar').getClientRects().length > 0 }));
   assert.deepStrictEqual(s, { lightbox: false, sidebar: false }, 'first Esc closes the diagram only');
-  await page.keyboard.press('Escape'); await wait(250);
+  await page.keyboard.press('Escape'); await settle(page);
   assert.ok(await page.evaluate(() => document.querySelector('.reader-sidebar').getClientRects().length > 0), 'second Esc leaves the mode');
 });
 
@@ -1245,30 +1379,30 @@ check('phone: top bar holds the menu and the title; no sideways scroll; no edge 
 check('phone: ☰ opens the drawer below the bar; ☰, the scrim and Esc close it', PHONE, async (page) => {
   const opened = () => page.evaluate(() => document.body.hasAttribute('data-sidebar-open'));
   await page.click('#sidebar-toggle');
-  await wait(300);
+  await settle(page);
   assert.ok(await opened(), 'menu opens the drawer');
   await sidebarSettled(page);
   const r = await page.$eval('.reader-sidebar', (s) => { const b = s.getBoundingClientRect(); return { top: b.top, left: b.left }; });
   if (r.top !== 44 || r.left !== 0) assert.fail('drawer at ' + JSON.stringify(r) + ', expected {top:44,left:0}; ' + await drawerFacts(page));
   await page.click('#sidebar-toggle');
-  await wait(300);
+  await settle(page);
   assert.ok(!(await opened()), 'menu closes it again');
   await page.click('#sidebar-toggle');
-  await wait(300);
+  await settle(page);
   await page.mouse.click(PHONE.width - 10, PHONE.height - 100);
-  await wait(300);
+  await settle(page);
   assert.ok(!(await opened()), 'tapping the scrim closes it');
   await page.click('#sidebar-toggle');
-  await wait(300);
+  await settle(page);
   await page.keyboard.press('Escape');
-  await wait(300);
+  await settle(page);
   assert.ok(!(await opened()), 'Esc closes it');
 });
 check('phone: screenshot mode from the drawer closes it and hides the bar; Esc brings the bar back', PHONE, async (page) => {
-  await page.evaluate(() => window.scrollTo(0, 1200)); await wait(300);
+  await page.evaluate(() => window.scrollTo(0, 1200)); await settle(page);
   const before = await readerShape(page);
-  await page.click('#sidebar-toggle'); await wait(300); await sidebarSettled(page);
-  await page.click('#capture-mode-toggle'); await wait(300);
+  await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
+  await page.click('#capture-mode-toggle'); await settle(page);
   const s = await readerShape(page);
   const lock = await page.evaluate(() => document.body.hasAttribute('data-sidebar-open') || document.documentElement.hasAttribute('data-sidebar-open'));
   assert.strictEqual(lock, false, 'the drawer and its scroll lock are released');
@@ -1277,16 +1411,16 @@ check('phone: screenshot mode from the drawer closes it and hides the bar; Esc b
   assert.ok(Math.abs(s.w - before.w) <= 1, 'reading width kept: ' + before.w + ' -> ' + s.w);
   assert.ok(Math.abs(s.y - before.y) <= 1, 'reading position kept: ' + before.y + ' -> ' + s.y);
   assert.ok((await overflowX(page)) <= 0, 'no horizontal page scroll');
-  await wait(2600);
+  await toastGone(page);
   assert.deepStrictEqual(await stuckWhileScrolling(page, 400), [], 'nothing stays put while the page scrolls');
-  await page.keyboard.press('Escape'); await wait(300);
+  await page.keyboard.press('Escape'); await settle(page);
   assert.strictEqual((await readerShape(page)).bar, true, 'Esc brings the bar back');
 });
 check('phone: a TOC jump closes the drawer, lands below the bar and renames the bar', PHONE, async (page) => {
   await page.click('#sidebar-toggle');
-  await wait(300);
+  await settle(page);
   await page.click('.toc-list a[href="#6-section-6"]');
-  await wait(500);
+  await settle(page);
   assert.ok(!(await page.evaluate(() => document.body.hasAttribute('data-sidebar-open'))), 'drawer closed');
   const top = await topOf(page, '6-section-6');
   assert.ok(top >= 44 && top <= 200, 'heading below the 44px bar, top=' + top);
@@ -1294,7 +1428,7 @@ check('phone: a TOC jump closes the drawer, lands below the bar and renames the 
 });
 check('phone: the wide table scrolls sideways and keeps the signal column', PHONE, async (page) => {
   await page.$eval('.content table', (t) => t.scrollIntoView({ block: 'center' }));
-  await wait(200);
+  await settle(page);
   const s = await page.$eval('.content table', (t) => ({ scrolls: t.scrollWidth > t.clientWidth, prose: t.querySelector('tbody td:last-child').getBoundingClientRect().width }));
   assert.ok(s.scrolls, 'table scrolls inside itself');
   assert.ok(s.prose >= 15 * 13.5 - 1, 'prose column >= 15em, got ' + s.prose);
@@ -1307,12 +1441,12 @@ check('phone: heading anchors stay hidden', PHONE, async (page) => {
 });
 check('phone: search from the drawer; picking a result closes it and shows the hit below the bar', PHONE, async (page) => {
   await page.click('#sidebar-toggle');
-  await wait(300);
+  await settle(page);
   await page.fill('#doc-search-input', 'zebrafinch');
   await page.press('#doc-search-input', 'Enter');
-  await wait(300);
+  await settle(page);
   await page.click('.search-result-item >> nth=0');
-  await wait(400);
+  await settle(page);
   assert.ok(!(await page.evaluate(() => document.body.hasAttribute('data-sidebar-open'))), 'drawer closed');
   const hit = await page.$eval('mark.search-hit.is-selected', (m) => { const r = m.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
   assert.ok(hit.top >= 44 && hit.bottom <= PHONE.height, 'hit visible below the bar: ' + JSON.stringify(hit));
@@ -1343,7 +1477,7 @@ async function selectedMarks(page) {
 async function searchFor(page, q) {
   await page.fill('#doc-search-input', q);
   await page.press('#doc-search-input', 'Enter');
-  await wait(300);
+  await settle(page);
   return selectedMarks(page);
 }
 // R36 (v3.15.0 T10, R76): a heading inside a blockquote (`> ## B`) does not
@@ -1355,19 +1489,19 @@ async function searchFor(page, q) {
 // is marked`).
 const BQ_HEADING_URL = fixtureUrl('bq-heading', ['# D', '', '## A', '', 'text a', '', '> ## B', '', 'match here', '']);
 check('search: a hit after a blockquote heading is marked (R36)', DESKTOP, async (page) => {
-  await page.goto(BQ_HEADING_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(BQ_HEADING_URL, { waitUntil: 'load' }); await loaded(page);
   const r = await searchFor(page, 'match');
   assert.deepStrictEqual([r.text, r.count, r.onScreen], ['match', 1, true]);
 });
 check('search: a phrase across a heading number and its title', DESKTOP, async (page) => {
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
   const r = await searchFor(page, '4.2 assumptions');
   assert.strictEqual(r.text, '4.2 assumptions', 'joined mark text, count=' + r.count);
   assert.ok(r.count >= 1, 'at least one mark, count=' + r.count);
   assert.strictEqual(r.onScreen, true, 'first mark on screen, top=' + r.top);
 });
 check('search: a phrase across inline code, a soft break and bold', DESKTOP, async (page) => {
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
   for (const q of ['a rcv_v beat', 'alpha line bravo', 'words bold kiwi']) {
     const r = await searchFor(page, q);
     assert.strictEqual(r.text, q, q + ': joined mark text, count=' + r.count);
@@ -1375,49 +1509,49 @@ check('search: a phrase across inline code, a soft break and bold', DESKTOP, asy
   }
 });
 check('search: multi-node hits clear cleanly after next/prev', DESKTOP, async (page) => {
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
   const before = await page.evaluate(() => document.querySelector('main.content').innerHTML);
   const q = 'a rcv_v beat';
   // Marks must exist before the clear, or a clean innerHTML proves nothing.
   const first = await searchFor(page, q);
   assert.strictEqual(first.text, q, 'searched: joined mark text, count=' + first.count);
   assert.ok(first.count > 1, 'the hit spans several marks, count=' + first.count);
-  await page.click('#search-next'); await wait(300);
+  await page.click('#search-next'); await settle(page);
   const next = await selectedMarks(page);
   assert.strictEqual(next.text, q, 'after next: joined mark text, count=' + next.count);
   assert.ok(next.count > 1, 'after next: several marks, count=' + next.count);
-  await page.click('#search-prev'); await wait(300);
+  await page.click('#search-prev'); await settle(page);
   const prev = await selectedMarks(page);
   assert.strictEqual(prev.text, q, 'after prev: joined mark text, count=' + prev.count);
   assert.ok(prev.count > 1, 'after prev: several marks, count=' + prev.count);
-  await page.click('#doc-search-clear'); await wait(200);
+  await page.click('#doc-search-clear'); await settle(page);
   const after = await page.evaluate(() => ({ html: document.querySelector('main.content').innerHTML, marks: document.querySelectorAll('mark').length }));
   assert.strictEqual(after.marks, 0, 'no mark left');
   assert.strictEqual(after.html === before, true, 'main.content innerHTML restored byte for byte (lengths ' + before.length + ' / ' + after.html.length + ')');
 });
 check('phone: a multi-node search from the drawer lands on screen', PHONE, async (page) => {
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(350); await sidebarSettled(page);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
+  await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
   await searchFor(page, 'a rcv_v beat');
-  await page.click('.search-result-item >> nth=0'); await wait(400);
+  await page.click('.search-result-item >> nth=0'); await settle(page);
   const r = await selectedMarks(page);
   assert.strictEqual(r.text, 'a rcv_v beat', 'joined mark text, count=' + r.count);
   assert.strictEqual(r.onScreen, true, 'first mark on screen, top=' + r.top);
   assert.ok(r.top >= 44, 'first mark below the bar, top=' + r.top);
 });
 check('search: a space that is its own text node between inline elements', DESKTOP, async (page) => {
-  await page.goto(SEARCH_NODES_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(SEARCH_NODES_URL, { waitUntil: 'load' }); await loaded(page);
   const before = await page.evaluate(() => document.querySelector('main.content').innerHTML);
   const r = await searchFor(page, 'bold italic');
   assert.strictEqual(r.text, 'bold italic', 'joined mark text, count=' + r.count);
   assert.strictEqual(r.onScreen, true, 'first mark on screen, top=' + r.top);
-  await page.click('#doc-search-clear'); await wait(200);
+  await page.click('#doc-search-clear'); await settle(page);
   const after = await page.evaluate(() => ({ html: document.querySelector('main.content').innerHTML, marks: document.querySelectorAll('mark').length }));
   assert.strictEqual(after.marks, 0, 'no mark left');
   assert.strictEqual(after.html === before, true, 'main.content innerHTML restored byte for byte (lengths ' + before.length + ' / ' + after.html.length + ')');
 });
 check('search: next/prev move a multi-node hit between two sections, then clear', DESKTOP, async (page) => {
-  await page.goto(SEARCH_NODES_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(SEARCH_NODES_URL, { waitUntil: 'load' }); await loaded(page);
   const before = await page.evaluate(() => document.querySelector('main.content').innerHTML);
   const q = 'the tx_ready flag';
   // Which paragraph holds the selected hit, how many marks the whole page has,
@@ -1441,7 +1575,7 @@ check('search: next/prev move a multi-node hit between two sections, then clear'
   const n = Number(w1.status.split('/')[1]);
   assert.strictEqual(w1.status, '1/' + n);
   assert.ok(n >= 2, 'the phrase is found in two sections, n=' + n);
-  await page.click('#search-next'); await wait(300);
+  await page.click('#search-next'); await settle(page);
   const next = await selectedMarks(page);
   const w2 = await where();
   assert.strictEqual(next.text, q, 'after next: joined mark text, count=' + next.count);
@@ -1449,7 +1583,7 @@ check('search: next/prev move a multi-node hit between two sections, then clear'
   assert.strictEqual(w2.block, SECOND, 'after next: the hit moved to section 2');
   assert.strictEqual(w2.allMarks, 3, 'after next: the old hit is unmarked');
   assert.strictEqual(next.onScreen, true, 'after next: first mark on screen, top=' + next.top);
-  await page.click('#search-prev'); await wait(300);
+  await page.click('#search-prev'); await settle(page);
   const prev = await selectedMarks(page);
   const w3 = await where();
   assert.strictEqual(prev.text, q, 'after prev: joined mark text, count=' + prev.count);
@@ -1457,7 +1591,7 @@ check('search: next/prev move a multi-node hit between two sections, then clear'
   assert.strictEqual(w3.block, FIRST, 'after prev: the hit is back in section 1');
   assert.strictEqual(w3.allMarks, 3, 'after prev: the old hit is unmarked');
   assert.strictEqual(prev.onScreen, true, 'after prev: first mark on screen, top=' + prev.top);
-  await page.click('#doc-search-clear'); await wait(200);
+  await page.click('#doc-search-clear'); await settle(page);
   const after = await page.evaluate(() => ({ html: document.querySelector('main.content').innerHTML, marks: document.querySelectorAll('mark').length }));
   assert.strictEqual(after.marks, 0, 'no mark left');
   assert.strictEqual(after.html === before, true, 'main.content innerHTML restored byte for byte (lengths ' + before.length + ' / ' + after.html.length + ')');
@@ -1502,7 +1636,7 @@ async function markReading(page) {
   });
 }
 check('search: math, a fenced code block and a hard break are marked wherever the list finds them', DESKTOP, async (page) => {
-  await page.goto(SECTION_TEXT_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(SECTION_TEXT_URL, { waitUntil: 'load' }); await loaded(page);
   const before = await page.evaluate(() => document.querySelector('main.content').innerHTML);
   // [query, results the list must report]. Collected, not thrown one by one,
   // so a red run names every shape that disagrees.
@@ -1527,11 +1661,11 @@ check('search: math, a fenced code block and a hard break are marked wherever th
     const results = r.status === '0' ? 0 : Number(r.status.split('/')[1]);
     if (results !== n) problems.push(q + ': ' + results + ' results, want ' + n);
     for (let i = 0; i < results; i++) {
-      if (i) { await page.click('#search-next'); await wait(300); r = await markReading(page); }
+      if (i) { await page.click('#search-next'); await settle(page); r = await markReading(page); }
       if (r.reading !== q) problems.push(q + ' #' + (i + 1) + ': marks read ' + JSON.stringify(r.reading) + ', count=' + r.count);
       else if (!r.onScreen) problems.push(q + ' #' + (i + 1) + ': first mark off screen, top=' + r.top);
     }
-    await page.click('#doc-search-clear'); await wait(200);
+    await page.click('#doc-search-clear'); await settle(page);
     const after = await page.evaluate(() => ({ html: document.querySelector('main.content').innerHTML, marks: document.querySelectorAll('main.content mark').length }));
     if (after.marks !== 0 || after.html !== before) {
       problems.push(q + ': after clear ' + after.marks + ' marks, innerHTML ' + (after.html === before ? 'restored' : 'changed (lengths ' + before.length + ' / ' + after.html.length + ')'));
@@ -1543,7 +1677,7 @@ check('search: math, a fenced code block and a hard break are marked wherever th
 // the zoom/resize anchor could pin the mark itself; clearing the search then
 // removed the anchor, and the next resize lost the reading position.
 check('search: clearing a display-formula hit keeps the resize anchor', DESKTOP, async (page) => {
-  await page.goto(SECTION_TEXT_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(SECTION_TEXT_URL, { waitUntil: 'load' }); await loaded(page);
   const formulaTop = () => page.evaluate(() => {
     const ann = Array.from(document.querySelectorAll('annotation')).find((a) => a.textContent.trim() === 'E = mc^2');
     return ann.closest('.katex').getBoundingClientRect().top;
@@ -1559,18 +1693,18 @@ check('search: clearing a display-formula hit keeps the resize anchor', DESKTOP,
     const ann = Array.from(document.querySelectorAll('annotation')).find((a) => a.textContent.trim() === 'E = mc^2');
     window.scrollTo(0, window.scrollY + ann.closest('.katex').getBoundingClientRect().top - 70);
   });
-  await wait(300);
-  await page.click('#doc-search-clear'); await wait(300);
+  await settle(page);
+  await page.click('#doc-search-clear'); await settle(page);
   const top0 = await formulaTop();
-  await page.setViewportSize({ width: 900, height: 900 }); await wait(500);
+  await page.setViewportSize({ width: 900, height: 900 }); await settle(page);
   const top1 = await formulaTop();
   assert.ok(Math.abs(top1 - top0) <= 1, 'the formula stays put across the resize: ' + top0.toFixed(1) + ' -> ' + top1.toFixed(1));
 });
 check('phone: a math hit from the drawer lands on screen', PHONE, async (page) => {
-  await page.goto(SECTION_TEXT_URL, { waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(350); await sidebarSettled(page);
+  await page.goto(SECTION_TEXT_URL, { waitUntil: 'load' }); await loaded(page);
+  await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
   await searchFor(page, 'math x^2 + y inside');
-  await page.click('.search-result-item >> nth=0'); await wait(400);
+  await page.click('.search-result-item >> nth=0'); await settle(page);
   const r = await markReading(page);
   assert.strictEqual(r.reading, 'math x^2 + y inside', 'marks read as the query, count=' + r.count);
   assert.strictEqual(r.onScreen, true, 'first mark on screen, top=' + r.top);
@@ -1589,7 +1723,7 @@ async function tabUntil(page, sel, max) {
 check('desktop: a focused search result shows its full ring (not clipped by the list)', DESKTOP, async (page) => {
   await page.fill('#doc-search-input', 'zebrafinch');
   await page.press('#doc-search-input', 'Enter');
-  await wait(300);
+  await settle(page);
   assert.ok(await tabUntil(page, '.search-result-item', 14), 'Tab reaches a search result');
   const r = await focusRing(page);
   assert.strictEqual(r.outline.split(' ').slice(0, 2).join(' '), 'solid 2px', 'result ring is drawn');
@@ -1608,7 +1742,7 @@ check('desktop: a focused TOC row lifts the edge fade so its ring is whole', DES
 check('desktop: the long 3.3 title overflows the TOC list so it can peek sideways', DESKTOP, async (page) => {
   // The 3.3 row sits inside a collapsed section until the tree is expanded.
   await page.click('#toc-expand-all');
-  await wait(200);
+  await settle(page);
   const d = await page.$eval('.toc > .toc-list', (e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));
   assert.ok(d.sw > d.cw, 'toc-list scrollWidth ' + d.sw + ' should exceed clientWidth ' + d.cw);
   const link = await page.$$eval('.toc a', (as) => {
@@ -1643,7 +1777,7 @@ check('desktop: drag and zoom targets use cursors that follow the system pointer
   seen.diagram = await cursorAt(page, fig.x, fig.y);
   assert.strictEqual(seen.diagram.cursor, 'pointer', 'diagram ' + JSON.stringify(seen.diagram));
   await page.mouse.click(fig.x, fig.y);
-  await wait(400);
+  await settle(page);
   const stage = await page.$eval('.lightbox-stage', (s) => { const r = s.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
   await page.mouse.move(stage.x, stage.y);
   seen.stage = await cursorAt(page, stage.x, stage.y);
@@ -1669,7 +1803,7 @@ async function themeState(page) {
       icon: b.textContent, label: b.getAttribute('aria-label'), cursor: getComputedStyle(b).cursor };
   });
 }
-async function gotoTheme(page, url) { await page.goto(url || THEME_URL, { waitUntil: 'load' }); await wait(800); }
+async function gotoTheme(page, url) { await page.goto(url || THEME_URL, { waitUntil: 'load' }); await loaded(page); }
 
 check('desktop: theme starts light even when the OS asks for dark', DESKTOP, async (page) => {
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -1683,20 +1817,20 @@ check('desktop: the bubble toggles dark and back, bottom-right', DESKTOP, async 
   await gotoTheme(page);
   const r = await page.$eval('#md2doc-theme-toggle', (b) => { const x = b.getBoundingClientRect(); const d = document.documentElement; return { right: d.clientWidth - x.right, bottom: d.clientHeight - x.bottom, w: x.width }; });
   assert.deepStrictEqual(r, { right: 20, bottom: 20, w: 40 });
-  await page.click('#md2doc-theme-toggle'); await wait(300);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   let s = await themeState(page);
   assert.deepStrictEqual([s.attr, s.bg, s.icon, s.label], ['dark', 'rgb(27, 27, 29)', '☾', '深色主題（按一下改為淺色）']);
-  await page.click('#md2doc-theme-toggle'); await wait(300);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   s = await themeState(page);
   assert.deepStrictEqual([s.attr, s.bg, s.icon], [null, 'rgb(255, 255, 255)', '☀']);
 });
 check('desktop: the dark choice survives a reload and is set before first paint', DESKTOP, async (page) => {
   await gotoTheme(page);
-  await page.click('#md2doc-theme-toggle'); await wait(200);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   await page.addInitScript(() => {
     document.addEventListener('DOMContentLoaded', () => { window.__attrAtDcl = document.documentElement.getAttribute('data-md2doc-theme'); });
   });
-  await page.reload({ waitUntil: 'load' }); await wait(500);
+  await page.reload({ waitUntil: 'load' }); await loaded(page);
   const s = await themeState(page);
   assert.strictEqual(s.attr, 'dark');
   assert.strictEqual(await page.evaluate(() => window.__attrAtDcl), 'dark', 'attribute already set at DOMContentLoaded');
@@ -1708,7 +1842,7 @@ check('desktop: blocked storage keeps the page light and the toggle still works'
   });
   await gotoTheme(page);
   assert.strictEqual((await themeState(page)).attr, null);
-  await page.click('#md2doc-theme-toggle'); await wait(300);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual((await themeState(page)).attr, 'dark');
   assert.deepStrictEqual(errs, []);
 });
@@ -1740,10 +1874,10 @@ const CONTRAST_ALPHA_JS = `(() => {
 })();`;
 check('desktop: dark text meets WCAG AA where it is actually drawn', DESKTOP, async (page) => {
   await gotoTheme(page);
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const on = await themeState(page);
   assert.deepStrictEqual([on.attr, on.bg], ['dark', 'rgb(27, 27, 29)'], 'dark is actually on before measuring');
-  await page.fill('#doc-search-input', 'zebrafinch'); await page.press('#doc-search-input', 'Enter'); await wait(400);
+  await page.fill('#doc-search-input', 'zebrafinch'); await page.press('#doc-search-input', 'Enter'); await settle(page);
   await page.addScriptTag({ content: CONTRAST_ALPHA_JS });
   const pairs = await page.evaluate(() => {
     const sel = { body: '.content p', code: '.content :not(pre) > code', link: '.content a', toc: '.toc-list a', active: '.toc a.is-active', mark: 'mark.search-hit.is-selected', snippet: '.search-result-snippet' };
@@ -1766,7 +1900,7 @@ check('phone: the toggle sits at the right end of the top bar, not floating', PH
       hit: document.elementFromPoint(cx, cy) === b, rightGap: Math.round(y.right - x.right), count: document.querySelectorAll('.md2doc-theme-toggle').length };
   });
   assert.deepStrictEqual(r, { inBar: true, centreInBar: true, hit: true, rightGap: 12, count: 1 });
-  await page.click('#md2doc-theme-toggle'); await wait(300);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual((await themeState(page)).attr, 'dark');
 });
 check('phone: top bar text meets WCAG AA in light and dark, alpha included', PHONE, async (page) => {
@@ -1778,7 +1912,7 @@ check('phone: top bar text meets WCAG AA in light and dark, alpha included', PHO
   const ids = ['sidebar-toggle', 'mobile-bar-title', 'md2doc-theme-toggle'];
   const measure = () => page.evaluate((list) => list.map((id) => { const e = document.getElementById(id); return { id, ratio: +window.__c.ratio(getComputedStyle(e).color, e).toFixed(2) }; }), ids);
   const light = await measure();
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual((await themeState(page)).attr, 'dark', 'dark is on before measuring');
   const dark = await measure();
   for (const r of light.concat(dark)) assert.ok(r.ratio >= 4.5, r.id + ' ' + r.ratio + ' ' + JSON.stringify({ light, dark }));
@@ -1787,9 +1921,9 @@ check('desktop: resizing across 1080px moves the toggle between bubble and bar',
   await gotoTheme(page);
   const where = () => page.evaluate(() => document.getElementById('md2doc-theme-toggle').parentNode.id || document.getElementById('md2doc-theme-toggle').parentNode.tagName);
   assert.strictEqual(await where(), 'BODY');
-  await page.setViewportSize({ width: 900, height: 900 }); await wait(300);
+  await page.setViewportSize({ width: 900, height: 900 }); await settle(page);
   assert.strictEqual(await where(), 'mobile-bar');
-  await page.setViewportSize({ width: 1440, height: 900 }); await wait(300);
+  await page.setViewportSize({ width: 1440, height: 900 }); await settle(page);
   assert.strictEqual(await where(), 'BODY');
 });
 check('phone: a heading-less document keeps the toggle floating and raises no error', PHONE, async (page) => {
@@ -1797,7 +1931,7 @@ check('phone: a heading-less document keeps the toggle floating and raises no er
   await gotoTheme(page, PLAIN_URL);
   const r = await page.$eval('#md2doc-theme-toggle', (b) => { const x = b.getBoundingClientRect(); const d = document.documentElement; return { pos: getComputedStyle(b).position, right: d.clientWidth - x.right, bottom: d.clientHeight - x.bottom }; });
   assert.deepStrictEqual(r, { pos: 'fixed', right: 20, bottom: 20 });
-  await page.click('#md2doc-theme-toggle'); await wait(300);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual((await themeState(page)).attr, 'dark');
   assert.deepStrictEqual(errs, []);
 });
@@ -1806,36 +1940,39 @@ async function mermaidFill(page) {
   return page.$eval('.content .mermaid svg .node rect, .content .mermaid svg .node polygon', (r) => getComputedStyle(r).fill);
 }
 check('desktop: mermaid redraws dark and swaps back to the same light render', DESKTOP, async (page) => {
-  await gotoTheme(page, THEME_LIVE_URL); await wait(1200);
+  await gotoTheme(page, THEME_LIVE_URL);
   const light = await mermaidFill(page);
   assert.strictEqual(light, 'rgb(234, 242, 253)', 'light primaryColor');
   await page.evaluate(() => { window.__runs = 0; const render = mermaid.render.bind(mermaid); mermaid.render = (a, b) => { window.__runs++; return render(a, b); }; });
-  await page.click('#md2doc-theme-toggle'); await wait(1500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual(await mermaidFill(page), 'rgb(36, 54, 79)', 'dark primaryColor');
   assert.strictEqual(await page.$eval('.content .mermaid svg', (s) => s.hasAttribute('data-md2doc-recoloured')), true);
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual(await mermaidFill(page), light);
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual(await mermaidFill(page), 'rgb(36, 54, 79)');
   assert.strictEqual(await page.evaluate(() => window.__runs), 1, 'dark drawn once, then cached');
 });
 check('desktop: a saved dark choice draws mermaid dark on load', DESKTOP, async (page) => {
   await page.addInitScript(() => { try { localStorage.setItem('md2doc-theme', 'dark'); } catch (e) {} });
-  await gotoTheme(page); await wait(1500);
+  await gotoTheme(page);
   assert.strictEqual(await mermaidFill(page), 'rgb(36, 54, 79)');
 });
 check('desktop: two quick toggles while dark is still drawing end light', DESKTOP, async (page) => {
-  await gotoTheme(page, THEME_LIVE_URL); await wait(1200);
-  await page.evaluate(() => { window.__runs = 0; const render = mermaid.render.bind(mermaid); mermaid.render = (a, b) => { window.__runs++; return new Promise((r) => setTimeout(r, 600)).then(() => render(a, b)); }; });
+  await gotoTheme(page, THEME_LIVE_URL);
+  // __drawn: the delayed dark render has resolved. The light swap queued
+  // behind it on the theme chain follows in that promise's continuations.
+  await page.evaluate(() => { window.__runs = 0; window.__drawn = 0; const render = mermaid.render.bind(mermaid); mermaid.render = (a, b) => { window.__runs++; return new Promise((r) => setTimeout(r, 600)).then(() => render(a, b)).then((v) => { window.__drawn++; return v; }); }; });
   await page.click('#md2doc-theme-toggle'); await page.click('#md2doc-theme-toggle');
-  await wait(2500);
+  await until(() => page.evaluate(() => window.__drawn), (n) => n >= 1);
+  await themeSettled(page);
   assert.strictEqual((await themeState(page)).attr, null);
   assert.strictEqual(await mermaidFill(page), 'rgb(234, 242, 253)');
   assert.strictEqual(await page.evaluate(() => window.__runs), 1, 'one dark draw, then light from cache');
 });
 check('desktop: printing while dark shows the light mermaid render, then restores dark', DESKTOP, async (page) => {
-  await gotoTheme(page); await wait(1200);
-  await page.click('#md2doc-theme-toggle'); await wait(1500);
+  await gotoTheme(page);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   assert.strictEqual(await mermaidFill(page), 'rgb(234, 242, 253)', 'light while printing');
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
@@ -1935,15 +2072,15 @@ async function liveDarkDrawn(page) {
 }
 for (const [label, url] of [['baked', mermaidDark], ['live', mermaidDarkLive]]) {
   check('desktop: mermaid labels meet 4.5:1 in light and dark (ER attribute rows, xychart, kanban, packet, C4; ' + label + ')', DESKTOP, async (page) => {
-    await gotoTheme(page, url()); await wait(label === 'live' ? 1500 : 300);
+    await gotoTheme(page, url());
     assertMermaidInk(await mermaidInk(page), 'light');
-    await page.click('#md2doc-theme-toggle'); await wait(label === 'live' ? 2500 : 500);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     assert.strictEqual((await themeState(page)).attr, 'dark');
     assert.strictEqual(await liveDarkDrawn(page), MERMAID_DARK_KINDS.length, 'every diagram shows its dark render');
     assertMermaidInk(await mermaidInk(page), 'dark');
   });
   check('desktop: a dark gantt is laid out for its column like its light twin and fits it (' + label + ')', DESKTOP, async (page) => {
-    await gotoTheme(page, url()); await wait(label === 'live' ? 1500 : 300);
+    await gotoTheme(page, url());
     const geo = () => page.evaluate(() => {
       const svg = document.querySelector('.content .mermaid svg[aria-roledescription="gantt"]'); const host = svg.closest('.mermaid');
       const s = svg.getBoundingClientRect(); const h = host.getBoundingClientRect();
@@ -1952,7 +2089,7 @@ for (const [label, url] of [['baked', mermaidDark], ['live', mermaidDarkLive]]) 
     });
     const light = await geo();
     assert.strictEqual(light.live, false, 'light first');
-    await page.click('#md2doc-theme-toggle'); await wait(label === 'live' ? 2500 : 500);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const dark = await geo();
     assert.strictEqual(dark.live, true, 'the dark render is shown: ' + JSON.stringify(dark));
     assert.strictEqual(dark.vbWidth, light.vbWidth, "dark drawn at the light one's width: " + JSON.stringify({ light, dark }));
@@ -1968,17 +2105,17 @@ async function gvState(page) {
   });
 }
 check('desktop: graphviz follows dark and restores its own colours exactly', DESKTOP, async (page) => {
-  await gotoTheme(page); await wait(800);
+  await gotoTheme(page);
   const light = await gvState(page);
   assert.deepStrictEqual(light, { node: 'rgb(144, 202, 249)', text: 'rgb(0, 0, 0)', edge: 'rgb(0, 0, 0)', flagged: false });
   const before = await page.$$eval('.content .graphviz svg *', (els) => els.map((e) => e.getAttribute('style')));
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const dark = await gvState(page);
   assert.strictEqual(dark.text, 'rgb(227, 227, 227)', 'black label text becomes #e3e3e3');
   assert.strictEqual(dark.edge, 'rgb(196, 199, 204)', 'black edge becomes ink #c4c7cc');
   assert.notStrictEqual(dark.node, light.node, 'light blue fill is darkened');
   assert.ok(dark.flagged);
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.deepStrictEqual(await gvState(page), light);
   const after = await page.$$eval('.content .graphviz svg *', (els) => els.map((e) => e.getAttribute('style')));
   assert.deepStrictEqual(after, before, 'every style attribute restored');
@@ -1995,9 +2132,9 @@ async function printState(page) {
   });
 }
 check('desktop: printing while dark shows light graphviz and WaveDrom, then restores dark', DESKTOP, async (page) => {
-  await gotoTheme(page); await wait(1200);
+  await gotoTheme(page);
   const light = await printState(page);
-  await page.click('#md2doc-theme-toggle'); await wait(1500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const dark = await printState(page);
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   const printing = await printState(page);
@@ -2110,11 +2247,11 @@ function mermaidMid(page) {
 }
 for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
   check(label + ': dark fills: author text on a mid fill keeps its contrast', vp, async (page) => {
-    await gotoTheme(page, d10()); await wait(400);
+    await gotoTheme(page, d10());
     const light = await pairs(page);
     assert.deepStrictEqual(Object.keys(light).sort(), ['BLUE', 'LIGHT', 'MID777', 'MID888'], 'guard: four graphviz nodes ' + JSON.stringify(light));
     const before = await page.$$eval('.content .graphviz svg *', (els) => els.map((e) => e.getAttribute('style')));
-    await page.click('#md2doc-theme-toggle'); await wait(600);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const dark = await pairs(page);
     const pin = { MID888: 'rgb(34, 34, 34)', MID777: 'rgb(0, 0, 0)', BLUE: 'rgb(17, 17, 17)' };
     for (const k of Object.keys(pin)) {
@@ -2124,45 +2261,45 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     // #e0e0e0 (L≈0.745) is toned dark, not made transparent: the author's black loses to #e3e3e3.
     assert.strictEqual(dark.LIGHT.text, 'rgb(227, 227, 227)', 'LIGHT ' + JSON.stringify(dark.LIGHT));
     assert.ok(dark.LIGHT.ratio >= 4.5, 'LIGHT ' + JSON.stringify(dark.LIGHT));
-    await page.click('#md2doc-theme-toggle'); await wait(600);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const after = await page.$$eval('.content .graphviz svg *', (els) => els.map((e) => e.getAttribute('style')));
     assert.deepStrictEqual(after, before, 'every style attribute restored');
   });
   check(label + ': dark fills: a live mermaid label on a mid fill keeps its author colour', vp, async (page) => {
-    await gotoTheme(page, d10()); await wait(1200);
+    await gotoTheme(page, d10());
     const light = await mermaidMid(page);
     assert.deepStrictEqual(light && [light.color, light.fill], ['rgb(34, 34, 34)', 'rgb(136, 136, 136)'], 'guard: measured light label/fill ' + JSON.stringify(light));
-    await page.click('#md2doc-theme-toggle'); await wait(3000);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const dark = await mermaidMid(page);
     assert.strictEqual(dark && dark.live, true, 'guard: the live dark render is shown ' + JSON.stringify(dark));
     assert.strictEqual(dark.fill, 'rgb(136, 136, 136)', 'guard: the author fill is untouched ' + JSON.stringify(dark));
     assert.strictEqual(dark.color, 'rgb(34, 34, 34)', 'label keeps #222 ' + JSON.stringify(dark));
   });
   check(label + ': dark fills: every diagram text keeps min(4.5, its light contrast) on what is painted under it', vp, async (page) => {
-    await gotoTheme(page, d10()); await wait(1200);
+    await gotoTheme(page, d10());
     const light = await leafContrast(page);
     const want = ['MID888', 'MID777', 'BLUE', 'LIGHT', 'REGHDR', 'BODYDEF', 'BODYWHITE', 'BODYLG', 'HDR888', 'BODY2', 'HTMLT', 'HTMLC',
       'AMBERBLUE', 'GREYBLUE', 'CLUS', 'INNER', 'ALPHA', 'ALPHA2', 'TALPHA', 'MIDM', 'Plain', 'MCIRC', 'MBOX'];
     assert.deepStrictEqual(want.filter((k) => !light[k]), [], 'guard: every fixture text is measured ' + JSON.stringify(Object.keys(light)));
     const before = await page.$$eval('.content .graphviz svg *', (els) => els.map((e) => e.getAttribute('style')));
-    await page.click('#md2doc-theme-toggle'); await wait(3000);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const dark = await leafContrast(page);
     const short = Object.keys(light).filter((k) => !dark[k] || dark[k].ratio < Math.min(4.5, light[k].ratio))
       .map((k) => k + ' light ' + JSON.stringify(light[k]) + ' dark ' + JSON.stringify(dark[k]));
     assert.deepStrictEqual(short, [], 'texts below min(4.5, light contrast) in dark');
-    await page.click('#md2doc-theme-toggle'); await wait(600);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const after = await page.$$eval('.content .graphviz svg *', (els) => els.map((e) => e.getAttribute('style')));
     assert.deepStrictEqual(after, before, 'every graphviz style attribute restored');
   });
   // Fix round 2: a diagram that has no geometry while the theme flips (display:none)
   // pairs each text with its own node's shape instead of falling back to #e3e3e3.
   check(label + ': dark fills: a diagram hidden while toggling still pairs text with its node', vp, async (page) => {
-    await gotoTheme(page, d10()); await wait(1200);
+    await gotoTheme(page, d10());
     const lightAll = await leafContrast(page);
     await page.evaluate(() => { document.querySelectorAll('.content .graphviz').forEach((g) => { g.style.display = 'none'; }); });
-    await page.click('#md2doc-theme-toggle'); await wait(600);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     await page.evaluate(() => { document.querySelectorAll('.content .graphviz').forEach((g) => { g.style.display = ''; }); });
-    await wait(300);
+    await settle(page);
     const dark = await pairs(page);
     // Fix round 3: a multi-cell table node must not pair every cell's text with its
     // first cell. These rows passed at base (old rule) and must still pass hidden.
@@ -2180,7 +2317,7 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
   // the whole restyled page) — on the first toggle (light-drawn mermaid with an
   // author-styled node) and on a later one (the cached live dark mermaid is swapped in).
   check(label + ': dark fills: the toggle reads no diagram geometry after the theme flips', vp, async (page) => {
-    await gotoTheme(page, d10()); await wait(1200);
+    await gotoTheme(page, d10());
     const darkClick = () => page.evaluate(() => {
       const st = { post: 0, pre: 0 };
       const o = SVGGraphicsElement.prototype.getBBox;
@@ -2195,13 +2332,13 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     assert.strictEqual(first.dark, true, 'guard: dark after the first click');
     assert.ok(first.pre > 0, 'guard: geometry was read before the flip ' + JSON.stringify(first));
     assert.strictEqual(first.post, 0, 'first toggle: getBBox after the flip ' + JSON.stringify(first));
-    await wait(3000);
+    await themeSettled(page);
     assert.strictEqual((await mermaidMid(page)).live, true, 'guard: the live dark mermaid is drawn');
-    await page.click('#md2doc-theme-toggle'); await wait(800);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const second = await darkClick();
     assert.strictEqual(second.dark, true, 'guard: dark after the second click');
     assert.strictEqual(second.post, 0, 'later toggle: getBBox after the flip ' + JSON.stringify(second));
-    await wait(600);
+    await themeSettled(page);
     const m = await mermaidMid(page);
     assert.deepStrictEqual([m.live, m.color], [true, 'rgb(34, 34, 34)'], 'the swapped-in live label still keeps #222 ' + JSON.stringify(m));
   });
@@ -2230,7 +2367,7 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     const light = await inlineState(page);
     assert.strictEqual(light.wrapped, true, 'the native svg is wrapped in .inline-svg ' + JSON.stringify(light));
     assert.deepStrictEqual([light.backgroundColor, light.boxShadow], ['rgba(0, 0, 0, 0)', 'none'], 'light: no plate ' + JSON.stringify(light));
-    await page.click('#md2doc-theme-toggle'); await wait(500);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const dark = await inlineState(page);
     assert.strictEqual(dark.backgroundColor, 'rgb(255, 255, 255)', 'dark: white plate ' + JSON.stringify(dark));
     assert.strictEqual(dark.color, 'rgb(31, 35, 40)', 'dark: plate ink #1f2328 ' + JSON.stringify(dark));
@@ -2254,7 +2391,7 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     });
     const light = await read();
     assert.deepStrictEqual(light, { n: 4, bgs: ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], graph: 'rgba(0, 0, 0, 0)' });
-    await page.click('#md2doc-theme-toggle'); await wait(500);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     const W = 'rgb(255, 255, 255)';
     assert.deepStrictEqual(await read(), { n: 4, bgs: [W, W, W, W], graph: 'rgba(0, 0, 0, 0)' });
   });
@@ -2272,13 +2409,13 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
       (s.parentElement.classList.contains('task-text') ? (s.closest('p') ? 'loose ' : 'tight ') : 'other ') + getComputedStyle(s).backgroundColor));
     const T = 'rgba(0, 0, 0, 0)'; const W = 'rgb(255, 255, 255)';
     assert.deepStrictEqual(await read(), ['tight ' + T, 'tight ' + T, 'loose ' + T, 'loose ' + T]);
-    await page.click('#md2doc-theme-toggle'); await wait(500);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     assert.deepStrictEqual(await read(), ['tight ' + W, 'tight ' + W, 'loose ' + W, 'loose ' + W]);
   });
 }
 check('desktop: WaveDrom stays recoloured through its later redraw passes', DESKTOP, async (page) => {
   await page.addInitScript(() => { try { localStorage.setItem('md2doc-theme', 'dark'); } catch (e) {} });
-  await gotoTheme(page); await wait(2000);
+  await gotoTheme(page);
   const r = await page.$eval('[id^="WaveDrom_Display_"] svg', (svg) => {
     function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
     const offenders = [];
@@ -2306,7 +2443,7 @@ check('desktop: dark WaveDrom edge labels keep a page-coloured backing, other wh
     '  "edge": ["A~>B frame armed", "E re-arm window"] }',
     '\x60\x60\x60', '',
     '\x60\x60\x60dot', 'digraph { node [shape=box, style=filled, fillcolor=white]; w -> v; }', '\x60\x60\x60', '']);
-  await gotoTheme(page, url); await wait(1500);
+  await gotoTheme(page, url);
   const read = () => page.evaluate(() => {
     const svg = document.querySelector('.content [id^="WaveDrom_Display_"] svg');
     const backs = [...svg.querySelectorAll('[id^="wavearcs"] rect')].filter((r) => r.nextElementSibling && r.nextElementSibling.tagName === 'text');
@@ -2317,30 +2454,30 @@ check('desktop: dark WaveDrom edge labels keep a page-coloured backing, other wh
   });
   const light = await read();
   assert.deepStrictEqual([light.frame, light.note], ['rgb(255, 255, 255)', 'rgb(255, 255, 255)'], JSON.stringify(light));
-  await page.click('#md2doc-theme-toggle'); await wait(800);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const dark = await read();
   assert.deepStrictEqual([dark.frame, dark.note], ['rgb(27, 27, 29)', 'rgb(27, 27, 29)'], 'label backings take the dark page colour ' + JSON.stringify(dark));
   assert.ok(dark.gv === 'rgba(0, 0, 0, 0)' || dark.gv === 'transparent', 'graphviz white node still goes transparent ' + JSON.stringify(dark));
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   assert.strictEqual((await read()).frame, 'rgb(255, 255, 255)', 'printing while dark shows the white backing');
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
-  await page.click('#md2doc-theme-toggle'); await wait(800);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.deepStrictEqual((await read()).styles, light.styles, 'every backing style attribute restored exactly');
 });
 check('desktop: images sit on a white plate in dark only', DESKTOP, async (page) => {
   await gotoTheme(page);
   const bg = () => page.$eval('.content img', (i) => getComputedStyle(i).backgroundColor);
   assert.strictEqual(await bg(), 'rgba(0, 0, 0, 0)');
-  await page.click('#md2doc-theme-toggle'); await wait(300);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual(await bg(), 'rgb(255, 255, 255)');
 });
 check('desktop: the lightbox shows a recoloured diagram on the dark ground and an image on white', DESKTOP, async (page) => {
   await gotoTheme(page);
-  await page.click('#md2doc-theme-toggle'); await wait(500);
-  await page.click('.content .graphviz'); await wait(400);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
+  await page.click('.content .graphviz'); await settle(page);
   const svgBg = await page.$eval('.lightbox-canvas > svg', (s) => getComputedStyle(s).backgroundColor);
-  await page.keyboard.press('Escape'); await wait(300);
-  await page.click('.content img'); await wait(400);
+  await page.keyboard.press('Escape'); await settle(page);
+  await page.click('.content img'); await settle(page);
   const imgBg = await page.$eval('.lightbox-canvas > img', (s) => getComputedStyle(s).backgroundColor);
   assert.deepStrictEqual({ svgBg, imgBg }, { svgBg: 'rgb(27, 27, 29)', imgBg: 'rgb(255, 255, 255)' });
 });
@@ -2350,7 +2487,7 @@ check('desktop: --bake-svg output recolours its baked mermaid in dark', DESKTOP,
   assert.strictEqual(r.status, 0, 'bake: ' + r.stderr);
   await gotoTheme(page, 'file://' + baked);
   assert.strictEqual(await page.evaluate(() => typeof window.mermaid), 'undefined', 'guard: no mermaid library in baked output');
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const flagged = await page.$eval('.content .mermaid svg', (s) => s.hasAttribute('data-md2doc-recoloured'));
   assert.strictEqual(flagged, true);
   const m = await mermaidLabelState(page);
@@ -2384,7 +2521,7 @@ check('desktop: a classDef light fill in a live mermaid keeps a readable label i
   const url = fixtureUrl('classdef', ['# ClassDef', '', '## 1. A', '',
     '\x60\x60\x60mermaid', 'graph LR', '  A[Hot] --> B[Cold]', '  classDef warm fill:#ffd6a5', '  class A warm', '\x60\x60\x60', '']);
   await page.addInitScript(() => { try { localStorage.setItem('md2doc-theme', 'dark'); } catch (e) {} });
-  await gotoTheme(page, url); await wait(2500);
+  await gotoTheme(page, url);
   const r = await page.evaluate(() => {
     function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
     function lum(s) { const c = s.match(/[\d.]+/g).slice(0, 3).map(Number); return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); }
@@ -2407,10 +2544,10 @@ check('desktop: live dark mermaid markers and start dots keep mermaid own colour
     '\x60\x60\x60mermaid', 'graph LR', '  A --> B --> C', '\x60\x60\x60', '',
     '\x60\x60\x60mermaid', 'stateDiagram-v2', '  [*] --> S1', '  S1 --> [*]', '\x60\x60\x60', '',
     '\x60\x60\x60mermaid', 'sequenceDiagram', '  A->>B: sync', '  A-)B: async', '\x60\x60\x60', '']);
-  await gotoTheme(page, url); await wait(2500);
+  await gotoTheme(page, url);
   await page.click('#md2doc-theme-toggle');
   await page.waitForFunction(() => document.querySelectorAll('.content .mermaid svg[id^="md2doc-mermaid-dark-"]').length === 3, null, { timeout: 20000 });
-  await wait(500);
+  await themeSettled(page);
   const r = await page.evaluate(() => {
     const out = { svgs: 0, checked: 0, changed: [], transparent: [], touched: 0 };
     document.querySelectorAll('.content .mermaid svg[id^="md2doc-mermaid-dark-"]').forEach((svg) => {
@@ -2438,7 +2575,7 @@ check('desktop: live dark mermaid markers and start dots keep mermaid own colour
 
 check('desktop: heading anchors keep their own muted colour in dark, links keep the link colour', DESKTOP, async (page) => {
   await gotoTheme(page);
-  await page.click('#md2doc-theme-toggle'); await wait(300);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const r = await page.evaluate(() => ({
     anchor: getComputedStyle(document.querySelector('.heading-anchor')).color,
     link: getComputedStyle(document.querySelector('.content p a')).color,
@@ -2451,7 +2588,9 @@ const IMAGES_URL = fixtureUrl('images', ['# Images', '', '## 1. Pictures', '',
   '![a](dot.png)', '', '![b](dot.png)', '', '![c](dot.png)', '', '![d](wide.svg)', '', '![e](dot.png)', '', '![f](wide.svg)', '',
   '## 2. Target', '', filler(2, 3), '', '## 3. After', '', filler(3, 14), '']);
 check('desktop: without JavaScript the toggle is not shown (no dead button)', DESKTOP, async (page) => {
-  await page.goto(THEME_URL, { waitUntil: 'load' }); await wait(300);
+  // No script runs on this page, so nothing changes after 'load' (and an
+  // in-page wait such as loaded()'s would never be answered).
+  await page.goto(THEME_URL, { waitUntil: 'load' });
   assert.strictEqual(await page.$eval('#md2doc-theme-toggle', (b) => getComputedStyle(b).display), 'none');
 }, { javaScriptEnabled: false });
 check('desktop: with JavaScript the toggle is shown', DESKTOP, async (page) => {
@@ -2461,9 +2600,9 @@ check('desktop: with JavaScript the toggle is shown', DESKTOP, async (page) => {
 check('desktop: toggling dark does not move the reading position (images above)', DESKTOP, async (page) => {
   await gotoTheme(page, IMAGES_URL);
   await page.evaluate(() => document.getElementById('2-target').scrollIntoView({ block: 'start' }));
-  await wait(400);
+  await settle(page);
   const before = await topOf(page, '2-target');
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const after = await topOf(page, '2-target');
   assert.ok(Math.abs(after - before) <= 2, 'reading position moved: before ' + before + ' after ' + after);
   assert.strictEqual((await themeState(page)).attr, 'dark');
@@ -2474,7 +2613,7 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     const boxes = () => page.$$eval('.content img', (is) => is.map((i) => { const r = i.getBoundingClientRect(); return [r.left, r.top + scrollY, r.width, r.height].map((v) => Math.round(v * 100) / 100); }));
     const light = await boxes();
     assert.strictEqual(light.length, 6, 'guard: six images');
-    await page.click('#md2doc-theme-toggle'); await wait(500);
+    await page.click('#md2doc-theme-toggle'); await themeSettled(page);
     assert.strictEqual(await page.$eval('.content img', (i) => getComputedStyle(i).backgroundColor), 'rgb(255, 255, 255)', 'guard: the plate is on');
     assert.deepStrictEqual(await boxes(), light);
   });
@@ -2488,11 +2627,11 @@ check('desktop: toggling dark does not move the reading position (mermaid-heavy 
   }
   await gotoTheme(page, fixtureUrl('mermaid-long', lines));
   await page.waitForFunction(() => document.querySelectorAll('.content .mermaid svg').length === 6, null, { timeout: 15000 });
-  await wait(500);
+  await settle(page);
   await page.evaluate(() => document.getElementById('5-part-5').scrollIntoView({ block: 'start' }));
-  await wait(400);
+  await settle(page);
   const before = await topOf(page, '5-part-5');
-  await page.click('#md2doc-theme-toggle'); await wait(1500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const after = await topOf(page, '5-part-5');
   assert.ok(Math.abs(after - before) <= 2, 'reading position moved: before ' + before + ' after ' + after);
   assert.strictEqual((await themeState(page)).attr, 'dark');
@@ -2503,16 +2642,16 @@ check('desktop: one broken mermaid block does not defeat the cache', DESKTOP, as
     '\x60\x60\x60mermaid', 'graph LR; A -->', '\x60\x60\x60', ''],
     // Drawn by the page (the no-Chromium path): this check counts engine calls.
     { PUPPETEER_EXECUTABLE_PATH: path.join(tmpDir, 'no-such-browser') });
-  await gotoTheme(page, url); await wait(1500);
+  await gotoTheme(page, url);
   await page.evaluate(() => {
     window.__draws = 0;
     const run = mermaid.run.bind(mermaid); mermaid.run = (o) => { window.__draws++; return run(o); };
     const render = mermaid.render.bind(mermaid); mermaid.render = (a, b) => { window.__draws++; return render(a, b); };
   });
-  await page.click('#md2doc-theme-toggle'); await wait(2000);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual(await page.evaluate(() => window.__draws), 2, 'dark pass: one render per host (2 hosts)');
-  await page.click('#md2doc-theme-toggle'); await wait(500);
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   assert.strictEqual(await page.evaluate(() => window.__draws), 2, 'light and the second dark are pure swaps');
   assert.strictEqual((await themeState(page)).attr, 'dark');
 });
@@ -2527,7 +2666,7 @@ for (let s = 1; s <= 30; s++) {
 }
 const TRACK_URL = fixtureUrl('toctrack', trackMd);
 check('desktop: the TOC follows the reading line, keeps one path open and the row centred', TRACK_VIEW, async (page) => {
-  await page.goto(TRACK_URL, { waitUntil: 'load' }); await wait(500);
+  await page.goto(TRACK_URL, { waitUntil: 'load' }); await loaded(page);
   await page.evaluate(() => {
     window.__f = [];
     const sc = document.querySelector('.toc > .toc-list');
@@ -2543,13 +2682,13 @@ check('desktop: the TOC follows the reading line, keeps one path open and the ro
   const atEnd = () => page.evaluate(() => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1);
   let guard = 0;
   while (!(await atEnd()) && guard++ < 600) { await page.mouse.wheel(0, 400); await wait(25); }
-  await wait(400);
+  await settle(page);
   const total = await page.evaluate(() => window.scrollY);
   const stops = Array.from({ length: 8 }, (_, i) => Math.round(total * (7 - i) / 8) + 37);
   const samples = [];
   for (const stop of stops) {
     while ((await page.evaluate(() => window.scrollY)) > stop + 200) { await page.mouse.wheel(0, -400); await wait(25); }
-    await wait(500);
+    await settle(page);
     // The reading line, the TOC-listed heading and the scroller geometry all come from the page.
     samples.push(await page.evaluate(() => {
       const a = document.querySelector('.toc-list a.is-active');
@@ -2583,7 +2722,7 @@ const F3 = '\x60\x60\x60';
 async function darkLive(page, name, lines) {
   const url = fixtureUrl(name, ['# ' + name, '', '## 1. A', ''].concat(lines, ['']));
   await page.addInitScript(() => { try { localStorage.setItem('md2doc-theme', 'dark'); } catch (e) {} });
-  await gotoTheme(page, url); await wait(3500);
+  await gotoTheme(page, url);
 }
 // Contrast helpers shared by the checks below (evaluated in the page).
 const CONTRAST_JS = 'function f(v){v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);}' +
@@ -2651,7 +2790,7 @@ check('desktop: baked sequence arrowheads stay visible in dark', DESKTOP, async 
   const b = spawnSync(process.execPath, [LIB, md, out, '--bake-svg'], { cwd: REPO, encoding: 'utf8' });
   assert.strictEqual(b.status, 0, 'bake: ' + b.stderr);
   await gotoTheme(page, 'file://' + out);
-  await page.click('#md2doc-theme-toggle'); await wait(600);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const r = await page.evaluate((js) => {
     eval(js);
     const shapes = [].slice.call(document.querySelectorAll('.content .mermaid svg marker *'));
@@ -2672,38 +2811,38 @@ check('desktop: baked sequence arrowheads stay visible in dark', DESKTOP, async 
 // opened itself); an active-path branch the reader closes stays closed until
 // the reading moves into another section; Collapse all forgets both.
 check('desktop: the accordion keeps what the reader opened or closed with a chevron', TRACK_VIEW, async (page) => {
-  await page.goto(TRACK_URL, { waitUntil: 'load' }); await wait(500);
+  await page.goto(TRACK_URL, { waitUntil: 'load' }); await loaded(page);
   const tw = (n) => '.toc-list li:has(> .toc-row > a[href="#' + n + '-section-' + n + '"]) > .toc-row > .toc-twisty';
   const open = (n) => page.$eval(tw(n), (b) => b.parentElement.nextElementSibling.open);
   const readAt = async (id) => {
     await page.evaluate((h) => { const el = document.getElementById(h); window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 40); }, id);
-    await wait(500);
+    await settle(page);
     return page.evaluate(() => (document.querySelector('.toc-list a.is-active') || {}).getAttribute('href'));
   };
   assert.strictEqual(await readAt('2-1-sub-2-1'), '#2-1-sub-2-1', 'reading 2.1');
   assert.deepStrictEqual([await open(2), await open(9)], [true, false], 'guard: the accordion opened 2, 9 is closed');
-  await page.click(tw(9)); await wait(200);
+  await page.click(tw(9)); await settle(page);
   assert.strictEqual(await open(9), true, 'the chevron opened 9');
   assert.strictEqual(await readAt('4-2-sub-4-2'), '#4-2-sub-4-2', 'reading 4.2');
   assert.deepStrictEqual([await open(2), await open(4), await open(9)], [false, true, true], 'the accordion closed 2 (its own) and kept 9 (the reader\'s)');
   // The reader closes the active path's branch: a resize (same section) leaves it closed.
-  await page.click(tw(4)); await wait(200);
+  await page.click(tw(4)); await settle(page);
   assert.strictEqual(await open(4), false, 'the chevron closed 4');
-  await page.setViewportSize({ width: TRACK_VIEW.width - 40, height: TRACK_VIEW.height }); await wait(500);
+  await page.setViewportSize({ width: TRACK_VIEW.width - 40, height: TRACK_VIEW.height }); await settle(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.toc-list a.is-active') || {}).getAttribute('href')), '#4-2-sub-4-2', 'still reading 4.2');
   assert.strictEqual(await open(4), false, 'a resize does not reopen what the reader closed');
   assert.strictEqual(await readAt('5-1-sub-5-1'), '#5-1-sub-5-1', 'reading 5.1');
   assert.deepStrictEqual([await open(4), await open(5), await open(9)], [false, true, true], 'a new section opens its own path as before');
-  await page.click('#toc-collapse-all'); await wait(150);
+  await page.click('#toc-collapse-all'); await settle(page);
   assert.strictEqual(await open(9), false, 'Collapse all closes the reader\'s branch too');
   assert.strictEqual(await readAt('6-1-sub-6-1'), '#6-1-sub-6-1', 'reading 6.1');
   assert.deepStrictEqual([await open(5), await open(6), await open(9)], [false, true, false], 'after Collapse all the accordion is plain again');
 });
 check('desktop: with reduced motion the TOC centres its row at once', TRACK_VIEW, async (page) => {
-  await page.goto(TRACK_URL, { waitUntil: 'load' }); await wait(500);
+  await page.goto(TRACK_URL, { waitUntil: 'load' }); await loaded(page);
   const head = (n) => page.evaluate((i) => { window.scrollTo(0, document.getElementById(i).getBoundingClientRect().top + window.scrollY - 40); }, n);
   const ids = await page.evaluate(() => [].map.call(document.querySelectorAll('.content h2[id]'), (h) => h.id));
-  await head(ids[11]); await wait(1500);
+  await head(ids[11]); await settle(page);
   const before = await page.evaluate(() => document.querySelector('.toc > .toc-list').scrollTop);
   const r = await page.evaluate(async (id) => {
     const sc = document.querySelector('.toc > .toc-list');
@@ -2725,7 +2864,7 @@ check('desktop: with reduced motion the TOC centres its row at once', TRACK_VIEW
 
 // ── Run ─────────────────────────────────────────────────────────────────────
 check('desktop: task items have no bullet; a checked one is struck but its child is not', DESKTOP, async (page) => {
-  await page.goto(fixtureUrl('tasks', ['# T', '', '- [x] done', '  - [ ] child', '- [ ] open', '']), { waitUntil: 'load' }); await wait(300);
+  await page.goto(fixtureUrl('tasks', ['# T', '', '- [x] done', '  - [ ] child', '- [ ] open', '']), { waitUntil: 'load' }); await loaded(page);
   const r = await page.evaluate(() => {
     const li = [...document.querySelectorAll('.content li.task-item')];
     return { n: li.length, styles: li.map((x) => getComputedStyle(x).listStyleType),
@@ -2738,7 +2877,7 @@ check('desktop: task items have no bullet; a checked one is struck but its child
 });
 
 check('desktop: an ordered task item keeps its number', DESKTOP, async (page) => {
-  await page.goto(fixtureUrl('otasks', ['# T', '', '1. a', '2. [x] b', '3. c', '']), { waitUntil: 'load' }); await wait(300);
+  await page.goto(fixtureUrl('otasks', ['# T', '', '1. a', '2. [x] b', '3. c', '']), { waitUntil: 'load' }); await loaded(page);
   const r = await page.evaluate(() => [...document.querySelectorAll('.content ol > li')].map((x) => getComputedStyle(x).listStyleType));
   assert.deepStrictEqual(r, ['decimal', 'decimal', 'decimal']);
 });
@@ -2778,11 +2917,11 @@ const secState = (page, id) => page.evaluate((hid) => {
     label: b.getAttribute('aria-label'), title: b.getAttribute('title') };
 }, id);
 check('desktop: 複製此節 shows with the #, copies the section as Markdown and HTML, and toasts', DESKTOP, async (page) => {
-  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(secUrl(), { waitUntil: 'load' }); await loaded(page);
   await stubSectionClipboard(page);
-  await page.mouse.move(5, 5); await wait(250);
+  await page.mouse.move(5, 5); await settle(page);
   assert.strictEqual((await secState(page, '2-figure')).opacity, '0', 'hidden at rest');
-  await page.hover('[id="2-figure"]'); await wait(250);
+  await page.hover('[id="2-figure"]'); await settle(page);
   const st = await secState(page, '2-figure');
   assert.deepStrictEqual(st, { opacity: '1', w: 26, h: 26, afterAnchor: true, label: '複製此節', title: '複製此節' });
   await page.click('[id="2-figure"] .sec-copy');
@@ -2809,9 +2948,9 @@ check('desktop: 複製此節 shows with the #, copies the section as Markdown an
   assert.deepStrictEqual(t, { text: '已複製 2. Figure（含 1 張圖）', role: 'status', bottom: 28, centred: true, icon: true });
 });
 check('desktop: 複製此節 carries the footnote a section cites, and says when the clipboard is refused', DESKTOP, async (page) => {
-  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(secUrl(), { waitUntil: 'load' }); await loaded(page);
   await stubSectionClipboard(page);
-  await page.hover('[id="1-intro"]'); await wait(200);
+  await page.hover('[id="1-intro"]'); await settle(page);
   await page.click('[id="1-intro"] .sec-copy');
   await page.waitForSelector('.md2doc-toast', { timeout: 5000 });
   const clip = await clipboardTypes(page);
@@ -2825,7 +2964,7 @@ check('desktop: 複製此節 carries the footnote a section cites, and says when
     '無法複製（瀏覽器拒絕存取剪貼簿）|error');
 });
 check('phone: 複製此節 is on every heading and copies by tap', PHONE, async (page) => {
-  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(secUrl(), { waitUntil: 'load' }); await loaded(page);
   await stubSectionClipboard(page);
   assert.strictEqual(await page.$$eval('.content [data-reader-heading] .sec-copy', (b) => b.length), 5);
   // Without hover (a touch screen) it is always shown, like the code copy button.
@@ -2838,11 +2977,11 @@ check('phone: 複製此節 is on every heading and copies by tap', PHONE, async 
 });
 
 check('desktop: a footnote number jumps to its note and ↩ comes back; a callout has its title row', DESKTOP, async (page) => {
-  await page.goto(secUrl(), { waitUntil: 'load' }); await wait(300);
-  await page.click('sup.fn a'); await wait(300);
+  await page.goto(secUrl(), { waitUntil: 'load' }); await loaded(page);
+  await page.click('sup.fn a'); await settle(page);
   assert.strictEqual(await page.evaluate(() => location.hash), '#fn-1');
   assert.strictEqual(await page.$eval('[data-footnotes] li', (li) => li.textContent.replace('↩', '').trim()), 'The note.');
-  await page.click('[data-footnotes] .fn-back'); await wait(300);
+  await page.click('[data-footnotes] .fn-back'); await settle(page);
   assert.strictEqual(await page.evaluate(() => location.hash), '#fnref-1');
   const c = await page.$eval('blockquote.callout.co-tip', (q) => {
     const t = q.querySelector('.t');
@@ -2878,25 +3017,27 @@ const copyState = (page) => page.evaluate(() => {
 });
 
 check('desktop: the copy button hides at rest, shows on hover, copies the exact code and reverts', DESKTOP, async (page) => {
-  await page.goto(copyUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(copyUrl(), { waitUntil: 'load' }); await loaded(page);
   await stubClipboard(page);
-  await page.mouse.move(5, 5); await wait(250);
+  await page.mouse.move(5, 5); await settle(page);
   assert.strictEqual((await copyState(page)).opacity, '0', 'hidden while the pointer is elsewhere');
-  await page.hover('.content .code-block pre'); await wait(250);
+  await page.hover('.content .code-block pre'); await settle(page);
   assert.strictEqual((await copyState(page)).opacity, '1', 'shown while the pointer is over the block');
-  await page.click('.content .code-block .code-copy'); await wait(150);
+  await page.click('.content .code-block .code-copy'); await settle(page);
   const s = await copyState(page);
   assert.strictEqual(s.copied, COPY_SRC.join('\n'), 'clipboard holds the source text, unescaped');
   assert.strictEqual(s.label, '已複製'); assert.strictEqual(s.done, true); assert.strictEqual(s.text, '已複製');
-  await page.mouse.move(5, 5); await wait(250);
+  await page.mouse.move(5, 5); await settle(page);
   assert.strictEqual((await copyState(page)).opacity, '1', 'the confirmation stays visible after the pointer leaves');
-  await wait(2200);
+  // The button's own 2 s timer: wait for its label to come back, then for the fade.
+  await until(() => copyState(page), (v) => !v.done);
+  await settle(page);
   const back = await copyState(page);
   assert.deepStrictEqual([back.label, back.done, back.text, back.opacity], ['複製程式碼', false, '', '0'], 'reverts after two seconds');
 });
 
 check('desktop: Tab reaches the copy button and shows it', DESKTOP, async (page) => {
-  await page.goto(copyUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(copyUrl(), { waitUntil: 'load' }); await loaded(page);
   // A bound derived from the page, not a number: every tabbable element once.
   const cap = await page.evaluate(() => document.querySelectorAll('a[href], button, input, [tabindex]').length + 2);
   let on = false;
@@ -2905,12 +3046,12 @@ check('desktop: Tab reaches the copy button and shows it', DESKTOP, async (page)
     on = await page.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('code-copy'));
   }
   assert.strictEqual(on, true, 'Tab reached .code-copy within ' + cap + ' presses');
-  await wait(250);
+  await settle(page);
   assert.strictEqual((await copyState(page)).opacity, '1', 'keyboard focus shows the button');
 });
 
 check('desktop: a block scrolled sideways keeps its copy button in the top-right corner', DESKTOP, async (page) => {
-  await page.goto(copyUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(copyUrl(), { waitUntil: 'load' }); await loaded(page);
   const at = () => page.evaluate(() => {
     const w = document.querySelector('.content .code-block'), b = w.querySelector('.code-copy');
     const wr = w.getBoundingClientRect(), br = b.getBoundingClientRect();
@@ -2931,19 +3072,19 @@ check('desktop: a block scrolled sideways keeps its copy button in the top-right
 });
 
 check('desktop: when the clipboard is refused the code is selected for Ctrl+C', DESKTOP, async (page) => {
-  await page.goto(copyUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(copyUrl(), { waitUntil: 'load' }); await loaded(page);
   await stubClipboard(page, true);
-  await page.hover('.content .code-block pre'); await wait(250);
-  await page.click('.content .code-block .code-copy'); await wait(200);
+  await page.hover('.content .code-block pre'); await settle(page);
+  await page.click('.content .code-block .code-copy'); await settle(page);
   const r = await page.evaluate(() => ({ sel: String(window.getSelection()), label: document.querySelector('.content .code-copy').getAttribute('aria-label') }));
   assert.strictEqual(r.sel.replace(/\n$/, ''), COPY_SRC.join('\n'), 'the whole code is selected');
   assert.strictEqual(r.label, '請按 Ctrl+C');
 });
 
 check('desktop: the copy button follows dark mode', DESKTOP, async (page) => {
-  await page.goto(copyUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(copyUrl(), { waitUntil: 'load' }); await loaded(page);
   await page.evaluate(() => document.documentElement.setAttribute('data-md2doc-theme', 'dark'));
-  await page.hover('.content .code-block pre'); await wait(250);
+  await page.hover('.content .code-block pre'); await settle(page);
   const r = await page.evaluate(() => {
     const b = document.querySelector('.content .code-copy');
     return { bg: getComputedStyle(b).backgroundColor, page: getComputedStyle(document.body).backgroundColor };
@@ -2953,12 +3094,12 @@ check('desktop: the copy button follows dark mode', DESKTOP, async (page) => {
 });
 
 check('phone: the copy button is always shown on touch and a tap copies', PHONE, async (page) => {
-  await page.goto(copyUrl(), { waitUntil: 'load' }); await wait(300);
+  await page.goto(copyUrl(), { waitUntil: 'load' }); await loaded(page);
   await stubClipboard(page);
-  await page.evaluate(() => document.querySelector('.content .code-block').scrollIntoView({ block: 'center' })); await wait(200);
+  await page.evaluate(() => document.querySelector('.content .code-block').scrollIntoView({ block: 'center' })); await settle(page);
   assert.strictEqual((await copyState(page)).opacity, '1', 'visible with no hover');
   assert.ok(await onScreen(page, '.content .code-copy'), 'on screen');
-  await page.tap('.content .code-block .code-copy'); await wait(150);
+  await page.tap('.content .code-block .code-copy'); await settle(page);
   assert.strictEqual((await copyState(page)).copied, COPY_SRC.join('\n'));
   assert.ok((await overflowX(page)) <= 0, 'no sideways page scroll');
 }, { hasTouch: true, isMobile: true });
@@ -2976,7 +3117,7 @@ check('anchor: a scroll issued in the same task as a column change survives', DE
     return Math.round(scrollY);
   });
   assert.ok(t > 1000, 'the scroll target is far down the page, t=' + t);
-  await wait(400);
+  await settle(page);
   const y = await page.evaluate(() => Math.round(scrollY));
   assert.ok(Math.abs(y - t) <= 2, 'scrollY stays at the target ' + t + ', got ' + y);
 });
@@ -2986,14 +3127,14 @@ check('anchor: a scroll issued in the same task as a column change survives', DE
 check('anchor: a TOC jump from the drawer survives classic scrollbars', { width: 900, height: 800 }, async (page) => {
   for (const id of ['6-section-6', '3-1-child-of-3', '7-1-child-of-7']) {
     await page.goto(URL, { waitUntil: 'load' });
-    await wait(400);
+    await settle(page);
     const sb = await page.evaluate(() => innerWidth - document.documentElement.clientWidth);
     assert.strictEqual(sb, 15, 'classic 15 px page scrollbar present');
     await page.click('#sidebar-toggle');
-    await wait(400);
+    await settle(page);
     await page.click('#toc-expand-all');
     await page.click('.toc-list a[href="#' + id + '"]');
-    await wait(600);
+    await settle(page);
     const r = await page.evaluate((i) => ({ top: Math.round(document.getElementById(i).getBoundingClientRect().top), y: Math.round(scrollY) }), id);
     assert.ok(r.top >= 44 && r.top <= 130, id + ' heading lands below the bar, top=' + r.top + ' scrollY=' + r.y);
   }
@@ -3027,7 +3168,7 @@ async function assertSidebarHeld(page, at0, how) {
 }
 async function toTopOfPage(page) {
   await page.evaluate(() => window.scrollTo(0, 0));
-  await wait(150);
+  await settle(page);
 }
 async function scrollToBottomBy(page, how) {
   if (how === 'End') await page.keyboard.press('End');
@@ -3038,12 +3179,12 @@ async function scrollToBottomBy(page, how) {
       if (await page.evaluate(() => scrollY >= document.documentElement.scrollHeight - innerHeight - 1)) break;
     }
   } else await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await wait(400);
+  await settle(page);
 }
 for (const vp of [DESKTOP, { width: 1280, height: 720 }, { width: 1920, height: 1080 }, { width: 1280, height: 600 }]) {
   check('sidebar: stays put at the very bottom of the page, open and as the rail, ' + vp.width + 'x' + vp.height, vp, async (page) => {
     for (const rail of [false, true]) {
-      if (rail) { await page.click('#toc-collapse-toggle'); await wait(700); }
+      if (rail) { await page.click('#toc-collapse-toggle'); await settle(page); }
       const at0 = await sidebarBox(page);
       for (const how of ['End', 'wheel', 'scrollTo']) {
         await toTopOfPage(page);
@@ -3057,15 +3198,15 @@ check('sidebar: stays put at the bottom after a TOC jump to the last section and
   const at0 = await sidebarBox(page);
   await page.click('#toc-expand-all');
   await page.click('.toc-list a[href="#8-1-child-of-8"]', { position: { x: 24, y: 10 } });
-  await wait(500);
+  await settle(page);
   await scrollToBottomBy(page, 'End');
   await assertSidebarHeld(page, at0, 'TOC jump then End');
   await page.click('.md2doc-theme-toggle');
-  await wait(400);
+  await themeSettled(page);
   await scrollToBottomBy(page, 'wheel');
   await assertSidebarHeld(page, at0, 'after a theme toggle');
   await page.setViewportSize({ width: 1280, height: 720 });
-  await wait(400);
+  await settle(page);
   await toTopOfPage(page);
   const at1 = await sidebarBox(page);
   await scrollToBottomBy(page, 'End');
@@ -3073,7 +3214,7 @@ check('sidebar: stays put at the bottom after a TOC jump to the last section and
 });
 check('sidebar: a document shorter than the window does not scroll and its sidebar stays put', DESKTOP, async (page) => {
   await page.goto(fixtureUrl('short-sidebar', ['# Short', '', '## A', '', 'Text.', '', '## B', '', 'More text.', '']), { waitUntil: 'load' });
-  await wait(400);
+  await settle(page);
   const at0 = await sidebarBox(page);
   const max = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
   assert.strictEqual(max, 0, 'nothing to scroll');
@@ -3110,7 +3251,7 @@ async function chapterRows(page) {
   });
 }
 check('desktop: multi-H1 chapters are separated, weight unchanged', DESKTOP, async (page) => {
-  await page.goto(CHAPTERS_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(CHAPTERS_URL, { waitUntil: 'load' }); await loaded(page);
   // Read before anything scrolls to chapter 3: an active row's ancestors are bold by design.
   const r = await chapterRows(page);
   assert.strictEqual(r.n, 3, 'three chapter rows');
@@ -3118,13 +3259,13 @@ check('desktop: multi-H1 chapters are separated, weight unchanged', DESKTOP, asy
   assert.strictEqual(r.border, '1px rgb(216, 222, 228)', 'rule above chapter 2');
   assert.strictEqual(r.firstBorder, '0px', 'no rule above the first chapter');
   assert.strictEqual(r.weight, '400', 'chapter rows keep their weight');
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   const d = await chapterRows(page);
   assert.strictEqual(d.border, '1px rgb(56, 57, 60)', 'dark: the rule follows token rule-2');
 });
 check('phone: multi-H1 chapters are separated in the drawer, weight unchanged', PHONE, async (page) => {
-  await page.goto(CHAPTERS_URL, { waitUntil: 'load' }); await wait(400);
-  await page.click('#sidebar-toggle'); await wait(400); await sidebarSettled(page);
+  await page.goto(CHAPTERS_URL, { waitUntil: 'load' }); await loaded(page);
+  await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page);
   const r = await chapterRows(page);
   assert.strictEqual(r.n, 3, 'three chapter rows');
   assert.ok(r.gap >= 16, 'gap between chapter 1 and chapter 2 >= 16 px, got ' + r.gap);
@@ -3164,9 +3305,9 @@ async function scrollHeadingTo(page, id, top) {
   await page.evaluate(([i, t]) => window.scrollBy(0, document.getElementById(i).getBoundingClientRect().top - t), [id, top]);
 }
 check('reading line: a height-only resize moves the highlight', DESKTOP, async (page) => {
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
-  await scrollHeadingTo(page, '6-1-child-of-6', 270); await wait(400);
-  await page.setViewportSize({ width: 1440, height: 500 }); await wait(500);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
+  await scrollHeadingTo(page, '6-1-child-of-6', 270); await settle(page);
+  await page.setViewportSize({ width: 1440, height: 500 }); await settle(page);
   const r = await readingLine(page);
   assert.strictEqual(r.expected, '6-section-6', 'the shorter viewport puts the line above 6.1, ' + JSON.stringify(r));
   assert.strictEqual(r.active, r.expected, 'the highlight follows the line, ' + JSON.stringify(r));
@@ -3179,14 +3320,14 @@ check('reading line: a height-only resize moves the highlight', DESKTOP, async (
 // the highlight onto 1.1.
 check('reading line: collapsing the sidebar recomputes the highlight', DESKTOP, async (page) => {
   await page.setViewportSize({ width: 1250, height: 900 });
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
   const t = await topOf(page, '1-1-child-of-1');
   await page.setViewportSize({ width: 1250, height: Math.floor((t - 12) / 0.35) });
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
   const before = await readingLine(page);
   const t0 = await topOf(page, '1-1-child-of-1');
   assert.notStrictEqual(before.expected, '1-1-child-of-1', 'the line starts above 1.1, top=' + t0 + ' ' + JSON.stringify(before));
-  await page.click('#toc-collapse-toggle'); await wait(600);
+  await page.click('#toc-collapse-toggle'); await settle(page);
   const r = await readingLine(page);
   const t1 = await topOf(page, '1-1-child-of-1');
   const y = await page.evaluate(() => Math.round(scrollY));
@@ -3203,10 +3344,10 @@ const SHORT_TAIL = ['9-short-nine', '10-short-ten', '11-short-eleven'];
 for (const [label, viewport, ctx] of [['desktop', DESKTOP, undefined], ['phone', PHONE, { hasTouch: true, isMobile: true }]]) {
   check('short tail: ' + label + ' click on each of the last short sections lights its row', viewport, async (page) => {
     for (const id of SHORT_TAIL) {
-      await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
-      if (label === 'phone') { await page.click('#sidebar-toggle'); await wait(350); await sidebarSettled(page); }
+      await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
+      if (label === 'phone') { await page.click('#sidebar-toggle'); await settle(page); await sidebarSettled(page); }
       await page.click('#toc-expand-all');
-      await page.click('.toc-list a[href="#' + id + '"]'); await wait(600);
+      await page.click('.toc-list a[href="#' + id + '"]'); await settle(page);
       const rows = await activeRows(page);
       assert.deepStrictEqual(rows.map((r) => r.href), ['#' + id], id + ': the clicked row is the one lit, got ' + JSON.stringify(rows.map((r) => r.href)));
     }
@@ -3215,8 +3356,8 @@ for (const [label, viewport, ctx] of [['desktop', DESKTOP, undefined], ['phone',
 // Guard (green by design): only a click pins; a plain scroll to the bottom
 // leaves the highlight on the reading line, not on the last row.
 check('short tail: a plain scroll to the bottom does not light the last row', DESKTOP, async (page) => {
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await wait(500);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await settle(page);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, '11-short-eleven', 'the line is not on the last row, ' + JSON.stringify(r));
   assert.strictEqual(r.active, r.expected, 'the highlight follows the line, ' + JSON.stringify(r));
@@ -3228,16 +3369,16 @@ check('short tail: a plain scroll to the bottom does not light the last row', DE
 // is the reader moving on; a wheel over the sidebar (the results list) is not,
 // and neither is a programmatic scroll.
 async function frozenOnZebrafinch(page) {
-  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await wait(400);
+  await page.goto(FOLLOWUP_URL, { waitUntil: 'load' }); await loaded(page);
   await page.fill('#doc-search-input', 'zebrafinch');
-  await page.press('#doc-search-input', 'Enter'); await wait(400);
+  await page.press('#doc-search-input', 'Enter'); await settle(page);
   return page.evaluate(() => window.__readerState.activeSectionId);
 }
 check('frozen: a TOC click moves the highlight', DESKTOP, async (page) => {
   const frozenAt = await frozenOnZebrafinch(page);
   assert.notStrictEqual(frozenAt, '2-section-2', 'the search froze somewhere else, frozenAt=' + frozenAt);
   await page.click('#toc-expand-all');
-  await page.click('.toc-list a[href="#2-section-2"]'); await wait(600);
+  await page.click('.toc-list a[href="#2-section-2"]'); await settle(page);
   const rows = await activeRows(page);
   assert.deepStrictEqual(rows.map((r) => r.href), ['#2-section-2'], 'the clicked row is lit, got ' + JSON.stringify(rows.map((r) => r.href)));
 });
@@ -3251,7 +3392,7 @@ check('frozen: a wheel in the content follows the reading line again', DESKTOP, 
   const hit = await page.evaluate(({ x, y }) => !!(document.elementFromPoint(x, y) || document.body).closest('main.content'), pt);
   assert.strictEqual(hit, true, 'the wheel point is over the content, ' + JSON.stringify(pt));
   await page.mouse.move(pt.x, pt.y);
-  await page.mouse.wheel(0, 1500); await wait(500);
+  await wheelAt(page, 0, 1500);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, frozenAt, 'the wheel moved the line off the frozen section, ' + JSON.stringify(r));
   assert.strictEqual(r.active, r.expected, 'the highlight follows the line, frozenAt=' + frozenAt + ' ' + JSON.stringify(r));
@@ -3264,8 +3405,8 @@ check('frozen: a wheel over the results list keeps it frozen', DESKTOP, async (p
   const hit = await page.evaluate(({ x, y }) => !!(document.elementFromPoint(x, y) || document.body).closest('#search-results-list'), pt);
   assert.strictEqual(hit, true, 'the wheel point is over the results list, ' + JSON.stringify(pt));
   await page.mouse.move(pt.x, pt.y);
-  await page.mouse.wheel(0, 300); await wait(200);
-  await page.evaluate(() => window.scrollBy(0, 1500)); await wait(500);
+  await wheelAt(page, 0, 300);
+  await page.evaluate(() => window.scrollBy(0, 1500)); await settle(page);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, frozenAt, 'the scroll moved the line off the frozen section, ' + JSON.stringify(r));
   assert.strictEqual(r.active, frozenAt, 'still frozen, ' + JSON.stringify(r));
@@ -3273,7 +3414,7 @@ check('frozen: a wheel over the results list keeps it frozen', DESKTOP, async (p
 check('frozen: a touchmove in the content unfreezes', DESKTOP, async (page) => {
   const frozenAt = await frozenOnZebrafinch(page);
   await page.evaluate(() => document.querySelector('main.content p').dispatchEvent(new Event('touchmove', { bubbles: true })));
-  await page.evaluate(() => window.scrollBy(0, 1500)); await wait(500);
+  await page.evaluate(() => window.scrollBy(0, 1500)); await settle(page);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, frozenAt, 'the scroll moved the line off the frozen section, ' + JSON.stringify(r));
   assert.strictEqual(r.active, r.expected, 'the highlight follows the line, frozenAt=' + frozenAt + ' ' + JSON.stringify(r));
@@ -3288,8 +3429,8 @@ for (const [key, times] of [['PageDown', 3], ['Space', 3], ['End', 1], ['ArrowDo
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     const focus = await page.evaluate(() => document.activeElement.tagName);
     assert.strictEqual(focus, 'BODY', 'focus is on the page');
-    for (let i = 0; i < times; i++) { await page.keyboard.press(key); await wait(120); }
-    await wait(500);
+    for (let i = 0; i < times; i++) { await page.keyboard.press(key); await settle(page); }
+    await settle(page);
     const r = await readingLine(page);
     assert.notStrictEqual(r.expected, frozenAt, key + ' moved the line off the frozen section, ' + JSON.stringify(r));
     assert.strictEqual(r.active, r.expected, key + ': the highlight follows the line, frozenAt=' + frozenAt + ' ' + JSON.stringify(r));
@@ -3300,8 +3441,8 @@ check('frozen: scroll keys inside the search box keep it frozen', DESKTOP, async
   const frozenAt = await frozenOnZebrafinch(page);
   const focus = await page.evaluate(() => document.activeElement.id);
   assert.strictEqual(focus, 'doc-search-input', 'focus stays in the search box');
-  for (const key of ['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Space']) { await page.keyboard.press(key); await wait(80); }
-  await page.evaluate(() => window.scrollBy(0, 1500)); await wait(500);
+  for (const key of ['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Space']) { await page.keyboard.press(key); await settle(page); }
+  await page.evaluate(() => window.scrollBy(0, 1500)); await settle(page);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, frozenAt, 'the scroll moved the line off the frozen section, ' + JSON.stringify(r));
   assert.strictEqual(r.active, frozenAt, 'still frozen, ' + JSON.stringify(r));
@@ -3315,28 +3456,28 @@ check('frozen: a sideways wheel or a ctrl+wheel keeps it frozen', DESKTOP, async
     return { x: Math.round((r.left + r.right) / 2), y: Math.round((Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2) };
   });
   await page.mouse.move(pt.x, pt.y);
-  await page.mouse.wheel(120, 0); await wait(200);
+  await wheelAt(page, 120, 0);
   await page.evaluate(() => document.querySelector('main.content p').dispatchEvent(new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true })));
-  await page.evaluate(() => window.scrollBy(0, 1500)); await wait(500);
+  await page.evaluate(() => window.scrollBy(0, 1500)); await settle(page);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, frozenAt, 'the scroll moved the line off the frozen section, ' + JSON.stringify(r));
   assert.strictEqual(r.active, frozenAt, 'still frozen, ' + JSON.stringify(r));
 });
 // The lightbox is a layer of its own: a wheel there zooms the picture.
 check('frozen: a wheel in the lightbox keeps it frozen', DESKTOP, async (page) => {
-  await page.click('main.content .graphviz svg'); await wait(300);
+  await page.click('main.content .graphviz svg'); await settle(page);
   const open = await page.evaluate(() => { const b = document.querySelector('.lightbox'); return !!b && !b.hidden; });
   assert.strictEqual(open, true, 'lightbox open');
   await page.fill('#doc-search-input', 'zebrafinch');
-  await page.press('#doc-search-input', 'Enter'); await wait(400);
+  await page.press('#doc-search-input', 'Enter'); await settle(page);
   const frozenAt = await page.evaluate(() => window.__readerState.activeSectionId);
   const pt = await page.$eval('.lightbox-stage', (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; });
   const hit = await page.evaluate(({ x, y }) => !!(document.elementFromPoint(x, y) || document.body).closest('.lightbox'), pt);
   assert.strictEqual(hit, true, 'the wheel point is in the lightbox, ' + JSON.stringify(pt));
   await page.mouse.move(pt.x, pt.y);
-  await page.mouse.wheel(0, 120); await wait(300);
-  await page.keyboard.press('Escape'); await wait(300);
-  await page.evaluate(() => window.scrollBy(0, 1500)); await wait(500);
+  await wheelAt(page, 0, 120);
+  await page.keyboard.press('Escape'); await settle(page);
+  await page.evaluate(() => window.scrollBy(0, 1500)); await settle(page);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, frozenAt, 'the scroll moved the line off the frozen section, ' + JSON.stringify(r));
   assert.strictEqual(r.active, frozenAt, 'still frozen, ' + JSON.stringify(r));
@@ -3345,11 +3486,11 @@ check('frozen: a wheel in the lightbox keeps it frozen', DESKTOP, async (page) =
 // scrolls away but stays in the hit's (nested) section, the active id does not
 // change, so the row must still be revealed and centred on the way out.
 check('frozen: after a small wheel inside a nested hit the row is revealed and centred', TRACK_VIEW, async (page) => {
-  await page.goto(TRACK_URL, { waitUntil: 'load' }); await wait(500);
+  await page.goto(TRACK_URL, { waitUntil: 'load' }); await loaded(page);
   // Paragraph 2, so the centred hit leaves 20.3's heading well above the line:
   // the line is in the hit's section before the wheel as well as after it.
   await page.fill('#doc-search-input', 'paragraph 2 of section 20.3');
-  await page.press('#doc-search-input', 'Enter'); await wait(400);
+  await page.press('#doc-search-input', 'Enter'); await settle(page);
   const frozenAt = await page.evaluate(() => window.__readerState.activeSectionId);
   assert.strictEqual(frozenAt, '20-3-sub-20-3', 'frozen on the nested hit');
   const r0 = await readingLine(page);
@@ -3359,7 +3500,7 @@ check('frozen: after a small wheel inside a nested hit the row is revealed and c
     return { x: Math.round((r.left + r.right) / 2), y: Math.round((Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2) };
   });
   await page.mouse.move(pt.x, pt.y);
-  await page.mouse.wheel(0, 40); await wait(600);
+  await wheelAt(page, 0, 40);
   const r = await readingLine(page);
   assert.strictEqual(r.expected, frozenAt, 'still in the hit section, ' + JSON.stringify(r));
   assert.strictEqual(r.active, frozenAt, 'active row unchanged, ' + JSON.stringify(r));
@@ -3391,7 +3532,7 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     await gotoTheme(page, c11());
     await page.fill('#doc-search-input', 'Zeta label');
     await page.press('#doc-search-input', 'Enter');
-    await wait(400);
+    await settle(page);
     const st = await page.evaluate(() => {
       const hit = document.querySelector('svg .svg-hit, svg text.svg-hit');
       const r = hit ? hit.getBoundingClientRect() : null;
@@ -3404,7 +3545,7 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     assert.strictEqual(st.stroke, 'rgb(253, 230, 138)', 'the hit halo is the light yellow (light) ' + JSON.stringify(st));
     // On a phone the search box lives in the closed drawer, so clear it from the page.
     await page.evaluate(() => document.getElementById('doc-search-clear').click());
-    await wait(300);
+    await settle(page);
     const after = await page.evaluate(() => ({ hits: document.querySelectorAll('.svg-hit').length, text: document.getElementById('c11t').textContent, kids: document.getElementById('c11t').childNodes.length }));
     assert.deepStrictEqual(after, { hits: 0, text: 'Zeta label', kids: 1 }, 'cleared');
   });
@@ -3412,10 +3553,10 @@ for (const [label, vp] of [['desktop', DESKTOP], ['phone', PHONE]]) {
 // Fix round 1 (I2): the halo is painted on the svg plate, white in both themes.
 check('v3173 C11: the halo keeps its yellow in dark (the plate is white)', DESKTOP, async (page) => {
   await gotoTheme(page, c11());
-  await page.click('#md2doc-theme-toggle'); await wait(500);
+  await page.click('#md2doc-theme-toggle'); await themeSettled(page);
   await page.fill('#doc-search-input', 'Zeta label');
   await page.press('#doc-search-input', 'Enter');
-  await wait(400);
+  await settle(page);
   const st = await page.evaluate(() => { const h = document.querySelector('svg .svg-hit'); return h ? getComputedStyle(h).stroke : null; });
   assert.strictEqual(st, 'rgb(253, 230, 138)');
 });
@@ -3433,11 +3574,11 @@ for (const [id, q, want, flags] of [['t1', 'Zeta bold label', 'Zeta bold label',
     await gotoTheme(page, c11b());
     await page.fill('#doc-search-input', q);
     await page.press('#doc-search-input', 'Enter');
-    await wait(400);
+    await settle(page);
     const hit = await page.evaluate((i) => ({ flagged: document.getElementById(i).classList.contains('svg-hit'), n: document.querySelectorAll('.svg-hit').length }), id);
     assert.deepStrictEqual(hit, { flagged: true, n: flags });
-    await page.click('#search-next'); await wait(300);
-    await page.evaluate(() => document.getElementById('doc-search-clear').click()); await wait(300);
+    await page.click('#search-next'); await settle(page);
+    await page.evaluate(() => document.getElementById('doc-search-clear').click()); await settle(page);
     const after = await page.evaluate((i) => { const e = document.getElementById(i); return { there: !!e, text: e ? e.textContent : null, hits: document.querySelectorAll('.svg-hit').length }; }, id);
     assert.deepStrictEqual(after, { there: true, text: want, hits: 0 });
   });
@@ -3450,7 +3591,7 @@ for (const [id, q, want, flags] of [['t1', 'Zeta bold label', 'Zeta bold label',
 const AXE_SRC = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 check('desktop: v3240 a11y: task checkboxes are named and axe finds no serious or critical issue', DESKTOP, async (page) => {
   const demo = fs.readFileSync(path.join(REPO, 'docs', 'readme', 'demo.md'), 'utf8');
-  await page.goto(fixtureUrl('a11y-demo', demo.split('\n')), { waitUntil: 'load' }); await wait(600);
+  await page.goto(fixtureUrl('a11y-demo', demo.split('\n')), { waitUntil: 'load' }); await loaded(page);
   const boxes = await page.evaluate(() => Array.from(document.querySelectorAll('.content input[type="checkbox"]'))
     .map((b) => ({ name: b.getAttribute('aria-label'), text: b.parentElement.querySelector('.task-text').textContent.replace(/\s+/g, ' ').trim() })));
   assert.ok(boxes.length >= 2, 'the demo has task items: ' + boxes.length);
@@ -3494,7 +3635,7 @@ check('desktop: v3240 a11y: task checkboxes are named and axe finds no serious o
         const page = await context.newPage();
         try {
           await page.goto(URL, { waitUntil: 'load' });
-          await wait(400);
+          if (!(c.ctx && c.ctx.javaScriptEnabled === false)) await loaded(page);
           await c.fn(page);
           console.log('ok   [' + engine + '] ' + c.name);
         } catch (e) {
