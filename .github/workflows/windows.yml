@@ -18,6 +18,7 @@ name: windows
 # root and its ci-<run id>-* siblings whatever happened.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'lib/**'
       - 'bin/**'
@@ -35,6 +36,11 @@ concurrency:
 
 jobs:
   windows:
+    # Draft pull requests run nothing here (CLAUDE.md, "CI Minutes Are Paid"):
+    # the checks start when the PR is marked ready for review (the
+    # ready_for_review type above) and on every push after that. ci.yml still
+    # runs on drafts.
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: windows-latest
     # Measured 2-4 min; Windows minutes bill 2x, so a hang stops at 20.
     timeout-minutes: 20
@@ -471,7 +477,7 @@ jobs:
     # failed, so each leg still reports on its own. No zip: the download fails
     # the leg.
     needs: windows
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
