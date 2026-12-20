@@ -4839,7 +4839,8 @@ check('transient-model: typing then leaving commits one paragraph, one undo step
 // (a transient typed into vanished entirely), closing the burst either way.
 check('transient-model: toolbar 復原 inside an open paragraph undoes the last typing only (L95b)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
-  await page.keyboard.type('X'); await quiet(page); await page.keyboard.type('Y');
+  await page.keyboard.type('X'); await wait(600); // the time is the subject: X and Y are two steps of the burst's history only with a pause between them
+  await page.keyboard.type('Y');
   const before = renderTotal(page);
   await page.click('[data-ed-tb="undo"]'); await quiet(page);
   assert.deepStrictEqual({ caret: await caretNow(page), renders: renderTotal(page) - before, disk: fs.readFileSync(boot.mdPath, 'utf8') },
@@ -7643,11 +7644,11 @@ check('link-card: hovering a link shows nothing', DESKTOP, async (page) => {
   assert.strictEqual((await linkCard(page)).open, false);
 }, { md: LINKS_MD });
 check('link-card: leaving the link or Esc hides it, and Esc does not revert typing', DESKTOP, async (page, boot) => {
-  await focusSurface(page, 'See docs now.', 6); await quiet(page);
+  await focusSurface(page, 'See docs now.', 6); await until(() => linkCard(page), (c) => c.open); // the card's own 300 ms (LINK_CARD_DELAY), then it is up
   assert.strictEqual((await linkCard(page)).open, true, 'precondition: the card is up');
   await page.keyboard.press('End'); await quiet(page);
   assert.strictEqual((await linkCard(page)).open, false);
-  await page.keyboard.type('!'); await focusSurface(page, 'See docs now.!', 6); await quiet(page);
+  await page.keyboard.type('!'); await focusSurface(page, 'See docs now.!', 6); await until(() => linkCard(page), (c) => c.open); // the card's own 300 ms (LINK_CARD_DELAY), then it is up
   assert.strictEqual((await linkCard(page)).open, true, 'precondition: the card is up again');
   await page.keyboard.press('Escape');
   assert.strictEqual((await linkCard(page)).open, false);
@@ -7660,7 +7661,7 @@ check('link-card: a caret at the edge of a link shows nothing', DESKTOP, async (
   assert.strictEqual((await linkCard(page)).open, false, 'caret just after the link');
 }, { md: LINKS_MD });
 check('link-card: a scroll closes it', DESKTOP, async (page) => {
-  await focusSurface(page, 'See docs now.', 6); await quiet(page);
+  await focusSurface(page, 'See docs now.', 6); await until(() => linkCard(page), (c) => c.open); // the card's own 300 ms (LINK_CARD_DELAY), then it is up
   assert.strictEqual((await linkCard(page)).open, true);
   await page.evaluate(() => { document.dispatchEvent(new Event('scroll')); window.dispatchEvent(new Event('scroll')); });
   await quiet(page);
@@ -9162,7 +9163,8 @@ check('code-edit: Ctrl+Z inside the edit steps its own typing and never touches 
   await clickText(page, 'endmodule'); await renderIdle(page);
   assert.strictEqual((await codeEditUntil(page) || {}).focused, true, 'guard: the edit is open');
   await page.keyboard.press('Control+End');
-  await page.keyboard.type('x'); await quiet(page); await page.keyboard.type('y'); await quiet(page);
+  await page.keyboard.type('x'); await wait(400); // the time is the subject: the edit's undo groups keys typed within CODE_EDIT_TICK_MS (300 ms) into one step
+  await page.keyboard.type('y'); await quiet(page);
   const text = async () => (await codeEdit(page)).text;
   assert.strictEqual(await text(), 'module m;\nendmodulexy');
   await page.keyboard.press('Control+z');
@@ -9178,7 +9180,8 @@ check('code-edit: Ctrl+Z inside the edit steps its own typing and never touches 
 }, { md: CODE_MD });
 check('code-edit: one Ctrl+Z after leaving restores the block', DESKTOP, async (page, boot) => {
   await clickText(page, 'endmodule');
-  await page.keyboard.type('zz'); await quiet(page); await page.keyboard.press('Enter'); await page.keyboard.type('q');
+  await page.keyboard.type('zz'); await wait(400); // the time is the subject: the edit's undo groups keys typed within CODE_EDIT_TICK_MS (300 ms) into one step
+  await page.keyboard.press('Enter'); await page.keyboard.type('q');
   await page.keyboard.press('Escape'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), CODE_MD.replace('endmodule', 'endmodulezz\nq'), 'guard: the edit landed');
   await page.keyboard.press('Control+z'); await renderIdle(page);
@@ -9188,7 +9191,8 @@ check('code-edit: one Ctrl+Z after leaving restores the block', DESKTOP, async (
 // edit's own Ctrl+Z, never a commit followed by an undo of the whole edit.
 check('code-edit: toolbar 復原 steps the edit\'s own typing and never commits (L95b)', DESKTOP, async (page, boot) => {
   await clickText(page, 'endmodule'); await page.keyboard.press('Control+End');
-  await page.keyboard.type('x'); await quiet(page); await page.keyboard.type('y'); await quiet(page);
+  await page.keyboard.type('x'); await wait(400); // the time is the subject: the edit's undo groups keys typed within CODE_EDIT_TICK_MS (300 ms) into one step
+  await page.keyboard.type('y'); await quiet(page);
   const before = renderTotal(page);
   await page.click('[data-ed-tb="undo"]'); await quiet(page);
   assert.deepStrictEqual({ edit: await codeEdit(page), renders: renderTotal(page) - before, disk: fs.readFileSync(boot.mdPath, 'utf8') },
@@ -10776,7 +10780,9 @@ check('save (v3.17.2 B2): two Ctrl+S while a slow save is out save one after the
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
   await slowSaves(page);
-  await page.keyboard.press('Control+s'); await quiet(page); await page.keyboard.press('Control+s');
+  // The second Ctrl+S must come while the first (slow) save is out: a fixed
+  // 50 ms, well inside slowSaves()' 300 ms hold, as before (an in-flight row).
+  await page.keyboard.press('Control+s'); await wait(50); await page.keyboard.press('Control+s');
   assert.deepStrictEqual({ saves: await savesUntil(statuses, 2), status: await saveStateUntil(page, 'clean'), notice: await noticeText(page) },
     { saves: [200, 200], status: 'clean', notice: null });
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# D\n\nAlpha.X\n\nOmega.\n');
