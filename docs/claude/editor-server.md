@@ -37,7 +37,11 @@ header/footer page reads no stylesheet). `<title>` is `firstH1Text(` of the body
 The edit page's `@media print` hides `CAPTURE_HIDE_READER` + `CAPTURE_HIDE_EDITOR`, the same two
 lists the screenshot-mode rules are generated from (`captureHideRule(`): add a control to the list,
 not to one of the rules. `test/cli-pdf.test.js` reads PDFs with `pdftotext` / `pdfinfo`
-(poppler-utils; `ci.yml` installs it for the `main` group).
+(poppler-utils; `ci.yml` installs it for the `main` group). `page.pdf` runs with `tagged: true, outline: true`:
+Chromium writes the structure tree and an outline with one bookmark per heading (H1–H6, the contents
+page's own 目錄 H2 included), nested by level. `pdfStructureChecks(` in cli-pdf reads the outline
+straight from the file (Skia writes outline items as plain objects) and `pdfinfo -struct`; drop either
+option and it fails.
 
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
