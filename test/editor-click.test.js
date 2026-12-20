@@ -13713,6 +13713,89 @@ check('v3390 colour: ⋯ menu toggles are menuitemcheckbox with aria-checked, an
   assert.ok(find, 'guard: 尋找 is under ⋯ at 600px: ' + JSON.stringify(rows.map((r) => r.id)));
   assert.deepStrictEqual([find.checked, find.check], ['true', true], 'the open find bar: 尋找 is checked and shows the check');
 });
+// ── v3.40.0: caption placeholders and the status line (preview PVSduY6rkHMvQekLpPLLFb v4) ──
+const CAP4_MD = '# D\n\n## 1. Arch\n\n![](assets/a.png)\n\n## 2. Regs\n\n| Bit | Name |\n|---|---|\n| 0 | TX_EN |\n\n## 3. Clocks\n\n```dot\ndigraph { a -> b }\n```\n\nOmega.\n';
+const CAP4_OPTS = { md: CAP4_MD, assets: { 'assets/a.png': PNG_160 } };
+const cap4State = (page) => page.evaluate(() => ({
+  slots: [...document.querySelectorAll('.ed-cap-slot')].map((s) => ({
+    prefix: s.getAttribute('data-prefix'), type: s.parentElement.getAttribute('data-block-type'),
+    text: s.textContent, last: s.parentElement.lastElementChild === s, shown: s.getClientRects().length > 0,
+    words: getComputedStyle(s.querySelector('.ed-cap-text'), '::after').content })),
+  status: (() => { const b = document.querySelector('.ed-cap-status'); return b ? b.querySelector('.ed-cap-status-text').textContent : null; })(),
+}));
+const cap4Press = async (page, prefix) => {
+  const r = await page.evaluate((p) => { const s = [...document.querySelectorAll('.ed-cap-slot')].find((x) => x.getAttribute('data-prefix') === p);
+    s.scrollIntoView({ block: 'center' }); const b = s.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }, prefix);
+  await page.mouse.click(r[0], r[1]); await quiet(page);
+};
+check('v3400 caption: a placeholder under the image and the diagram, above the table, numbered 圖 / 表 apart; none in screenshot mode', DESKTOP, async (page) => {
+  const s = await cap4State(page);
+  assert.deepStrictEqual(s.slots.map((x) => [x.prefix, x.type, x.text, x.last, x.shown, x.words]), [
+    ['圖 1：', 'paragraph', '', true, true, '"請輸入說明"'],
+    ['表 1：', 'table', '', true, true, '"請輸入說明"'],
+    ['圖 2：', 'code', '', true, true, '"請輸入說明"'],
+  ], 'the block\'s last child, no text node of its own');
+  assert.strictEqual(s.status, '3 項圖表未附說明');
+  const geo = await page.evaluate(() => {
+    const [fig, tab] = [...document.querySelectorAll('.ed-cap-slot')];
+    const img = fig.parentElement.querySelector('img').getBoundingClientRect();
+    const f = fig.getBoundingClientRect(); const t = tab.getBoundingClientRect();
+    const table = tab.parentElement.querySelector('table').getBoundingClientRect();
+    return { figBelow: f.top >= img.bottom, figCentre: Math.abs((f.left + f.right) / 2 - (img.left + img.right) / 2) <= 1, tabAbove: t.bottom <= table.top + 0.5 };
+  });
+  assert.deepStrictEqual(geo, { figBelow: true, figCentre: true, tabAbove: true });
+  await page.click('#capture-mode-toggle'); await quiet(page);
+  assert.deepStrictEqual((await cap4State(page)).slots.map((x) => x.shown), [false, false, false], 'hidden in screenshot mode');
+}, CAP4_OPTS);
+check('v3400 caption: an image\'s caption is typed in place and written as its title; one undo takes it back', DESKTOP, async (page, boot) => {
+  await cap4Press(page, '圖 1：');
+  assert.strictEqual(await page.evaluate(() => document.activeElement && document.activeElement.className), 'ed-cap-text', 'the caret is in the placeholder');
+  await page.keyboard.type('Top block'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), CAP4_MD.replace('![](assets/a.png)', '![](assets/a.png "圖 1：Top block")'));
+  const s = await cap4State(page);
+  assert.deepStrictEqual([s.slots.map((x) => x.prefix), s.status], [['表 1：', '圖 2：'], '2 項圖表未附說明']);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.md-figcaption').textContent), '圖 1：Top block', 'drawn as the image caption');
+  await page.keyboard.press('Escape'); await page.mouse.click(5, 400); await quiet(page);
+  await page.keyboard.press('Control+z'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), CAP4_MD, 'one undo');
+}, CAP4_OPTS);
+check('v3400 caption: a table\'s goes in a 表 N： paragraph above it, a diagram\'s in a 圖 N： paragraph after its fence, drawn as captions', DESKTOP, async (page, boot) => {
+  await cap4Press(page, '表 1：');
+  await page.keyboard.type('Control'); await page.keyboard.press('Enter'); await renderIdle(page);
+  await cap4Press(page, '圖 2：');
+  await page.keyboard.type('Clock tree'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), CAP4_MD.replace('| Bit |', '表 1：Control\n\n| Bit |').replace('```\n\nOmega', '```\n\n圖 2：Clock tree\n\nOmega'));
+  const caps = await page.evaluate(() => [...document.querySelectorAll('.content p.md-caption')].map((p) => [p.textContent,
+    p.classList.contains('md-caption-above') ? 'above' : p.classList.contains('md-caption-below') ? 'below' : '?', getComputedStyle(p).textAlign, getComputedStyle(p).fontSize]));
+  assert.deepStrictEqual(caps, [['表 1：Control', 'above', 'center', '13px'], ['圖 2：Clock tree', 'below', 'center', '13px']], 'the image caption\'s look');
+}, CAP4_OPTS);
+check('v3400 caption: Esc or leaving it empty writes nothing; there is no 略過 anywhere', DESKTOP, async (page, boot) => {
+  await cap4Press(page, '圖 2：');
+  await page.keyboard.type('zzz'); await page.keyboard.press('Escape'); await quiet(page);
+  await cap4Press(page, '表 1：');
+  await page.mouse.click(5, 400); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), CAP4_MD);
+  assert.deepStrictEqual((await cap4State(page)).slots.map((x) => x.prefix), ['圖 1：', '表 1：', '圖 2：']);
+  await page.click('.ed-cap-status'); await quiet(page);
+  assert.ok(!/略過|這張不需要|不再提醒/.test(await page.evaluate(() => document.body.innerText)), 'no dismissal');
+}, CAP4_OPTS);
+check('v3400 caption: the status line lists them; 前往 puts the caret in that placeholder; the line goes at zero', DESKTOP, async (page, boot) => {
+  await page.click('.ed-cap-status'); await quiet(page);
+  const list = await page.evaluate(() => {
+    const l = document.querySelector('.ed-cap-list');
+    return { title: l.querySelector('.ed-cap-list-title').textContent, rows: [...l.querySelectorAll('.ed-cap-row')].map((r) => [r.querySelector('.ed-cap-row-k > span').textContent, (r.querySelector('small') || {}).textContent || '', r.querySelector('.ed-cap-go').textContent]) };
+  });
+  assert.deepStrictEqual(list, { title: '未附說明的圖表（3）', rows: [['圖 1　圖片 a.png', '1. Arch', '前往'], ['表 1　Bit／Name', '2. Regs', '前往'], ['圖 2　Graphviz 圖', '3. Clocks', '前往']] });
+  await page.click('.ed-cap-row >> nth=2 >> .ed-cap-go'); await quiet(page);
+  assert.strictEqual(await page.evaluate(() => { const a = document.activeElement; return a && a.className === 'ed-cap-text' ? a.parentElement.getAttribute('data-prefix') : null; }), '圖 2：');
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-cap-list')), false, 'the list closed');
+  await page.keyboard.type('a'); await page.keyboard.press('Enter'); await renderIdle(page);
+  for (const p of ['圖 1：', '表 1：']) { await cap4Press(page, p); await page.keyboard.type('x'); await page.keyboard.press('Enter'); await renderIdle(page); }
+  assert.deepStrictEqual(await cap4State(page), { slots: [], status: null }, 'no placeholder, no line');
+}, CAP4_OPTS);
+check('v3400 caption: alt text, a diagram\'s own title or an existing caption paragraph means no placeholder', DESKTOP, async (page) => {
+  assert.deepStrictEqual(await cap4State(page), { slots: [], status: null });
+}, { md: '# D\n\n![chip](assets/a.png)\n\n```dot\ndigraph { label="t"; a -> b }\n```\n\n表 1：x\n\n| A |\n|---|\n| 1 |\n\n```dot\ndigraph { c -> d }\n```\n\n圖 3：y\n', assets: { 'assets/a.png': PNG_160 } });
 // v3.39.0: at 600px the find bar (z 103) spans the window under the toolbar and
 // covered the top rows of an open ⋯ menu (z 102). Each row is judged by
 // elementFromPoint at its centre, never by box overlap.
