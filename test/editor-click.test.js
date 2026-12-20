@@ -13373,7 +13373,7 @@ check('export: the button sits after save and opens the 264px menu under it', DE
   });
   assert.strictEqual(m.w, 264, 'menu width');
   assert.ok(Math.abs(m.dTop - 4) < 0.6 && Math.abs(m.dLeft) < 0.6, 'under the button, 4px down, left-aligned ' + JSON.stringify(m));
-  assert.strictEqual(m.z, '102');
+  assert.strictEqual(m.z, '104', 'v3.39.0: toolbar menus sit above the find bar (103)');
   assert.deepStrictEqual(m.rows, [['匯出 PDF', 'doc.pdf'], ['匯出 HTML（單一檔案）', 'doc.html'], ['列印…', /Mac/.test(await page.evaluate(() => navigator.platform)) ? '⌘P' : 'Ctrl+P']]);
   assert.deepStrictEqual(m.icons, ['16', '16', '16']);
   assert.deepStrictEqual(m.flex, ['flex 8px', 'flex 8px', 'flex 8px']);
