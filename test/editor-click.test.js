@@ -17498,7 +17498,9 @@ check('v324 file name: the status slot shows the file name, the whole path in it
   assert.deepStrictEqual({ text: b.fname.text, title: b.fname.title, sep: b.sep, state: b.stateText, maxW: b.fname.maxW, ellipsis: b.fname.ellipsis, pe: b.fname.pe, font: b.status.font },
     { text: 'doc.md', title: boot.mdPath, sep: '·', state: '已儲存', maxW: '220px', ellipsis: 'ellipsis', pe: 'auto', font: '13px' });
   const order = await page.evaluate(() => [...document.querySelector('.ed-toolbar-status').children].map((c) => c.className.baseVal !== undefined ? 'svg' : c.className));
-  assert.deepStrictEqual(order, ['ed-fname', 'ed-fname-sep', 'svg', 'ed-status-text'], 'name, dot, then the state');
+  // v3.40.0: this fixture has figures without a caption, so the 「N 項圖表未附說明」 button and its
+  // divider come first, left of the name (the v3400 caption rows check that line itself).
+  assert.deepStrictEqual(order, ['ed-cap-status', 'ed-cap-status-sep', 'ed-fname', 'ed-fname-sep', 'svg', 'ed-status-text'], 'caption line, name, dot, then the state');
   const hit = await page.evaluate(() => { const r = document.querySelector('.ed-fname').getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return h && h.className; });
   assert.strictEqual(hit, 'ed-fname', 'the name takes the pointer (its tooltip)');
 });
