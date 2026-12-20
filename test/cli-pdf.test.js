@@ -208,6 +208,83 @@ async function pdfLayoutChecks(tmp) {
   console.log('cli-pdf: front matter version in the footer, contents after both info grids, front matter title — OK');
 }
 
+// The PDF's document outline (bookmarks), read straight from the file:
+// Chromium (Skia) writes the outline items as plain, uncompressed objects,
+// `<</Title (…) /Dest […] /Parent n 0 R /First … /Next …>>`. A title is a
+// literal string, or `<FEFF…>` UTF-16BE hex when it holds non-Latin-1
+// characters. Returns [{ title, level }] in document order (level 1 = top).
+function pdfOutline(pdfPath) {
+  const src = fs.readFileSync(pdfPath).toString('latin1');
+  const objs = new Map();
+  const re = /(\d+) 0 obj\s*<<([\s\S]*?)>>\s*endobj/g;
+  let m;
+  while ((m = re.exec(src))) objs.set(Number(m[1]), m[2]);
+  const ref = (body, key) => { const r = new RegExp('/' + key + ' (\\d+) 0 R').exec(body); return r ? Number(r[1]) : null; };
+  const str = (body) => {
+    let r = /\/Title <([0-9A-Fa-f]*)>/.exec(body);
+    if (r) {
+      const hex = r[1].replace(/^FEFF/i, '');
+      let out = '';
+      for (let i = 0; i + 4 <= hex.length; i += 4) out += String.fromCharCode(parseInt(hex.slice(i, i + 4), 16));
+      return out;
+    }
+    r = /\/Title \(((?:\\.|[^\\)])*)\)/.exec(body);
+    if (!r) return null;
+    return r[1].replace(/\\([nrtbf()\\]|[0-7]{1,3})/g, (x, c) =>
+      /^[0-7]/.test(c) ? String.fromCharCode(parseInt(c, 8)) : ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' }[c] || c));
+  };
+  const root = [...objs.values()].find((b) => /\/Type \/Outlines\b/.test(b));
+  assert.ok(root, 'the PDF has a document outline (/Type /Outlines)');
+  const items = [];
+  const walk = (id, level) => {
+    for (let n = id, guard = 0; n != null && guard < 10000; n = ref(objs.get(n), 'Next'), guard++) {
+      const body = objs.get(n);
+      items.push({ title: str(body), level });
+      const first = ref(body, 'First');
+      if (first != null) walk(first, level + 1);
+    }
+  };
+  walk(ref(root, 'First'), 1);
+  return items;
+}
+
+// What a tagged PDF says about itself: pdfinfo's Tagged line, and the
+// structure elements `pdfinfo -struct` lists (one per line, indented).
+function pdfStructTypes(pdfPath) {
+  const r = spawnSync('pdfinfo', ['-struct', pdfPath], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, 'pdfinfo -struct runs: ' + r.stderr);
+  return r.stdout.split('\n').map((l) => l.trim().split(/[\s:]/)[0]).filter(Boolean);
+}
+
+// DS-930-style AI / assistive readability: every PDF md2doc prints is tagged
+// (a structure tree, so text is read in order with its headings, lists and
+// tables) and carries a document outline whose bookmarks are the headings,
+// nested by level, without the "#" anchor the reader page adds.
+function pdfStructureChecks(tmp) {
+  const md = path.join(tmp, 'struct.md');
+  fs.writeFileSync(md, '# 規格書 Struct\n\n**版本:** 1.0\n\n## 第一章 Intro\n\nText.\n\n' +
+    '### 1.1 Sub `code` & (x)\n\n- item a\n- item b\n\n#### 1.1.1 Deep\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n' +
+    '## Second (two)\n\nText.\n', 'utf8');
+  const pdf = path.join(tmp, 'struct.pdf');
+  run([md, '--out', pdf]);
+  assert.strictEqual(pdfInfo(pdf).Tagged, 'yes', 'the PDF is tagged');
+  const types = pdfStructTypes(pdf);
+  for (const t of ['Document', 'H1', 'H2', 'H3', 'H4', 'P', 'L', 'LI', 'Table', 'TR', 'TH', 'TD']) {
+    assert.ok(types.includes(t), 'structure tree has ' + t + ': ' + JSON.stringify([...new Set(types)]));
+  }
+  // The printed contents page (nav.ptoc, ≥ 3 H2–H4) is a heading of its own,
+  // so it is a bookmark too, right after the title.
+  assert.deepStrictEqual(pdfOutline(pdf), [
+    { title: '規格書 Struct', level: 1 },
+    { title: '目錄', level: 2 },
+    { title: '第一章 Intro', level: 2 },
+    { title: '1.1 Sub code & (x)', level: 3 },
+    { title: '1.1.1 Deep', level: 4 },
+    { title: 'Second (two)', level: 2 },
+  ], 'outline = the headings, nested by level, no "#" anchor');
+  console.log('cli-pdf: tagged PDF with a structure tree, outline = H1–H4 nested by level — OK');
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cli-pdf-'));
   const puppeteer = require('puppeteer');
@@ -266,6 +343,7 @@ async function pdfLayoutChecks(tmp) {
     console.log('cli-pdf: a page that still draws Mermaid itself is printed after the wait — OK');
 
     await pdfLayoutChecks(tmp);
+    pdfStructureChecks(tmp);
   } finally {
     await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });

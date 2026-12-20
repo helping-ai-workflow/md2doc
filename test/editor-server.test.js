@@ -2026,6 +2026,10 @@ function assertNoAutoCloseFor(server, ms) {
       assert.strictEqual(info.status, 0, 'pdfinfo runs (poppler-utils): ' + info.stderr);
       assert.ok(/^Pages:\s+2$/m.test(info.stdout), 'export pdf: 2 pages (contents + body): ' + info.stdout);
       assert.ok(/^Title:\s+匯出規格$/m.test(info.stdout), 'export pdf: the posted text, not the saved one: ' + info.stdout);
+      // The CLI's printPdf(): tagged, with a document outline (test/cli-pdf.test.js reads both in full).
+      assert.ok(/^Tagged:\s+yes$/m.test(info.stdout), 'export pdf: a tagged PDF: ' + info.stdout);
+      assert.ok(/\/Type \/Outlines\b/.test(pdf.toString('latin1')) && pdf.toString('latin1').includes('/StructTreeRoot'),
+        'export pdf: a document outline and a structure tree');
       assert.ok(ping.status < 300 && pingMs < Date.now() - t0, 'the server answers while the PDF prints (ping ' + pingMs + ' ms)');
       assert.strictEqual(fs.readFileSync(md, 'utf8'), '# Saved Title\n\nsaved text\n', 'an export never saves');
       // HTML: the very bytes the CLI writes for the same text.
