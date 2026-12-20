@@ -93,6 +93,13 @@ fs.writeFileSync(themeMdPath, themeMd.join('\n'), 'utf8');
 const themeRun = spawnSync(process.execPath, [LIB, themeMdPath, themeHtmlPath], { cwd: REPO, encoding: 'utf8' });
 assert.strictEqual(themeRun.status, 0, 'theme fixture renders: ' + themeRun.stderr);
 const THEME_URL = 'file://' + themeHtmlPath;
+// v3.39.0: a figure with a caption, for the dark plate's gap.
+const figMdPath = path.join(tmpDir, 'figure.md');
+const figHtmlPath = path.join(tmpDir, 'figure.html');
+fs.writeFileSync(figMdPath, '# Figure\n\nText.\n\n![dot](dot.png "圖 1：caption under the plate")\n\nMore.\n', 'utf8');
+const figRun = spawnSync(process.execPath, [LIB, figMdPath, figHtmlPath], { cwd: REPO, encoding: 'utf8' });
+assert.strictEqual(figRun.status, 0, 'figure fixture renders: ' + figRun.stderr);
+const FIG_URL = 'file://' + figHtmlPath;
 // The same document with Mermaid drawn by the page itself, the path a render
 // without Chromium still takes (bakeMermaidHtml falls back to it): the checks
 // that spy on the in-page engine run against this one, since a reader drawn at
@@ -654,6 +661,10 @@ check('desktop: search — Enter, step, pick a result, clear', DESKTOP, async (p
   assert.strictEqual(await page.$eval('.search-result-item >> nth=1', (b) => b.classList.contains('is-active')), true);
   const hits = await page.$$eval('.toc a.is-match', (as) => as.map((a) => getComputedStyle(a).backgroundColor));
   assert.ok(hits.length >= 1 && hits.every((c) => c === HIT_BG), 'TOC hits are yellow: ' + JSON.stringify(hits));
+  // v3.39.0: and carry a 3px bar at the row's left edge, a cue that is not the yellow.
+  const bars = await page.$$eval('.toc a.is-match', (as) => as.map((a) => /inset/.test(getComputedStyle(a).boxShadow) && / 3px 0px 0px 0px/.test(getComputedStyle(a).boxShadow)));
+  assert.ok(bars.every(Boolean), 'every TOC hit has the 3px inset bar: ' + JSON.stringify(bars));
+  assert.strictEqual(await page.$$eval('.toc a:not(.is-match)', (as) => as.filter((a) => /inset/.test(getComputedStyle(a).boxShadow)).length), 0, 'no bar on the other rows');
   assert.ok(await onScreen(page, '#doc-search-clear'), 'clear button shown while there is text');
   await page.click('#doc-search-clear');
   await settle(page);
@@ -1262,6 +1273,27 @@ check('sidebar I1: hovering the rail shows every label beside the track, the act
   assert.strictEqual(s.labels[2].text, '3. Section 3');
 });
 
+// v3.39.0: in dark the picture sits on a white plate (box-shadow 0 0 0 10px), and
+// the caption used to start 6px under the picture, so the plate covered its top
+// ~4px. Measured: the caption's top is at or below the plate's bottom edge, and
+// the gap in light is still the 6px it was.
+check('figure: in dark the caption clears the white plate under the picture; light keeps its 6px', DESKTOP, async (page) => {
+  await page.goto(FIG_URL, { waitUntil: 'load' }); await loaded(page);
+  const read = () => page.evaluate(() => {
+    const img = document.querySelector('figure.md-figure img'); const cap = document.querySelector('figure.md-figure > figcaption');
+    const ir = img.getBoundingClientRect(); const cr = cap.getBoundingClientRect();
+    const spread = /0px 0px 0px (\d+(?:\.\d+)?)px/.exec(getComputedStyle(img).boxShadow);
+    return { plate: ir.bottom + (spread ? Number(spread[1]) : 0), capTop: cr.top, gap: Math.round((cr.top - ir.bottom) * 10) / 10, spread: spread ? Number(spread[1]) : 0 };
+  });
+  const light = await read();
+  assert.deepStrictEqual([light.spread, light.gap], [0, 6], 'light: no plate, the 6px gap: ' + JSON.stringify(light));
+  await page.evaluate(() => document.documentElement.setAttribute('data-md2doc-theme', 'dark'));
+  await settle(page);
+  const dark = await read();
+  assert.strictEqual(dark.spread, 10, 'guard: the dark plate is 10px: ' + JSON.stringify(dark));
+  assert.ok(dark.capTop >= dark.plate, 'caption top ' + dark.capTop + ' is at or below the plate bottom ' + dark.plate);
+  assert.strictEqual(dark.gap, 16, 'the caption keeps 6px from the plate edge');
+});
 check('sidebar: dark mode themes the pill, the track, the active row and the rail', DESKTOP, async (page) => {
   await page.evaluate(() => document.documentElement.setAttribute('data-md2doc-theme', 'dark'));
   await page.click('.toc-list a[href="#2-section-2"]', { position: { x: 24, y: 10 } });

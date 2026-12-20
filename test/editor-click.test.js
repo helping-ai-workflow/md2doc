@@ -10013,6 +10013,8 @@ check('diagram-panel: a syntax error keeps the last preview and shows the first 
   const bad = await diagPanel(page);
   assert.strictEqual(bad.value, 'digraph { a -> b ', 'guard: the brace is gone');
   assert.ok(/syntax error/.test(bad.error || ''), 'error line: ' + JSON.stringify(bad.error));
+  // v3.39.0: the engine's line reads as an error without its red (approved preview, item 5).
+  assert.ok(bad.error.startsWith('圖表有誤：'), 'prefixed 「圖表有誤：」: ' + JSON.stringify(bad.error));
   assert.strictEqual(bad.error.indexOf('\n'), -1, 'one line only');
   assert.deepStrictEqual({ stale: bad.stale, kept: !!bad.svg && /\bb\b/.test(bad.svg), kind: bad.errorKind }, { stale: true, kept: true, kind: 'error' });
   await page.keyboard.type('}');
@@ -13483,7 +13485,7 @@ check('export: the button sits after save and opens the 264px menu under it', DE
   });
   assert.strictEqual(m.w, 264, 'menu width');
   assert.ok(Math.abs(m.dTop - 4) < 0.6 && Math.abs(m.dLeft) < 0.6, 'under the button, 4px down, left-aligned ' + JSON.stringify(m));
-  assert.strictEqual(m.z, '102');
+  assert.strictEqual(m.z, '104', 'v3.39.0: toolbar menus sit above the find bar (103)');
   assert.deepStrictEqual(m.rows, [['匯出 PDF', 'doc.pdf'], ['匯出 HTML（單一檔案）', 'doc.html'], ['列印…', /Mac/.test(await page.evaluate(() => navigator.platform)) ? '⌘P' : 'Ctrl+P']]);
   assert.deepStrictEqual(m.icons, ['16', '16', '16']);
   assert.deepStrictEqual(m.flex, ['flex 8px', 'flex 8px', 'flex 8px']);
@@ -13665,6 +13667,88 @@ check('print: Ctrl+P on the edit page prints what screenshot mode shows', DESKTO
   await page.emulateMedia({ media: 'screen' });
   assert.notStrictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-toolbar')).display), 'none', 'the screen keeps its toolbar');
 });
+
+// ── v3.39.0: no state is told by colour alone (approved preview CZDuUt47oySzCVGMLVrqPo) ──
+// Each row reads the non-colour cue itself (a gradient layer, an outline, a role
+// and a check), never the colour the cue is drawn in.
+check('v3390 colour: a pressed toolbar button carries a 2px bar under its glyph; an unpressed one none', DESKTOP, async (page) => {
+  await focusSurface(page, 'Alpha beta.', 0);
+  await page.keyboard.down('Shift'); for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight'); await page.keyboard.up('Shift');
+  await quiet(page);
+  const r = await page.evaluate(() => {
+    const read = (id) => { const b = document.querySelector('[data-ed-tb="' + id + '"]'); const cs = getComputedStyle(b);
+      return { pressed: b.getAttribute('aria-pressed'), image: cs.backgroundImage.startsWith('linear-gradient') ? 'bar' : cs.backgroundImage,
+        size: cs.backgroundImage === 'none' ? null : (/ (\d+px)$/.exec(cs.backgroundSize.split(',')[0].trim()) || [])[1] || cs.backgroundSize }; };
+    return { bold: read('bold'), italic: read('italic') };
+  });
+  assert.deepStrictEqual(r, { bold: { pressed: 'true', image: 'bar', size: '2px' }, italic: { pressed: 'false', image: 'none', size: null } });
+}, { md: '# D\n\n**Alpha** beta.\n' });
+check('v3390 colour: the selection toolbar marks its pressed B the same way', DESKTOP, async (page) => {
+  await focusSurface(page, 'Alpha beta.', 0);
+  await page.keyboard.down('Shift'); for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight'); await page.keyboard.up('Shift');
+  await quiet(page);
+  const r = await page.evaluate(() => {
+    const bar = document.querySelector('.ed-seltb');
+    if (!bar || bar.hidden || !bar.getClientRects().length) return null;
+    return [...bar.querySelectorAll('.ed-seltb-btn[aria-pressed]')].map((b) => [b.getAttribute('aria-pressed'), getComputedStyle(b).backgroundImage.startsWith('linear-gradient')]);
+  });
+  assert.ok(r && r.length, 'guard: the selection toolbar is up: ' + JSON.stringify(r));
+  assert.ok(r.some((x) => x[0] === 'true'), 'guard: one button is pressed (B over bold text): ' + JSON.stringify(r));
+  assert.deepStrictEqual(r.filter((x) => x[1] !== (x[0] === 'true')), [], 'the bar exactly on the pressed ones');
+}, { md: '# D\n\n**Alpha** beta.\n' });
+check('v3390 colour: ⋯ menu toggles are menuitemcheckbox with aria-checked, and an on one shows a check', { width: 600, height: 900 }, async (page) => {
+  await page.keyboard.press('Control+f'); await quiet(page);
+  await page.click('.ed-toolbar-more'); await quiet(page);
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.ed-toolbar-more-menu .ed-toolbar-menu-btn')].map((x) => {
+    const src = document.querySelector('[data-ed-tb="' + x.getAttribute('data-ed-tb-more') + '"]');
+    return { id: x.getAttribute('data-ed-tb-more'), role: x.getAttribute('role'), checked: x.getAttribute('aria-checked'), pressedAttr: x.hasAttribute('aria-pressed'),
+      src: src.hasAttribute('aria-pressed') ? src.getAttribute('aria-pressed') : null, check: !!x.querySelector('.ed-more-check') };
+  }));
+  assert.ok(rows.length > 0, 'guard: the menu has rows');
+  for (const r of rows) {
+    if (r.src === null) assert.deepStrictEqual({ role: r.role, checked: r.checked, check: r.check }, { role: 'menuitem', checked: null, check: false }, r.id);
+    else assert.deepStrictEqual({ role: r.role, checked: r.checked, check: r.check }, { role: 'menuitemcheckbox', checked: r.src, check: r.src === 'true' }, r.id);
+    assert.strictEqual(r.pressedAttr, false, 'no aria-pressed on a menu item: ' + r.id);
+  }
+  const find = rows.find((r) => r.id === 'find');
+  assert.ok(find, 'guard: 尋找 is under ⋯ at 600px: ' + JSON.stringify(rows.map((r) => r.id)));
+  assert.deepStrictEqual([find.checked, find.check], ['true', true], 'the open find bar: 尋找 is checked and shows the check');
+});
+// v3.39.0: at 600px the find bar (z 103) spans the window under the toolbar and
+// covered the top rows of an open ⋯ menu (z 102). Each row is judged by
+// elementFromPoint at its centre, never by box overlap.
+check('v3390 ⋯ menu: with the find bar open at 600px, every row of the menu takes a press', { width: 600, height: 900 }, async (page) => {
+  await page.keyboard.press('Control+f'); await quiet(page);
+  assert.ok(await page.evaluate(() => { const f = document.querySelector('.ed-find'); return !!f && !f.hidden && f.getClientRects().length > 0; }), 'guard: the find bar is open');
+  await page.click('.ed-toolbar-more'); await quiet(page);
+  const rows = await page.evaluate(() => {
+    const f = document.querySelector('.ed-find').getBoundingClientRect();
+    return [...document.querySelectorAll('.ed-toolbar-more-menu .ed-toolbar-menu-btn')].map((b) => {
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { id: b.getAttribute('data-ed-tb-more'), top: r.top, underFind: r.top < f.bottom && r.bottom > f.top, ok: !!hit && hit.closest('.ed-toolbar-menu-btn') === b };
+    });
+  });
+  assert.ok(rows.some((r) => r.underFind), 'guard: some rows lie where the find bar is: ' + JSON.stringify(rows));
+  assert.deepStrictEqual(rows.filter((r) => !r.ok).map((r) => r.id), [], 'every row takes a press at its centre');
+});
+check('v3390 colour: the "/" menu and the language list outline the keyboard\'s row', DESKTOP, async (page) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('/'); await quiet(page);
+  await page.keyboard.press('ArrowDown'); await quiet(page);
+  const slash = await page.evaluate(() => { const c = document.querySelector('.ed-slash-item[data-ed-slash-cursor]'); const cs = c && getComputedStyle(c);
+    return c ? [c.querySelector('.ed-slash-label').textContent, cs.outlineStyle, cs.outlineWidth] : null; });
+  assert.deepStrictEqual(slash, ['標題 1', 'solid', '2px']);
+  await page.keyboard.press('Escape'); await quiet(page);
+}, { md: BASE_MD });
+check('v3390 colour: the code language list outlines the keyboard\'s row', DESKTOP, async (page) => {
+  await page.hover(CODE_PRE); await wait(200);
+  await page.click('.ed-code-lang'); await quiet(page);
+  await page.keyboard.press('ArrowDown'); await quiet(page);
+  const lang = await page.evaluate(() => { const c = document.querySelector('.ed-code-langitem[data-ed-lang-cursor]'); const cs = c && getComputedStyle(c);
+    return c ? [cs.outlineStyle, cs.outlineWidth] : null; });
+  assert.deepStrictEqual(lang, ['solid', '2px']);
+}, { md: CODE_MD });
 
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
@@ -19672,6 +19756,13 @@ V3360_FAILS.forEach(([code, tone, text, buttons]) => {
   check('v3360 update: a failed attempt (' + code + ') says so in the preview\'s words; × clears it', DESKTOP, async (page) => {
     await wait(800);
     assert.deepStrictEqual(await v3360Bar(page), { tone, text, buttons, fill: null });
+    // v3.39.0: red is an octagon ✕, yellow the triangle, so the two differ in shape too.
+    const shape = await page.evaluate(() => {
+      const svg = document.querySelector('.ed-update-bar > svg');
+      const h = svg ? svg.innerHTML : '';
+      return h.includes('M2.586 16.726') ? 'octagon-x' : h.includes('m21.73 18') ? 'triangle-alert' : h.slice(0, 40);
+    });
+    assert.strictEqual(shape, tone === 'bad' ? 'octagon-x' : 'triangle-alert', 'the icon for a ' + tone + ' banner');
     await page.click('.ed-update-close'); await wait(500);
     assert.ok(!fs.existsSync(path.join(opts.root, '_update', 'progress.json')), 'the attempt is cleared');
     assert.strictEqual((await v3360Bar(page)).buttons[0], '更新到 3.32.0', 'the offer again');
