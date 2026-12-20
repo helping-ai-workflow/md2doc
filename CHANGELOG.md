@@ -18,6 +18,7 @@ All notable changes to this project will be documented here. This project adhere
 
 ### Fixed
 
+- 編輯頁：視窗約 600px 寬、尋找列開著時，按 ⋯ 打開的選單上面幾項被尋找列蓋住、按不到。現在工具列的選單一律在尋找列之上。
 - 深色模式：圖片周圍的白底往外延伸 10px，圖說原本只離圖片 6px，上緣約 4px 被白底蓋住。現在深色時圖說離白底邊緣 6px（閱讀頁與編輯頁）；淺色不變。
 
 ### Docs

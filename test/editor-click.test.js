@@ -13602,6 +13602,24 @@ check('v3390 colour: ⋯ menu toggles are menuitemcheckbox with aria-checked, an
   assert.ok(find, 'guard: 尋找 is under ⋯ at 600px: ' + JSON.stringify(rows.map((r) => r.id)));
   assert.deepStrictEqual([find.checked, find.check], ['true', true], 'the open find bar: 尋找 is checked and shows the check');
 });
+// v3.39.0: at 600px the find bar (z 103) spans the window under the toolbar and
+// covered the top rows of an open ⋯ menu (z 102). Each row is judged by
+// elementFromPoint at its centre, never by box overlap.
+check('v3390 ⋯ menu: with the find bar open at 600px, every row of the menu takes a press', { width: 600, height: 900 }, async (page) => {
+  await page.keyboard.press('Control+f'); await quiet(page);
+  assert.ok(await page.evaluate(() => { const f = document.querySelector('.ed-find'); return !!f && !f.hidden && f.getClientRects().length > 0; }), 'guard: the find bar is open');
+  await page.click('.ed-toolbar-more'); await quiet(page);
+  const rows = await page.evaluate(() => {
+    const f = document.querySelector('.ed-find').getBoundingClientRect();
+    return [...document.querySelectorAll('.ed-toolbar-more-menu .ed-toolbar-menu-btn')].map((b) => {
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { id: b.getAttribute('data-ed-tb-more'), top: r.top, underFind: r.top < f.bottom && r.bottom > f.top, ok: !!hit && hit.closest('.ed-toolbar-menu-btn') === b };
+    });
+  });
+  assert.ok(rows.some((r) => r.underFind), 'guard: some rows lie where the find bar is: ' + JSON.stringify(rows));
+  assert.deepStrictEqual(rows.filter((r) => !r.ok).map((r) => r.id), [], 'every row takes a press at its centre');
+});
 check('v3390 colour: the "/" menu and the language list outline the keyboard\'s row', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/'); await quiet(page);
