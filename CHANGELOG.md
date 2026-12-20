@@ -23,6 +23,13 @@ All notable changes to this project will be documented here. This project adhere
 ### Docs
 
 - README 的搜尋截圖重拍（目錄符合的章節多了深黃線），說明文字一併更新。
+## v3.38.3 — 2026-12-20
+
+### Fixed
+
+- `md2doc --edit`：在網址剛印出來的那一刻按 Ctrl+C，偶爾會直接結束、不印「interrupted — closing this editor session.」這一行（Node 的預設處理把它結束了）。
+  原因是 Ctrl+C 的處理在網址印出之後才裝上；現在先裝好處理再印網址，什麼時候按都會照常收尾、以代碼 0 結束。
+  實測（立刻在網址出現時送出 SIGINT）：舊版 20 次有 13 次被直接結束，新版 20 次 0 次；`cli-edit` 新增一列（b2）守著。
 
 ## v3.38.2 — 2026-12-20
 
