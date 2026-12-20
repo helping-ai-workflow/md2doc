@@ -14,6 +14,7 @@ const { marked } = require('marked');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const util = require('util');
 const assert = require('assert');
 const playwright = require('playwright');
 const shard = require('./tools/shard.js');
@@ -17847,9 +17848,11 @@ check('v324 slash: groups, hints, the callout colours and the scroll of the 25-i
     { w: 280, h: 360, scrolls: true, groups: ['基本', '清單', '區塊', '提示框', '圖表'],
       hints: ['####', '▸', '[!NOTE]', '[!TIP]', '[!IMPORTANT]', '[!WARNING]', '[!CAUTION]', 'reg', ''], icons: [true, true, true, true] });
   assert.deepStrictEqual(m.colors, ['rgb(9, 105, 218)', 'rgb(26, 127, 55)', 'rgb(130, 80, 223)', 'rgb(154, 103, 0)', 'rgb(207, 34, 46)'], 'light callout colours');
-  await page.locator('#md2doc-theme-toggle').click(); await wait(300);
-  const dark = await page.evaluate(() => ['note', 'tip', 'important', 'warning', 'caution'].map((id) => getComputedStyle(document.querySelector('[data-ed-slash-id="' + id + '"] svg')).color));
-  assert.deepStrictEqual(dark, ['rgb(110, 168, 245)', 'rgb(111, 221, 139)', 'rgb(210, 168, 255)', 'rgb(227, 179, 65)', 'rgb(255, 138, 138)'], 'dark callout colours');
+  await page.locator('#md2doc-theme-toggle').click();
+  const DARK = ['rgb(110, 168, 245)', 'rgb(111, 221, 139)', 'rgb(210, 168, 255)', 'rgb(227, 179, 65)', 'rgb(255, 138, 138)'];
+  const dark = await until(() => page.evaluate(() => ['note', 'tip', 'important', 'warning', 'caution'].map((id) => getComputedStyle(document.querySelector('[data-ed-slash-id="' + id + '"] svg')).color)),
+    (c) => util.isDeepStrictEqual(c, DARK));
+  assert.deepStrictEqual(dark, DARK, 'dark callout colours');
 }, { md: BASE_MD });
 for (const [q, label, want, kind] of [
   ['h4', '標題 4', '#### Four', 'type'],
@@ -17878,7 +17881,8 @@ check('v324 slash: 暫存器欄位 inserts a 32-bit register that draws, with MD
   await svg.hover(); await quiet(page);
   const btn = await page.evaluate(() => { const b = document.querySelector('.ed-wave-edit-btn'); return b && !b.hidden ? b.textContent : null; });
   assert.strictEqual(btn, 'MD 原始碼', 'the hover button opens the source');
-  await page.click('.ed-wave-edit-btn'); await wait(500);
+  await page.click('.ed-wave-edit-btn');
+  await until(() => page.$('textarea.ed-raw'), Boolean); await quiet(page);
   assert.strictEqual(await page.evaluate(() => ({ overlay: !!document.querySelector('.ed-wave-overlay'), raw: !!document.querySelector('textarea.ed-raw') })).then((x) => x.overlay + '/' + x.raw), 'false/true');
 }, { md: BASE_MD });
 check('v324 slash: draw.io 圖 writes assets/diagram.drawio and draws it', DESKTOP, async (page, boot) => {
@@ -18729,8 +18733,14 @@ const v3290Block = (page) => page.evaluate(() => {
     legend: (b.querySelector('.ed-mathblock-legend') || {}).textContent || '',
     formula: k ? k.getBoundingClientRect().toJSON() : null, field: ta ? ta.getBoundingClientRect().toJSON() : null };
 });
+// The field open and focused (the press's own outcome), then quiet().
+const v3290Opened = async (page) => {
+  const st = await until(() => v3290Block(page), (s) => !!(s && s.open && s.focused));
+  await quiet(page);
+  return st;
+};
 check('v3290 block math: a press opens the LaTeX under the formula, which redraws as you type; Esc writes it', DESKTOP, async (page, boot) => {
-  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
   let st = await v3290Block(page);
   assert.ok(st.open && st.focused, 'open, the field focused');
   assert.strictEqual(st.value, 'R = \\frac{a}{b}');
@@ -18744,7 +18754,7 @@ check('v3290 block math: a press opens the LaTeX under the formula, which redraw
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + c\n$$\n\nOmega.\n');
 }, { md: V3280_BLOCK });
 check('v3290 block math: LaTeX that does not parse keeps the last good formula, red, and that is what is written', DESKTOP, async (page, boot) => {
-  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
   await page.keyboard.type(' + \\frac{'); await quiet(page);
   const st = await v3290Block(page);
   assert.ok(/^LaTeX 有誤：/.test(st.err), st.err);
@@ -18754,10 +18764,10 @@ check('v3290 block math: LaTeX that does not parse keeps the last good formula, 
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \n$$\n\nOmega.\n');
 }, { md: V3280_BLOCK });
 check('v3290 block math: a press elsewhere writes it; one Ctrl+Z takes it back; a press inside keeps it open', DESKTOP, async (page, boot) => {
-  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
   await page.keyboard.type('^2');
-  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(150);
-  assert.ok((await v3290Block(page)).focused, 'a press on the formula keeps the field');
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click();
+  assert.ok((await v3290Opened(page)).focused, 'a press on the formula keeps the field');
   await page.locator('.ed-block[data-block-type="paragraph"] p', { hasText: 'Omega.' }).click(); await renderIdle(page);
   assert.strictEqual((await v3290Block(page)).open, false);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b}^2\n$$\n\nOmega.\n');
@@ -18765,7 +18775,7 @@ check('v3290 block math: a press elsewhere writes it; one Ctrl+Z takes it back; 
   assert.strictEqual(await saveAndRead(page, boot), V3280_BLOCK);
 }, { md: V3280_BLOCK });
 check('v3290 block math: an untouched open and close writes nothing', DESKTOP, async (page, boot) => {
-  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
   await page.keyboard.press('Escape'); await renderIdle(page);
   assert.strictEqual(await page.evaluate(() => document.title.startsWith('●')), false, 'clean');
   assert.strictEqual(await saveAndRead(page, boot), V3280_BLOCK);
@@ -19109,16 +19119,16 @@ check('v3300 mermaid: the edit page shows the server\'s drawings, no engine, and
   assert.deepStrictEqual(s0, { engine: 'undefined', hosts: [
     { baked: true, svg: true, dark: false, template: true }, { baked: true, svg: true, dark: false, template: true }] });
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('script[data-md2doc-engine="mermaid"], script[data-md2doc-diagram-engine="mermaid"]')), false);
-  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
-  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [true, true], 'dark: the dark drawings');
+  await page.locator('#md2doc-theme-toggle').click();
+  assert.deepStrictEqual(await until(async () => (await v3300Hosts(page)).hosts.map((h) => h.dark), (d) => util.isDeepStrictEqual(d, [true, true])), [true, true], 'dark: the dark drawings');
   // A full redraw (the first commit) while dark: the new hosts come drawn and dark.
   await focusSurface(page, 'Middle.', 7); await page.keyboard.type('!');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await quiet(page);
   const s1 = await v3300Hosts(page);
   assert.deepStrictEqual(s1, { engine: 'undefined', hosts: [
     { baked: true, svg: true, dark: true, template: true }, { baked: true, svg: true, dark: true, template: true }] });
-  await page.locator('#md2doc-theme-toggle').click(); await wait(400);
-  assert.deepStrictEqual((await v3300Hosts(page)).hosts.map((h) => h.dark), [false, false], 'back to light');
+  await page.locator('#md2doc-theme-toggle').click();
+  assert.deepStrictEqual(await until(async () => (await v3300Hosts(page)).hosts.map((h) => h.dark), (d) => util.isDeepStrictEqual(d, [false, false])), [false, false], 'back to light');
   assert.strictEqual(await saveAndRead(page, boot), V3300_MERMAID.replace('Middle.', 'Middle.!'));
 }, { md: V3300_MERMAID, srv: { mermaidBake: true, mermaidBakeWait: true } });
 check('v3300 mermaid: a diagram edited in the panel comes back drawn by the server', DESKTOP, async (page, boot) => {
@@ -19511,6 +19521,20 @@ function v3330(o) {
       if (o.state) fs.writeFileSync(file, JSON.stringify({ update: typeof o.state === 'function' ? o.state() : o.state }));
       else if (fs.existsSync(file)) fs.unlinkSync(file);
       page.__ghReqs = [];
+      if (o.clock !== false) {
+        // The page's clock is faked (it still runs at its own pace), so
+        // v3330Checked() can fire the check's timer instead of sleeping past it.
+        await page.clock.install();
+        // How many times this page load called fetch() on GitHub.
+        await page.addInitScript(() => {
+          window.__ghAsked = 0;
+          const f = window.fetch;
+          window.fetch = function (u) {
+            if (String((u && u.url) || u).startsWith('https://api.github.com/')) window.__ghAsked++;
+            return f.apply(this, arguments);
+          };
+        });
+      }
       await page.route('https://api.github.com/**', (route) => {
         const r = route.request();
         page.__ghReqs.push({ url: r.url(), method: r.method(), headers: r.headers() });
@@ -19527,6 +19551,28 @@ function v3330(o) {
   return opts;
 }
 const v3330Settings = (opts) => JSON.parse(fs.readFileSync(path.join(opts.cfg, 'settings.json'), 'utf8')).update;
+// The same, or null while settings.json is not written yet.
+const v3330SettingsNow = (opts) => { try { return v3330Settings(opts); } catch (e) { return null; } };
+// The page asks GitHub UPDATE_CHECK_DELAY_MS (1500 in client.js) after it
+// loads. With the clock faked, fastForward() runs that timer before it
+// returns, and a check that asks has called fetch() by then. So the count
+// read here is final for this load: 0 proves the check ran and asked nothing.
+const V3330_CHECK_DELAY_MS = 1500;
+async function v3330Checked(page) {
+  await page.clock.fastForward(V3330_CHECK_DELAY_MS);
+  return page.evaluate(() => window.__ghAsked);
+}
+// The check asked once, and its answer is drawn (the banner comes after
+// POST /api/update), then quiet().
+async function v3330Shown(page) {
+  assert.strictEqual(await v3330Checked(page), 1, 'the check asked GitHub once');
+  await until(() => v3330Banner(page), Boolean); await quiet(page);
+}
+// The ⋯ menu open (or closed): it toggles `hidden` in the press.
+const v3330Pop = (page, open) => until(() => page.evaluate(() => {
+  const p = document.querySelector('.ed-update-pop');
+  return !!p && !p.hidden;
+}), (v) => v === open);
 const v3330Banner = (page) => page.evaluate(() => {
   const b = document.querySelector('.ed-update');
   if (!b) return null;
@@ -19539,7 +19585,7 @@ const v3330Banner = (page) => page.evaluate(() => {
 });
 const V3330_A = v3330({});
 check('v3330 update: a newer release shows the banner under the toolbar after one plain GET', DESKTOP, async (page) => {
-  await wait(2200);
+  await v3330Shown(page);
   assert.strictEqual(page.__ghReqs.length, 1, 'one request');
   const q = page.__ghReqs[0];
   assert.strictEqual(q.method + ' ' + q.url, 'GET https://api.github.com/repos/helping-ai-workflow/md2doc/releases/latest');
@@ -19552,7 +19598,7 @@ check('v3330 update: a newer release shows the banner under the toolbar after on
 }, V3330_A);
 const V3330_DL = v3330({});
 check('v3330 update: 下載新版 opens the zip in a new tab and shows the three steps; the caret stays', DESKTOP, async (page, boot) => {
-  await wait(2200);
+  await v3330Shown(page);
   await focusSurface(page, 'Alpha.', 3);
   const popup = page.context().waitForEvent('page');
   await page.click('.ed-update-dl');
@@ -19568,42 +19614,50 @@ check('v3330 update: 下載新版 opens the zip in a new tab and shows the three
 }, V3330_DL);
 const V3330_X = v3330({});
 check('v3330 update: × hides it until tomorrow; a reload today asks nothing and shows nothing', DESKTOP, async (page, boot) => {
-  await wait(2200);
-  await page.click('.ed-update-close'); await wait(300);
-  assert.strictEqual(await v3330Banner(page), null);
+  await v3330Shown(page);
+  await page.click('.ed-update-close');
   const tomorrow = new Date(); tomorrow.setHours(24, 0, 0, 0);
+  await until(() => v3330Banner(page), (b) => b === null);
+  await until(() => (v3330SettingsNow(V3330_X) || {}).snoozeUntil, (v) => v === tomorrow.getTime()); await quiet(page);
+  assert.strictEqual(await v3330Banner(page), null);
   assert.strictEqual(v3330Settings(V3330_X).snoozeUntil, tomorrow.getTime());
-  await page.goto(boot.url, { waitUntil: 'load' }); await wait(2200); // The time is the subject: past UPDATE_CHECK_DELAY_MS after the load, still no banner.
+  await page.goto(boot.url, { waitUntil: 'load' }); await page.waitForSelector('.ed-toolbar'); await quiet(page);
+  assert.strictEqual(await v3330Checked(page), 0, 'past the check\'s time, nothing asked'); await quiet(page);
   assert.strictEqual(await v3330Banner(page), null);
   assert.strictEqual(page.__ghReqs.length, 1, 'no second request the same day');
 }, V3330_X);
 const V3330_SKIP = v3330({});
 check('v3330 update: ⋯ → 這一版不再提醒 keeps that version quiet; ⋯ → 不再檢查更新 switches the check off', DESKTOP, async (page, boot) => {
-  await wait(2200);
-  await page.click('.ed-update-more'); await wait(150);
+  await v3330Shown(page);
+  await page.click('.ed-update-more'); await v3330Pop(page, true);
   assert.strictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-update-pop button')].map((b) => b.textContent).join('|')),
     '這一版不再提醒|不再檢查更新');
-  await page.click('.ed-update-skip'); await wait(300);
+  await page.click('.ed-update-skip');
+  await until(() => v3330Banner(page), (b) => b === null);
+  await until(() => (v3330SettingsNow(V3330_SKIP) || {}).skip, (v) => v === '3.32.0'); await quiet(page);
   assert.strictEqual(await v3330Banner(page), null);
   assert.strictEqual(v3330Settings(V3330_SKIP).skip, '3.32.0');
   // A newer one than the skipped version is offered again.
   fs.writeFileSync(path.join(V3330_SKIP.cfg, 'settings.json'), JSON.stringify({ update: Object.assign(v3330Settings(V3330_SKIP), { latest: '3.33.0' }) }));
   await page.goto(boot.url, { waitUntil: 'load' }); await until(() => v3330Banner(page), Boolean);
   assert.strictEqual((await v3330Banner(page)).text, 'md2doc 3.33.0 已推出　你用的是 3.31.0。');
-  await page.click('.ed-update-more'); await wait(150);
-  await page.click('.ed-update-off'); await wait(300);
+  await page.click('.ed-update-more'); await v3330Pop(page, true);
+  await page.click('.ed-update-off');
+  await until(() => (v3330SettingsNow(V3330_SKIP) || {}).enabled, (v) => v === false); await quiet(page);
   assert.strictEqual(v3330Settings(V3330_SKIP).enabled, false);
-  await page.goto(boot.url, { waitUntil: 'load' }); await wait(600); // The time is the subject: as long as the banner took to show above, and none shows.
+  await page.goto(boot.url, { waitUntil: 'load' }); await page.waitForSelector('.ed-toolbar'); await quiet(page);
+  assert.strictEqual(await v3330Checked(page), 0, 'switched off: past the check\'s time, nothing asked'); await quiet(page);
   assert.strictEqual(await v3330Banner(page), null);
 }, V3330_SKIP);
 check('v3330 update: a check already made today asks nothing; its result still shows', DESKTOP, async (page) => {
-  await wait(2200);
+  assert.strictEqual(await v3330Checked(page), 0, 'past the check\'s time, nothing asked'); await quiet(page);
   assert.strictEqual(page.__ghReqs.length, 0);
   assert.strictEqual((await v3330Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
 }, v3330({ state: () => ({ lastCheck: Date.now() - 1000, latest: '3.32.0', asset: V3330_ZIP }) }));
 const V3330_RL = v3330({ reply: { status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'retry-after': '7200' } } });
 check('v3330 update: GitHub\'s rate limit shows nothing and waits as long as it says', DESKTOP, async (page) => {
-  await wait(2200);
+  assert.strictEqual(await v3330Checked(page), 1, 'the check asked GitHub once');
+  await until(() => (v3330SettingsNow(V3330_RL) || {}).backoffUntil, Boolean); await quiet(page);
   assert.strictEqual(await v3330Banner(page), null);
   const st = v3330Settings(V3330_RL);
   assert.ok(Math.abs(st.backoffUntil - (Date.now() + 7200 * 1000)) < 60000, 'backoffUntil ' + st.backoffUntil);
@@ -19612,18 +19666,21 @@ check('v3330 update: GitHub\'s rate limit shows nothing and waits as long as it 
 }, V3330_RL);
 const V3330_OFF = v3330({ reply: 'offline' });
 check('v3330 update: offline shows nothing and tries again a day later', DESKTOP, async (page) => {
-  await wait(2200);
+  assert.strictEqual(await v3330Checked(page), 1, 'the check asked GitHub once');
+  await until(() => (v3330SettingsNow(V3330_OFF) || {}).lastCheck, Boolean); await quiet(page);
   assert.strictEqual(page.__ghReqs.length, 1);
   assert.strictEqual(await v3330Banner(page), null);
   const st = v3330Settings(V3330_OFF);
   assert.deepStrictEqual([st.backoffUntil, Math.abs(Date.now() - st.lastCheck) < 60000], [0, true]);
 }, V3330_OFF);
+const V3330_SAME = v3330({ reply: { status: 200, body: { tag_name: 'v3.31.0', assets: [] } } });
 check('v3330 update: the same version shows nothing', DESKTOP, async (page) => {
-  await wait(2200);
+  assert.strictEqual(await v3330Checked(page), 1, 'the check asked GitHub once');
+  await until(() => (v3330SettingsNow(V3330_SAME) || {}).latest, (v) => v === '3.31.0'); await quiet(page);
   assert.strictEqual(await v3330Banner(page), null);
-}, v3330({ reply: { status: 200, body: { tag_name: 'v3.31.0', assets: [] } } }));
+}, V3330_SAME);
 check('v3330 update: an npm install never asks GitHub and has no switch', DESKTOP, async (page) => {
-  await wait(2200);
+  assert.strictEqual(await v3330Checked(page), 0, 'past the check\'s time, nothing asked'); await quiet(page);
   assert.strictEqual(page.__ghReqs.length, 0);
   await page.click('[data-ed-tb="shortcuts"]'); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('#ed-update-switch'), document.querySelector('.ed-shortcuts-foot').textContent]),
@@ -19631,14 +19688,17 @@ check('v3330 update: an npm install never asks GitHub and has no switch', DESKTO
 }, v3330({ zip: false }));
 const V3330_SW = v3330({ state: { enabled: false } });
 check('v3330 update: the shortcut sheet shows this version and the 檢查更新 switch; switching it on checks at once', DESKTOP, async (page) => {
-  await wait(2200);
+  assert.strictEqual(await v3330Checked(page), 0, 'switched off: past the check\'s time, nothing asked'); await quiet(page);
   assert.strictEqual(page.__ghReqs.length, 0, 'switched off: no request');
   await page.click('[data-ed-tb="shortcuts"]'); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => {
     const cb = document.querySelector('#ed-update-switch');
     return [document.querySelector('.ed-shortcuts-update').textContent, cb.checked, cb.getAttribute('role')];
   }), ['md2doc 3.31.0 · 檢查更新', false, 'switch']);
-  await page.click('#ed-update-switch'); await wait(1200);
+  await page.click('#ed-update-switch');
+  // On: it posts enabled, then checks at once (one GET, then its result posted).
+  await until(() => page.__ghReqs.length, (n) => n >= 1);
+  await until(() => v3330SettingsNow(V3330_SW) || {}, (s) => s.enabled === true && !!s.lastCheck); await quiet(page);
   assert.strictEqual(v3330Settings(V3330_SW).enabled, true);
   assert.strictEqual(page.__ghReqs.length, 1, 'checked at once');
   await page.keyboard.press('Escape');
@@ -19646,7 +19706,7 @@ check('v3330 update: the shortcut sheet shows this version and the 檢查更新 
   assert.strictEqual((await v3330Banner(page)).text, 'md2doc 3.32.0 已推出　你用的是 3.31.0。');
 }, V3330_SW);
 check('v3330 update: the screenshot mode hides the banner', DESKTOP, async (page) => {
-  await wait(600);
+  await until(() => v3330Banner(page), Boolean);
   await page.locator('.reader-sidebar #capture-mode-toggle').click(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update')).display), 'none');
 }, v3330({ state: () => ({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }) }));
@@ -19656,7 +19716,8 @@ check('v3330 update: the screenshot mode hides the banner', DESKTOP, async (page
 // records what the server would start, and each check writes the
 // `_update\progress.json` the launcher would write. GitHub is faked as above.
 function v3360(o) {
-  const opts = v3330({ state: () => Object.assign({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }, o.state || {}) });
+  // No fake clock: nothing here waits for the check (it was made today).
+  const opts = v3330({ clock: false, state: () => Object.assign({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }, o.state || {}) });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-zip-'));
   fs.mkdirSync(path.join(root, '_update'));
   fs.writeFileSync(path.join(root, 'md2doc.exe'), 'MZ');
@@ -19691,25 +19752,31 @@ const v3360Bar = (page) => page.evaluate(() => {
       .map((x) => x.textContent || x.getAttribute('aria-label')),
     fill: b.querySelector('.ed-update-prog > i') ? b.querySelector('.ed-update-prog > i').style.width : null };
 });
+// The bar is drawn from ED.update as the page loads; then quiet().
+async function v3360Shown(page) {
+  await until(() => v3360Bar(page), Boolean); await quiet(page);
+}
 const V3360_GO = v3360({});
 check('v3360 update: the offer is 「更新到 X.Y.Z」; it starts the launcher, then the download shows its bar and 取消', DESKTOP, async (page) => {
-  await wait(800);
+  await v3360Shown(page);
   assert.deepStrictEqual(await v3360Bar(page), { tone: '', text: 'md2doc 3.32.0 已推出　你用的是 3.31.0。',
     buttons: ['更新到 3.32.0', '看更新內容', '更多選項', '稍後再說'], fill: null });
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update-install')).backgroundColor),
     'rgb(26, 127, 55)', 'green, as 下載新版 was');
-  await page.click('.ed-update-more'); await wait(150);
+  await page.click('.ed-update-more'); await v3330Pop(page, true);
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-update-pop button')].map((b) => b.textContent)),
     ['這一版不再提醒', '不再檢查更新', '改用瀏覽器下載']);
-  await page.click('.ed-update-more'); await wait(100);
-  await page.click('.ed-update-install'); await wait(400);
+  await page.click('.ed-update-more'); await v3330Pop(page, false);
+  await page.click('.ed-update-install');
+  await until(() => V3360_GO.spawned.length, (n) => n >= 1);
   assert.deepStrictEqual(V3360_GO.spawned, [['md2doc.exe', '--update-download']]);
-  const waiting = await v3360Bar(page);
+  const waiting = await until(() => v3360Bar(page), (b) => !!b && b.text.startsWith('正在下載'));
   assert.deepStrictEqual([waiting.text, waiting.buttons], ['正在下載 md2doc 3.32.0　0.0 MB', ['取消']], 'shown before the launcher writes');
   V3360_GO.progress({ phase: 'downloading', received: 13002342, total: 32505856 });
   await until(() => v3360Bar(page), (b) => !!b && b.fill === '40%');
   assert.deepStrictEqual(await v3360Bar(page), { tone: '', text: '正在下載 md2doc 3.32.0　12.4 / 31.0 MB', buttons: ['取消'], fill: '40%' });
-  await page.click('.ed-update-cancel'); await wait(300);
+  await page.click('.ed-update-cancel');
+  await until(() => fs.existsSync(path.join(V3360_GO.root, '_update', 'cancel')), Boolean);
   assert.ok(fs.existsSync(path.join(V3360_GO.root, '_update', 'cancel')), 'the cancel file the download checks');
   V3360_GO.progress({ phase: 'canceled' });
   await until(() => v3360Bar(page), (b) => !!b && b.buttons[0] === '更新到 3.32.0');
@@ -19824,7 +19891,7 @@ check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab
 }, V3360_READY);
 const V3360_ASK = v3360({ progress: { phase: 'ready', version: '3.32.0' } });
 check('v3360 update: a page with unsaved changes is asked first; 先不要更新 calls the round off, 儲存並更新 saves', DESKTOP, async (page, boot) => {
-  await wait(800);
+  await v3360Shown(page);
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.type('Q');
   // What a peer's round does to this page.
@@ -19834,16 +19901,20 @@ check('v3360 update: a page with unsaved changes is asked first; 先不要更新
     const a = document.querySelector('.ed-update-ask');
     return a ? [a.querySelector('b').textContent, a.querySelector('p').textContent, [...a.querySelectorAll('button')].map((b) => b.textContent)] : null;
   }), ['「doc.md」有未儲存的變更', 'md2doc 要重新啟動才能換成 3.32.0。先儲存再更新嗎？換好後會回到這一頁的同一個位置。', ['先不要更新', '儲存並更新']]);
-  await page.click('.ed-update-ask-no'); await wait(600);
+  await page.click('.ed-update-ask-no');
+  // round only reads the round's state (roundView).
+  await until(() => v3360Post(boot.srv, 'round', { id: 'r1' }), (r) => !!r.states && r.states.length > 0 && r.states[0].state === 'declined');
+  await until(() => page.$('.ed-update-ask, .ed-update-leave'), (v) => !v); await quiet(page);
   assert.deepStrictEqual((await v3360Post(boot.srv, 'round', { id: 'r1' })).states, [{ fileId: 0, state: 'declined' }]);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3330_MD, 'not saved');
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-update-ask, .ed-update-leave')), false);
   await v3360Post(boot.srv, 'abort', { id: 'r1' });
   await v3360Post(boot.srv, 'prepare', { id: 'r2', version: '3.32.0' });
   await until(() => page.$('.ed-update-ask-yes'), Boolean);
-  await page.click('.ed-update-ask-yes'); await wait(1500);
+  await page.click('.ed-update-ask-yes');
+  await until(() => fs.readFileSync(boot.mdPath, 'utf8'), (s) => s === V3330_MD.replace('Alpha.', 'Alpha.Q'));
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3330_MD.replace('Alpha.', 'Alpha.Q'), 'saved');
-  const r2 = await v3360Post(boot.srv, 'round', { id: 'r2' });
+  const r2 = await until(() => v3360Post(boot.srv, 'round', { id: 'r2' }), (r) => !!r.done);
   assert.deepStrictEqual([r2.done, r2.states], [true, [{ fileId: 0, state: 'ready' }]]);
   assert.ok(r2.resume[0] && r2.resume[0].caret, 'its place');
   assert.ok(await v3360Leave(page), 'the page waits for its server');
@@ -19860,9 +19931,9 @@ V3360_NO.srv.updateHooks.remote = () => ({ prepare: async () => ({ ok: true }), 
 check('v3360 update: another document says 先不要更新: nothing is swapped, the banner says which', DESKTOP, async (page) => {
   fs.writeFileSync(path.join(V3360_NO.cfg, 'sessions', '999999996.json'), JSON.stringify({ pid: 999999996, root: V3360_NO.root,
     files: [path.join(os.tmpdir(), 'timing.md')], port: 1, token: 'cd'.repeat(24) }));
-  await wait(800);
-  await page.click('.ed-update-apply'); await wait(1500);
-  const b = await v3360Bar(page);
+  await v3360Shown(page);
+  await page.click('.ed-update-apply');
+  const b = await until(() => v3360Bar(page), (x) => !!x && x.tone === 'warn'); await quiet(page);
   assert.deepStrictEqual([b.tone, b.text, b.buttons], ['warn',
     '這次沒有換版（timing.md 選了「先不要更新」）。　新版已保留，之後按一下就能換。', ['再試一次', '關閉']]);
   assert.deepStrictEqual(V3360_NO.spawned, [], 'nothing started');
@@ -19870,11 +19941,11 @@ check('v3360 update: another document says 先不要更新: nothing is swapped, 
 }, V3360_NO);
 const V3360_GONE = v3360({ progress: { phase: 'ready', version: '3.32.0' } });
 check('v3360 update: a tab whose server never comes back says the file opened in a new tab', DESKTOP, async (page) => {
-  await wait(800);
+  await v3360Shown(page);
   await page.evaluate(() => { window.__md2docResumeGiveUpMs = 2500; });
   await page.click('.ed-update-apply');
-  await wait(6000);
-  const b = await v3360Bar(page);
+  // Its give-up time (2.5 s here) after the server goes: wait for what it says then.
+  const b = await until(() => v3360Bar(page), (x) => !!x && x.text.startsWith('md2doc 已更新'), 15000);
   assert.deepStrictEqual([b && b.text, b && b.buttons], ['md2doc 已更新，這份文件在新分頁開啟了。　這一頁可以關掉。', ['關閉這頁', '關閉']]);
   assert.strictEqual(await v3360Leave(page), null);
 }, V3360_GONE);
@@ -19887,7 +19958,7 @@ const V3360_FAILS = [
 V3360_FAILS.forEach(([code, tone, text, buttons]) => {
   const opts = v3360({ progress: { phase: 'error', version: '3.32.0', error: code, detail: 'runtime/node.exe', need: 180 * 1048576, free: 95 * 1048576 } });
   check('v3360 update: a failed attempt (' + code + ') says so in the preview\'s words; × clears it', DESKTOP, async (page) => {
-    await wait(800);
+    await v3360Shown(page);
     assert.deepStrictEqual(await v3360Bar(page), { tone, text, buttons, fill: null });
     // v3.39.0: red is an octagon ✕, yellow the triangle, so the two differ in shape too.
     const shape = await page.evaluate(() => {
@@ -19896,44 +19967,51 @@ V3360_FAILS.forEach(([code, tone, text, buttons]) => {
       return h.includes('M2.586 16.726') ? 'octagon-x' : h.includes('m21.73 18') ? 'triangle-alert' : h.slice(0, 40);
     });
     assert.strictEqual(shape, tone === 'bad' ? 'octagon-x' : 'triangle-alert', 'the icon for a ' + tone + ' banner');
-    await page.click('.ed-update-close'); await wait(500);
+    await page.click('.ed-update-close');
+    await until(() => fs.existsSync(path.join(opts.root, '_update', 'progress.json')), (v) => !v);
+    await until(() => v3360Bar(page), (x) => !!x && x.buttons[0] === '更新到 3.32.0'); await quiet(page);
     assert.ok(!fs.existsSync(path.join(opts.root, '_update', 'progress.json')), 'the attempt is cleared');
     assert.strictEqual((await v3360Bar(page)).buttons[0], '更新到 3.32.0', 'the offer again');
   }, opts);
 });
 const V3360_RETRY = v3360({ progress: { phase: 'error', version: '3.32.0', error: 'network' } });
 check('v3360 update: 重試 starts the launcher again; 改用瀏覽器下載 opens the zip', DESKTOP, async (page) => {
-  await wait(800);
+  await v3360Shown(page);
   const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click('.ed-update-browser')]);
   assert.strictEqual(tab.url(), V3330_ZIP);
   await page.bringToFront();
-  await page.click('.ed-update-retry'); await wait(600);
+  await page.click('.ed-update-retry');
+  await until(() => V3360_RETRY.spawned.length, (n) => n >= 1);
+  await until(() => v3360Bar(page), (x) => !!x && x.text.startsWith('正在下載'));
   assert.deepStrictEqual(V3360_RETRY.spawned, [['md2doc.exe', '--update-download']]);
   assert.strictEqual((await v3360Bar(page)).text, '正在下載 md2doc 3.32.0　0.0 MB');
 }, V3360_RETRY);
 const V3360_DONE = v3360({ state: { installed: { version: '3.31.0', from: '3.30.0', at: Date.now() }, latest: '3.31.0' } });
 check('v3360 update: after an install the page says so once; × keeps it quiet', DESKTOP, async (page) => {
-  await wait(800);
+  await v3360Shown(page);
   assert.deepStrictEqual(await v3360Bar(page), { tone: 'ok', text: '已更新到 md2doc 3.31.0', buttons: ['看更新內容', '關閉'], fill: null });
-  await page.click('.ed-update-close'); await wait(500);
+  await page.click('.ed-update-close');
+  await until(() => v3360Bar(page), (x) => x === null);
+  await until(() => (v3330SettingsNow(V3360_DONE) || {}).installed, (v) => v === null); await quiet(page);
   assert.strictEqual(await v3360Bar(page), null);
   assert.strictEqual(v3330Settings(V3360_DONE).installed, null);
 }, V3360_DONE);
 const V3360_BACK = v3360({ state: { latest: '3.32.0', skip: '3.32.0', failed: { version: '3.32.0', from: '3.31.0', code: 'new-fails', at: Date.now() } } });
 check('v3360 update: a version that did not start was put back: said once, 回報問題', DESKTOP, async (page) => {
-  await wait(800);
+  await v3360Shown(page);
   assert.deepStrictEqual(await v3360Bar(page), { tone: 'bad', text: 'md2doc 3.32.0 開不起來，已自動換回 3.31.0。', buttons: ['回報問題', '關閉'], fill: null });
-  await page.click('.ed-update-close'); await wait(500);
+  await page.click('.ed-update-close');
+  await until(() => (v3330SettingsNow(V3360_BACK) || {}).failed, (v) => v === null); await quiet(page);
   assert.strictEqual(v3330Settings(V3360_BACK).failed, null);
 }, V3360_BACK);
 check('v3360 update: a folder that takes no writes says so and offers the browser download only', DESKTOP, async (page) => {
-  await wait(800);
+  await v3360Shown(page);
   const b = await v3360Bar(page);
   assert.deepStrictEqual([b.text, b.buttons], ['md2doc 3.32.0 已推出　這個資料夾不能寫入（例如在 Program Files 或唯讀的網路磁碟），沒辦法自動更新。',
     ['用瀏覽器下載', '看更新內容', '更多選項', '稍後再說']]);
 }, v3360({ install: 'unwritable' }));
 check('v3360 update: no-auto-install keeps the v3.33.0 banner', DESKTOP, async (page) => {
-  await wait(800);
+  await v3360Shown(page);
   const b = await v3360Bar(page);
   assert.deepStrictEqual([b.text, b.buttons], ['md2doc 3.32.0 已推出　你用的是 3.31.0。', ['下載新版', '看更新內容', '更多選項', '稍後再說']]);
 }, v3360({ install: 'off' }));
