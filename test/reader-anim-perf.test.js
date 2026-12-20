@@ -488,17 +488,38 @@ check('large: layout time of an animated toggle stays within one relayout plus t
   // end). All of it is measured on this machine in this run, so a slower CI
   // runner scales the bound with the cost. Following the sidebar costs a full
   // relayout PER FRAME: 3.5-5x calm when this was written.
+  //
+  // LAYOUT_ROUNDS rounds, each a fresh calm pair and then the animated pair;
+  // per direction the MEDIAN of the rounds' layout times is held against the
+  // median of their bounds (each round's bound from its own calm toggle, the
+  // formula unchanged), and every round is printed. A median, not a minimum:
+  // one slow sample (PR #137's CI: expand 39.0ms against 38.6, where the other
+  // runs measured 21-23ms) no longer decides the row, and a defect that costs a
+  // relayout per frame (3.5-5x calm) still moves the median over the bound.
   await parkOnHeading(page);
-  const calm = { collapse: await measureCalmToggle(page, cdp), expand: await measureCalmToggle(page, cdp) };
+  const LAYOUT_ROUNDS = 3;
+  const rounds = { collapse: [], expand: [] };
+  for (let round = 1; round <= LAYOUT_ROUNDS; round++) {
+    const calm = { collapse: await measureCalmToggle(page, cdp), expand: await measureCalmToggle(page, cdp) };
+    for (const [dir, small] of [['collapse', base[engine].close], ['expand', base[engine].open]]) {
+      const r = await measureToggle(page, cdp);
+      report(engine, 'large ' + dir, r);
+      const bound = 1.5 * calm[dir].layoutMs + 2 * small.layoutMs + 5;
+      rounds[dir].push({ layoutMs: r.layoutMs, bound });
+      console.log('     [' + engine + '] large ' + dir + ' (round ' + round + '): layout ' + r.layoutMs.toFixed(1) + 'ms in ' + r.layouts +
+        ' layouts, bound ' + bound.toFixed(1) + 'ms = 1.5x calm ' + calm[dir].layoutMs.toFixed(1) + ' + 2x small ' + small.layoutMs.toFixed(1) +
+        ' + 5 (small: ' + small.layouts + ' layouts)');
+    }
+  }
+  const median = (xs) => xs.slice().sort((x, y) => x - y)[Math.floor(xs.length / 2)];
   const problems = [];
-  for (const [dir, small] of [['collapse', base[engine].close], ['expand', base[engine].open]]) {
-    const r = await measureToggle(page, cdp);
-    report(engine, 'large ' + dir, r);
-    const bound = 1.5 * calm[dir].layoutMs + 2 * small.layoutMs + 5;
-    const line = dir + ': layout ' + r.layoutMs.toFixed(1) + 'ms in ' + r.layouts + ' layouts, bound ' + bound.toFixed(1) +
-      'ms = 1.5x calm ' + calm[dir].layoutMs.toFixed(1) + ' + 2x small ' + small.layoutMs.toFixed(1) + ' + 5 (small: ' + small.layouts + ' layouts)';
+  for (const dir of ['collapse', 'expand']) {
+    const m = median(rounds[dir].map((x) => x.layoutMs));
+    const mb = median(rounds[dir].map((x) => x.bound));
+    const line = dir + ': median layout ' + m.toFixed(1) + 'ms of ' + LAYOUT_ROUNDS + ' rounds, median bound ' + mb.toFixed(1) + 'ms ' +
+      JSON.stringify(rounds[dir].map((x) => [+x.layoutMs.toFixed(1), +x.bound.toFixed(1)]));
     console.log('     [' + engine + '] large ' + line);
-    if (r.layoutMs > bound) problems.push(line);
+    if (m > mb) problems.push(line);
   }
   assert.ok(!problems.length, problems.join('\n     '));
 }, { engines: ['chromium'] });
