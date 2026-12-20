@@ -368,6 +368,25 @@ async function waitForUrl(state, timeoutMs) {
       'an opened session must never print the never-opened line — got stdout: ' + JSON.stringify(state.out));
   }
 
+  // (b2) v3.38.3: a SIGINT sent the moment the edit URL appears, from the
+  // stdout 'data' handler itself (the earliest a caller can act on it), still
+  // ends the session cleanly: exit 0 and the interrupt line once. Before, the
+  // URL was written ahead of process.on('SIGINT') (lib/editor/cli.js), so the
+  // signal met no handler and the default action killed the child: measured
+  // 13 of 20 attempts on the old code, 0 of 20 on the new. Five attempts, so
+  // the old order would fail this row in all but ~1 run in 200.
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const { child, state } = spawnDirect([a], {});
+    let sent = false;
+    child.stdout.on('data', () => {
+      if (!sent && /http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+/.test(state.out)) { sent = true; child.kill('SIGINT'); }
+    });
+    const { code, signal } = await waitForExit(child, 10000);
+    assert.strictEqual(sent, true, '(b2) attempt ' + attempt + ': the URL appeared and the signal was sent');
+    assert.strictEqual(code, 0, '(b2) attempt ' + attempt + ': a SIGINT right after the URL exits 0, not by the default action (got code=' + code + ' signal=' + signal + ')');
+    assert.strictEqual(countInterruptLines(state.out), 1, '(b2) attempt ' + attempt + ': the interrupt line, once — got stdout: ' + JSON.stringify(state.out));
+  }
+
   // (e) T21 item 3: SIGINT must exit even when a socket is open that has
   // never carried a request. This is the whole of the reported defect — the
   // interrupt line printed and the process stayed — and the reason
