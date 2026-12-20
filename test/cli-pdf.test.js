@@ -285,6 +285,41 @@ function pdfStructureChecks(tmp) {
   console.log('cli-pdf: tagged PDF with a structure tree, outline = H1–H4 nested by level — OK');
 }
 
+// v3.40.0: a caption stays on its figure's or table's page. One document whose
+// sections vary in length so the figures and tables fall at every height of a
+// page: each "Figure i:" under a Graphviz diagram must share a page with that
+// diagram's node label, each "Table i:" with its table's first row. ASCII text:
+// pdftotext reads CJK glyphs back unreliably on the CI runner (see above).
+function pdfCaptionChecks(tmp) {
+  const parts = ['# Captions', ''];
+  for (let i = 1; i <= 14; i++) {
+    const n = (i * 5) % 9 + 1;
+    for (let k = 0; k < n; k++) parts.push('Body ' + i + '.' + k + ' ' + 'lorem ipsum dolor sit amet '.repeat(5), '');
+    parts.push('```dot', 'digraph { node [shape=box]; NODE' + i + 'A -> NODE' + i + 'B -> NODE' + i + 'C }', '```', '', 'Figure ' + i + ': diagram ' + i, '');
+    for (let k = 0; k < (i % 4) + 1; k++) parts.push('More ' + i + '.' + k + ' ' + 'consectetur adipiscing '.repeat(6), '');
+    parts.push('Table ' + i + ': fields ' + i, '', '| Bit | Name |', '|---|---|', '| 0 | ROW' + i + 'X |', '| 1 | ROW' + i + 'Y |', '');
+  }
+  const md = path.join(tmp, 'captions.md');
+  fs.writeFileSync(md, parts.join('\n'), 'utf8');
+  const pdf = path.join(tmp, 'captions.pdf');
+  run([md, '--out', pdf]);
+  const pages = pdfPages(pdf);
+  const pageOf = (re) => pages.findIndex((lines) => lines.some((l) => re.test(l)));
+  const split = [];
+  for (let i = 1; i <= 14; i++) {
+    const fig = pageOf(new RegExp('^Figure ' + i + ': diagram ' + i + '$'));
+    const node = pageOf(new RegExp('NODE' + i + 'C\\b'));
+    const tab = pageOf(new RegExp('^Table ' + i + ': fields ' + i + '$'));
+    const row = pageOf(new RegExp('ROW' + i + 'X\\b'));
+    assert.ok(fig >= 0 && node >= 0 && tab >= 0 && row >= 0, 'guard: section ' + i + ' found: ' + [fig, node, tab, row]);
+    if (fig !== node) split.push('Figure ' + i + ' p' + (fig + 1) + ' vs its diagram p' + (node + 1));
+    if (tab !== row) split.push('Table ' + i + ' p' + (tab + 1) + ' vs its first row p' + (row + 1));
+  }
+  assert.ok(pages.length >= 6, 'guard: the fixture spans pages, got ' + pages.length);
+  assert.deepStrictEqual(split, [], 'every caption on its figure\'s / table\'s page');
+  console.log('cli-pdf: 14 figure and 14 table captions each on their figure\'s / table\'s page (' + pages.length + ' pages) — OK');
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cli-pdf-'));
   const puppeteer = require('puppeteer');
@@ -344,6 +379,7 @@ function pdfStructureChecks(tmp) {
 
     await pdfLayoutChecks(tmp);
     pdfStructureChecks(tmp);
+    pdfCaptionChecks(tmp);
   } finally {
     await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });
