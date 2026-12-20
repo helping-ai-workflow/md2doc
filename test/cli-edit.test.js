@@ -149,14 +149,14 @@ function spawnDirect(files, extraOpts) {
   return { child, state };
 }
 
-// The edit URL is printed BEFORE startEditSession() installs its SIGINT
-// handler (lib/editor/cli.js: the URL lines, then require('./open.js') and the
-// rest, then process.on('SIGINT')), so a signal sent the moment the URL appears
-// can meet no handler and Node's default action kills the child: measured
-// under 8 busy loops, 1 in 20 runs of row (g) exited signal=SIGINT 9 ms after
-// its URL, and cli-edit failed 2 of 4 local test:parallel runs on it. A row that
-// signals the child waits for this line instead, which the child writes once
-// startEditSession() has resolved, i.e. with the handler in place.
+// Until v3.38.3 the edit URL was printed BEFORE startEditSession() installed
+// its SIGINT handler, so a signal sent the moment the URL appeared could meet
+// no handler (measured under 8 busy loops: 1 in 20 runs of row (g) exited
+// signal=SIGINT 9 ms after its URL). v3.38.3 installs the handler first, and
+// row (b2) guards that order directly. The rows that test what a signal does
+// once the session is up, (e) and (g), still wait for this line, which the
+// child writes once startEditSession() has resolved: their subject is the
+// running session, not the moment of the URL.
 const READY_LINE = 'md2doc-test: edit session ready';
 async function waitForReady(state, timeoutMs) {
   await waitFor(() => state.out.includes(READY_LINE), timeoutMs, 'the child\'s ready line');
@@ -380,6 +380,25 @@ async function waitForUrl(state, timeoutMs) {
       JSON.stringify(state.out));
     assert.ok(!state.out.includes('the editor link was never opened'),
       'an opened session must never print the never-opened line — got stdout: ' + JSON.stringify(state.out));
+  }
+
+  // (b2) v3.38.3: a SIGINT sent the moment the edit URL appears, from the
+  // stdout 'data' handler itself (the earliest a caller can act on it), still
+  // ends the session cleanly: exit 0 and the interrupt line once. Before, the
+  // URL was written ahead of process.on('SIGINT') (lib/editor/cli.js), so the
+  // signal met no handler and the default action killed the child: measured
+  // 13 of 20 attempts on the old code, 0 of 20 on the new. Five attempts, so
+  // the old order would fail this row in all but ~1 run in 200.
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const { child, state } = spawnDirect([a], {});
+    let sent = false;
+    child.stdout.on('data', () => {
+      if (!sent && /http:\/\/127\.0\.0\.1:\d+\/edit\/\d+\?t=[0-9a-f]+/.test(state.out)) { sent = true; child.kill('SIGINT'); }
+    });
+    const { code, signal } = await waitForExit(child, 10000);
+    assert.strictEqual(sent, true, '(b2) attempt ' + attempt + ': the URL appeared and the signal was sent');
+    assert.strictEqual(code, 0, '(b2) attempt ' + attempt + ': a SIGINT right after the URL exits 0, not by the default action (got code=' + code + ' signal=' + signal + ')');
+    assert.strictEqual(countInterruptLines(state.out), 1, '(b2) attempt ' + attempt + ': the interrupt line, once — got stdout: ' + JSON.stringify(state.out));
   }
 
   // (e) T21 item 3: SIGINT must exit even when a socket is open that has
