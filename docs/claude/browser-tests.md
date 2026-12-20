@@ -18,6 +18,23 @@ view (sidebar, TOC, search, mobile bar, tables, focus, lightbox) adds or updates
 check in the same change and runs this suite before it is called done — the user should
 never be the one who finds a reader UI bug. One-time setup: `npx playwright install chromium webkit`.
 
+**Wait for the state, not for a time (deterministic waits, PR #136 and batches 2-3).** A fixed sleep
+before an assertion is too long on an idle machine and too short on a loaded runner, and a wrong
+guess hidden behind it fails as a timeout. `test/reader-click.test.js` has none left: `settle(page)`
+(no running animation or transition, no scroll of the window or any element for 3 frames, no
+`data-toc-hold` / `data-toc-anim` on the sidebar, all read inside `requestAnimationFrame`),
+`themeSettled(page)` (`md2docTheme.__deferredCount() === 0` and every Mermaid host drawn in the
+current theme), `loaded(page)` (after a goto / reload), `until(read, ok)` (returns the value it read,
+never throws: assert on it), `toastGone`, `wheelAt` (the wheel event seen by the page) and `storedIn`
+(a localStorage write has reached the browser before a reload; without it a loaded Chromium reloaded
+first). `test/editor-click.test.js` has `settle`, `until` and `quiet(page)` (no `/api/render` and no
+other action request out, then `settle`, repeated while a new request started) beside `renderIdle`,
+`holdRenders` / `duringRender`, `saveStateUntil` and `diskUntil`; its remaining sleeps are converted
+in batches by risk (the plan is in PR #136's description and comments). A new check uses these; a
+bare `wait(N)` is only for a check whose subject is time itself, with a comment saying so. Verify a
+conversion under load (5 busy loops, 5 runs, both engines) and once in WebKit with an empty
+`~/.cache/mesa_shader_cache`.
+
 **Sharded and parallel test runs.** `test/tools/shard.js` splits `reader-click` and
 `editor-click` by check index, round-robin: `MD2DOC_SHARD=i/N` runs checks `i-1, i-1+N, …`;
 `MD2DOC_WORKERS=K` makes the file fork K such shards of itself and print their output in shard

@@ -69,12 +69,22 @@ function check(name, viewport, fn, opts) { checks.push({ name, viewport, fn, opt
 // render the page starts on its own is never missed.
 const renderCounters = new WeakMap();
 function trackRenders(page) {
-  const c = { n: 0, total: 0 };
+  const c = { n: 0, total: 0, api: 0, apiTotal: 0 };
   renderCounters.set(page, c);
   const isRender = (r) => { try { return new URL(r.url()).pathname === '/api/render'; } catch (e) { return false; } };
-  page.on('request', (r) => { if (isRender(r)) { c.n++; c.total++; } });
-  page.on('requestfinished', (r) => { if (isRender(r)) c.n--; });
-  page.on('requestfailed', (r) => { if (isRender(r)) c.n--; });
+  // Every other request to the server that answers an action (a save, an
+  // asset, a preview, an export, the theme, a library), for quiet() below.
+  // Not the session's own heartbeat and polls (/api/alive is held open,
+  // /api/ping and /api/update/status repeat on timers): they never settle.
+  const isAction = (r) => {
+    try {
+      const p = new URL(r.url()).pathname;
+      return p.startsWith('/api/') && p !== '/api/render' && p !== '/api/alive' && p !== '/api/ping' && p !== '/api/update/status';
+    } catch (e) { return false; }
+  };
+  page.on('request', (r) => { if (isRender(r)) { c.n++; c.total++; } if (isAction(r)) { c.api++; c.apiTotal++; } });
+  page.on('requestfinished', (r) => { if (isRender(r)) c.n--; if (isAction(r)) c.api--; });
+  page.on('requestfailed', (r) => { if (isRender(r)) c.n--; if (isAction(r)) c.api--; });
 }
 // Waits until no `/api/render` is outstanding, then lets the page run one
 // macrotask and two frames — the landing render's own continuation, and any
@@ -92,6 +102,96 @@ async function renderIdle(page) {
     if (c.n === 0) return;
   }
 }
+// ── Deterministic waits (batches 2-3; reader-click.test.js has the same set) ──
+// A check waits for the state its assertion needs, never for a fixed time: a
+// fixed sleep is too long on an idle machine and too short on a loaded runner.
+// None of these throws on its own bound: each returns, and the assertion after
+// it reads the real value, so a wrong expectation prints what the page showed.
+//
+// settle(page): the page is still. Read once a frame, inside
+// requestAnimationFrame (never outside one: see reader-click's sidebarSettled),
+// until SETTLE_FRAMES frames in a row with no animation or transition running
+// or pending in the document (an infinite one is ignored) and no scroll of the
+// window or of any element. Bounded by SETTLE_MS; a page still busy then is
+// noted in the log.
+const SETTLE_FRAMES = 3;
+const SETTLE_MS = 5000;
+async function settle(page) {
+  const r = await page.evaluate(([frames, ms]) => new Promise((resolve) => {
+    const t0 = performance.now();
+    const busy = (a) => (a.playState === 'running' || a.pending) &&
+      !(a.effect && a.effect.getComputedTiming().endTime === Infinity);
+    const sig = () => {
+      let s = scrollX + ',' + scrollY;
+      const all = document.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) if (all[i].scrollTop || all[i].scrollLeft) s += '|' + i + ':' + all[i].scrollTop + ',' + all[i].scrollLeft;
+      return s;
+    };
+    let last = null;
+    let still = 0;
+    function poll() {
+      const why = document.getAnimations().filter(busy).map((a) => a.transitionProperty || a.animationName || 'animation');
+      const now = sig();
+      if (now !== last) why.push('scroll');
+      last = now;
+      still = why.length ? 0 : still + 1;
+      const t = Math.round(performance.now() - t0);
+      if (still >= frames) return resolve({ ok: true, t });
+      if (t > ms) return resolve({ ok: false, t, why });
+      requestAnimationFrame(poll);
+    }
+    requestAnimationFrame(poll);
+  }), [SETTLE_FRAMES, SETTLE_MS]);
+  if (!r.ok) console.log('note settle: the page was still busy after ' + r.t + ' ms: ' + r.why.join(', '));
+  return r;
+}
+
+// quiet(page): what an editor action set off has finished: no `/api/render`
+// and no other action request (save, asset, preview, export, theme, library)
+// is out, then the page is still (settle), and no new request started
+// meanwhile (a landing render that replays a key is a new commit); repeated
+// until all three hold together. A page the runner did not track (a second
+// page a check opens itself) waits for the settle only.
+async function quiet(page) {
+  const c = renderCounters.get(page);
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    while (c && (c.n > 0 || c.api > 0)) {
+      if (Date.now() > deadline) throw new Error('quiet: ' + c.n + ' /api/render and ' + c.api + ' other /api request(s) still out after 20s');
+      await wait(25); // the poll interval, not a guess at how long the server takes
+    }
+    const before = c ? c.total + c.apiTotal : 0;
+    await settle(page);
+    if (!c || (c.n === 0 && c.api === 0 && c.total + c.apiTotal === before)) return;
+  }
+}
+
+// pressSave(page, key): Ctrl+S waited for by the save itself. The page may
+// hold a save until a render or held keys have landed, so "nothing out" right
+// after the key proves nothing (a quiet() there read the file before the save
+// was sent): wait for the /api/save request the key starts, for its answer
+// (none when it fails), then quiet().
+async function pressSave(page, key) {
+  const isSave = (r) => { try { return new URL(r.url()).pathname === '/api/save'; } catch (e) { return false; } };
+  const [req] = await Promise.all([page.waitForRequest(isSave, { timeout: 20000 }), page.keyboard.press(key || 'Control+s')]);
+  await req.response().catch(() => null);
+  await quiet(page);
+}
+
+// until(read, ok): reads `read()` until `ok(value)` holds or UNTIL_MS has
+// passed, and returns the last value read. For state the page reaches on its
+// own clock (a notice's fade, a hint's timer): the caller asserts on what it
+// gets back, or reads again, so a wrong guess fails with the actual value.
+const UNTIL_MS = 10000;
+async function until(read, ok, ms) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await read();
+    if (ok(v) || Date.now() - t0 > (ms || UNTIL_MS)) return v;
+    await wait(25); // the poll interval
+  }
+}
+
 // Every `/api/render` request the page has made so far (never decremented).
 function renderTotal(page) { return renderCounters.get(page).total; }
 // An upload (`action`) and the render that lands its result. The page reads
@@ -262,7 +362,7 @@ check('theme: a dark choice outlives the port, a second server opens dark from i
   const a = await createEditorServer({ files: [boot.mdPath], clientJs: CLIENT_SRC, configDir: cfg });
   servers.push(a);
   await page.goto(a.urlFor(boot.mdPath), { waitUntil: 'load' });
-  await page.waitForSelector('.ed-toolbar'); await wait(300);
+  await page.waitForSelector('.ed-toolbar'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-md2doc-theme')), null, 'guard: opens light');
   await Promise.all([
     page.waitForResponse((r) => new URL(r.url()).pathname === '/api/theme'),
@@ -288,7 +388,7 @@ check('theme: a dark choice outlives the port, a second server opens dark from i
       });
     });
     await p2.goto(b.urlFor(boot.mdPath), { waitUntil: 'load' });
-    await p2.waitForSelector('.ed-toolbar'); await wait(300);
+    await p2.waitForSelector('.ed-toolbar'); await quiet(p2);
     const seen = await p2.evaluate(() => window.__themeSeen);
     assert.deepStrictEqual(seen, { firstStyle: 'dark', atBody: 'dark', frame: { theme: 'dark', bg: 'rgb(27, 27, 29)' } },
       'dark before the first stylesheet and in the first frame');
@@ -420,7 +520,7 @@ check('capture: an IME composition in screenshot mode writes nothing', DESKTOP, 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '你' });
-  await renderIdle(page); await wait(200);
+  await renderIdle(page); await quiet(page);
   assert.ok(!(await page.evaluate(() => document.querySelector('main.content').textContent)).includes('你'), 'no composed text on the page');
   await page.keyboard.press('Escape'); await renderIdle(page);
   assert.strictEqual(await commitAndRead(page, boot), CAPTURE_MD, 'the file is unchanged');
@@ -440,9 +540,9 @@ check('capture: the scroll position, the column and the caret hold across the mo
   const on = await read();
   assert.strictEqual(on.y, before.y, 'the page does not jump on entering');
   assert.strictEqual(on.w, before.w, 'the text column keeps its width, so lines break as they did');
-  await page.evaluate(() => window.scrollBy(0, -300)); await wait(100);
+  await page.evaluate(() => window.scrollBy(0, -300)); await quiet(page);
   assert.strictEqual((await read()).y, before.y - 300, 'the page still scrolls in the mode');
-  await page.evaluate((y) => window.scrollTo(0, y), before.y); await wait(100);
+  await page.evaluate((y) => window.scrollTo(0, y), before.y); await quiet(page);
   await page.keyboard.press('Escape'); await renderIdle(page);
   const off = await read();
   assert.deepStrictEqual(off, before, 'scroll, column and caret as before');
@@ -496,14 +596,14 @@ check('chrome: focus ring and selection tint use the reader accent', DESKTOP, as
 });
 
 check('wave: the waveform editor panel follows dark', DESKTOP, async (page) => {
-  await page.locator('#md2doc-theme-toggle').click(); await wait(300);
+  await page.locator('#md2doc-theme-toggle').click(); await quiet(page);
   const d = page.locator('.wavedrom-diagram').first();
-  await d.scrollIntoViewIfNeeded(); await wait(300);
+  await d.scrollIntoViewIfNeeded(); await quiet(page);
   const box = await d.boundingBox();
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
-  await wait(300);
-  await page.locator('.ed-wave-edit-btn').click(); await wait(800);
+  await quiet(page);
+  await page.locator('.ed-wave-edit-btn').click(); await quiet(page);
   // The lane name is drawn by the engine on the canvas now (Task 6a), so
   // the label is the canvas svg's own name text and its colour is `fill`.
   const s = await page.evaluate(() => {
@@ -519,12 +619,12 @@ check('wave: the waveform editor panel follows dark', DESKTOP, async (page) => {
 // ── wave canvas (Task 6a): the editor draws with the WaveDrom engine ──
 async function openWave(page) {
   const d = page.locator('.wavedrom-diagram').first();
-  await d.scrollIntoViewIfNeeded(); await wait(300);
+  await d.scrollIntoViewIfNeeded(); await quiet(page);
   const box = await d.boundingBox();
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
-  await wait(300);
-  await page.locator('.ed-wave-edit-btn').click(); await wait(800);
+  await quiet(page);
+  await page.locator('.ed-wave-edit-btn').click(); await quiet(page);
   assert.strictEqual(!!(await page.$('.ed-wave-panel')), true, 'guard: the waveform editor is open');
 }
 const LONG_NAME = 'a_very_long_signal_name_33_chars_'; // 33 characters
@@ -643,14 +743,14 @@ check('wave shell: title bar shows the save status', DESKTOP, async (page) => {
   assert.ok(before !== null, 'guard: the save status is in the title bar');
   assert.strictEqual(before.dirty, '0', 'a freshly opened clean document reads saved ' + JSON.stringify(before));
   assert.ok(before.text.includes('已儲存'), before.text);
-  await page.locator('[data-focus-key="brush-1"]').click(); await wait(100);
+  await page.locator('[data-focus-key="brush-1"]').click(); await quiet(page);
   const pt = await page.evaluate(() => window.__edWaveCellPoint(1, 2));
   assert.ok(pt !== null, 'guard: lane 1 cycle 2 has a point');
-  await page.mouse.click(pt.x, pt.y); await wait(400);
+  await page.mouse.click(pt.x, pt.y); await quiet(page);
   const dirty = await read();
   assert.strictEqual(dirty.dirty, '1', 'a paint makes it dirty ' + JSON.stringify(dirty));
   assert.ok(dirty.text.includes('有未儲存的變更'), dirty.text);
-  await page.keyboard.press('Control+s'); await wait(900);
+  await pressSave(page);
   const saved = await read();
   assert.strictEqual(saved.dirty, '0', 'Ctrl+S makes it clean ' + JSON.stringify(saved));
   assert.ok(saved.text.includes('已儲存'), saved.text);
@@ -676,15 +776,15 @@ check('wave shell: a notice never replaces an error card', DESKTOP, async (page)
   // a card about lost work stays until the user closes it).
   await page.route('**/api/save', (route) => route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }));
   await openWave(page);
-  await page.locator('[data-focus-key="brush-1"]').click(); await wait(100);
+  await page.locator('[data-focus-key="brush-1"]').click(); await quiet(page);
   const pt = await page.evaluate(() => window.__edWaveCellPoint(1, 2));
-  await page.mouse.click(pt.x, pt.y); await wait(300);
-  await page.keyboard.press('Control+s'); await wait(900);
+  await page.mouse.click(pt.x, pt.y); await quiet(page);
+  await pressSave(page);
   const card = await page.evaluate(() => (document.querySelector('.ed-conflict[data-level="error"] .ed-msg-text') || {}).textContent || null);
   assert.ok(card !== null && card.includes('無法儲存'), 'guard: the failed save raised the error card ' + card);
   // A refusal that changes nothing: Alt+→ while no dots are up (no A pick, 關聯線 off).
   await page.locator('.ed-wave-overlay .ed-wave-layer').focus();
-  await page.keyboard.press('Alt+ArrowRight'); await wait(200);
+  await page.keyboard.press('Alt+ArrowRight'); await quiet(page);
   const r = await page.evaluate(() => ({
     banners: [...document.querySelectorAll('.ed-conflict')].map((b) => b.getAttribute('data-level') + ':' + b.querySelector('.ed-msg-text').textContent),
     status: document.querySelector('.ed-wave-overlay').getAttribute('data-wave-status'),
@@ -797,7 +897,7 @@ check('wave shell: no dots on open, every dot while 關聯線 is on', DESKTOP, a
   await openWave(page);
   const dots = () => page.evaluate(() => document.querySelectorAll('.ed-wave-overlay .ed-wave-dot').length);
   assert.strictEqual(await dots(), 0, 'no dots on open');
-  await page.locator('[data-focus-key="ed-wave-edge-arm"]').click(); await wait(200);
+  await page.locator('[data-focus-key="ed-wave-edge-arm"]').click(); await quiet(page);
   const n = await dots();
   assert.ok(n > 0, '關聯線 keeps every dot shown: ' + n);
 }, { md: WAVE_SHELL_MD });
@@ -902,11 +1002,11 @@ check('wave draw: hover lights the whole cycle and its ruler number', DESKTOP, a
 }, { md: WAVE_DRAW_MD });
 check('wave draw: drag paints a run', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('[data-focus-key="brush-1"]').click(); await wait(100);
+  await page.locator('[data-focus-key="brush-1"]').click(); await quiet(page);
   const a = await cellPress(page, 1, 1);
   const b = await cellPress(page, 1, 3);
   await page.mouse.move(a.x, a.y); await page.mouse.down();
-  await page.mouse.move(b.x, b.y, { steps: 6 }); await page.mouse.up(); await wait(300);
+  await page.mouse.move(b.x, b.y, { steps: 6 }); await page.mouse.up(); await quiet(page);
   assert.strictEqual((await laneNamed(page, 'a')).wave, '01..0', 'one run of 1 over cycles 1-3');
   sameRect(await selectionVs(page, 1, 1, 3), 'the dragged run is selected');
   const bar = await rangeBar(page);
@@ -923,7 +1023,7 @@ check('wave draw: drag paints a run', DESKTOP, async (page) => {
 // release writes it once. Esc mid-drag puts the drawing back and writes nothing.
 check('wave draw: a paint drag redraws the engine canvas live and writes once on release', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('[data-focus-key="brush-1"]').click(); await wait(100);
+  await page.locator('[data-focus-key="brush-1"]').click(); await quiet(page);
   /** Lane a as the engine drew it, the source as written back, and the gesture count. */
   const state = () => page.evaluate(() => {
     const svg = document.querySelector('.ed-wave-stage svg[id^="svgcontent"]');
@@ -936,7 +1036,7 @@ check('wave draw: a paint drag redraws the engine canvas live and writes once on
   const a = await cellPress(page, 1, 1);
   const b = await cellPress(page, 1, 3);
   await page.mouse.move(a.x, a.y); await page.mouse.down();
-  await page.mouse.move(b.x, b.y, { steps: 6 }); await wait(200);
+  await page.mouse.move(b.x, b.y, { steps: 6 }); await quiet(page);
   const mid = await state();
   assert.notStrictEqual(mid.lane, before.lane, 'mid-drag, the engine has already redrawn lane a');
   assert.strictEqual(mid.src, before.src, 'and nothing is written yet');
@@ -944,23 +1044,23 @@ check('wave draw: a paint drag redraws the engine canvas live and writes once on
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-wave-overlay').getAttribute('data-wave-canvas')), 'ok');
   // The pointer is still read against the drawing on screen: the run's end cell still takes it.
   await cellPress(page, 1, 3);
-  await page.mouse.up(); await wait(300);
+  await page.mouse.up(); await quiet(page);
   const after = await state();
   assert.strictEqual((await laneNamed(page, 'a')).wave, '01..0', 'the release writes the run');
   assert.strictEqual(after.lane, mid.lane, 'what the drag showed is exactly what was committed');
   assert.strictEqual(Number(after.gestures), Number(before.gestures) + 1, 'one gesture, one write-back');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual((await laneNamed(page, 'a')).wave, '0....', 'one undo takes the whole run back');
   assert.strictEqual((await state()).lane, before.lane, 'and the drawing with it');
   // Esc mid-drag: the drawing goes back and the release writes nothing.
   const base = await state();
   await page.mouse.move(a.x, a.y); await page.mouse.down();
-  await page.mouse.move(b.x, b.y, { steps: 6 }); await wait(200);
+  await page.mouse.move(b.x, b.y, { steps: 6 }); await quiet(page);
   assert.notStrictEqual((await state()).lane, base.lane, 'guard: the second drag is drawn live too');
-  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
   const cancelled = await state();
   assert.strictEqual(cancelled.lane, base.lane, 'Esc redraws the committed document');
-  await page.mouse.up(); await wait(300);
+  await page.mouse.up(); await quiet(page);
   const released = await state();
   assert.strictEqual(released.src, base.src, 'the release after Esc writes nothing');
   assert.strictEqual(released.gestures, base.gestures, 'and counts no gesture');
@@ -996,51 +1096,51 @@ check('wave draw: ruler plus inserts a cycle at that boundary', DESKTOP, async (
 check('wave draw: range toolbar buttons', DESKTOP, async (page) => {
   await openWave(page);
   const a = async () => (await laneNamed(page, 'a')).wave;
-  const undo = async () => { await page.keyboard.press('Control+z'); await wait(250); assert.strictEqual(await a(), '01xz01xz', 'guard: undo restores'); };
+  const undo = async () => { await page.keyboard.press('Control+z'); await quiet(page); assert.strictEqual(await a(), '01xz01xz', 'guard: undo restores'); };
   await selectRun(page, 1, 1, 3);
   const bar = await rangeBar(page);
   assert.ok(bar !== null, 'selecting 3 cycles raises the floating toolbar');
   assert.deepStrictEqual(bar.keys, ['ed-wave-range-level', 'ed-wave-range-copy', 'ed-wave-range-delete',
     'ed-wave-range-before', 'ed-wave-range-after', 'ed-wave-range-edge', 'ed-wave-range-note'], 'the buttons, in spec 4.3 order');
   assert.ok(bar.deleteText.includes('3'), bar.deleteText);
-  await page.locator('[data-focus-key="ed-wave-range-delete"]').click(); await wait(300);
+  await page.locator('[data-focus-key="ed-wave-range-delete"]').click(); await quiet(page);
   assert.strictEqual(await a(), '001xz', '刪除 3 拍');
   await undo();
   await selectRun(page, 1, 1, 3);
-  await page.locator('[data-focus-key="ed-wave-range-before"]').click(); await wait(300);
+  await page.locator('[data-focus-key="ed-wave-range-before"]').click(); await quiet(page);
   assert.strictEqual(await a(), '0.1xz01xz', '前插: one cycle in front of the run');
   await undo();
   await selectRun(page, 1, 1, 3);
-  await page.locator('[data-focus-key="ed-wave-range-after"]').click(); await wait(300);
+  await page.locator('[data-focus-key="ed-wave-range-after"]').click(); await quiet(page);
   assert.strictEqual(await a(), '01xz.01xz', '後插: one cycle after the run');
   await undo();
   await selectRun(page, 1, 1, 3);
-  await page.locator('[data-focus-key="ed-wave-range-level"]').click(); await wait(150);
-  await page.locator('[data-focus-key="range-level-z"]').click(); await wait(300);
+  await page.locator('[data-focus-key="ed-wave-range-level"]').click(); await quiet(page);
+  await page.locator('[data-focus-key="range-level-z"]').click(); await quiet(page);
   assert.strictEqual(await a(), '0z..01xz', '電位: the run becomes one z run');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-wave-overlay').getAttribute('data-wave-brush')), '1',
     'picking a level for the run does not change the brush');
   await undo();
   await selectRun(page, 1, 1, 3);
-  await page.locator('[data-focus-key="ed-wave-range-copy"]').click(); await wait(200);
+  await page.locator('[data-focus-key="ed-wave-range-copy"]').click(); await quiet(page);
   assert.strictEqual(await a(), '01xz01xz', '複製 writes nothing');
   await page.locator('.ed-wave-overlay .ed-wave-layer').focus();
-  await page.keyboard.press('Control+v'); await wait(300);
+  await page.keyboard.press('Control+v'); await quiet(page);
   assert.strictEqual(await a(), '01xz1xz01xz', 'Ctrl+V on the canvas pastes the copied cycles in front of the selection');
   await undo();
   // 關聯線 (A) and 標註 (T), Task 9: an edge picked from the run's live end, a note field there.
   const ov = (k) => page.evaluate((k) => document.querySelector('.ed-wave-overlay').getAttribute(k), k);
   await selectRun(page, 1, 1, 3);
-  await page.locator('[data-focus-key="ed-wave-range-edge"]').click(); await wait(150);
+  await page.locator('[data-focus-key="ed-wave-range-edge"]').click(); await quiet(page);
   assert.strictEqual(await ov('data-wave-edgemode'), 'picking', '關聯線 starts an edge');
   assert.strictEqual(await ov('data-wave-edge-pending'), '1,3', 'from the cell the run ends on');
-  await page.keyboard.press('Escape'); await wait(150);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await ov('data-wave-edgemode'), 'idle', 'Esc drops it');
   await selectRun(page, 1, 1, 3);
-  await page.locator('[data-focus-key="ed-wave-range-note"]').click(); await wait(150);
+  await page.locator('[data-focus-key="ed-wave-range-note"]').click(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-edge-input') || {}).getAttribute
     ? document.querySelector('.ed-wave-edge-input').getAttribute('data-kind') : null), 'note', '標註 opens the note field');
-  await page.keyboard.press('Escape'); await wait(150);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-wave-edge-input').length), 0, 'Esc closes it');
   assert.strictEqual(await a(), '01xz01xz', 'neither wrote anything');
 }, { md: WAVE_RANGE_MD });
@@ -1057,7 +1157,7 @@ check('wave draw: data label edits in place', DESKTOP, async (page) => {
     return { x, y, onLayer: !!(hit && layer && (hit === layer || layer.contains(hit))) };
   });
   assert.ok(label !== null && label.onLayer, 'guard: the engine draws D1 and a press on it lands on the layer ' + JSON.stringify(label));
-  await page.mouse.click(label.x, label.y); await wait(300);
+  await page.mouse.click(label.x, label.y); await quiet(page);
   const field = await page.evaluate(([x, y]) => {
     const input = document.querySelector('.ed-wave-overlay .ed-wave-data-input');
     return input ? { value: input.value, focused: document.activeElement === input, atLabel: document.elementFromPoint(x, y) === input } : null;
@@ -1065,17 +1165,17 @@ check('wave draw: data label edits in place', DESKTOP, async (page) => {
   assert.ok(field !== null, 'a press on the label opens its field');
   assert.deepStrictEqual(field, { value: 'D1', focused: true, atLabel: true }, 'the field sits over the label and holds its text');
   assert.strictEqual((await laneNamed(page, 'bus')).wave, 'x3.4.5x', 'the press painted nothing');
-  await page.keyboard.type('Q9'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('Q9'); await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual((await laneNamed(page, 'bus')).data, ['Q9', 'D2', 'D3'], 'Enter writes the label');
   assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-wave-data-input').length), 0, 'the field closes');
   assert.strictEqual(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), 'canvas', 'the keyboard is back on the canvas');
   // Enter on the data cell opens the same field; Tab goes on to the next segment's.
-  await page.keyboard.press('Enter'); await wait(200);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-data-input') || {}).value), 'Q9', 'Enter on the cell reopens it');
-  await page.keyboard.press('Tab'); await wait(300);
+  await page.keyboard.press('Tab'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-data-input') || {}).value), 'D2', 'Tab moves to the next segment');
   // Esc cancels the field only (spec 4.3): the editor stays open, nothing changes.
-  await page.keyboard.type('zz'); await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.type('zz'); await page.keyboard.press('Escape'); await quiet(page);
   const after = await page.evaluate(() => ({ fields: document.querySelectorAll('.ed-wave-data-input').length,
     open: !!document.querySelector('.ed-wave-overlay') }));
   assert.deepStrictEqual(after, { fields: 0, open: true }, 'Esc closes the field and not the editor');
@@ -1084,10 +1184,10 @@ check('wave draw: data label edits in place', DESKTOP, async (page) => {
 check('wave draw: IME composition does not commit the label', DESKTOP, async (page) => {
   await openWave(page);
   // Keyboard route to D2's cell (bus lane, cycle 3): onto the canvas, down a lane, right three.
-  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await wait(100);
+  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await quiet(page);
   await page.keyboard.press('ArrowDown');
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Enter'); await wait(200);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-data-input') || {}).value), 'D2', 'guard: the D2 field is open');
   const during = await page.evaluate(() => {
     const input = document.querySelector('.ed-wave-data-input');
@@ -1104,19 +1204,19 @@ check('wave draw: IME composition does not commit the label', DESKTOP, async (pa
   await page.evaluate(() => {
     document.querySelector('.ed-wave-data-input').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '組字' }));
   });
-  await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual((await laneNamed(page, 'bus')).data, ['D1', '組字', 'D3'], 'the Enter after composition commits');
 }, { md: WAVE_DATA_MD });
 check('wave draw: Del deletes cycles when cycles are selected', DESKTOP, async (page) => {
   await openWave(page);
   await selectRun(page, 1, 1, 3);
-  await page.keyboard.press('Delete'); await wait(300);
+  await page.keyboard.press('Delete'); await quiet(page);
   assert.strictEqual((await laneNamed(page, 'a')).wave, '001xz', 'Del removes the three selected cycles');
   assert.strictEqual((await laneNamed(page, 'clk')).wave.length, 5, 'from every lane');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-wave-overlay').getAttribute('data-wave-cycles')), '5');
   assert.strictEqual(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), 'canvas', 'the keyboard stays on the canvas');
   // What is left selected is the one cycle at the cut; Del again removes just it.
-  await page.keyboard.press('Delete'); await wait(300);
+  await page.keyboard.press('Delete'); await quiet(page);
   assert.strictEqual((await laneNamed(page, 'a')).wave, '01xz', 'Del on a single selected cycle removes that cycle');
 }, { md: WAVE_RANGE_MD });
 
@@ -1200,7 +1300,7 @@ function gripOf(page, sel) {
 /** Hover lane `i`'s name; its grip has to come up beside it and take a press. */
 async function hoverLane(page, i) {
   const n = await namePoint(page, i);
-  await page.mouse.move(n.x, n.y, { steps: 3 }); await wait(150);
+  await page.mouse.move(n.x, n.y, { steps: 3 }); await quiet(page);
   const g = await gripOf(page, '.ed-wave-grip[data-lane="' + i + '"]');
   assert.ok(g !== null && g.shown && g.onTop, 'hovering lane ' + i + '\'s name shows its grip on top ' + JSON.stringify(g));
   return { name: n, grip: g };
@@ -1219,9 +1319,9 @@ function laneMenu(page) {
 /** Hover lane `i`, press its grip, and pick `key` from the menu. */
 async function laneAction(page, i, key) {
   const h = await hoverLane(page, i);
-  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await page.mouse.click(h.grip.x, h.grip.y); await wait(200);
+  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await page.mouse.click(h.grip.x, h.grip.y); await quiet(page);
   assert.ok((await laneMenu(page)) !== null, 'guard: lane ' + i + '\'s menu is open');
-  await page.locator('.ed-wave-lane-menu [data-focus-key="' + key + '"]').click(); await wait(300);
+  await page.locator('.ed-wave-lane-menu [data-focus-key="' + key + '"]').click(); await quiet(page);
 }
 const LANE_MENU_KEYS = ['ed-wave-lane-rename', 'ed-wave-lane-copy', 'ed-wave-lane-add-below', 'ed-wave-lane-blank-below',
   'ed-wave-lane-up', 'ed-wave-lane-down', 'ed-wave-lane-group', 'ed-wave-lane-period', 'ed-wave-lane-delete'];
@@ -1267,7 +1367,7 @@ check('wave lanes: drag the grip reorders lanes', DESKTOP, async (page) => {
   const h = await hoverLane(page, 3);
   const row1 = await page.evaluate(() => window.__edWaveCellRect(1, 0));
   await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await page.mouse.down();
-  await page.mouse.move(h.grip.x, row1.top + 3, { steps: 8 }); await wait(100);
+  await page.mouse.move(h.grip.x, row1.top + 3, { steps: 8 }); await quiet(page);
   const line = await page.evaluate(() => {
     const l = document.querySelector('.ed-wave-overlay .ed-wave-drop-line');
     if (!l) return null;
@@ -1277,14 +1377,14 @@ check('wave lanes: drag the grip reorders lanes', DESKTOP, async (page) => {
   assert.ok(line !== null, 'a drop line marks where the lane will land');
   assert.ok(Math.abs(line.y - row1.top) <= 2 && line.width > 100, 'it is on the top edge of row 1 ' + JSON.stringify({ line, row1 }));
   assert.deepStrictEqual(namesOf(await signalNow(page)), ['a', 'b', 'c', 'd'], 'nothing is written while dragging');
-  await page.mouse.up(); await wait(300);
+  await page.mouse.up(); await quiet(page);
   assert.deepStrictEqual(namesOf(await signalNow(page)), ['a', 'd', 'b', 'c'], 'd lands above the second row');
   assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-wave-drop-line').length), 0, 'the line goes on drop');
   // Dropping on the start position changes nothing.
   const before = await page.evaluate(() => document.querySelector('.ed-wave-overlay').getAttribute('data-wave-gestures'));
   const g = await hoverLane(page, 1);
   await page.mouse.move(g.grip.x, g.grip.y, { steps: 2 }); await page.mouse.down();
-  await page.mouse.move(g.grip.x, g.grip.y + 9, { steps: 4 }); await page.mouse.up(); await wait(300);
+  await page.mouse.move(g.grip.x, g.grip.y + 9, { steps: 4 }); await page.mouse.up(); await quiet(page);
   assert.deepStrictEqual(namesOf(await signalNow(page)), ['a', 'd', 'b', 'c'], 'a drop on the start position is a no-op');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-wave-overlay').getAttribute('data-wave-gestures')), before,
     'and costs no undo step');
@@ -1292,8 +1392,8 @@ check('wave lanes: drag the grip reorders lanes', DESKTOP, async (page) => {
 check('wave lanes: F2 renames in place', DESKTOP, async (page) => {
   await openWave(page);
   const n = await namePoint(page, 1);
-  await page.locator('.ed-wave-overlay [data-focus-key="grip-1"]').focus(); await wait(100);
-  await page.keyboard.press('F2'); await wait(200);
+  await page.locator('.ed-wave-overlay [data-focus-key="grip-1"]').focus(); await quiet(page);
+  await page.keyboard.press('F2'); await quiet(page);
   const field = await page.evaluate(([x, y]) => {
     const input = document.querySelector('.ed-wave-overlay .ed-wave-rename');
     if (!input) return null;
@@ -1304,30 +1404,30 @@ check('wave lanes: F2 renames in place', DESKTOP, async (page) => {
   }, [n.x, n.y]);
   assert.deepStrictEqual(field, { value: 'b', focused: true, overName: true, inStage: true },
     'F2 opens a field over the name, holding it, all of it on screen');
-  await page.keyboard.type('bus_ack'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('bus_ack'); await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(namesOf(await signalNow(page)), ['a', 'bus_ack', 'c', 'd'], 'Enter writes the name');
   const done = await page.evaluate(() => ({ fields: document.querySelectorAll('.ed-wave-rename').length,
     focus: document.activeElement.getAttribute('data-focus-key') }));
   assert.deepStrictEqual(done, { fields: 0, focus: 'grip-1' }, 'the field closes and the keyboard is on the signal\'s name');
   // A click on a name opens the same field; Esc cancels the field only.
   const a = await namePoint(page, 0);
-  await page.mouse.click(a.x, a.y); await wait(200);
+  await page.mouse.click(a.x, a.y); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-rename') || {}).value), 'a', 'clicking a name opens its field');
-  await page.keyboard.type('zz'); await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.type('zz'); await page.keyboard.press('Escape'); await quiet(page);
   const esc = await page.evaluate(() => ({ fields: document.querySelectorAll('.ed-wave-rename').length,
     open: !!document.querySelector('.ed-wave-overlay') }));
   assert.deepStrictEqual(esc, { fields: 0, open: true }, 'Esc closes the field and not the editor');
   assert.deepStrictEqual(namesOf(await signalNow(page)), ['a', 'bus_ack', 'c', 'd'], 'Esc wrote nothing');
   // F2 on the canvas renames the cursor's lane.
   const p = await cellPress(page, 2, 1);
-  await page.mouse.click(p.x, p.y); await wait(200);
-  await page.keyboard.press('F2'); await wait(200);
+  await page.mouse.click(p.x, p.y); await quiet(page);
+  await page.keyboard.press('F2'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-rename') || {}).value), 'c', 'F2 on the canvas renames the cursor\'s lane');
 }, { md: WAVE_LANES_MD });
 check('wave lanes: IME composition does not commit the rename', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('.ed-wave-overlay [data-focus-key="grip-0"]').focus(); await wait(100);
-  await page.keyboard.press('F2'); await wait(200);
+  await page.locator('.ed-wave-overlay [data-focus-key="grip-0"]').focus(); await quiet(page);
+  await page.keyboard.press('F2'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-rename') || {}).value), 'a', 'guard: the rename field is open');
   const during = await page.evaluate(() => {
     const input = document.querySelector('.ed-wave-rename');
@@ -1344,7 +1444,7 @@ check('wave lanes: IME composition does not commit the rename', DESKTOP, async (
   await page.evaluate(() => {
     document.querySelector('.ed-wave-rename').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '時脈' }));
   });
-  await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(namesOf(await signalNow(page)), ['時脈', 'b', 'c', 'd'], 'the Enter after composition commits');
 }, { md: WAVE_LANES_MD });
 check('wave lanes: menu actions', DESKTOP, async (page) => {
@@ -1352,7 +1452,7 @@ check('wave lanes: menu actions', DESKTOP, async (page) => {
   const base = await signalNow(page);
   const [a, b, c, d] = base;
   const undo = async () => {
-    await page.keyboard.press('Control+z'); await wait(300);
+    await page.keyboard.press('Control+z'); await quiet(page);
     assert.deepStrictEqual(await signalNow(page), base, 'guard: undo restores');
   };
   await laneAction(page, 1, 'ed-wave-lane-copy');
@@ -1366,10 +1466,10 @@ check('wave lanes: menu actions', DESKTOP, async (page) => {
   assert.deepStrictEqual(await signalNow(page), [a, {}, b, c, d], '在下方新增空白列');
   // A blank row has a grip and a menu too, without 改名.
   const h = await hoverLane(page, 1);
-  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await page.mouse.click(h.grip.x, h.grip.y); await wait(200);
+  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await page.mouse.click(h.grip.x, h.grip.y); await quiet(page);
   assert.deepStrictEqual((await laneMenu(page)).keys, LANE_MENU_KEYS.filter((k) => k !== 'ed-wave-lane-rename'),
     'a blank row\'s menu has everything but 改名');
-  await page.keyboard.press('Escape'); await wait(150);
+  await page.keyboard.press('Escape'); await quiet(page);
   await undo();
   await laneAction(page, 1, 'ed-wave-lane-up');
   assert.deepStrictEqual(await signalNow(page), [b, a, c, d], '上移');
@@ -1385,12 +1485,12 @@ check('wave lanes: menu actions', DESKTOP, async (page) => {
   await expectWritten(page, '和下一條組成群組');
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-rename') || {}).value), '',
     'the new group\'s name field opens');
-  await page.keyboard.type('grp'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('grp'); await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [a, ['grp', b, c], d], 'and names the group');
   await expectWritten(page, '和下一條組成群組 + 改名');
   assert.strictEqual(await sourceNow(page), JSON.stringify({ signal: [a, ['grp', b, c], d] }),
     '和下一條組成群組 + 改名: the written source adds only the group\'s own bytes');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   await undo();
   await laneAction(page, 1, 'ed-wave-lane-period');
   const pop = await page.evaluate(() => {
@@ -1400,9 +1500,9 @@ check('wave lanes: menu actions', DESKTOP, async (page) => {
       focus: document.activeElement.getAttribute('data-focus-key') } : null;
   });
   assert.deepStrictEqual(pop, { period: '', phase: '', focus: 'ed-wave-lane-period-input' }, '週期與相位… opens its fields');
-  await page.keyboard.type('2'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('2'); await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [a, Object.assign({}, b, { period: 2 }), c, d], 'period: 2, as a number');
-  await page.keyboard.press('Escape'); await wait(150);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-wave-period-pop')), false, 'Esc closes the panel');
   await undo();
   await laneAction(page, 2, 'ed-wave-lane-delete');
@@ -1420,24 +1520,24 @@ check('wave lanes: 週期與相位 keeps typed text when Esc or an outside press
   const popOpen = () => page.evaluate(() => !!document.querySelector('.ed-wave-overlay .ed-wave-period-pop'));
   await laneAction(page, 1, 'ed-wave-lane-period');
   assert.strictEqual(await popOpen(), true, 'guard: 週期與相位… is open');
-  await page.keyboard.type('2'); await wait(100);
-  await page.keyboard.press('Escape'); await wait(300);
+  await page.keyboard.type('2'); await quiet(page);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await popOpen(), false, 'Esc closes the panel');
   assert.deepStrictEqual(await signalNow(page), [a, Object.assign({}, b, { period: 2 }), c, d],
     'Esc keeps the typed period (written once, as a number)');
   await laneAction(page, 1, 'ed-wave-lane-period');
-  await page.locator('[data-focus-key="ed-wave-lane-phase-input"]').click(); await wait(100);
-  await page.keyboard.type('0.5'); await wait(100);
+  await page.locator('[data-focus-key="ed-wave-lane-phase-input"]').click(); await quiet(page);
+  await page.keyboard.type('0.5'); await quiet(page);
   const title = await page.locator('.ed-wave-overlay .ed-wave-title').boundingBox();
-  await page.mouse.click(title.x + 5, title.y + 5); await wait(300);
+  await page.mouse.click(title.x + 5, title.y + 5); await quiet(page);
   assert.strictEqual(await popOpen(), false, 'the outside press closes the panel');
   assert.deepStrictEqual(await signalNow(page), [a, Object.assign({}, b, { period: 2, phase: 0.5 }), c, d],
     'the outside press keeps the typed phase');
   // Two gestures, one store step each: the close wrote once, not once per close path.
   await page.locator('.ed-wave-overlay .ed-wave-layer').focus();
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [a, Object.assign({}, b, { period: 2 }), c, d], 'one undo takes the phase back');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), base, 'a second undo takes the period back');
   // Mid-composition the field's text is the IME's, not a value: the close does not write it.
   await laneAction(page, 1, 'ed-wave-lane-period');
@@ -1445,8 +1545,8 @@ check('wave lanes: 週期與相位 keeps typed text when Esc or an outside press
     document.querySelector('[data-focus-key="ed-wave-lane-period-input"]')
       .dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
   });
-  await page.keyboard.type('7'); await wait(100);
-  await page.mouse.click(title.x + 5, title.y + 5); await wait(300);
+  await page.keyboard.type('7'); await quiet(page);
+  await page.mouse.click(title.x + 5, title.y + 5); await quiet(page);
   assert.strictEqual(await popOpen(), false, 'guard: the outside press closes the panel');
   assert.deepStrictEqual(await signalNow(page), base, 'nothing typed mid-composition is written by the close');
 }, { md: WAVE_LANES_MD });
@@ -1459,34 +1559,34 @@ check('wave lanes: 和下一條組成群組 then 下移 are both written back', 
   const J = JSON.stringify;
   await laneAction(page, 1, 'ed-wave-lane-group');
   await expectWritten(page, '和下一條組成群組');
-  await page.keyboard.type('grp'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('grp'); await page.keyboard.press('Enter'); await quiet(page);
   await expectWritten(page, '改名');
   assert.strictEqual(await sourceNow(page), J({ signal: [a, ['grp', b, c], d] }), 'the group and its name are in the source');
-  await page.locator('.ed-wave-overlay [data-focus-key="group-grip-signal.1"]').focus(); await wait(100);
-  await page.keyboard.press('Alt+ArrowDown'); await wait(300);
+  await page.locator('.ed-wave-overlay [data-focus-key="group-grip-signal.1"]').focus(); await quiet(page);
+  await page.keyboard.press('Alt+ArrowDown'); await quiet(page);
   await expectWritten(page, '下移');
   assert.deepStrictEqual(await signalNow(page), [a, d, ['grp', b, c]], '下移 is written back after the group was');
   // The move carries the group's own bytes, comma and all (a legal trailing comma).
   assert.strictEqual(await sourceNow(page),
     '{"signal":[' + J(a) + ',' + J(d) + ', ["grp",' + J(b) + ',' + J(c) + '],]}', 'the written source');
   // Undo is the one reverse gesture against the new base, and it lands too.
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   await expectWritten(page, 'undo 下移');
   assert.deepStrictEqual(await signalNow(page), [a, ['grp', b, c], d], 'undo puts the group back');
 }, { md: WAVE_LANES_MD });
 check('wave lanes: Del deletes the signal whose name has the keyboard', DESKTOP, async (page) => {
   await openWave(page);
   const [a, b, c, d] = await signalNow(page);
-  await page.locator('.ed-wave-overlay [data-focus-key="grip-1"]').focus(); await wait(100);
-  await page.keyboard.press('Delete'); await wait(300);
+  await page.locator('.ed-wave-overlay [data-focus-key="grip-1"]').focus(); await quiet(page);
+  await page.keyboard.press('Delete'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [a, c, d], 'Del on a focused name deletes that signal');
   assert.strictEqual(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), 'grip-1',
     'the keyboard lands on the name that took its place');
   // With the menu open, Del means the same signal.
   const h = await hoverLane(page, 2);
-  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await page.mouse.click(h.grip.x, h.grip.y); await wait(200);
+  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await page.mouse.click(h.grip.x, h.grip.y); await quiet(page);
   assert.ok((await laneMenu(page)) !== null, 'guard: the menu is open');
-  await page.keyboard.press('Delete'); await wait(300);
+  await page.keyboard.press('Delete'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [a, c], 'Del with the menu open deletes the menu\'s signal');
   assert.strictEqual(await laneMenu(page), null, 'and the menu goes');
 }, { md: WAVE_LANES_MD });
@@ -1506,10 +1606,10 @@ check('wave lanes: group row menu renames and ungroups', DESKTOP, async (page) =
   });
   assert.ok(t !== null && t.onLayer, 'guard: the engine draws the title and a press on it lands on the layer ' + JSON.stringify(t));
   const openGroupMenu = async () => {
-    await page.mouse.move(t.x, t.y, { steps: 3 }); await wait(150);
+    await page.mouse.move(t.x, t.y, { steps: 3 }); await quiet(page);
     const g = await gripOf(page, '.ed-wave-grip[data-group]');
     assert.ok(g !== null && g.shown && g.onTop, 'hovering the group title shows the group\'s grip ' + JSON.stringify(g));
-    await page.mouse.move(g.x, g.y, { steps: 2 }); await page.mouse.click(g.x, g.y); await wait(200);
+    await page.mouse.move(g.x, g.y, { steps: 2 }); await page.mouse.click(g.x, g.y); await quiet(page);
     const m = await laneMenu(page);
     assert.ok(m !== null, 'the group grip opens a menu');
     return m;
@@ -1525,28 +1625,28 @@ check('wave lanes: group row menu renames and ungroups', DESKTOP, async (page) =
   });
   assert.ok(Array.isArray(lit.row) && Math.abs(lit.row[0] - lit.want[0]) <= 1 && Math.abs(lit.row[1] - lit.want[1]) <= 1,
     'the group\'s rows are lit ' + JSON.stringify(lit));
-  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-rename"]').click(); await wait(200);
+  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-rename"]').click(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-wave-rename') || {}).value), 'grp', '改名 opens the title\'s field');
-  await page.keyboard.type('bus'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('bus'); await page.keyboard.press('Enter'); await quiet(page);
   const renamed = await signalNow(page);
   assert.deepStrictEqual(renamed, [base[0], ['bus', base[1][1], base[1][2]], base[2]], '改名 writes the title');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   await openGroupMenu();
-  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-ungroup"]').click(); await wait(300);
+  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-ungroup"]').click(); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [base[0], base[1][1], base[1][2], base[2]], '解散群組 keeps the lanes, drops the group');
   await expectWritten(page, '解散群組');
   assert.strictEqual(await sourceNow(page), JSON.stringify({ signal: [base[0], base[1][1], base[1][2], base[2]] }),
     '解散群組: the written source loses only the group\'s own bytes');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   await openGroupMenu();
-  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-up"]').click(); await wait(300);
+  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-up"]').click(); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [base[1], base[0], base[2]], '上移 swaps the group with the lane above it');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), base, 'guard: undo restores');
   // 下移: the group trades places with the lane below it, written back as one move of the
   // whole group (Task 8b).
   await openGroupMenu();
-  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-down"]').click(); await wait(300);
+  await page.locator('.ed-wave-lane-menu [data-focus-key="ed-wave-lane-down"]').click(); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [base[0], base[2], base[1]], '下移 swaps the group with the lane below it');
   await expectWritten(page, '群組下移');
 }, { md: WAVE_GROUP_MD });
@@ -1555,17 +1655,17 @@ check('wave lanes: Alt+arrows on a group grip move the group', DESKTOP, async (p
   const base = await signalNow(page);
   // A canvas selection on d: a fall-through to the canvas's own Alt+↑ would move d.
   const p = await cellPress(page, 3, 0);
-  await page.mouse.click(p.x, p.y); await wait(200);
+  await page.mouse.click(p.x, p.y); await quiet(page);
   const before = await signalNow(page);
-  await page.locator('.ed-wave-overlay [data-focus-key="group-grip-signal.1"]').focus(); await wait(100);
-  await page.keyboard.press('Alt+ArrowUp'); await wait(300);
+  await page.locator('.ed-wave-overlay [data-focus-key="group-grip-signal.1"]').focus(); await quiet(page);
+  await page.keyboard.press('Alt+ArrowUp'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), [before[1], before[0], before[2]], 'Alt+↑ on the group grip moves the group, not the selected lane');
   assert.strictEqual(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), 'group-grip-signal.0',
     'the keyboard follows the group');
   // From the group's menu, Alt+↓ moves it back (which is the document as written).
-  await page.keyboard.press('Enter'); await wait(200);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.ok((await laneMenu(page)) !== null, 'guard: Enter on the grip opens its menu');
-  await page.keyboard.press('Alt+ArrowDown'); await wait(300);
+  await page.keyboard.press('Alt+ArrowDown'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), before, 'Alt+↓ with the group menu open moves the group down, written back');
   await expectWritten(page, 'Alt+↓ on the group');
   assert.strictEqual(await laneMenu(page), null, 'and the menu goes');
@@ -1579,18 +1679,18 @@ check('wave lanes: Ctrl+D inside a text field is claimed and copies nothing', DE
     document.activeElement.dispatchEvent(ev);
     return { prevented: ev.defaultPrevented, on: document.activeElement.className };
   });
-  await page.locator('.ed-wave-overlay [data-focus-key="grip-0"]').focus(); await wait(100);
-  await page.keyboard.press('F2'); await wait(200);
+  await page.locator('.ed-wave-overlay [data-focus-key="grip-0"]').focus(); await quiet(page);
+  await page.keyboard.press('F2'); await quiet(page);
   const inName = await ctrlD();
   assert.deepStrictEqual(inName, { prevented: true, on: 'ed-wave-rename' }, 'Ctrl+D in the name field: the browser does not get it');
-  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
   // The data-label field of c (lane 2, cycle 1), from the keyboard.
-  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await wait(100);
+  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await quiet(page);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Enter'); await wait(200);
+  await page.keyboard.press('Enter'); await quiet(page);
   const inData = await ctrlD();
   assert.deepStrictEqual(inData, { prevented: true, on: 'ed-wave-data-input' }, 'Ctrl+D in the data-label field: the browser does not get it');
-  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.deepStrictEqual(await signalNow(page), base, 'and no lane was copied');
 }, { md: WAVE_LANES_MD });
 check('wave lanes: add lane button', DESKTOP, async (page) => {
@@ -1621,11 +1721,11 @@ check('wave lanes: add lane button', DESKTOP, async (page) => {
 // of any shorter lane grows it (the codec used to refuse those cells).
 check('wave lanes: a new signal spans the diagram and takes a paint anywhere', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('.ed-wave-overlay button.ed-wave-add-lane').click(); await wait(300);
+  await page.locator('.ed-wave-overlay button.ed-wave-add-lane').click(); await quiet(page);
   assert.deepStrictEqual((await signalNow(page))[4], { name: '', wave: 'x...' }, 'the new signal is lane 4, four cycles of x');
-  await page.locator('[data-focus-key="brush-1"]').click(); await wait(100);
+  await page.locator('[data-focus-key="brush-1"]').click(); await quiet(page);
   const p = await cellPress(page, 4, 2);
-  await page.mouse.click(p.x, p.y); await wait(300);
+  await page.mouse.click(p.x, p.y); await quiet(page);
   assert.strictEqual((await signalNow(page))[4].wave, 'x.1x', 'cycle 2 of the new signal painted 1');
 }, { md: WAVE_LANES_MD });
 check('wave draw: painting past a short lane\'s end grows the lane', DESKTOP, async (page) => {
@@ -1756,7 +1856,7 @@ check('wave edges: drag from a dot creates a curve and opens the label', DESKTOP
   assert.strictEqual(await nodeOf(page, 'b'), '....B', 'the end anchor on lane b cell 4');
   const f = await edgeField(page);
   assert.deepStrictEqual(f, { kind: 'label', value: '', focused: true }, 'the label field opens with the keyboard in it');
-  await page.keyboard.type('setup'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('setup'); await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A~>B setup'], 'Enter writes the label');
   assert.strictEqual(await edgeField(page), null, 'the field closes');
 }, { md: WAVE_EDGES_MD });
@@ -1765,12 +1865,12 @@ check('wave edges: Esc in the new label removes the edge, Ctrl+Y brings it back'
   await dragFromDot(page, 1, 2, await anchorPoint(page, 2, 4));
   assert.deepStrictEqual(await edgesNow(page), ['A~>B'], 'guard: the edge is in the document');
   assert.ok((await edgeField(page)) !== null, 'guard: its label field is open');
-  await page.keyboard.press('Escape'); await wait(300);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), [], 'Esc takes the new edge back off');
   assert.strictEqual(await nodeOf(page, 'a'), 'a', 'and its anchors; the old lowercase one stays');
   assert.strictEqual(await edgeField(page), null, 'the field is gone');
   assert.strictEqual(!!(await page.$('.ed-wave-overlay')), true, 'the editor stays open');
-  await page.keyboard.press('Control+y'); await wait(300);
+  await page.keyboard.press('Control+y'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A~>B'], 'Ctrl+Y brings the edge back');
 }, { md: WAVE_EDGES_MD });
 check('wave edges: drop off any dot lands on that cycle start', DESKTOP, async (page) => {
@@ -1779,22 +1879,22 @@ check('wave edges: drop off any dot lands on that cycle start', DESKTOP, async (
   const c = await page.evaluate(() => window.__edWaveCellPoint(2, 2));
   await hoverDot(page, 1, 2);
   await page.mouse.down();
-  await page.mouse.move(c.x, c.y, { steps: 8 }); await wait(120);
+  await page.mouse.move(c.x, c.y, { steps: 8 }); await quiet(page);
   assert.strictEqual(await hitAt(page, c.x, c.y), 'layer', 'guard: the drop point is off every dot');
-  await page.mouse.up(); await wait(300);
+  await page.mouse.up(); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A~>B']);
   assert.strictEqual(await nodeOf(page, 'b'), '..B', 'the end lands on the start of the cycle under the pointer');
 }, { md: WAVE_EDGES_MD });
 check('wave edges: a click on a dot selects that cycle and draws nothing', DESKTOP, async (page) => {
   await openWave(page);
   const a = await hoverDot(page, 2, 4);
-  await page.mouse.down(); await page.mouse.up(); await wait(300);
+  await page.mouse.down(); await page.mouse.up(); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), [], 'no edge');
   assert.strictEqual(await edgeField(page), null, 'no field');
   assert.strictEqual(await overlayAttr(page, 'data-wave-cursor'), '2,4', 'the dot\'s cycle is selected');
   assert.strictEqual((await laneNow(page, 'b')).wave, '01..0.', 'and nothing was painted');
   // Dropped back on its own start: the same, a cancel.
-  await page.mouse.down(); await page.mouse.move(a.x + 3, a.y + 2, { steps: 3 }); await page.mouse.up(); await wait(300);
+  await page.mouse.down(); await page.mouse.move(a.x + 3, a.y + 2, { steps: 3 }); await page.mouse.up(); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), [], 'a drop back on the start draws nothing');
 }, { md: WAVE_EDGES_MD });
 // Final review I2 (spec 4.5「選一拍後浮動工具列」): a cycle selected WITHOUT painting — a click on
@@ -1805,7 +1905,7 @@ check('wave edges: a dot click raises the range toolbar for that cycle, and 標�
   await openWave(page);
   const dotClick = async () => {
     await hoverDot(page, 2, 4);
-    await page.mouse.down(); await page.mouse.up(); await wait(300);
+    await page.mouse.down(); await page.mouse.up(); await quiet(page);
     assert.strictEqual(await overlayAttr(page, 'data-wave-cursor'), '2,4', 'guard: the dot\'s cycle is selected');
   };
   await dotClick();
@@ -1816,41 +1916,41 @@ check('wave edges: a dot click raises the range toolbar for that cycle, and 標�
   assert.ok(bar.deleteText.includes('1'), 'for one cycle: ' + bar.deleteText);
   sameRect(await selectionVs(page, 2, 4, 4), 'the selection is that one cycle');
   // 關聯線 from there picks an end, starting on the dot's cycle.
-  await page.locator('[data-focus-key="ed-wave-range-edge"]').click(); await wait(150);
+  await page.locator('[data-focus-key="ed-wave-range-edge"]').click(); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'picking', '關聯線 starts an edge');
   assert.strictEqual(await overlayAttr(page, 'data-wave-edge-pending'), '2,4', 'from the dot\'s cycle');
-  await page.keyboard.press('Escape'); await wait(150);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'idle', 'guard: Esc drops the pick');
   // Esc peels the toolbar before it would close the editor.
   await dotClick();
   assert.ok((await rangeBar(page)) !== null, 'guard: the toolbar is up again');
   await page.locator('.ed-wave-overlay .ed-wave-layer').focus();
-  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await rangeBar(page), null, 'Esc takes the one-cycle toolbar down');
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-wave-overlay')), true, 'and leaves the editor open');
   // 標註 opens the note field at that cell; the note is written, the wave is not.
   await dotClick();
-  await page.locator('[data-focus-key="ed-wave-range-note"]').click(); await wait(150);
+  await page.locator('[data-focus-key="ed-wave-range-note"]').click(); await quiet(page);
   assert.deepStrictEqual(await edgeField(page), { kind: 'note', value: '', focused: true }, '標註 opens the note field');
-  await page.keyboard.type('note'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('note'); await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A note'], 'a point note');
   assert.strictEqual(await nodeOf(page, 'b'), '....A', 'anchored on lane b cycle 4, the dot\'s cycle');
   assert.strictEqual((await laneNow(page, 'b')).wave, '01..0.', 'and nothing was painted');
   // A click that paints still raises no toolbar for its one cycle.
-  await page.locator('[data-focus-key="brush-1"]').click(); await wait(100);
+  await page.locator('[data-focus-key="brush-1"]').click(); await quiet(page);
   const p = await cellPress(page, 1, 1);
-  await page.mouse.click(p.x, p.y); await wait(300);
+  await page.mouse.click(p.x, p.y); await quiet(page);
   assert.strictEqual((await laneNow(page, 'a')).wave, '011.0.', 'guard: the click painted cycle 1');
   assert.strictEqual(await rangeBar(page), null, 'a painted cycle has no toolbar');
 }, { md: WAVE_EDGES_MD });
 check('wave edges: press inside a cell still paints', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('[data-focus-key="brush-x"]').click(); await wait(100);
+  await page.locator('[data-focus-key="brush-x"]').click(); await quiet(page);
   const p = await page.evaluate(() => window.__edWaveCellPoint(2, 2));
   const q = await page.evaluate(() => window.__edWaveCellPoint(2, 3));
-  await page.mouse.move(p.x, p.y, { steps: 3 }); await wait(120);
+  await page.mouse.move(p.x, p.y, { steps: 3 }); await quiet(page);
   assert.strictEqual(await hitAt(page, p.x, p.y), 'layer', 'guard: the press is outside every dot\'s ring');
-  await page.mouse.down(); await page.mouse.move(q.x, q.y, { steps: 5 }); await page.mouse.up(); await wait(300);
+  await page.mouse.down(); await page.mouse.move(q.x, q.y, { steps: 5 }); await page.mouse.up(); await quiet(page);
   assert.strictEqual((await laneNow(page, 'b')).wave, '01x.0.', 'the drag paints cycles 2-3');
   assert.deepStrictEqual(await edgesNow(page), [], 'and draws no edge');
 }, { md: WAVE_EDGES_MD });
@@ -1863,9 +1963,9 @@ check('wave edges: toolbar line x head buttons map to the nine shapes', DESKTOP,
     const m = path.getScreenCTM();
     return { x: m.a * q.x + m.c * q.y + m.e, y: m.b * q.x + m.d * q.y + m.f };
   });
-  await page.mouse.move(p.x, p.y, { steps: 2 }); await wait(100);
+  await page.mouse.move(p.x, p.y, { steps: 2 }); await quiet(page);
   assert.strictEqual(await hitAt(page, p.x, p.y), 'edge:0', 'guard: a press on the line hits the edge');
-  await page.mouse.click(p.x, p.y); await wait(250);
+  await page.mouse.click(p.x, p.y); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-selected-edge'), '0', 'a press on the line selects the edge');
   const bar = await edgeBar(page);
   assert.ok(bar !== null, 'the edge toolbar floats up');
@@ -1880,18 +1980,18 @@ check('wave edges: toolbar line x head buttons map to the nine shapes', DESKTOP,
     ['line-elbow', null, '-|>'], [null, 'head-none', '-|'], [null, 'head-both', '<-|>']];
   const seen = new Set();
   for (const [line, head, shape] of steps) {
-    if (line) { await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-' + line + '"]').click(); await wait(200); }
-    if (head) { await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-' + head + '"]').click(); await wait(200); }
+    if (line) { await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-' + line + '"]').click(); await quiet(page); }
+    if (head) { await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-' + head + '"]').click(); await quiet(page); }
     assert.deepStrictEqual(await edgesNow(page), ['a' + shape + 'b lbl'], (line || '') + ' ' + (head || '') + ' gives ' + shape);
     seen.add(shape);
   }
   assert.strictEqual(seen.size, 9, 'all nine line x head shapes');
-  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-more"]').click(); await wait(150);
+  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-more"]').click(); await quiet(page);
   const more = await page.evaluate(() => [...document.querySelectorAll('.ed-wave-overlay .ed-wave-edge-more-list [data-shape]')]
     .map((b) => b.getAttribute('data-shape')));
   assert.deepStrictEqual(more.slice().sort(), ['+', '-|-', '-|->', '-~', '-~>', '<-|->', '<-~>', '|-', '|->', '~-', '~->'].sort(),
     '更多 lists the other eleven shapes');
-  await page.locator('.ed-wave-edge-more-list [data-shape="-|-"]').click(); await wait(250);
+  await page.locator('.ed-wave-edge-more-list [data-shape="-|-"]').click(); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['a-|-b lbl'], 'a shape from 更多');
 }, { md: WAVE_EDGE_SEL_MD });
 check('wave edges: drag an end moves it', DESKTOP, async (page) => {
@@ -1904,15 +2004,15 @@ check('wave edges: drag an end moves it', DESKTOP, async (page) => {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   });
   assert.ok(end !== null, 'the selected edge shows its end handles');
-  await page.mouse.move(end.x, end.y, { steps: 2 }); await wait(100);
+  await page.mouse.move(end.x, end.y, { steps: 2 }); await quiet(page);
   assert.strictEqual(await hitAt(page, end.x, end.y), 'end:to', 'guard: a press there takes the end');
   const to = await anchorPoint(page, 2, 1);
   await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: 8 }); await wait(120);
+  await page.mouse.move(to.x, to.y, { steps: 8 }); await quiet(page);
   const dots = await page.evaluate(() => document.querySelectorAll('.ed-wave-overlay .ed-wave-dot').length);
   assert.ok(dots > 3, 'dragging an end shows every dot: ' + dots);
   assert.deepStrictEqual(await edgesNow(page), ['a~>b lbl'], 'nothing is written mid-drag');
-  await page.mouse.up(); await wait(300);
+  await page.mouse.up(); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['a~>b lbl'], 'the entry keeps its letters');
   assert.strictEqual(await nodeOf(page, 'b'), '.b', 'the anchor moved to lane b cycle 1');
   assert.strictEqual(await nodeOf(page, 'a'), '..a', 'the other end stayed');
@@ -1920,56 +2020,56 @@ check('wave edges: drag an end moves it', DESKTOP, async (page) => {
 check('wave edges: delete', DESKTOP, async (page) => {
   await openWave(page);
   await selectEdgeByLabel(page, 'gmark_a_b', 0);
-  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-delete"]').click(); await wait(300);
+  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-delete"]').click(); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), [], '刪除 removes the edge');
   assert.strictEqual(await nodeOf(page, 'b'), undefined, 'and the anchors nothing else uses');
   assert.strictEqual(await overlayAttr(page, 'data-wave-selected-edge'), '', 'nothing is selected');
   assert.strictEqual(await edgeBar(page), null, 'the toolbar goes');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['a~>b lbl'], 'guard: Ctrl+Z brings it back');
   await selectEdgeByLabel(page, 'gmark_a_b', 0);
   assert.strictEqual(await page.evaluate(() => document.activeElement.getAttribute('data-focus-key')), 'canvas',
     'guard: the keyboard is on the canvas');
   const wave = (await laneNow(page, 'a')).wave;
-  await page.keyboard.press('Delete'); await wait(300);
+  await page.keyboard.press('Delete'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), [], 'Del deletes the selected edge');
   assert.strictEqual((await laneNow(page, 'a')).wave, wave, 'and no cycles');
 }, { md: WAVE_EDGE_SEL_MD });
 check('wave edges: A then arrow then Enter creates an edge from the keyboard', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await wait(100);
+  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await quiet(page);
   await page.keyboard.press('ArrowDown');
   for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowRight');
-  await wait(100);
+  await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-cursor'), '1,2', 'guard: the cursor is on lane a cycle 2');
-  await page.keyboard.press('A'); await wait(150);
+  await page.keyboard.press('A'); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'picking', 'A starts an edge from the cursor');
   assert.ok(await page.evaluate(() => document.querySelectorAll('.ed-wave-overlay .ed-wave-dot').length) > 3, 'with every dot shown');
   await page.keyboard.press('ArrowDown');
   for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowRight');
-  await wait(150);
+  await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edge-pending'), '1,2', 'the start is marked while the arrows pick the end');
   assert.strictEqual(!!(await page.$('.ed-wave-overlay .ed-wave-pending')), true, 'a line shows where it will go');
   assert.deepStrictEqual(await edgesNow(page), [], 'nothing is written before Enter');
-  await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A~>B'], 'Enter creates it');
   assert.strictEqual(await nodeOf(page, 'b'), '....B');
   assert.deepStrictEqual(await edgeField(page), { kind: 'label', value: '', focused: true }, 'and opens its label');
-  await page.keyboard.press('Enter'); await wait(250);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await edgeField(page), null, 'an empty Enter closes the field');
   assert.deepStrictEqual(await edgesNow(page), ['A~>B'], 'the edge stays, unlabelled');
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'idle');
 }, { md: WAVE_EDGES_MD });
 check('wave edges: T adds a point note', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await wait(100);
+  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await quiet(page);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
   for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowRight');
-  await wait(100);
+  await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-cursor'), '2,2', 'guard: lane b cycle 2');
-  await page.keyboard.press('T'); await wait(150);
+  await page.keyboard.press('T'); await quiet(page);
   assert.deepStrictEqual(await edgeField(page), { kind: 'note', value: '', focused: true }, 'T opens the note field there');
-  await page.keyboard.type('量測'); await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.type('量測'); await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A 量測'], 'a point note: <letter> <text>');
   assert.strictEqual(await nodeOf(page, 'b'), '..A', 'its anchor on lane b cycle 2');
   // Its toolbar: 改文字 / 拉成關聯線 / 刪除.
@@ -1977,15 +2077,15 @@ check('wave edges: T adds a point note', DESKTOP, async (page) => {
   const bar = await edgeBar(page);
   assert.ok(bar !== null, 'a selected note has its toolbar');
   assert.deepStrictEqual(bar.keys, ['ed-wave-note-text', 'ed-wave-note-to-edge', 'ed-wave-note-delete']);
-  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-note-to-edge"]').click(); await wait(200);
+  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-note-to-edge"]').click(); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'picking', '拉成關聯線 starts an edge from the note');
   for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A~>B 量測'], 'the note becomes an edge that keeps its text');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A 量測'], 'guard: Ctrl+Z gives the note back');
   await selectEdgeByLabel(page, 'gmark_A_A', 0);
-  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-note-delete"]').click(); await wait(300);
+  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-note-delete"]').click(); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), [], '刪除 removes the note');
   assert.strictEqual(await nodeOf(page, 'b'), undefined, 'and its anchor');
 }, { md: WAVE_EDGES_MD });
@@ -2000,13 +2100,13 @@ check('wave edges: an unlabelled self-loop is selectable at its anchor', DESKTOP
   // A zero-length path has no hit area at all; a ring at its anchor stands in for it.
   await openWave(page);
   const a = await anchorPoint(page, 1, 2);
-  await page.mouse.move(a.x, a.y, { steps: 3 }); await wait(150);
+  await page.mouse.move(a.x, a.y, { steps: 3 }); await quiet(page);
   assert.strictEqual(await hitAt(page, a.x, a.y), 'edge:0', 'a press on the anchor hits the self-loop');
-  await page.mouse.click(a.x, a.y); await wait(250);
+  await page.mouse.click(a.x, a.y); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-selected-edge'), '0', 'it selects it');
   assert.strictEqual(await hitAt(page, a.x, a.y), 'end:to', 'selected, its end handle takes the press');
   assert.ok((await edgeBar(page)) !== null, 'with its toolbar');
-  await page.keyboard.press('Delete'); await wait(300);
+  await page.keyboard.press('Delete'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), [], 'and Del deletes it');
 }, { md: waveDoc({ signal: [{ name: 'clk', wave: 'p.....' }, { name: 'a', wave: '0.1.0.', node: '..a' }], edge: ['a~>a'] }) });
 const PICK_NOTICE = '正在選關聯線的終點：方向鍵移動、Enter 確定、Esc 取消';
@@ -2021,45 +2121,45 @@ check('wave edges: a same-lane edge\'s toolbar never covers its ends', DESKTOP, 
   assert.strictEqual(pts.length, 2, 'guard: both end rings are drawn');
   assert.ok((await edgeBar(page)) !== null, 'guard: the toolbar is up');
   for (const p of pts) assert.strictEqual(await hitAt(page, p.x, p.y), 'end:' + p.end, '更多 folded: the ' + p.end + ' end takes a press');
-  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-more"]').click(); await wait(200);
+  await page.locator('.ed-wave-edge-bar [data-focus-key="ed-wave-edge-more"]').click(); await quiet(page);
   assert.ok(await page.evaluate(() => !document.querySelector('.ed-wave-edge-more-list').hidden), 'guard: 更多 is open');
   for (const p of await ends()) assert.strictEqual(await hitAt(page, p.x, p.y), 'end:' + p.end, '更多 open: the ' + p.end + ' end takes a press');
 }, { md: waveDoc({ signal: [{ name: 'clk', wave: 'p.......' }, { name: 'a', wave: '0.1.0.1.', node: '..a...b' }], edge: ['a~>b lbl'] }) });
 check('wave edges: picking an end is modal', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await wait(100);
+  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await quiet(page);
   await page.keyboard.press('ArrowDown');
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('A'); await wait(150);
+  await page.keyboard.press('A'); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edge-pending'), '1,4', 'guard: the start is lane a cycle 4');
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
-  await wait(100);
+  await quiet(page);
   const before = await docNow(page);
   for (const key of [' ', 'Delete', 'Backspace', '1', 'x', 'Control+v', 'Control+z', 'Alt+ArrowUp']) {
-    await page.keyboard.press(key); await wait(120);
+    await page.keyboard.press(key); await quiet(page);
     assert.deepStrictEqual(await docNow(page), before, key + ' while picking changes nothing');
     assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'picking', key + ' leaves the pick standing');
   }
   assert.strictEqual(await overlayAttr(page, 'data-wave-status'), PICK_NOTICE, 'a swallowed key says what the keys do now');
   assert.strictEqual(await overlayAttr(page, 'data-wave-edge-pending'), '1,4', 'the start has not moved');
-  await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A~>B']);
   assert.strictEqual(await nodeOf(page, 'a'), 'aB..A', 'both anchors exactly where they were marked');
   // T while picking ends the pick and opens the note field.
-  await page.keyboard.press('Enter'); await wait(200);
-  await page.keyboard.press('A'); await wait(150);
-  await page.keyboard.press('T'); await wait(150);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.press('A'); await quiet(page);
+  await page.keyboard.press('T'); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'idle', 'T ends the pick');
   assert.strictEqual((await edgeField(page) || {}).kind, 'note', 'and opens the note field');
 }, { md: WAVE_EDGES_MD });
 check('wave edges: a toolbar press while picking ends the pick first', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await wait(100);
+  await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await quiet(page);
   await page.keyboard.press('ArrowDown');
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('A'); await wait(150);
+  await page.keyboard.press('A'); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'picking', 'guard: picking');
-  await page.locator('[data-focus-key="ed-wave-cycle-insert"]').click(); await wait(300);
+  await page.locator('[data-focus-key="ed-wave-cycle-insert"]').click(); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'idle', 'the press ends the pick');
   assert.strictEqual(await overlayAttr(page, 'data-wave-edge-pending'), '', 'nothing is pending');
   assert.strictEqual(await overlayAttr(page, 'data-wave-cycles'), '7', 'and the button still does its job');
@@ -2103,7 +2203,7 @@ check('wave edges: IME composition does not commit the edge label', DESKTOP, asy
   await page.evaluate(() => {
     document.querySelector('.ed-wave-edge-input').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '組字' }));
   });
-  await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await edgesNow(page), ['A~>B 組字'], 'the Enter after composition commits');
 }, { md: WAVE_EDGES_MD });
 
@@ -2135,7 +2235,7 @@ function settingsPop(page) {
   });
 }
 async function openSettings(page) {
-  await page.locator('[data-focus-key="ed-wave-settings"]').click(); await wait(200);
+  await page.locator('[data-focus-key="ed-wave-settings"]').click(); await quiet(page);
   const s = await settingsPop(page);
   assert.ok(s !== null, 'guard: ⚙ opens the settings popover');
   return s;
@@ -2143,7 +2243,7 @@ async function openSettings(page) {
 /** Type `value` into the settings field `key` and press Enter. */
 async function setField(page, key, value) {
   const f = page.locator('.ed-wave-settings-pop [data-focus-key="' + key + '"]');
-  await f.fill(value); await f.press('Enter'); await wait(250);
+  await f.fill(value); await f.press('Enter'); await quiet(page);
 }
 check('wave settings: every field writes its key', DESKTOP, async (page) => {
   await openWave(page);
@@ -2158,32 +2258,32 @@ check('wave settings: every field writes its key', DESKTOP, async (page) => {
   assert.strictEqual(s0.card, null, 'no overflow card when every label fits');
   // Tab walks the top level in order.
   const walk = [];
-  for (let i = 0; i < 5; i++) { await page.keyboard.press('Tab'); await wait(30); walk.push(await focusKey(page)); }
+  for (let i = 0; i < 5; i++) { await page.keyboard.press('Tab'); await quiet(page); walk.push(await focusKey(page)); }
   assert.deepStrictEqual(walk, ['ed-wave-set-scale-1', 'ed-wave-set-scale-2', 'ed-wave-set-scale-3', 'ed-wave-set-scale-4',
     'ed-wave-set-advanced'], 'Tab order of the top level');
 
   await setField(page, 'ed-wave-set-head', 'Title');
   assert.deepStrictEqual((await docNow(page)).head, { text: 'Title' }, '標題 writes head.text');
-  await page.locator('[data-focus-key="ed-wave-set-scale-3"]').click(); await wait(250);
+  await page.locator('[data-focus-key="ed-wave-set-scale-3"]').click(); await quiet(page);
   assert.deepStrictEqual((await docNow(page)).config, { hscale: 3 }, '3× writes config.hscale = 3');
   assert.deepStrictEqual((await settingsPop(page)).pressed, ['ed-wave-set-scale-3'], '3× is the pressed one');
-  await page.locator('[data-focus-key="ed-wave-set-scale-1"]').click(); await wait(250);
+  await page.locator('[data-focus-key="ed-wave-set-scale-1"]').click(); await quiet(page);
   assert.strictEqual((await docNow(page)).config, undefined, '1× deletes hscale (and the emptied config)');
 
-  await page.locator('[data-focus-key="ed-wave-set-advanced"]').click(); await wait(150);
+  await page.locator('[data-focus-key="ed-wave-set-advanced"]').click(); await quiet(page);
   const s1 = await settingsPop(page);
   assert.strictEqual(s1.advanced, 'true', '進階 unfolds');
   for (const k of SET_ADVANCED_KEYS) assert.strictEqual(s1.fields[k].shown, true, k + ' is on screen under 進階');
   await page.locator('[data-focus-key="ed-wave-set-advanced"]').focus();
   const walk2 = [];
-  for (let i = 0; i < SET_ADVANCED_KEYS.length; i++) { await page.keyboard.press('Tab'); await wait(30); walk2.push(await focusKey(page)); }
+  for (let i = 0; i < SET_ADVANCED_KEYS.length; i++) { await page.keyboard.press('Tab'); await quiet(page); walk2.push(await focusKey(page)); }
   assert.deepStrictEqual(walk2, SET_ADVANCED_KEYS, 'Tab order under 進階');
 
   const values = [['ed-wave-set-head-tick', '0'], ['ed-wave-set-head-tock', '1'], ['ed-wave-set-head-every', '2'],
     ['ed-wave-set-foot-text', 'Foot'], ['ed-wave-set-foot-tick', '5'], ['ed-wave-set-foot-tock', 'a b c'],
     ['ed-wave-set-foot-every', '3']];
   for (const [k, v] of values) await setField(page, k, v);
-  await page.locator('[data-focus-key="ed-wave-set-scale-2"]').click(); await wait(250);
+  await page.locator('[data-focus-key="ed-wave-set-scale-2"]').click(); await quiet(page);
   const doc = await docNow(page);
   assert.deepStrictEqual(doc, {
     signal: [{ name: 'clk', wave: 'p.....' }, { name: 'a', wave: '01.0..' }],
@@ -2215,19 +2315,19 @@ check('wave settings: every field writes its key', DESKTOP, async (page) => {
   await page.evaluate(() => {
     document.querySelector('[data-focus-key="ed-wave-set-head"]').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '組字' }));
   });
-  await page.keyboard.press('Enter'); await wait(250);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual((await docNow(page)).head.text, '組字', 'the Enter after composition commits');
 
   // What is typed counts even when the popover closes by a press elsewhere.
-  await page.locator('[data-focus-key="ed-wave-set-foot-text"]').fill('Foot 2'); await wait(50);
+  await page.locator('[data-focus-key="ed-wave-set-foot-text"]').fill('Foot 2'); await quiet(page);
   const title = await page.locator('.ed-wave-title').boundingBox();
-  await page.mouse.click(title.x + 5, title.y + title.height / 2); await wait(250);
+  await page.mouse.click(title.x + 5, title.y + title.height / 2); await quiet(page);
   assert.strictEqual(await settingsPop(page), null, 'a press outside closes the popover');
   assert.strictEqual((await docNow(page)).foot.text, 'Foot 2', 'the typed value was written when it closed');
 
   // Esc closes the popover only, and the keyboard goes back to ⚙.
   await openSettings(page);
-  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await settingsPop(page), null, 'Esc closes the popover');
   assert.strictEqual(!!(await page.$('.ed-wave-overlay')), true, 'and not the editor');
   assert.strictEqual(await focusKey(page), 'ed-wave-settings', 'the keyboard is back on ⚙');
@@ -2261,9 +2361,9 @@ check('wave settings: overflow chip and one-click fix', DESKTOP, async (page) =>
   assert.strictEqual(s.fix, '改成每拍 2×', 'and offers the smallest scale that fits');
   const walk = [];
   await page.locator('[data-focus-key="ed-wave-set-scale-4"]').focus();
-  for (let i = 0; i < 2; i++) { await page.keyboard.press('Tab'); await wait(30); walk.push(await focusKey(page)); }
+  for (let i = 0; i < 2; i++) { await page.keyboard.press('Tab'); await quiet(page); walk.push(await focusKey(page)); }
   assert.deepStrictEqual(walk, ['ed-wave-set-fix', 'ed-wave-set-advanced'], 'the fix sits between 4× and 進階 in Tab order');
-  await page.locator('[data-focus-key="ed-wave-set-fix"]').click(); await wait(300);
+  await page.locator('[data-focus-key="ed-wave-set-fix"]').click(); await quiet(page);
   assert.deepStrictEqual((await docNow(page)).config, { hscale: 2 }, 'the fix writes config.hscale = 2');
   const m1 = await overflowMarks(page);
   assert.deepStrictEqual(m1, { marks: 0, chip: null }, 'after the re-render nothing is marked and the chip is gone');
@@ -2273,12 +2373,12 @@ check('wave settings: overflow chip and one-click fix', DESKTOP, async (page) =>
   assert.deepStrictEqual(s1.pressed, ['ed-wave-set-scale-2'], '2× is pressed now');
   assert.strictEqual(await focusKey(page), 'ed-wave-set-scale-2', 'the keyboard lands on the scale the fix chose');
   // The chip on the canvas does the same.
-  await page.keyboard.press('Escape'); await wait(150);
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Escape'); await quiet(page);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual((await docNow(page)).config, undefined, 'guard: undone');
   const m2 = await overflowMarks(page);
   assert.ok(m2.chip !== null && m2.chip.onTop, 'guard: the chip is back');
-  await page.mouse.click(m2.chip.x, m2.chip.y); await wait(300);
+  await page.mouse.click(m2.chip.x, m2.chip.y); await quiet(page);
   assert.deepStrictEqual((await docNow(page)).config, { hscale: 2 }, 'the chip writes config.hscale = 2');
   assert.deepStrictEqual(await overflowMarks(page), { marks: 0, chip: null }, 'and the marks go');
 }, { md: WAVE_OVERFLOW_MD });
@@ -2287,15 +2387,15 @@ check('wave settings: a scale above 4x is offered and says the drawing will shri
   const s = await openSettings(page);
   assert.ok(s.card !== null && s.card.includes('需要每拍 6×') && s.card.includes('縮小'), 'K > 4 says so ' + JSON.stringify(s));
   assert.strictEqual(s.fix, '改成每拍 6×', 'the button is still there');
-  await page.locator('[data-focus-key="ed-wave-set-fix"]').click(); await wait(300);
+  await page.locator('[data-focus-key="ed-wave-set-fix"]').click(); await quiet(page);
   assert.deepStrictEqual((await docNow(page)).config, { hscale: 6 }, 'and it writes 6');
   assert.deepStrictEqual((await settingsPop(page)).pressed, [], 'no 1×–4× button is pressed at 6×');
 }, { md: waveDoc({ signal: [{ name: 'bus', wave: '3x..', data: ['F'.repeat(24)] }] }) });
 
 /** Pick `key` from the 匯出 menu; resolves with the download when one is expected. */
 async function exportPick(page, key, download) {
-  await page.locator('[data-focus-key="ed-wave-export-menu"]').click(); await wait(150);
-  if (!download) { await page.locator('[data-focus-key="' + key + '"]').click(); await wait(400); return null; }
+  await page.locator('[data-focus-key="ed-wave-export-menu"]').click(); await quiet(page);
+  if (!download) { await page.locator('[data-focus-key="' + key + '"]').click(); await quiet(page); return null; }
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('[data-focus-key="' + key + '"]').click()]);
   return dl;
 }
@@ -2636,19 +2736,19 @@ check('wave close: Ctrl+Z right after closing reverts the whole session as one s
   await paintCell(page, '1', 1, 4);
   assert.strictEqual(await page.evaluate(() => window.__edTestWaveState().seam.ops), 3, 'guard: three gestures were written');
   const painted = await sourceNow(page);
-  await page.locator('.ed-wave-close').click(); await wait(1000);
+  await page.locator('.ed-wave-close').click(); await quiet(page);
   assert.strictEqual(await waveOpen(page), false, 'guard: ✕ closed it');
   assert.strictEqual(await waveBlockText(page), painted, 'guard: the drawing is in the document');
   assert.strictEqual((await noticeToast(page) || {}).text, '波形已更新（3 處修改）· Ctrl+Z 整段復原');
-  await page.keyboard.press('Control+z'); await wait(1000);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await waveBlockText(page), before, 'ONE Ctrl+Z puts the whole session back');
   assert.strictEqual((await noticeToast(page) || {}).text, '已退回這次的波形修改');
-  await page.keyboard.press('Control+y'); await wait(1000);
+  await page.keyboard.press('Control+y'); await quiet(page);
   assert.strictEqual(await waveBlockText(page), painted, 'Ctrl+Y brings the session back');
-  await page.keyboard.press('Control+y'); await wait(800);
+  await page.keyboard.press('Control+y'); await quiet(page);
   assert.strictEqual(await waveBlockText(page), painted, 'a second Ctrl+Y has nothing left to redo');
   // Back at the closed state, the offer stands again: Ctrl+Z reverts the session once more.
-  await page.keyboard.press('Control+z'); await wait(1000);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await waveBlockText(page), before, 'Ctrl+Z after Ctrl+Y reverts the session again');
 }, { md: WAVE_SHELL_MD });
 check('wave close: the toast button reverts the whole session too', DESKTOP, async (page) => {
@@ -2674,29 +2774,29 @@ check('wave close: an edit elsewhere disables the whole-session undo', DESKTOP, 
   const one = await sourceNow(page);
   await paintCell(page, 'x', 1, 3);
   const two = await sourceNow(page);
-  await page.locator('.ed-wave-close').click(); await wait(1000);
+  await page.locator('.ed-wave-close').click(); await quiet(page);
   assert.strictEqual((await noticeToast(page) || {}).text, '波形已更新（2 處修改）· Ctrl+Z 整段復原', 'guard: the offer was made');
   // Typing in another block is the next change to the document.
   const tail = page.locator('.ed-block[data-block-type="paragraph"]', { hasText: 'Tail.' });
-  await tail.click(); await page.keyboard.press('End'); await page.keyboard.type('X'); await wait(100);
-  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await wait(800);
+  await tail.click(); await page.keyboard.press('End'); await page.keyboard.type('X'); await quiet(page);
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.body.textContent.includes('Tail.X')), true, 'guard: the typing landed');
-  await page.keyboard.press('Escape'); await wait(200);
-  await page.keyboard.press('Control+z'); await wait(1000);
+  await page.keyboard.press('Escape'); await quiet(page);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.body.textContent.includes('Tail.X')), false, 'Ctrl+Z takes back only the typing');
   assert.strictEqual(await waveBlockText(page), two, 'and leaves the waveform alone');
-  await page.keyboard.press('Control+z'); await wait(1000);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await waveBlockText(page), one, 'from there Ctrl+Z steps back one gesture at a time');
 }, { md: WAVE_SHELL_MD });
 check('wave close: Esc peels layers before closing', DESKTOP, async (page) => {
   await openWave(page);
   const pops = () => page.evaluate(() => document.querySelectorAll('.ed-wave-overlay .ed-wave-pop').length);
   const esc = async (what) => {
-    await page.keyboard.press('Escape'); await wait(200);
+    await page.keyboard.press('Escape'); await quiet(page);
     assert.strictEqual(await waveOpen(page), true, 'Esc on ' + what + ' leaves the editor open');
   };
   for (const key of ['ed-wave-settings', 'ed-wave-brush-more', 'ed-wave-signal-menu', 'ed-wave-export-menu']) {
-    await page.locator('[data-focus-key="' + key + '"]').click(); await wait(200);
+    await page.locator('[data-focus-key="' + key + '"]').click(); await quiet(page);
     assert.strictEqual(await pops(), 1, 'guard: ' + key + ' opened its popover');
     await esc(key);
     assert.strictEqual(await pops(), 0, 'Esc closes ' + key + '\'s popover');
@@ -2705,9 +2805,9 @@ check('wave close: Esc peels layers before closing', DESKTOP, async (page) => {
   // A run of cycles: its toolbar, and the 電位 grid on it.
   await page.locator('.ed-wave-overlay .ed-wave-layer').focus();
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('Shift+ArrowRight'); await page.keyboard.press('Shift+ArrowRight'); await wait(200);
+  await page.keyboard.press('Shift+ArrowRight'); await page.keyboard.press('Shift+ArrowRight'); await quiet(page);
   assert.ok((await rangeBar(page)) !== null, 'guard: the run raised its toolbar');
-  await page.locator('[data-focus-key="ed-wave-range-level"]').click(); await wait(200);
+  await page.locator('[data-focus-key="ed-wave-range-level"]').click(); await quiet(page);
   assert.strictEqual(await pops(), 1, 'guard: 電位 opened its grid');
   await esc('the 電位 grid');
   assert.strictEqual(await pops(), 0, 'Esc closes the 電位 grid first');
@@ -2717,27 +2817,27 @@ check('wave close: Esc peels layers before closing', DESKTOP, async (page) => {
   assert.strictEqual(await overlayAttr(page, 'data-wave-lane-range'), '1,1', 'the cursor cell stays selected');
   assert.strictEqual(await focusKey(page), 'canvas', 'with the keyboard on the canvas');
   // The shortcut card.
-  await page.keyboard.press('?'); await wait(200);
+  await page.keyboard.press('?'); await quiet(page);
   assert.ok((await shortcutCard(page)) !== null, 'guard: ? opened the card');
   await esc('the shortcut card');
   assert.strictEqual(await shortcutCard(page), null, 'Esc closes the card');
   // A pick started with A, then the resident dots.
-  await page.keyboard.press('a'); await wait(150);
+  await page.keyboard.press('a'); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'picking', 'guard: A started a pick');
   await esc('a pick');
   assert.strictEqual(await overlayAttr(page, 'data-wave-edgemode'), 'idle', 'Esc drops the pick');
-  await page.locator('[data-focus-key="ed-wave-edge-arm"]').click(); await wait(150);
+  await page.locator('[data-focus-key="ed-wave-edge-arm"]').click(); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-dots'), 'all', 'guard: 關聯線 keeps the dots up');
   await esc('the resident dots');
   assert.strictEqual(await overlayAttr(page, 'data-wave-dots'), 'near', 'Esc turns them off');
   // Nothing left: Esc closes.
-  await page.keyboard.press('Escape'); await wait(600);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await waveOpen(page), false, 'with nothing open, Esc closes the editor');
 }, { md: WAVE_RANGE_MD });
 check('wave help: ? opens the shortcut card and Esc closes it', DESKTOP, async (page) => {
   await openWave(page);
   await page.locator('.ed-wave-overlay .ed-wave-layer').focus();
-  await page.keyboard.press('?'); await wait(200);
+  await page.keyboard.press('?'); await quiet(page);
   const card = await shortcutCard(page);
   assert.ok(card !== null, '? on the canvas opens the shortcut card');
   assert.deepStrictEqual(card.groups.map((g) => g.title), ['畫波形', '訊號', '關聯線與標註', '整張圖與檔案'], 'four groups (spec 4.8)');
@@ -2751,7 +2851,7 @@ check('wave help: ? opens the shortcut card and Esc closes it', DESKTOP, async (
   assert.ok(card.dx <= 2 && card.dy <= 2, 'the card sits in the middle of the editor ' + JSON.stringify(card));
   assert.strictEqual(card.onTop, true, 'nothing covers it');
   assert.strictEqual(card.focusIn, true, 'the keyboard is in the card');
-  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await shortcutCard(page), null, 'Esc closes the card');
   assert.strictEqual(await waveOpen(page), true, 'and only the card');
   assert.strictEqual(await focusKey(page), 'canvas', 'the keyboard goes back to the canvas');
@@ -2765,9 +2865,9 @@ check('wave help: ? opens the shortcut card and Esc closes it', DESKTOP, async (
   });
   assert.ok(help !== null && help.onTop, 'the hint bar has its help button and it takes a press ' + JSON.stringify(help));
   assert.strictEqual(help.text, '? 全部快捷鍵');
-  await page.mouse.click(help.x, help.y); await wait(200);
+  await page.mouse.click(help.x, help.y); await quiet(page);
   assert.ok((await shortcutCard(page)) !== null, 'the help button opens the card');
-  await page.keyboard.press('Escape'); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await shortcutCard(page), null, 'Esc closes it');
   assert.strictEqual(await focusKey(page), 'ed-wave-hint-help', 'and the keyboard is back on the help button');
   // Not while composing, and not in a text field.
@@ -2776,10 +2876,10 @@ check('wave help: ? opens the shortcut card and Esc closes it', DESKTOP, async (
     const layer = document.querySelector('.ed-wave-overlay .ed-wave-layer');
     layer.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true, isComposing: true }));
   });
-  await wait(150);
+  await quiet(page);
   assert.strictEqual(await shortcutCard(page), null, '? while composing opens nothing');
-  await page.locator('[data-focus-key="ed-wave-settings"]').click(); await wait(200);
-  await page.keyboard.type('?'); await wait(150);
+  await page.locator('[data-focus-key="ed-wave-settings"]').click(); await quiet(page);
+  await page.keyboard.type('?'); await quiet(page);
   assert.strictEqual(await shortcutCard(page), null, '? typed in a text field opens nothing');
   assert.strictEqual(await page.evaluate(() => document.querySelector('[data-focus-key="ed-wave-set-head"]').value), '?', 'it is typed');
 }, { md: WAVE_SHELL_MD });
@@ -2835,9 +2935,9 @@ check('wave help: the notice toast never covers the hint bar', { width: 1366, he
 check('wave close: the whole-session undo is one step either way, and the stack stays linear', DESKTOP, async (page) => {
   // T: an ordinary edit made BEFORE the session.
   const tail = page.locator('.ed-block[data-block-type="paragraph"]', { hasText: 'Tail.' });
-  await tail.click(); await page.keyboard.press('End'); await page.keyboard.type('X'); await wait(100);
-  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await wait(800);
-  await page.keyboard.press('Escape'); await wait(200);
+  await tail.click(); await page.keyboard.press('End'); await page.keyboard.type('X'); await quiet(page);
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await quiet(page);
+  await page.keyboard.press('Escape'); await quiet(page);
   const hasT = () => page.evaluate(() => document.body.textContent.includes('Tail.X'));
   assert.strictEqual(await hasT(), true, 'guard: T landed');
   const before = await waveBlockText(page);
@@ -2846,20 +2946,20 @@ check('wave close: the whole-session undo is one step either way, and the stack 
   await paintCell(page, 'x', 1, 3);
   await paintCell(page, '1', 1, 4);
   const painted = await sourceNow(page);
-  await page.locator('.ed-wave-close').click(); await wait(1000);
-  await page.keyboard.press('Control+z'); await wait(1000);
+  await page.locator('.ed-wave-close').click(); await quiet(page);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await waveBlockText(page), before, 'Ctrl+Z: the original drawing');
   assert.strictEqual(await hasT(), true, 'and T is still there');
-  await page.keyboard.press('Control+z'); await wait(1000);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await hasT(), false, 'Ctrl+Z again: T is undone');
   assert.strictEqual(await waveBlockText(page), before, 'and the drawing stays reverted (no ping-pong)');
   // Disk now holds neither T nor the drawing; from here every redo is unsaved work.
-  await page.keyboard.press('Control+s'); await wait(900);
+  await pressSave(page);
   assert.strictEqual(await page.evaluate(() => window.__edTestWaveState().dirty), false, 'guard: saved');
-  await page.keyboard.press('Control+y'); await wait(1000);
+  await page.keyboard.press('Control+y'); await quiet(page);
   assert.strictEqual(await hasT(), true, 'Ctrl+Y: T is back');
   assert.strictEqual(await waveBlockText(page), before, 'and only T');
-  await page.keyboard.press('Control+y'); await wait(1000);
+  await page.keyboard.press('Control+y'); await quiet(page);
   assert.strictEqual(await waveBlockText(page), painted, 'Ctrl+Y again: the whole drawing, as one step');
   assert.strictEqual(await hasT(), true, 'T stays');
   assert.strictEqual(await page.evaluate(() => window.__edTestWaveState().dirty), true,
@@ -2870,15 +2970,15 @@ check('wave close: an open raw editor\'s typing is committed before the whole-se
   await paintCell(page, '1', 1, 1);
   await paintCell(page, 'x', 1, 3);
   const painted = await sourceNow(page);
-  await page.locator('.ed-wave-close').click(); await wait(1000);
+  await page.locator('.ed-wave-close').click(); await quiet(page);
   assert.strictEqual((await noticeToast(page) || {}).text, '波形已更新（2 處修改）· Ctrl+Z 整段復原', 'guard: the offer was made');
   const para = page.locator('.ed-block[data-block-type="paragraph"]').last();
-  await para.hover(); await wait(200);
-  await para.locator('.ed-handle').click(); await wait(300);
+  await para.hover(); await quiet(page);
+  await para.locator('.ed-handle').click(); await quiet(page);
   await page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent.trim() === 'MD 原始碼').click());
   await page.waitForSelector('textarea.ed-raw');
-  await page.locator('textarea.ed-raw').press('End'); await page.keyboard.type(' RAW'); await wait(100);
-  await page.locator('.ed-toolbar [data-ed-tb="undo"]').click(); await wait(1200);
+  await page.locator('textarea.ed-raw').press('End'); await page.keyboard.type(' RAW'); await quiet(page);
+  await page.locator('.ed-toolbar [data-ed-tb="undo"]').click(); await quiet(page);
   assert.strictEqual(await waveBlockText(page), painted,
     '↶ with uncommitted raw typing: the typing is the newer change, so the drawing stays');
 }, { md: WAVE_SHELL_MD });
@@ -2888,30 +2988,30 @@ check('wave help: a paint drag has its own hint, and Esc cancels it', DESKTOP, a
   const b = await cellPress(page, 1, 3);
   const lanes0 = await sourceNow(page);
   await page.mouse.move(a.x, a.y); await page.mouse.down();
-  await page.mouse.move(b.x, b.y, { steps: 4 }); await wait(150);
+  await page.mouse.move(b.x, b.y, { steps: 4 }); await quiet(page);
   assert.strictEqual(await hintText(page), '放開就塗上這一段；Esc 取消', 'mid-drag');
-  await page.keyboard.press('Escape'); await wait(150);
-  await page.mouse.up(); await wait(300);
+  await page.keyboard.press('Escape'); await quiet(page);
+  await page.mouse.up(); await quiet(page);
   assert.strictEqual(await waveOpen(page), true, 'Esc cancelled the drag, not the editor');
   assert.strictEqual(await sourceNow(page), lanes0, 'and nothing was painted');
 }, { md: WAVE_SHELL_MD });
 check('wave menus: arrow keys move within a menu', DESKTOP, async (page) => {
   await openWave(page);
-  await page.locator('[data-focus-key="ed-wave-export-menu"]').click(); await wait(200);
+  await page.locator('[data-focus-key="ed-wave-export-menu"]').click(); await quiet(page);
   assert.strictEqual(await focusKey(page), 'ed-wave-export-copyimg', 'guard: the menu opens on its first item');
   const steps = [['ArrowDown', 'ed-wave-export-png'], ['ArrowDown', 'ed-wave-export-svg'], ['End', 'ed-wave-export-json'],
     ['ArrowDown', 'ed-wave-export-copyimg'], ['ArrowUp', 'ed-wave-export-json'], ['Home', 'ed-wave-export-copyimg']];
   for (const [key, want] of steps) {
-    await page.keyboard.press(key); await wait(60);
+    await page.keyboard.press(key); await quiet(page);
     assert.strictEqual(await focusKey(page), want, key + ' in the 匯出 menu');
   }
   assert.strictEqual(await waveOpen(page), true, 'the keys moved focus and nothing else');
-  await page.keyboard.press('Escape'); await wait(150);
-  await page.locator('[data-focus-key="ed-wave-signal-menu"]').click(); await wait(200);
+  await page.keyboard.press('Escape'); await quiet(page);
+  await page.locator('[data-focus-key="ed-wave-signal-menu"]').click(); await quiet(page);
   assert.strictEqual(await focusKey(page), 'ed-wave-signal-add', 'guard: 訊號 opens on 新增訊號');
-  await page.keyboard.press('ArrowDown'); await wait(60);
+  await page.keyboard.press('ArrowDown'); await quiet(page);
   assert.strictEqual(await focusKey(page), 'ed-wave-signal-blank', 'ArrowDown in the 訊號 menu');
-  await page.keyboard.press('ArrowDown'); await wait(60);
+  await page.keyboard.press('ArrowDown'); await quiet(page);
   assert.strictEqual(await focusKey(page), 'ed-wave-signal-add', 'and it wraps');
 }, { md: WAVE_SHELL_MD });
 // Four lanes, so wherever the title pushes the drawing, the press still lands on some lane.
@@ -3041,10 +3141,10 @@ check('save status: clean, dirty with save lit, then saved after Ctrl+S', DESKTO
   assert.strictEqual(s.state, 'clean'); assert.ok(s.text.includes('已儲存'), s.text); assert.strictEqual(s.role, 'status');
   const ed = page.locator('.ed-block[data-block-type="paragraph"] .ed-wys-armed').first();
   await ed.click(); await page.keyboard.press('End'); await page.keyboard.type(' more');
-  await page.locator('.ed-block[data-block-type="heading"]').last().click(); await wait(600);
+  await page.locator('.ed-block[data-block-type="heading"]').last().click(); await quiet(page);
   s = await st();
   assert.strictEqual(s.state, 'dirty'); assert.ok(s.text.includes('有未儲存的變更'), s.text); assert.strictEqual(s.pressed, 'true');
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s'); await wait(800);
+  await pressSave(page, process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
   s = await st();
   assert.strictEqual(s.state, 'clean');
   assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes('(https://example.com). more'), 'file saved');
@@ -3103,14 +3203,16 @@ check('messages: a notice sits at the bottom and goes away by itself', DESKTOP, 
 check('messages: after a notice fades, Esc still clears a block selection', DESKTOP, async (page) => {
   await refuseLastColumn(page);
   assert.ok(!!(await page.$('.ed-conflict[data-level="notice"]')), 'guard: the refusal notice appeared');
-  await page.keyboard.press('Escape'); await wait(200);   // closes the table menu if still open
-  await wait(4600);
+  await page.keyboard.press('Escape'); await quiet(page);   // closes the table menu if still open
+  // The notice's own fade: wait for it to be gone, then for the page to be still.
+  await until(() => page.evaluate(() => !!document.querySelector('.ed-conflict')), (there) => !there);
+  await quiet(page);
   assert.strictEqual(!!(await page.$('.ed-conflict')), false, 'notice gone');
   const paras = page.locator('.ed-block[data-block-type="paragraph"]');
-  await paras.nth(0).click({ modifiers: ['Shift'] }); await paras.nth(1).click({ modifiers: ['Shift'] }); await wait(300);
+  await paras.nth(0).click({ modifiers: ['Shift'] }); await paras.nth(1).click({ modifiers: ['Shift'] }); await quiet(page);
   const before = await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length);
   assert.ok(before >= 1, 'guard: a block selection exists ' + before);
-  await page.keyboard.press('Escape'); await wait(300);
+  await page.keyboard.press('Escape'); await quiet(page);
   const after = await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length);
   assert.strictEqual(after, 0, 'Esc cleared the selection after the notice faded');
 });
@@ -3178,15 +3280,20 @@ check('lists: clicking a checkbox checks the item and strikes its text', DESKTOP
 }, { md: '# Tasks\n\n- [ ] open item\n- [ ] other item\n' });
 check('external edit: not while the waveform editor is open, then right after it closes', DESKTOP, async (page, boot) => {
   const d = page.locator('.wavedrom-diagram').first();
-  await d.scrollIntoViewIfNeeded(); await wait(300);
+  await d.scrollIntoViewIfNeeded(); await quiet(page);
   const box = await d.boundingBox();
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
-  await wait(300);
-  await page.locator('.ed-wave-edit-btn').click(); await wait(800);
+  await quiet(page);
+  await page.locator('.ed-wave-edit-btn').click(); await quiet(page);
   assert.ok(!!(await page.$('.ed-wave-panel')), 'guard: the waveform editor is open');
   fs.writeFileSync(boot.mdPath, fs.readFileSync(boot.mdPath, 'utf8').replace('Second paragraph.', 'Second paragraph, edited outside.'));
-  await wait(12500);   // more than one 10s ping
+  // The page compares the file's mtime on its 10 s /api/ping: wait for the
+  // first ping SENT after the write (the one that can see it) to come back,
+  // then for whatever it would have set off.
+  const ping = await page.waitForRequest((r) => new URL(r.url()).pathname === '/api/ping', { timeout: 15000 });
+  await ping.response();
+  await quiet(page);
   const during = await page.evaluate(() => ({ open: !!document.querySelector('.ed-wave-panel'), seen: document.body.textContent.includes('edited outside') }));
   assert.deepStrictEqual(during, { open: true, seen: false }, 'no reload while the waveform editor is open');
   await page.locator('.ed-wave-close').click();
@@ -3218,8 +3325,8 @@ check('messages: a long error card uses the full 760px before it wraps', { width
   await page.route('**/api/save', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: long }) }));
   const ed = page.locator('.ed-block[data-block-type="paragraph"] .ed-wys-armed').first();
   await ed.click(); await page.keyboard.press('End'); await page.keyboard.type(' x');
-  await page.locator('.ed-block[data-block-type="heading"]').last().click(); await wait(500);
-  await page.keyboard.press('Control+s'); await wait(600);
+  await page.locator('.ed-block[data-block-type="heading"]').last().click(); await quiet(page);
+  await pressSave(page);
   const r = await page.evaluate(() => { const e = document.querySelector('.ed-conflict[data-level="error"]'); const q = e.getBoundingClientRect(); return { w: Math.round(q.width), mid: Math.round((q.left + q.right) / 2) }; });
   assert.strictEqual(r.w, 760, 'card width ' + JSON.stringify(r));
   assert.ok(Math.abs(r.mid - 400) <= 2, 'card centred ' + JSON.stringify(r));
@@ -3244,7 +3351,7 @@ check('tables: deleting the header row promotes the first body row', DESKTOP, as
 });
 check('tables: deleting the header of a header-only table removes the table', DESKTOP, async (page, boot) => {
   await tableMenu(page, 'row', page.locator('.ed-block[data-block-type="table"] thead tr'), '刪除列');
-  await wait(500);
+  await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-block[data-block-type="table"]').length), 0, 'table gone');
   const disk = await saveAndRead(page, boot);
   assert.strictEqual(disk, '# T\n\nBefore.\n\nAfter.\n');
@@ -3403,7 +3510,7 @@ check('table-menu: ↑↓ move, Enter runs, Esc closes', DESKTOP, async (page, b
   await openRowMenu(page, 'tbody tr:nth-child(1)');
   await page.keyboard.press('ArrowDown');
   assert.strictEqual((await teMenu(page)).cursor, '上方插入列');
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await wait(300);   // 下方插入列
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await quiet(page);   // 下方插入列
   assert.strictEqual(await tbodyRowCount(page), 3);
   await openRowMenu(page, 'tbody tr:nth-child(1)'); await page.keyboard.press('Escape');
   assert.strictEqual((await teMenu(page)).open, false);
@@ -3415,7 +3522,7 @@ check('table-menu: the alignment row is three keyboard stops; ←→ move within
   assert.deepStrictEqual(cursors, ['左側插入欄', '右側插入欄', '靠左', '置中', '靠右']);
   await page.keyboard.press('ArrowLeft');
   assert.strictEqual((await teMenu(page)).cursor, '置中');
-  await page.keyboard.press('Enter'); await wait(200);
+  await page.keyboard.press('Enter'); await quiet(page);
   const m = await teMenu(page);
   assert.deepStrictEqual([m.open, m.pressed, m.cursor], [true, '置中', '置中']);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
@@ -3427,9 +3534,9 @@ check('table-menu: the alignment row is three keyboard stops; ←→ move within
 }, { md: TBL_MD });
 check('table-menu: one menu insert is one undo step', DESKTOP, async (page) => {
   await openRowMenu(page, 'tbody tr:nth-child(1)');
-  await page.locator('.ed-te-menu button', { hasText: '下方插入列' }).click(); await wait(300);
+  await page.locator('.ed-te-menu button', { hasText: '下方插入列' }).click(); await quiet(page);
   assert.strictEqual(await tbodyRowCount(page), 3);
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await tbodyRowCount(page), 2);
 }, { md: TBL_MD });
 check('table-menu: 刪除欄 is red', DESKTOP, async (page) => {
@@ -3525,7 +3632,7 @@ check('table-bar: one bar click is one undo step', DESKTOP, async (page) => {
   await hoverFirstBodyCell(page);
   await clickAddBar(page, 'row');
   assert.strictEqual(await tbodyRowCount(page), 4);
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await tbodyRowCount(page), 3);
 }, { md: TBL_MD });
 check('table-bar: on a wide scrolled table the right bar sits at the visible right edge', DESKTOP, async (page) => {
@@ -3539,7 +3646,7 @@ check('table-bar: on a wide scrolled table the right bar sits at the visible rig
 }, { md: '# D\n\n' + '| ' + Array.from({ length: 14 }, (_, i) => 'column_header_' + i).join(' | ') + ' |\n|' + '---|'.repeat(14) + '\n| ' + Array.from({ length: 14 }, () => 'cell_value_long').join(' | ') + ' |\n' });
 check('table-tab: Tab in the last cell adds a row; Shift+Tab in the first cell still leaves', DESKTOP, async (page, boot) => {
   await page.locator('.ed-block[data-block-type="table"] tbody tr:last-child td:last-child').click();
-  await page.keyboard.press('Tab'); await wait(200);
+  await page.keyboard.press('Tab'); await quiet(page);
   assert.strictEqual(await tbodyRowCount(page), 3);
   await page.keyboard.type('n');
   await page.locator('.ed-block[data-block-type="table"] thead th').first().click();
@@ -3549,10 +3656,10 @@ check('table-tab: Tab in the last cell adds a row; Shift+Tab in the first cell s
 }, { md: TBL_MD });
 check('table-tab: the row Tab adds is one undo step', DESKTOP, async (page) => {
   await page.locator('.ed-block[data-block-type="table"] tbody tr:last-child td:last-child').click();
-  await page.keyboard.press('Tab'); await wait(200);
+  await page.keyboard.press('Tab'); await quiet(page);
   const r = await page.evaluate(() => ({ rows: document.querySelectorAll('.ed-block[data-block-type="table"] tbody tr').length, inNewFirstCell: document.activeElement === document.querySelector('.ed-block[data-block-type="table"] tbody tr:last-child td:first-child') }));
   assert.deepStrictEqual(r, { rows: 3, inNewFirstCell: true });
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await tbodyRowCount(page), 2);
 }, { md: TBL_MD });
 
@@ -3623,7 +3730,7 @@ check('mixed delete: across two lists, the survivors join', DESKTOP, async (page
   await gutterMenu(page, await blockByText(page, 'Mid'), '刪除');
   assert.strictEqual(await noticeText(page), null, 'no refusal');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- a1\n- b2\n');
-  await page.keyboard.press('Control+z'); await wait(600);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- a1\n- a2\n\nMid.\n\n- b1\n- b2\n', 'one undo step restores it all');
 }, { md: '# D\n\n- a1\n- a2\n\nMid.\n\n- b1\n- b2\n' });
 check('mixed delete: items of two adjacent lists', DESKTOP, async (page, boot) => {

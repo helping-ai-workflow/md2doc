@@ -6828,7 +6828,17 @@ async function main() {
     assert.strictEqual(sent, 1,
       'N5-two-saves 前提失敗：第一個 /api/save 要真的送出去。0 = Ctrl+S 沒送出' +
       '存檔請求。Got ' + sent);
-    const diskAfterFirst = fs.readFileSync(ctx.mdPath, 'utf8');
+    // `__saveSent` counts the page's fetch() call, not the server's write: on
+    // a loaded CI runner the file was read before the request had reached the
+    // server (PR #137, twice in a row). Wait for the write itself, by the
+    // file's bytes, bounded well inside the 2.5 s the first reply is held, so
+    // the read still happens while that reply is out; then assert on what was
+    // read, so a wrong guess prints the real bytes.
+    let diskAfterFirst = fs.readFileSync(ctx.mdPath, 'utf8');
+    for (const t0 = Date.now(); diskAfterFirst === '# Doc\n\nAlpha paragraph.\n' && Date.now() - t0 < 2000;) {
+      await new Promise((r) => setTimeout(r, 25)); // the poll interval
+      diskAfterFirst = fs.readFileSync(ctx.mdPath, 'utf8');
+    }
     assert.strictEqual(diskAfterFirst, '# Doc\n\nAlpha paragraph. FIRST\n',
       'N5-two-saves 前提失敗：第一個請求已經把檔案寫出去了（回覆只是還沒到），' +
       'got ' + JSON.stringify(diskAfterFirst));
