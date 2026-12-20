@@ -18162,7 +18162,11 @@ check('v3240 outline: a renamed heading and a new one show in the TOC, and their
   await focusSurface(page, para2, para2.length);
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('## Brand new'); await renderIdle(page);
-  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page); await quiet(page);
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
+  // The outline refreshes on its own debounce (OUTLINE_REFRESH_MS) after the
+  // render lands: wait for the new row, then for a still page.
+  await until(() => page.evaluate(() => Array.from(document.querySelectorAll('.toc > .toc-list a')).map((a) => a.textContent).includes('Brand new')), Boolean);
+  await quiet(page);
   const rows = await page.evaluate(() => Array.from(document.querySelectorAll('.toc > .toc-list a')).map((a) => a.textContent));
   assert.deepStrictEqual(rows, ['Sec 1', 'Sec 2 renamed', 'Brand new', 'Sec 3', 'Sec 4', 'Sec 5', 'Sec 6', 'Sec 7', 'Sec 8']);
   await page.locator('.toc a', { hasText: 'Brand new' }).click(); await quiet(page);
