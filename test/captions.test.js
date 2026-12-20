@@ -72,7 +72,10 @@ check('reader and edit renders: caption paragraphs carry the caption class; edit
   const reader = await renderMarkdown(md, src, {});
   assert.deepStrictEqual(reader.bodyHtml.match(/<p class="md-caption[^"]*">[^<]*/g),
     ['<p class="md-caption md-caption-above">表 1：欄位', '<p class="md-caption md-caption-below">圖 2：狀態機']);
-  assert.ok(!/請輸入說明|data-cap=/.test(reader.html), 'the reader page carries no placeholder');
+  // No element of the reader page is marked for a placeholder, and the words
+  // never appear (the shared dark-mode CSS names the edit page's selector).
+  assert.ok(!/<[^>]+\sdata-cap="/.test(reader.html) && !/請輸入說明|ed-cap-slot"/.test(reader.html.replace(/<style[\s\S]*?<\/style>/g, '')),
+    'the reader page carries no placeholder');
   const edit = await renderMarkdown(md, src, { editMode: true, partsOnly: true });
   const caps = edit.parts.map((p) => (p.match(/data-block-type="(\w+)"[^>]*?data-cap="(\w+)" data-cap-n="(\d+)"/) || []).slice(1).join(':')).filter(Boolean);
   assert.deepStrictEqual(caps, ['paragraph:fig:1', 'table:tab:2']);
