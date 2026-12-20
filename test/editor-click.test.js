@@ -9144,7 +9144,7 @@ for (const [label, surface, wantOpen] of [
     await page.evaluate(() => { window.__ffOpened = []; window.open = (u) => { window.__ffOpened.push(String(u)); return null; }; });
     const href = await page.evaluate((s) => { const el = [...document.querySelectorAll('.ed-wys-armed')].find((e) => e.textContent === s); const a = el && el.querySelector('a'); return a ? a.getAttribute('href') : null; }, surface);
     assert.ok(href, 'guard: the link is on screen with an href');
-    await focusSurface(page, surface, surface.indexOf(' ') + 2); await quiet(page);
+    await focusSurface(page, surface, surface.indexOf(' ') + 2); await until(() => linkCard(page), (c) => c.open); // the card's own LINK_CARD_DELAY
     assert.strictEqual((await linkCard(page)).open, true, 'guard: the card is up');
     await page.click('.ed-linkcard button:has-text("開啟")'); await quiet(page);
     const opened = await page.evaluate(() => window.__ffOpened);
