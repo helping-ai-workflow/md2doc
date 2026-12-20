@@ -82,7 +82,11 @@ function trackRenders(page) {
       return p.startsWith('/api/') && p !== '/api/render' && p !== '/api/alive' && p !== '/api/ping' && p !== '/api/update/status';
     } catch (e) { return false; }
   };
-  page.on('request', (r) => { if (isRender(r)) { c.n++; c.total++; } if (isAction(r)) { c.api++; c.apiTotal++; } });
+  const isSave = (r) => { try { return new URL(r.url()).pathname === '/api/save'; } catch (e) { return false; } };
+  c.saves = 0; c.savesDone = 0;
+  page.on('request', (r) => { if (isRender(r)) { c.n++; c.total++; } if (isAction(r)) { c.api++; c.apiTotal++; } if (isSave(r)) c.saves++; });
+  page.on('requestfinished', (r) => { if (isSave(r)) c.savesDone++; });
+  page.on('requestfailed', (r) => { if (isSave(r)) c.savesDone++; });
   page.on('requestfinished', (r) => { if (isRender(r)) c.n--; if (isAction(r)) c.api--; });
   page.on('requestfailed', (r) => { if (isRender(r)) c.n--; if (isAction(r)) c.api--; });
 }
@@ -192,6 +196,53 @@ async function until(read, ok, ms) {
   }
 }
 
+// routeLive(page, who): a page.route() just installed is intercepting. R51
+// (v3.17.0 probe, 7 reds in ~600 runs): `await page.route()` returns before the
+// browser starts intercepting, and a fetch the page makes in that gap goes
+// straight to the server (no request event on the node side). A render a check
+// meant to fail or hold then went through: K1's "the first render failed" read
+// 0 on #140's CI. A probe request proves the routes are live; every route
+// helper below and every inline route a check leans on ends with it.
+async function routeLive(page, who) {
+  let live = false;
+  await page.route('**/__route-live', (route) => { live = true; return route.fulfill({ status: 204, body: '' }); });
+  for (let i = 0; i < 100 && !live; i++) {
+    await page.evaluate(() => fetch('/__route-live').catch(() => {}));
+    if (!live) await wait(20); // the probe's poll interval
+  }
+  assert.ok(live, (who || 'routeLive') + ': route interception never went live');
+}
+
+// renderSent(page, t0, k): the page has sent at least k /api/render requests
+// since renderTotal(page) read t0 (the request event fires when the page
+// fetches, routed or not). For "let the render go out" before a press meant to
+// land while it is held: a fixed 100 ms could pass before the commit's fetch.
+async function renderSent(page, t0, k) {
+  const got = await until(() => renderTotal(page) - t0, (n) => n >= (k || 1));
+  assert.ok(got >= (k || 1), 'renderSent: ' + got + ' of ' + (k || 1) + ' render(s) sent');
+  return got;
+}
+
+// failureShown(page): a render the check failed on purpose has come back and
+// the page says so (the error card), then everything it set off is done. Was
+// wait(1500) + renderIdle: the failing request could reach node after
+// renderIdle() looked, and the route holds it 800 ms.
+async function failureShown(page) {
+  await until(() => page.evaluate(() => !!document.querySelector('.ed-conflict[data-level="error"]')), Boolean);
+  await quiet(page);
+}
+
+// saveLanded(page, s0): a save sent since savesSent(page) read s0 has been
+// answered, then the page is quiet. For a Ctrl+S that the page sends only
+// after a render lands (it queues the save behind the write).
+const savesSent = (page) => renderCounters.get(page).saves;
+async function saveLanded(page, s0) {
+  const c = renderCounters.get(page);
+  const v = await until(() => ({ sent: c.saves - s0, done: c.savesDone }), (x) => x.sent >= 1 && c.savesDone >= c.saves);
+  assert.ok(v.sent >= 1, 'saveLanded: no save was sent');
+  await quiet(page);
+}
+
 // Every `/api/render` request the page has made so far (never decremented).
 function renderTotal(page) { return renderCounters.get(page).total; }
 // An upload (`action`) and the render that lands its result. The page reads
@@ -217,6 +268,7 @@ async function uploadThenRender(page, stem, action) {
 // which a commit is in flight, made wide enough that no keystroke can miss it.
 async function delayRender(page, ms) {
   await page.route('**/api/render', async (route) => { await wait(ms); await route.continue(); });
+  await routeLive(page, 'delayRender');
 }
 // Holds every `/api/render` until the row calls release(): the window in
 // which a commit is in flight, closed by the test, never by a clock. Paired with
@@ -253,6 +305,7 @@ async function holdRenders(page, fail) {
     if (fail) { failed++; await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
     await route.continue();
   });
+  await routeLive(page, 'holdRenders');
   return { held: () => held, failed: () => failed, release() { open = true; release(); } };
 }
 // `/api/render` fetches the page has out right now (holdRenders()'s probe).
@@ -444,7 +497,7 @@ async function pressCamera(page) {
   if (page.viewportSize().width <= 1080) {
     await pressToolbar(page, 'outline');
     await page.waitForFunction(() => document.body.hasAttribute('data-sidebar-open'));
-    await wait(300);   // the drawer's slide-in
+    await settle(page);   // the drawer's slide-in, read inside rAF until no animation runs
   }
   await page.locator('.reader-sidebar #capture-mode-toggle').click();
 }
@@ -3332,7 +3385,20 @@ check('messages: a long error card uses the full 760px before it wraps', { width
   assert.ok(Math.abs(r.mid - 400) <= 2, 'card centred ' + JSON.stringify(r));
 });
 
-const saveAndRead = async (page, boot) => { await page.keyboard.press('Control+s'); await wait(900); return fs.readFileSync(boot.mdPath, 'utf8'); };
+// Ctrl+S, then the file: waited for by the save the key starts (it can be
+// held until a render or held keys land, so "nothing out" right after the key
+// proves nothing) and its answer, then a quiet page. Was a fixed 900 ms. A
+// Ctrl+S that sends no save within 5 s is noted in the log (so such a caller is
+// found) and the file is read as it is.
+const saveAndRead = async (page, boot) => {
+  const c = renderCounters.get(page);
+  const s0 = c.saves;
+  await page.keyboard.press('Control+s');
+  const v = await until(() => ({ sent: c.saves - s0, open: c.saves - c.savesDone }), (x) => x.sent >= 1 && x.open === 0, 5000);
+  if (v.sent < 1) console.log('note saveAndRead: Ctrl+S sent no save within 5 s');
+  await quiet(page);
+  return fs.readFileSync(boot.mdPath, 'utf8');
+};
 check('tables: deleting every body row leaves a header-only table', DESKTOP, async (page, boot) => {
   for (let i = 0; i < 2; i++) await tableMenu(page, 'row', page.locator('.ed-block[data-block-type="table"] tbody tr').first(), '刪除列');
   const r = await page.evaluate(() => ({ rows: document.querySelectorAll('.ed-block[data-block-type="table"] tbody tr').length, notice: !!document.querySelector('.ed-conflict') }));
@@ -3669,14 +3735,30 @@ const blockByText = (page, text) => page.evaluate((t) => {
   const b = [...document.querySelectorAll('.ed-block')].find((x) => (x.textContent || '').includes(t));
   return b ? '.ed-block[data-block-id="' + b.getAttribute('data-block-id') + '"]' : null;
 }, text);
+// ⠿ → `path` on the block `sel`. Each step waits for what it opens (the menu,
+// a submenu's next label). After the last pick: a caller that opened the menu
+// while a render was out is pressing during that flight on purpose
+// (gutter-settle, R100): the pick returns once the page is still (settle), and
+// the caller says what it waits for next; any other caller gets quiet(), the
+// pick's own render landed, as the old fixed 500 ms hoped. Was 150 / 300 /
+// 500 ms sleeps.
 const gutterMenu = async (page, sel, path) => {
-  await page.hover(sel); await wait(150);
-  await page.click(sel + ' > .ed-handle'); await wait(300);
+  const inFlight = rendersOut(page) > 0;
+  await page.hover(sel); await settle(page);
+  await page.click(sel + ' > .ed-handle');
+  await page.waitForSelector('.ed-handle-menu-btn', { state: 'visible', timeout: 5000 });
+  await settle(page);
   const steps = Array.isArray(path) ? path : [path];
-  for (const label of steps) {
+  for (let i = 0; i < steps.length; i++) {
+    const label = steps[i];
     await page.evaluate((l) => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent.trim() === l || b.textContent.trim().startsWith(l + ' ')).click(), label);
-    await wait(500);
+    if (i < steps.length - 1) {
+      // A submenu step: the next label is drawn before it is pressed.
+      await until(() => page.evaluate((l) => [...document.querySelectorAll('.ed-handle-menu-btn')].some((b) => b.getClientRects().length && (b.textContent.trim() === l || b.textContent.trim().startsWith(l + ' '))), steps[i + 1]), Boolean, 5000);
+      await settle(page);
+    }
   }
+  if (inFlight) await settle(page); else await quiet(page);
 };
 const noticeText = (page) => page.evaluate(() => (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || null);
 const WRAP_MD = '# D\n\n- alpha is a long item\n  that wraps onto a second line\n- bravo\n';
@@ -3912,8 +3994,8 @@ check('loose lists: Enter starts a new item that keeps the spacing', DESKTOP, as
 }, { md: LOOSE_MD });
 check('loose lists: Tab nests an item', DESKTOP, async (page, boot) => {
   await liText(page, 'charlie').click(); await page.keyboard.press('End');
-  await page.keyboard.press('Tab'); await wait(400);
-  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await wait(600);
+  await page.keyboard.press('Tab'); await quiet(page);
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no refusal');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- alpha\n\n- bravo\n\n  - charlie\n');
 }, { md: LOOSE_MD });
@@ -4293,13 +4375,7 @@ const failFirstRender = async (page) => {
   // goes straight to the server (HTTP 200, no request event on the node side),
   // so the render the check meant to fail succeeds and no card ever comes. The
   // product was right every time. A probe request proves interception is live.
-  let live = false;
-  await page.route('**/__route-live', (route) => { live = true; return route.fulfill({ status: 204, body: '' }); });
-  for (let i = 0; i < 100 && !live; i++) {
-    await page.evaluate(() => fetch('/__route-live').catch(() => {}));
-    if (!live) await wait(20);
-  }
-  assert.ok(live, 'failFirstRender: route interception never went live');
+  await routeLive(page, 'failFirstRender');
 };
 check('enter-type: keys typed before a second click stay where they were typed', DESKTOP, async (page, boot) => {
   await delayRender(page, 800);
@@ -4447,7 +4523,7 @@ check('enter-type: one Ctrl+Z undoes a replayed word', DESKTOP, async (page) => 
   await page.keyboard.press('Enter'); await page.keyboard.type('new');
   await renderIdle(page);
   assert.deepStrictEqual(await liTexts(page), ['alpha', 'bravo', 'new', 'charlie'], 'guard: the word was replayed');
-  await page.keyboard.press('Control+z'); await wait(300);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.deepStrictEqual(await liTexts(page), ['alpha', 'bravo', '', 'charlie']);
 }, { md: TIGHT_MD });
 
@@ -5894,6 +5970,7 @@ const failRenders = async (page, n) => {
     await wait(800);
     await route.fulfill({ status: 500, body: '{}' });
   });
+  await routeLive(page, 'failRenders');
 };
 for (const [kind, md, want] of [
   ['tight', TIGHT_MD, '# D\n\n- alpha\n- bravo\n- new\n- charlie\n'],
@@ -6701,7 +6778,7 @@ check('failed-render: a real paragraph emptied to "/h2" whose render fails keeps
   await emptyAlphaTo(page, '/h2');
   await failFirstRender(page);
   await page.keyboard.press('Enter'); await page.keyboard.type('Sub');
-  await wait(1500); await renderIdle(page);
+  await failureShown(page);
   assert.strictEqual(await errorCardUp(page), true, 'the failure is shown');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:/h2Sub', 'paragraph:Omega.'], 'the screen keeps what was typed, in order');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\n/h2Sub\n\nOmega.\n', 'screen = file, nothing typed inside Alpha.');
@@ -6903,7 +6980,7 @@ check('failed-render: ＋ 待辦清單 under a list item keeps the paragraph and
   await page.keyboard.type('todo');
   await failFirstRender(page);
   await page.keyboard.press('Enter'); await page.keyboard.type('x');
-  await wait(1500); await renderIdle(page);
+  await failureShown(page);
   assert.strictEqual(await errorCardUp(page), true, 'the failure is shown');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'li:alpha', 'li:bravo', '~paragraph:todox', 'paragraph:Omega.'], 'the paragraph and what was typed stay');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\n- alpha\n- bravo\n\ntodox\n\nOmega.\n', 'screen = file');
@@ -6925,7 +7002,7 @@ for (const [label, q, n1, n2] of [
     await page.keyboard.type(q);
     await failFirstRender(page);
     await page.keyboard.press('Enter'); await page.keyboard.type('x');
-    await wait(1500); await renderIdle(page);
+    await failureShown(page);
     assert.strictEqual(await errorCardUp(page), true, 'the failure is shown');
     assert.deepStrictEqual(await blockList(page), ['heading:D', 'li:alpha', '~paragraph:' + q + 'x', 'li:bravo', 'paragraph:Omega.'],
       'no provisional item: the paragraph and its text, between the items');
@@ -6937,7 +7014,7 @@ for (const [label, q, n1, n2] of [
     await page.keyboard.type(q);
     await failFirstRender(page);
     await page.keyboard.press('Enter'); await page.keyboard.type('x');
-    await wait(1500); await renderIdle(page);
+    await failureShown(page);
     assert.strictEqual(await errorCardUp(page), true, 'the failure is shown');
     assert.deepStrictEqual(await blockList(page), ['heading:D', 'li:alpha', 'li:bravo', '~paragraph:' + q + 'x', 'paragraph:Omega.'],
       'no provisional item: the paragraph and its text, below the list');
@@ -7065,9 +7142,9 @@ check('failed-render: a shortcut whose render fails keeps the literal and the ke
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await failFirstRender(page);
   // The failing render's request can reach node after renderIdle() looked
-  // (measured once in a full run: the card was not up yet), so the 800 ms the
-  // route holds it is waited out first, as the R51 checks below do.
-  await page.keyboard.type('## Ti'); await wait(1500); await renderIdle(page);
+  // (measured once in a full run: the card was not up yet), so the check waits
+  // for the failure itself, the card (failureShown).
+  await page.keyboard.type('## Ti'); await failureShown(page);
   assert.strictEqual(await errorCardUp(page), true, 'the conversion was tried and its render failed');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:## Ti', 'paragraph:Omega.']);
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n\\## Ti\n\nOmega.\n');
@@ -7076,9 +7153,9 @@ check('failed-render: a shortcut at the start of a real paragraph whose render f
   await focusSurface(page, 'Omega.', 0);
   await failFirstRender(page);
   // The failing render's request can reach node after renderIdle() looked
-  // (measured once in a full run: the card was not up yet), so the 800 ms the
-  // route holds it is waited out first, as the R51 checks below do.
-  await page.keyboard.type('## Ti'); await wait(1500); await renderIdle(page);
+  // (measured once in a full run: the card was not up yet), so the check waits
+  // for the failure itself, the card (failureShown).
+  await page.keyboard.type('## Ti'); await failureShown(page);
   assert.strictEqual(await errorCardUp(page), true, 'the conversion was tried and its render failed');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:## TiOmega.']);
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n\\## TiOmega.\n');
@@ -7302,7 +7379,7 @@ for (const [typed, shown, file] of [
   check('failed-render: a "' + typed + '" shortcut whose render fails keeps the literal and the keys after it', DESKTOP, async (page, boot) => {
     await newParaBelowAlpha(page);
     await failFirstRender(page);
-    await page.keyboard.type(typed); await wait(1500); await renderIdle(page);
+    await page.keyboard.type(typed); await failureShown(page);
     assert.strictEqual(await errorCardUp(page), true, 'the conversion was tried and its render failed');
     assert.strictEqual(await rawBox(page), null, 'no raw box');
     assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:' + shown, 'paragraph:Omega.']);
@@ -7780,6 +7857,7 @@ check('link-paste: a real Ctrl+Shift+V of a copied URL over a cell selection pas
 const slowFirstRender = async (page) => {
   let n = 0;
   await page.route('**/api/render', async (route) => { await wait(n++ === 0 ? 1500 : 100); await route.continue(); });
+  await routeLive(page, 'slowFirstRender');
 };
 check('render-guard: Ctrl+Z during a slow split render leaves screen = file = original', DESKTOP, async (page, boot) => {
   await slowFirstRender(page);
@@ -7844,6 +7922,7 @@ const scriptRenders = async (page, holds, fails) => {
     if (fails[k]) await route.fulfill({ status: 500, body: '{}' });
     else await route.continue();
   });
+  await routeLive(page, 'scriptRenders');
 };
 const allBlocksHaveIds = (page) => page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].every((b) => b.getAttribute('data-block-id') !== null));
 // The reviewer's probe (review-b5 C1): the split's render lands but is
@@ -8003,11 +8082,14 @@ for (const typed of ['', ' ab']) {
     await scriptRenders(page, [2000, 300], [false, false]);
     const t0 = renderTotal(page);
     await focusSurface(page, 'Bravo paragraph text.', 5); await page.keyboard.press('Enter');
-    await wait(100); await page.keyboard.press('Control+z');
-    await wait(500);
+    await renderSent(page, t0, 1); await page.keyboard.press('Control+z');
+    // The undo's render (300 ms) has landed and the split's (2000 ms) is still out.
+    const mid = await until(() => ({ sent: renderTotal(page) - t0, out: rendersOut(page) }), (v) => v.sent >= 2 && v.out === 1);
+    assert.deepStrictEqual(mid, { sent: 2, out: 1 }, 'guard: the late render alone is out');
     await openQuoteBox(page);
     assert.strictEqual(await rawOpen(page), false, 'no box opens while the late render is out');
-    await renderIdle(page); await wait(300); await renderIdle(page);
+    assert.strictEqual(rendersOut(page), 1, 'guard: still out when the box was asked for');
+    await quiet(page);
     assert.strictEqual(renderTotal(page) - t0, 2, 'two renders, no redraw');
     assert.strictEqual((await rawBox(page) || {}).value, '> # Alpha para one.', 'the box opened on the quote\'s own lines');
     await page.focus('textarea.ed-raw'); await page.keyboard.press('End');
@@ -8033,17 +8115,20 @@ for (const before of ['', ' ab']) {
     await scriptRenders(page, [300, 2000, 1000], [false, true, false]);
     const t0 = renderTotal(page);
     await focusSurface(page, 'Bravo paragraph text.', 5); await page.keyboard.press('Enter');
-    await wait(100); await page.keyboard.press('Control+z');
-    await wait(600);
+    await renderSent(page, t0, 1); await page.keyboard.press('Control+z');
+    // The split's render (300 ms) has landed and the undo's (2000 ms, fails) is out.
+    const mid = await until(() => ({ sent: renderTotal(page) - t0, out: rendersOut(page) }), (v) => v.sent >= 2 && v.out === 1);
+    assert.deepStrictEqual(mid, { sent: 2, out: 1 }, 'guard: the undo alone is out');
     await openQuoteBox(page);
     assert.strictEqual(await rawOpen(page), false, 'no box opens while the undo renders');
     const deadline = Date.now() + 8000;
     while (renderTotal(page) - t0 < 3 && Date.now() < deadline) await wait(10);
     assert.strictEqual(renderTotal(page) - t0, 3, 'guard: the reconciliation redraw is out');
-    await wait(150);
+    await until(() => noticeText(page), (t) => t === '這次修改沒有套用：HTTP 500。文件維持修改前的樣子。');
+    assert.ok(rendersOut(page) > 0, 'guard: the redraw is still out');
     assert.deepStrictEqual({ box: await rawOpen(page), notice: await noticeText(page) },
       { box: false, notice: '這次修改沒有套用：HTTP 500。文件維持修改前的樣子。' }, 'no box during the redraw; the failure card is up');
-    await renderIdle(page); await wait(300); await renderIdle(page);
+    await quiet(page);
     assert.deepStrictEqual({ box: await rawOpen(page), notice: await noticeText(page), ids: await allBlocksHaveIds(page) },
       { box: false, notice: '文件已更新，請重試這個操作', ids: true }, 'refused once the redraw replaced the quote');
     await openQuoteBox(page);
@@ -8309,6 +8394,7 @@ const failThenHold = async (page, nFail) => {
     if (left > 0) { left--; await route.fulfill({ status: 500, body: '{}' }); return; }
     await route.continue();
   });
+  await routeLive(page, 'failThenHold');
 };
 const TWO_LISTS_MD = '# D\n\n- alpha\n- bravo\n- charlie\n\nMid.\n\n- xray\n- yank\n';
 // The other block is a list item, so its commit adds its own run's line map
@@ -8476,13 +8562,16 @@ const FF_SPLIT = '# D\n\nAlpha\n\npara one.\n\nMiddle.\n';
 // told from another one).
 check('gutter-settle: ⠿ 刪除 picked while a split above renders waits for it and deletes the block it was opened on (R94, R17)', DESKTOP, async (page, boot) => {
   await delayRender(page, 2500);
-  await focusSurface(page, 'Alpha para one.', 5); await page.keyboard.press('Enter'); await wait(100);
+  const t0 = renderTotal(page);
+  await focusSurface(page, 'Alpha para one.', 5); await page.keyboard.press('Enter'); await renderSent(page, t0, 1);
   await gutterMenu(page, await blockByText(page, 'Omega.'), '刪除');
-  await wait(2500); await settleR86(page); await wait(2600); await settleR86(page);
+  assert.ok(rendersOut(page) > 0, 'guard: 刪除 was picked while the split was out');
+  // The split's render, then the delete's own once it lands: quiet() waits for both.
+  await quiet(page);
   await page.unroute('**/api/render');
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
     { notice: null, disk: FF_SPLIT }, 'deleted once the split landed, no notice');
-  await tb(page, 'undo'); await wait(300);
+  await tb(page, 'undo'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), FF_SPLIT + '\nOmega.\n', 'one 復原 brings it back: the delete was one step');
 }, { md: FF_GUTTER_MD });
 check('gutter-settle: ⠿ MD 原始碼 picked while a split above renders waits for it and opens the box on the block it was opened on (R94, L208b, R17)', DESKTOP, async (page, boot) => {
@@ -8503,9 +8592,11 @@ check('gutter-settle: ⠿ MD 原始碼 picked while a split above renders waits 
 check('gutter-settle: ⠿ 刪除 picked while a split above renders, on the first of two identical paragraphs, is refused with the notice and deletes nothing; the next 刪除 deletes it (R94, R17, R35)', DESKTOP, async (page, boot) => {
   const SPLIT_TWINS = '# D\n\nAlpha\n\npara one.\n\nTwin.\n\nTwin.\n';
   await delayRender(page, 2500);
-  await focusSurface(page, 'Alpha para one.', 5); await page.keyboard.press('Enter'); await wait(100);
+  const t0 = renderTotal(page);
+  await focusSurface(page, 'Alpha para one.', 5); await page.keyboard.press('Enter'); await renderSent(page, t0, 1);
   await gutterMenu(page, await guMark(page, 'Twin.'), '刪除');
-  await wait(2500); await settleR86(page); await wait(2600); await settleR86(page);
+  assert.ok(rendersOut(page) > 0, 'guard: 刪除 was picked while the split was out');
+  await quiet(page);
   await page.unroute('**/api/render');
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
     { notice: '文件已更新，請重試這個操作', disk: SPLIT_TWINS }, 'refused, nothing deleted');
@@ -8544,10 +8635,12 @@ for (const [label, md, type, seed, typed, want] of [
     };
     const rawValue = () => openedEditorText(page);
     await delayRender(page, 2500);
-    await focusSurface(page, 'Alpha para one.', 5); await page.keyboard.press('Enter'); await wait(100);
-    await clickBlock(); await wait(300);
+    const t0 = renderTotal(page);
+    await focusSurface(page, 'Alpha para one.', 5); await page.keyboard.press('Enter'); await renderSent(page, t0, 1);
+    await clickBlock(); await settle(page);
     assert.strictEqual(await rawValue(), null, 'no box opens while the split renders');
-    await wait(2500); await settleR86(page);
+    assert.ok(rendersOut(page) > 0, 'guard: read while the split was still out');
+    await quiet(page);
     // v3.17.4 E4 (R13), migrated from "refused with the notice, the next click
     // opens it": the click waits for the render, finds the block again by what
     // it read on screen and opens it on that one click, on the block's own
@@ -8646,8 +8739,9 @@ check('render-guard: text typed into a raw box while the redraw its commit start
   const t0 = renderTotal(page);
   const rawValue = () => page.evaluate(() => { const t = document.querySelector('textarea.ed-raw'); return t ? t.value : null; });
   await focusSurface(page, 'Bravo paragraph text.', 5); await page.keyboard.press('Enter');
-  await wait(100); await page.keyboard.press('Control+z');
-  await wait(600);
+  await renderSent(page, t0, 1); await page.keyboard.press('Control+z');
+  // The split's render (300 ms) has landed and the undo's (2000 ms, fails) is out.
+  await until(() => ({ sent: renderTotal(page) - t0, out: rendersOut(page) }), (v) => v.sent >= 2 && v.out === 1);
   await openQuoteBox(page);
   await page.waitForSelector('textarea.ed-raw', { timeout: 10000 });
   await page.focus('textarea.ed-raw'); await page.keyboard.press('End'); await page.keyboard.type(' ab');
@@ -8657,11 +8751,12 @@ check('render-guard: text typed into a raw box while the redraw its commit start
   const deadline = Date.now() + 8000;
   while (renderTotal(page) - t0 < 4 && Date.now() < deadline) await wait(10);
   assert.strictEqual(renderTotal(page) - t0, 4, 'guard: the redraw the commit started is out');
-  await wait(200);
+  await settle(page);
+  assert.ok(rendersOut(page) > 0, 'guard: the redraw is still out');
   assert.deepStrictEqual({ box: await rawValue(), focused: await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ed-raw')) },
     { box: '> # Alpha para one. ab', focused: true }, 'guard: the box is open and focused while the redraw is out');
   await page.keyboard.press('End'); await page.keyboard.type(' cd');
-  await settleR86(page); await wait(300); await settleR86(page);
+  await quiet(page);
   assert.strictEqual(await rawValue(), '> # Alpha para one. ab cd', 'what was typed during the redraw survives it');
   assert.strictEqual(await allBlocksHaveIds(page), true, 'every block is a rendered one');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+Enter'); await settleR86(page);
@@ -9965,14 +10060,19 @@ check('diagram-panel: a click elsewhere commits', DESKTOP, async (page, boot) =>
 // not replace it.
 check('diagram-panel: a slow older preview never replaces a newer one', DESKTOP, async (page) => {
   await openDiagPanel(page, '.graphviz svg');
-  let n = 0;
+  let n = 0; let done = 0;
   await page.route('**/api/preview', async (route) => {
-    if (n++ === 0) await wait(1200);
+    if (n++ === 0) await wait(1200); // the older preview is the slow one: the scenario, not a guess
     await route.continue();
+    done++;
   });
+  await routeLive(page, 'the preview route');
   await diagSelect(page, DOT_B + 1);
-  await page.keyboard.type('x'); await wait(600); await page.keyboard.type('y');
-  await wait(2000);
+  // y only once the preview for x has been asked for (the panel's debounce).
+  await page.keyboard.type('x'); await until(() => n, (k) => k >= 1); await page.keyboard.type('y');
+  // Both answers in, the slow older one last; then the panel as it stays.
+  await until(() => done, (k) => k >= 2);
+  await quiet(page);
   const s = await diagPanel(page);
   assert.deepStrictEqual({ value: s.value, requests: n, newest: /\bbxy\b/.test(s.svg || ''), stale: s.stale, error: s.error },
     { value: 'digraph { a -> bxy }', requests: 2, newest: true, stale: false, error: null });
@@ -10041,20 +10141,23 @@ check('diagram-panel: the preview follows dark mode', DESKTOP, async (page) => {
 check('diagram-panel: an empty source or an empty svg answer keeps the last preview', DESKTOP, async (page) => {
   await openDiagPanel(page, '.graphviz svg');
   await page.route('**/api/preview', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"svg":""}' }));
+  await routeLive(page, 'the preview route');
   await diagSelect(page, DOT_B, DOT_B + 1); await page.keyboard.type('c');
-  await wait(1500);
+  await until(() => diagPanel(page), (p) => !!p && !!p.error); // the debounced preview's answer
   const a = await diagPanel(page);
   assert.deepStrictEqual({ kept: !!a.svg && /\bb\b/.test(a.svg), stale: a.stale, error: a.error, kind: a.errorKind },
     { kept: true, stale: true, error: '沒有可預覽的內容', kind: 'empty' });
   await page.unroute('**/api/preview');
   await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace');
-  await wait(1500);
+  await until(() => diagPanel(page), (p) => !!p && p.value === '' && !!p.error);
   const b = await diagPanel(page);
   assert.deepStrictEqual({ value: b.value, kept: !!b.svg, stale: b.stale, error: b.error, kind: b.errorKind },
     { value: '', kept: true, stale: true, error: '沒有可預覽的內容', kind: 'empty' });
   // Any other answer is the generic line (R31).
   await page.route('**/api/preview', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
-  await page.keyboard.type(DOT_SRC); await wait(1500);
+  await routeLive(page, 'the preview route');
+  await page.keyboard.type(DOT_SRC);
+  await until(() => diagPanel(page), (p) => !!p && p.errorKind === 'error');
   const c = await diagPanel(page);
   assert.deepStrictEqual({ error: c.error, kind: c.errorKind, stale: c.stale }, { error: '預覽失敗（伺服器沒有回應）', kind: 'error', stale: true });
 }, { md: DIAG_MD });
@@ -10122,7 +10225,7 @@ check('diagram-panel: a commit whose render fails keeps the panel open with its 
   await openDiagPanel(page, '.graphviz svg');
   await diagSelect(page, DOT_B, DOT_B + 1); await page.keyboard.type('zeta');
   await failFirstRender(page);
-  await page.click('.ed-diagram-done'); await wait(1200); await renderIdle(page);
+  await page.click('.ed-diagram-done'); await failureShown(page);
   const s = await diagPanel(page);
   assert.deepStrictEqual({ card: await errorCardUp(page), value: s && s.value }, { card: true, value: 'digraph { a -> zeta }' });
   await page.click('.ed-diagram-done'); await renderIdle(page);
@@ -10142,7 +10245,9 @@ check('diagram-panel: Ctrl+S on a source with a syntax error keeps the panel ope
   await renderIdle(page);
   const BROKEN = DIAG_MD.replace(DOT_SRC, 'digraph { a -> b ');
   assert.strictEqual(await diskUntil(boot, BROKEN), BROKEN, 'the save wrote the source as it was at Ctrl+S');
-  await wait(1500);
+  // The panel opens again on the saved block and previews its source.
+  await until(() => diagPanel(page), (p) => !!p && !!p.error);
+  await quiet(page);
   const s = await diagPanel(page);
   assert.ok(s, 'the panel is open again');
   assert.deepStrictEqual({ value: s.value, caret: s.caret, focused: s.focused, notice: await noticeText(page) },
@@ -10651,9 +10756,11 @@ const t9bFocus = (page) => page.evaluate(() => {
 check('code-edit: a click on another paragraph during the Ctrl+S render takes the typing there and keeps focus there (T9b)', DESKTOP, async (page, boot) => {
   await clickText(page, 'endmodule'); await page.keyboard.type('q');
   await delayRender(page, 800);
-  await page.keyboard.press('Control+s'); await wait(100);
+  const t0 = renderTotal(page);
+  await page.keyboard.press('Control+s'); await renderSent(page, t0, 1);
+  assert.ok(rendersOut(page) > 0, 'guard: the click comes while the Ctrl+S render is out');
   await clickText(page, 'Omega.'); await page.keyboard.type('z');
-  await renderIdle(page); await wait(300); await renderIdle(page);
+  await quiet(page);
   assert.strictEqual(await diskUntil(boot, CODE_MD.replace('endmodule', 'endmoduleq')), CODE_MD.replace('endmodule', 'endmoduleq'), 'the save wrote the code edit');
   assert.deepStrictEqual({ focus: await t9bFocus(page), notice: await noticeText(page) },
     { focus: { tag: 'P', text: 'Omega.z', code: false, panel: false }, notice: null });
@@ -10663,9 +10770,11 @@ check('diagram-panel: a click on a paragraph during the Ctrl+S render takes the 
   await openDiagPanel(page, '.graphviz svg');
   await diagSelect(page, DOT_B, DOT_B + 1); await page.keyboard.type('zeta');
   await delayRender(page, 800);
-  await page.keyboard.press('Control+s'); await wait(100);
+  const t0 = renderTotal(page);
+  await page.keyboard.press('Control+s'); await renderSent(page, t0, 1);
+  assert.ok(rendersOut(page) > 0, 'guard: the click comes while the Ctrl+S render is out');
   await clickText(page, 'Omega.'); await page.keyboard.type('z');
-  await renderIdle(page); await wait(300); await renderIdle(page);
+  await quiet(page);
   assert.strictEqual(await diskUntil(boot, DIAG_MD.replace('a -> b', 'a -> zeta')), DIAG_MD.replace('a -> b', 'a -> zeta'), 'the save wrote the panel');
   assert.deepStrictEqual({ focus: await t9bFocus(page), notice: await noticeText(page) },
     { focus: { tag: 'P', text: 'Omega.z', code: false, panel: false }, notice: null });
@@ -11176,7 +11285,7 @@ check('v3173 B3: Enter after a failed first write still opens the new paragraph 
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.ok(await page.evaluate(() => !!document.querySelector('.ed-conflict')), 'the failed write shows its card');
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD, 'nothing written yet');
-  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(900);
+  await pressSave(page);
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
     { list: ['heading:D', 'paragraph:Alpha.X', '~paragraph:', 'paragraph:Omega.'], caret: { text: '', offset: 0, transient: true } },
     'the retry landed and the Enter opened its paragraph');
@@ -11192,7 +11301,7 @@ check('v3173 B3: Enter at a paragraph\'s start after a failed first write opens 
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.ok(await page.evaluate(() => !!document.querySelector('.ed-conflict')), 'the failed write shows its card');
-  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(900);
+  await pressSave(page);
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
     { list: ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:XOmega.'], caret: { text: 'XOmega.', offset: 0, transient: false } });
   await page.keyboard.press('ArrowUp'); await renderIdle(page);
@@ -11946,7 +12055,7 @@ check('v3173 B4: ⠿ 刪除 on another block during a 1500 ms render deletes it 
   const t0 = renderTotal(page);
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
   await page.locator('.ed-block[data-block-type="heading"]').first().click();
-  await wait(100);
+  await renderSent(page, t0, 1);
   const out = await gutterPressDuringFlight(page, 'Omega.', '刪除');
   assert.ok(out > 0, 'guard: the press fell inside the render (' + out + ' out)');
   await rendersQuiet(page);
@@ -11955,7 +12064,7 @@ check('v3173 B4: ⠿ 刪除 on another block during a 1500 ms render deletes it 
   { list: ['heading:D', 'paragraph:Alpha.X', 'paragraph:Zeta.'], conflict: false, notice: null, renders: 2 },
   'the typing\'s write, then the delete\'s');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\nZeta.\n');
-  await tb(page, 'undo'); await wait(300);
+  await tb(page, 'undo'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\nOmega.\n\nZeta.\n', 'one 復原 brings the block back');
 }, { md: B4_MD });
 // Review Focus 5: a second ⠿ action pressed while the first one waits gives
@@ -11965,16 +12074,15 @@ check('v3173 B4: two ⠿ 刪除 pressed during one 1500 ms render each delete th
   const t0 = renderTotal(page);
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
   await page.locator('.ed-block[data-block-type="heading"]').first().click();
-  await wait(100);
+  await renderSent(page, t0, 1);
   const out1 = await gutterPressDuringFlight(page, 'Omega.', '刪除');
-  await wait(100);
   const out2 = await gutterPressDuringFlight(page, 'Zeta.', '刪除');
   assert.ok(out1 > 0 && out2 > 0, 'guard: both presses fell inside the render (' + out1 + ', ' + out2 + ')');
   await rendersQuiet(page);
   assert.deepStrictEqual({ list: await blockList(page), conflict: await conflictShown(page), renders: renderTotal(page) - t0 },
     { list: ['heading:D', 'paragraph:Alpha.X'], conflict: false, renders: 3 }, 'the typing\'s write, then one per delete');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n');
-  await tb(page, 'undo'); await wait(300);
+  await tb(page, 'undo'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\nZeta.\n', 'one 復原 brings back the last delete only');
 }, { md: B4_MD });
 // Fix round 1 (R46): the re-find acts only when the block read uniquely at
@@ -11987,10 +12095,11 @@ check('v3173 B4: ⠿ 刪除 on the first of two identical paragraphs while an un
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.press('Shift+Home');
   await page.keyboard.type('Omega.');
-  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page); await wait(300);
+  await page.locator('.ed-block[data-block-type="heading"]').first().click(); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nOmega.\n\nOmega.\n', 'guard: two identical paragraphs');
   await delayRender(page, 1500);
-  await page.click('[data-ed-tb="undo"]'); await wait(100);
+  const t0 = renderTotal(page);
+  await page.click('[data-ed-tb="undo"]'); await renderSent(page, t0, 1);
   const out = await gutterPressDuringFlight(page, 'Omega.', '刪除');
   assert.ok(out > 0, 'guard: the press fell inside the undo\'s render (' + out + ' out)');
   await rendersQuiet(page);
@@ -12038,7 +12147,7 @@ for (const ms of [50, 500]) {
     await page.keyboard.type('Beta\n\nGamma');
     const t0 = renderTotal(page);
     await page.keyboard.press('Control+Enter');
-    await wait(ms);
+    await wait(ms); // the time is the subject: the row presses at 50 and at 500 ms into the 1500 ms render
     const out = rendersOut(page);
     await page.click('[data-ed-tb="undo"]');
     assert.ok(out > 0, 'guard: the press fell inside the render (' + out + ' out)');
@@ -12046,7 +12155,7 @@ for (const ms of [50, 500]) {
     assert.deepStrictEqual({ list: await blockList(page), conflict: await conflictShown(page), renders: renderTotal(page) - t0 },
       { list: ['heading:D', 'paragraph:Alpha.', 'paragraph:Omega.Y'], conflict: false, renders: 2 }, 'the raw commit\'s write, then the undo\'s');
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.Y\n', 'one press undid the raw commit only');
-    await tb(page, 'redo'); await wait(300);
+    await tb(page, 'redo'); await quiet(page);
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\nBeta\n\nGamma\n\nOmega.Y\n', 'and 重做 brings it back in one step');
   }, { md: BASE_MD });
 }
@@ -12062,7 +12171,7 @@ for (const ms of [50, 500]) {
     await page.keyboard.type('Beta\n\nGamma');
     const t0 = renderTotal(page);
     await page.keyboard.press('Control+Enter');
-    await wait(ms);
+    await wait(ms); // the time is the subject: the row presses at 50 and at 500 ms into the 1500 ms render
     const out = rendersOut(page);
     const focusAtPress = await page.evaluate(() => { const a = document.activeElement; return a ? a.tagName + '.' + a.className : null; });
     await page.keyboard.press('Control+z');
@@ -12088,6 +12197,7 @@ check('v3173 A12: two toolbar 復原 during the render after a raw-box Ctrl+Ente
   await page.keyboard.type('Beta\n\nGamma');
   const t0 = renderTotal(page);
   await page.keyboard.press('Control+Enter');
+  // The time is the subject: two presses at 50 and at 350 ms into the 1500 ms render.
   await wait(50); await page.click('[data-ed-tb="undo"]');
   await wait(300); await page.click('[data-ed-tb="undo"]');
   assert.ok(rendersOut(page) > 0, 'guard: both presses fell inside the render');
@@ -13813,13 +13923,17 @@ for (const [label, body, surface, offset, want] of V31713_K2_ROWS.filter((r) => 
   // while the save is still out: the render has landed, the reply has not
   check('v31713 K2: Ctrl+S after an edit in ' + label + ', W typed while the save is out, is kept', DESKTOP, async (page, boot) => {
     await focusSurface(page, surface, offset);
-    await page.keyboard.type('x'); await wait(100);
+    await page.keyboard.type('x'); await quiet(page);
     let held = 0; let out = false;
+    // The save held 600 ms is the scenario's window, not a guess at a duration.
     await page.route('**/api/save', async (route) => { held++; out = true; await wait(600); out = false; await route.continue(); });
+    await routeLive(page, 'the save route');
     await page.keyboard.press('Control+s'); await renderIdle(page);
+    await until(() => held, (n) => n >= 1); // the save is out (it follows the commit's render)
     await page.keyboard.type('W');
     assert.ok(out, 'W was typed while the save was out');
-    await wait(900); await renderIdle(page);
+    await until(() => out, (o) => !o); // the held save has been let through
+    await quiet(page);
     assert.strictEqual(held, 1, 'one save');
     await page.unroute('**/api/save');
     assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n' + want, 'the bytes on disk');
@@ -13829,9 +13943,10 @@ for (const [label, body, surface, offset, want] of V31713_K2_ROWS.filter((r) => 
 // replays where it was typed
 check('v31713 K2: Ctrl+S after an edit, W typed during the commit render, is kept', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha', 5);
-  await page.keyboard.type('x'); await wait(100);
+  await page.keyboard.type('x'); await quiet(page);
   await delayRender(page, 300);
-  await page.keyboard.press('Control+s'); await page.keyboard.type('W'); await renderIdle(page); await wait(600);
+  const s0 = savesSent(page);
+  await page.keyboard.press('Control+s'); await page.keyboard.type('W'); await renderIdle(page); await saveLanded(page, s0);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- one\n- AlphaxW\n- three\n\nNext.\n', 'the bytes on disk');
 }, { md: '# Doc\n\n- one\n- Alpha\n- three\n\nNext.\n' });
 // a paragraph Enter just opened (a transient): its Ctrl+S makes it a real
@@ -13900,10 +14015,15 @@ for (const [label, body, want] of [
       if (!failed) { failed++; await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
       await route.continue();
     });
-    await page.keyboard.press('Enter'); await renderIdle(page); await wait(200);
+    // #140's CI: 'the first render failed' read 0. The route was not live yet
+    // when Enter's render went out, so it went through (R51); prove it live.
+    await routeLive(page, 'K1');
+    const t0 = renderTotal(page);
+    await page.keyboard.press('Enter'); await renderSent(page, t0, 1); await renderIdle(page);
+    await until(() => failed, (n) => n >= 1); await quiet(page);
     assert.strictEqual(failed, 1, 'the first render failed');
     await page.keyboard.type('W'); await renderIdle(page);
-    await page.keyboard.press('Control+s'); await wait(900); await renderIdle(page);
+    await pressSave(page);
     assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n' + want, 'the bytes on disk');
   }, { md: '# Doc\n\n' + body });
 }
@@ -13971,13 +14091,14 @@ check('v31714 K4: Ctrl+S with no edit in a quote box keeps the box open', DESKTO
 }, { md: V31714_Q });
 check('v31714 K4: Ctrl+S in a quote box, W typed during the commit render, is kept', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
-  await page.keyboard.type('x'); await wait(100);
+  await page.keyboard.type('x'); await quiet(page);
   const hold = await holdRenders(page);
   assert.strictEqual(await rendersOutInPage(page), 0, 'no render out before Ctrl+S');
+  const s0 = savesSent(page);
   await page.keyboard.press('Control+s'); await page.keyboard.type('W');
   await duringRender(page, 'W', 'W was typed while the render was out');
   hold.release();
-  await renderIdle(page); await wait(900);
+  await renderIdle(page); await saveLanded(page, s0);
   assert.deepStrictEqual(await rawStateV31714(page), { value: '> # AlphaxW', caret: 11, focused: true });
   assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\nPrev.\n\n> # AlphaxW\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
@@ -14051,7 +14172,7 @@ check('v31714 K4: Ctrl+S in the untouched quote the "> " shortcut made keeps the
 for (const op of ['建立副本', '刪除']) {
   check('v31714 I1: ⠿ ' + op + ' on an item below an empty transient, the render fails once, Ctrl+S writes only that item', DESKTOP, async (page, boot) => {
     await plusClick(page, 'one');
-    await page.keyboard.press('Escape'); await wait(200);
+    await page.keyboard.press('Escape'); await quiet(page);
     assert.strictEqual(await page.evaluate(() => {
       const t = document.querySelector('.ed-block[data-ed-transient]');
       const li = [...document.querySelectorAll('.ed-block')].map((b) => b.textContent.trim());
@@ -14062,10 +14183,12 @@ for (const op of ['建立副本', '刪除']) {
       if (!failed) { failed++; await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
       await route.continue();
     });
-    await gutterMenu(page, await blockByText(page, 'three'), op); await renderIdle(page); await wait(200);
+    await routeLive(page, 'I1');
+    await gutterMenu(page, await blockByText(page, 'three'), op); await renderIdle(page);
+    await until(() => failed, (n) => n >= 1); await quiet(page);
     assert.strictEqual(failed, 1, 'the structure op\'s render failed');
     assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-transient]')), true, 'the transient still stood when the render failed');
-    await page.keyboard.press('Control+s'); await wait(900); await renderIdle(page);
+    await pressSave(page);
     assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'),
       op === '刪除' ? '# Doc\n\n- one\n\nNext.\n' : '# Doc\n\n- one\n- three\n- three\n\nNext.\n', 'the bytes on disk');
   }, { md: '# Doc\n\n- one\n- three\n\nNext.\n' });
@@ -14080,9 +14203,11 @@ check('v31714 K6: ⠿ 刪除 on the last item, no transient, the render fails on
     if (!failed) { failed++; await route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); return; }
     await route.continue();
   });
-  await gutterMenu(page, await blockByText(page, 'three'), '刪除'); await renderIdle(page); await wait(200);
+  await routeLive(page, 'K6');
+  await gutterMenu(page, await blockByText(page, 'three'), '刪除'); await renderIdle(page);
+  await until(() => failed, (n) => n >= 1); await quiet(page);
   assert.strictEqual(failed, 1);
-  await page.keyboard.press('Control+s'); await wait(900); await renderIdle(page);
+  await pressSave(page);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n- one\n\nNext.\n', 'the bytes on disk');
 }, { md: '# Doc\n\n- one\n- three\n\nNext.\n' });
 check('v31714 K6: ⠿ 刪除 on the last item below an empty transient keeps the blank line before the paragraph', DESKTOP, async (page, boot) => {
@@ -14323,7 +14448,7 @@ for (const press of ['below the last block', '在下方插入']) {
 // what is typed afterwards lands where the caret is.
 check('v31715 K8: Ctrl+S in a quote box superseded by an Enter elsewhere, every key lands once where it was typed', DESKTOP, async (page, boot) => {
   await openQuoteBoxV31714(page, 'end');
-  await page.keyboard.type('x'); await wait(100);
+  await page.keyboard.type('x'); await quiet(page);
   const c = saveCounterV31715(page);
   const hold = await holdRenders(page);
   await page.keyboard.press('Control+s');
@@ -14332,8 +14457,8 @@ check('v31715 K8: Ctrl+S in a quote box superseded by an Enter elsewhere, every 
   await page.keyboard.type('ab'); await page.keyboard.press('Enter'); await page.keyboard.type('cd');
   hold.release();
   await savesAnsweredV31715(page, c, 'the Ctrl+S');
-  await wait(300); await renderIdle(page);
-  await page.keyboard.type('Z'); await wait(100);
+  await quiet(page);
+  await page.keyboard.type('Z'); await quiet(page);
   const { disk, box } = await settleAndReadV31715(page, boot, c);
   assert.strictEqual(disk, '# Doc\n\nPrev.ab\n\ncdZ\n\n> # Alphax\n\nNext.\n', 'the bytes on disk (box left: ' + JSON.stringify(box) + ')');
 }, { md: V31714_Q });
