@@ -3740,10 +3740,11 @@ const blockByText = (page, text) => page.evaluate((t) => {
 // while a render was out is pressing during that flight on purpose
 // (gutter-settle, R100): the pick returns once the page is still (settle), and
 // the caller says what it waits for next; any other caller gets quiet(), the
-// pick's own render landed, as the old fixed 500 ms hoped. Was 150 / 300 /
-// 500 ms sleeps.
-const gutterMenu = async (page, sel, path) => {
-  const inFlight = rendersOut(page) > 0;
+// pick's own render landed, as the old fixed 500 ms hoped. A caller whose
+// pick STARTS the render its next press must land in passes
+// { keepFlight: true } (v3173 B4's conversion). Was 150 / 300 / 500 ms sleeps.
+const gutterMenu = async (page, sel, path, opts) => {
+  const inFlight = rendersOut(page) > 0 || !!(opts && opts.keepFlight);
   await page.hover(sel); await settle(page);
   await page.click(sel + ' > .ed-handle');
   await page.waitForSelector('.ed-handle-menu-btn', { state: 'visible', timeout: 5000 });
@@ -12119,7 +12120,7 @@ check('v3173 B4: ⠿ 刪除 on one of two identical paragraphs while another wri
     const p = [...document.querySelectorAll('.content .ed-block[data-block-type="paragraph"]')].filter((b) => b.textContent.trim() === 'Twin.')[1];
     p.setAttribute('data-b4-second', '1'); return '[data-b4-second="1"]';
   });
-  await gutterMenu(page, second, ['轉換成', '標題 1']);
+  await gutterMenu(page, second, ['轉換成', '標題 1'], { keepFlight: true });
   const atPress = await blockList(page);
   const first = await guMark(page, 'Twin.');
   const out = await gutterPressDuringFlight(page, 'Twin.', '刪除');
