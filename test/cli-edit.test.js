@@ -149,14 +149,14 @@ function spawnDirect(files, extraOpts) {
   return { child, state };
 }
 
-// The edit URL is printed BEFORE startEditSession() installs its SIGINT
-// handler (lib/editor/cli.js: the URL lines, then require('./open.js') and the
-// rest, then process.on('SIGINT')), so a signal sent the moment the URL appears
-// can meet no handler and Node's default action kills the child: measured
-// under 8 busy loops, 1 in 20 runs of row (g) exited signal=SIGINT 9 ms after
-// its URL, and cli-edit failed 2 of 4 local test:parallel runs on it. A row that
-// signals the child waits for this line instead, which the child writes once
-// startEditSession() has resolved, i.e. with the handler in place.
+// Until v3.38.3 the edit URL was printed BEFORE startEditSession() installed
+// its SIGINT handler, so a signal sent the moment the URL appeared could meet
+// no handler (measured under 8 busy loops: 1 in 20 runs of row (g) exited
+// signal=SIGINT 9 ms after its URL). v3.38.3 installs the handler first, and
+// row (b2) guards that order directly. The rows that test what a signal does
+// once the session is up, (e) and (g), still wait for this line, which the
+// child writes once startEditSession() has resolved: their subject is the
+// running session, not the moment of the URL.
 const READY_LINE = 'md2doc-test: edit session ready';
 async function waitForReady(state, timeoutMs) {
   await waitFor(() => state.out.includes(READY_LINE), timeoutMs, 'the child\'s ready line');
