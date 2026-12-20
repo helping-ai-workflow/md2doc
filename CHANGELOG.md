@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.38.2 — 2026-12-20
+
+### Fixed
+
+- 編輯頁：滑鼠從圖片移到左側 ⠿ 再按下時，圖片工具列（替換／替代文字／圖說／刪除）會蓋在打開的 ⠿ 選單上，擋住前幾項。
+  現在 ⠿ 選單打開時圖片工具列先收起，選單關掉前也不會再出現；正在打的替代文字保留到下次打開。
+
 ## v3.38.1 — 2026-12-20
 
 ### Changed
