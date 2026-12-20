@@ -48,9 +48,9 @@ jobs:
       MD2DOC_REG_ROOT: ci-${{ github.run_id }}
       PUPPETEER_SKIP_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
@@ -58,7 +58,7 @@ jobs:
         run: npm install
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -120,7 +120,7 @@ jobs:
       # Uploaded before anything runs out of the folder, so it is the zip as
       # built.
       - name: Upload the zip for the wsl legs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: md2doc-win-zip
           path: ${{ runner.temp }}/pkg/md2doc-win-x64-v*.zip
@@ -438,7 +438,7 @@ jobs:
 
       - name: Upload the dialog screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: md2doc-dialog-screenshots
           path: ${{ runner.temp }}/dialog-shots/
@@ -457,7 +457,7 @@ jobs:
 
       - name: Upload the launcher logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: md2doc-windows-logs
           path: ${{ runner.temp }}/pkg/md2doc/logs/
@@ -486,14 +486,14 @@ jobs:
         wsl-version: [1, 2]
     name: wsl (WSL ${{ matrix.wsl-version }})
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
       - name: Download the zip the windows job built
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: md2doc-win-zip
           path: ${{ runner.temp }}/zip
@@ -515,7 +515,7 @@ jobs:
       # Vampire/setup-wsl v7.2.0, pinned by commit.
       - name: Install a WSL distro (Ubuntu 24.04, WSL ${{ matrix.wsl-version }})
         id: setup-wsl
-        uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4
+        uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
         with:
           distribution: Ubuntu-24.04
           wsl-version: ${{ matrix.wsl-version }}
@@ -538,7 +538,7 @@ jobs:
 
       - name: Upload the launcher logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: md2doc-wsl${{ matrix.wsl-version }}-logs
           path: ${{ runner.temp }}/pkg/md2doc/logs/
