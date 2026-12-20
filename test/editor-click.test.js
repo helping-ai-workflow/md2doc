@@ -5481,8 +5481,9 @@ async function focusSurfaceStarting(page, prefix, offset) {
   }, prefix);
   assert.ok(sel, 'focusSurfaceStarting: no surface starting ' + JSON.stringify(prefix));
   await page.click(sel);
-  // A caller pressing while a render is out keeps that flight: settle only.
-  if (renderCounters.get(page).n > 0) await settle(page); else await quiet(page);
+  // A caller pressing while a render or a request is out keeps that flight: settle only.
+  const c = renderCounters.get(page);
+  if (c.n > 0 || c.api > 0) await settle(page); else await quiet(page);
   assert.strictEqual(await page.evaluate((off) => {
     const s = document.querySelector('[data-fr-probe="1"]');
     s.removeAttribute('data-fr-probe');
@@ -10404,7 +10405,11 @@ const hoverImg = async (page) => { await page.hover(IMG_SEL); await wait(250); }
 const imgTbBtn = (page, label) => page.locator('.ed-imgtb-btn', { hasText: label });
 const openAlt = async (page) => {
   await hoverImg(page);
-  await imgTbBtn(page, '替代文字').click(); await quiet(page);
+  await imgTbBtn(page, '替代文字').click();
+  // A caller opening the field while a request is out (v3173 A4: the upload is
+  // held) presses inside that flight: settle only.
+  const c = renderCounters.get(page);
+  if (c.n > 0 || c.api > 0) await settle(page); else await quiet(page);
   assert.strictEqual((await imgTbState(page)).inputShown, true, 'guard: the alt input is showing');
 };
 check('image-toolbar: hovering an image shows 替換 替代文字 圖說 刪除 at its top-left', DESKTOP, async (page) => {
