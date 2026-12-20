@@ -43,7 +43,7 @@ jobs:
         # The three keys browser.yml restores: click-checks per engine, perf both.
         engines: [chromium, webkit, chromium webkit]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/browsers
         with:
           engines: ${{ matrix.engines }}
@@ -53,13 +53,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: windows
       # The same key as windows.yml's "Cache cargo".
       - name: Cache cargo
         id: cargo
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry

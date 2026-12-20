@@ -3,6 +3,25 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.38.1 — 2026-12-20
+
+### Changed
+
+讓文件與介面更容易被 AI 工具和螢幕閱讀器讀懂（參考日本デジタル庁 DS-930 對 AI 可讀文件的建議）。外觀沒有任何改變。
+
+- PDF：命令列與編輯頁「匯出 PDF」都是帶結構標記的 PDF（Tagged PDF：標題、段落、清單、表格），並有書籤（文件大綱）：每個章節標題一個，依層級巢狀。
+  這兩項 Chromium 早已輸出，但一直沒有測試守著；現在 `cli-pdf` 逐一核對書籤的標題與層級和文件的標題一致、結構樹含 H1–H4／P／L／Table，
+  `editor-server` 核對匯出的 PDF 也是如此。實測（同一台機器，各 5 次中位數）：`docs/readme/demo.md` 319 KB／167 ms → 362 KB／175 ms，
+  `README.md` 2.42 MB／400 ms → 2.62 MB／426 ms（不帶標記 → 帶標記）。
+- 只靠顏色表達的狀態，補上不靠顏色的標記（畫面不變）：閱讀頁與編輯頁目錄的目前章節、頂端麵包屑的目前章節加 `aria-current`，
+  搜尋結果目前選中的一筆加 `aria-current`，圖片放大檢視的標註工具、顏色、粗細按鈕加 `aria-pressed`，
+  波形編輯器的電位筆刷加 `aria-pressed`，圖表原始碼面板在原始碼有錯時加 `aria-invalid`。
+
+### Internal
+
+- CI：`.github/workflows` 與 `.github/actions` 用到的每個外部 Action 都釘在完整的 commit SHA，後面註明版本（`# v7.0.1` 等）；
+  釘的就是各 Action 目前大版本標籤所指的那個 commit，行為不變。
+
 ## v3.38.0 — 2026-12-19
 
 ### Changed
