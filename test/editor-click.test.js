@@ -10289,6 +10289,41 @@ check('image-toolbar: hovering an image shows 替換 替代文字 圖說 刪除 
   await wait(450);
   assert.strictEqual(await imgTbState(page), null, 'hidden after the pointer left both');
 }, IMG_OPTS);
+// v3.38.2: the toolbar (fixed, z-index 15) used to stay over the ⠿ menu (z-index 6
+// in its block) when the pointer came to ⠿ from the picture, covering the menu's
+// first rows. Judged by elementFromPoint on each row, never by box overlap.
+check('image-toolbar: an open ⠿ menu is on top; the toolbar stays away until it closes', DESKTOP, async (page) => {
+  const handle = page.locator('.content .ed-block[data-block-type="paragraph"]:has(img) .ed-handle');
+  await hoverImg(page);
+  await handle.hover(); await wait(250);
+  assert.ok(await imgTbState(page), 'guard: the toolbar is still up with the pointer on ⠿ (the case that covered the menu)');
+  await handle.click(); await wait(300);
+  const menu = await page.evaluate(() => {
+    const m = document.querySelector('.ed-handle-menu');
+    if (!m || !m.isConnected) return null;
+    const rows = [...m.querySelectorAll(':scope > .ed-handle-menu-btn')].filter((b) => !b.hidden);
+    return rows.map((b) => {
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return [b.textContent, !!hit && hit.closest('.ed-handle-menu-btn') === b];
+    });
+  });
+  assert.ok(menu && menu.length >= 3, 'the ⠿ menu is open: ' + JSON.stringify(menu));
+  assert.deepStrictEqual(menu.filter((r) => !r[1]).map((r) => r[0]), [], 'every row of the menu takes a press at its centre');
+  assert.strictEqual(await imgTbState(page), null, 'the image toolbar is gone while the menu is open');
+  // The menu sits over the picture, inside the picture's block: the pointer
+  // crossing it (and the rest of the picture) must not bring the toolbar back.
+  const ib = await page.locator(IMG_SEL).boundingBox();
+  await page.mouse.move(5, 5); await wait(100);
+  await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2, { steps: 4 }); await wait(250);
+  await page.mouse.move(ib.x + ib.width - 3, ib.y + ib.height - 3, { steps: 4 }); await wait(250);
+  assert.strictEqual(await imgTbState(page), null, 'the pointer over the picture and the menu does not bring the toolbar over the open menu');
+  await handle.click(); await wait(300);
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-handle-menu') && document.querySelector('.ed-handle-menu').isConnected), false,
+    'guard: a second press on ⠿ closed the menu');
+  await page.mouse.move(5, 5); await wait(100); await hoverImg(page);
+  assert.ok(await imgTbState(page), 'menu closed: hovering the picture shows the toolbar again');
+}, IMG_OPTS);
 check('image-toolbar: 替代文字 rewrites only the brackets, one undo step', DESKTOP, async (page, boot) => {
   await openAlt(page);
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-imgtb-input').value), 'chip top');
