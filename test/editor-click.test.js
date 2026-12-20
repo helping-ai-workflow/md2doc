@@ -170,6 +170,16 @@ async function quiet(page) {
   }
 }
 
+// still(page): quiet(), unless a render or another request is already out:
+// then settle() only. For a shared helper (a hover, a press) that a caller may
+// use while it holds a render or an upload on purpose: waiting that flight out
+// would move the caller's next press past it (#143's gutterMenu rule).
+async function still(page) {
+  const c = renderCounters.get(page);
+  if (c && (c.n > 0 || c.api > 0)) return settle(page);
+  return quiet(page);
+}
+
 // pressSave(page, key): Ctrl+S waited for by the save itself. The page may
 // hold a save until a render or held keys have landed, so "nothing out" right
 // after the key proves nothing (a quiet() there read the file before the save
@@ -613,7 +623,7 @@ check('chrome: light toolbar is paper white with no dark pill', DESKTOP, async (
 });
 check('chrome: block hover draws no dashed outline', DESKTOP, async (page) => {
   const p = page.locator('.ed-block[data-block-type="paragraph"]').first();
-  await p.hover(); await wait(200);
+  await p.hover(); await quiet(page);
   const o = await p.evaluate((e) => getComputedStyle(e).outlineStyle);
   assert.notStrictEqual(o, 'dashed');
 });
@@ -906,7 +916,7 @@ check('wave shell: missing engine shows an error card', DESKTOP, async (page) =>
   const box = await d.boundingBox();
   await page.mouse.move(box.x + 10, box.y + box.height / 2);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
-  await wait(300);
+  await quiet(page);
   const gone = await page.evaluate(() => { delete window.WaveDrom; if (window.WaveDrom) window.WaveDrom = undefined; return typeof WaveDrom; });
   assert.strictEqual(gone, 'undefined', 'guard: the engine is gone');
   await page.locator('.ed-wave-edit-btn').click(); await wait(800);
@@ -1395,7 +1405,7 @@ check('wave lanes: hover shows the grip and the menu lists every action', DESKTO
   assert.ok(Array.isArray(row.row) && Math.abs(row.row[0] - row.want[0]) <= 1 && Math.abs(row.row[1] - row.want[1]) <= 1,
     'the whole row is lit ' + JSON.stringify(row));
   assert.deepStrictEqual(row.others, ['0', '0', '0'], 'only the hovered row shows its grip');
-  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await wait(100);
+  await page.mouse.move(h.grip.x, h.grip.y, { steps: 2 }); await quiet(page);
   assert.ok((await gripOf(page, '.ed-wave-grip[data-lane="1"]')).shown, 'the grip stays up while the pointer is on it');
   await page.mouse.click(h.grip.x, h.grip.y); await quiet(page);
   const m = await laneMenu(page);
@@ -1791,7 +1801,7 @@ check('wave draw: painting past a short lane\'s end grows the lane', DESKTOP, as
   await page.locator('.ed-wave-overlay .ed-wave-layer').focus(); await wait(100);
   await page.keyboard.press('ArrowDown');
   for (let i = 0; i < 1; i++) await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('0'); await wait(300);
+  await page.keyboard.press('0'); await quiet(page);
   assert.strictEqual((await laneNamed(page, 'c')).wave, '10..0', 'the key 0 on cycle 4 of the two-cycle lane c');
 }, { md: waveMd([{ name: 'a', wave: '01...' }, { name: 'b', wave: '0' }, { name: 'c', wave: '10' }]) });
 
@@ -1841,7 +1851,7 @@ function hitAt(page, x, y) {
 /** Hover the anchor of (lane, cell): a transition shows its dot there, and a press hits it. */
 async function hoverDot(page, lane, cell) {
   const a = await anchorPoint(page, lane, cell);
-  await page.mouse.move(a.x, a.y, { steps: 3 }); await wait(150);
+  await page.mouse.move(a.x, a.y, { steps: 3 }); await still(page);
   assert.strictEqual(await hitAt(page, a.x, a.y), 'dot:' + lane + ',' + cell,
     'hovering the transition at ' + lane + ',' + cell + ' brings up its dot and a press there hits it');
   return a;
@@ -1890,7 +1900,7 @@ function engineLabelBox(page, id) {
 async function selectEdgeByLabel(page, id, index) {
   const box = await engineLabelBox(page, id);
   assert.ok(box !== null, 'guard: the engine drew the label of ' + id);
-  await page.mouse.move(box.x, box.y, { steps: 2 }); await wait(100);
+  await page.mouse.move(box.x, box.y, { steps: 2 }); await still(page);
   assert.strictEqual(await hitAt(page, box.x, box.y), 'edge:' + index, 'a press on the label hits the edge');
   await page.mouse.click(box.x, box.y); await quiet(page);
   assert.strictEqual(await overlayAttr(page, 'data-wave-selected-edge'), String(index), 'the press selects it');
@@ -2538,7 +2548,7 @@ check('複製此節: the edit page shows it after the heading text and copies th
   if (engine === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const sel = await page.evaluate(() => '.ed-block[data-block-id="' + Array.from(document.querySelectorAll('.ed-block[data-block-type="heading"]'))
     .find((b) => /^1\. Intro/.test(b.textContent)).getAttribute('data-block-id') + '"]');
-  await page.mouse.move(5, 500); await wait(150);
+  await page.mouse.move(5, 500); await quiet(page);
   assert.strictEqual(await page.$eval(sel + ' .ed-sec-tools', (t) => getComputedStyle(t).display), 'none', 'hidden at rest');
   await page.hover(sel + ' h2'); await wait(200);
   const g = await page.evaluate((s) => {
@@ -2950,7 +2960,7 @@ check('wave help: hint follows the selection', DESKTOP, async (page) => {
   await page.keyboard.press('Shift+ArrowRight'); await quiet(page);
   assert.strictEqual(await hintText(page), '用浮動工具列改這一段 · Shift+←→ 調整範圍 · Esc 取消選取', 'a run');
   await page.keyboard.press('Escape'); await quiet(page);
-  await page.keyboard.press('a'); await wait(150);
+  await page.keyboard.press('a'); await quiet(page);
   assert.strictEqual(await hintText(page), '方向鍵選終點（Alt+←→ 跳到轉換處）、Enter 建立；Esc 取消', 'picking an end');
   await page.keyboard.press('Escape'); await wait(150);
   // The help button sits at the right end of the bar, clear of the sentence.
@@ -3142,7 +3152,7 @@ check('icons: selection toolbar has six icon buttons and a divider before link',
 });
 check('icons: gutter handle and plus are svg', DESKTOP, async (page) => {
   const p = page.locator('.ed-block[data-block-type="paragraph"]').first();
-  await p.hover(); await wait(200);
+  await p.hover(); await quiet(page);
   const r = await p.evaluate((e) => ({ h: !!e.querySelector('.ed-handle svg'), i: !!e.querySelector('.ed-insert svg') }));
   assert.deepStrictEqual(r, { h: true, i: true });
 });
@@ -3218,7 +3228,7 @@ check('messages: a failed save is a sticky error card under the toolbar', DESKTO
   assert.ok(err, 'error card present');
   assert.ok(err.text.includes('無法儲存'), err.text);
   assert.strictEqual(err.role, 'alert'); assert.ok(err.belowBar && err.centred, JSON.stringify(err));
-  await wait(4500);
+  await wait(4500); // The time is the subject: the error card is still up past the 4 s a notice takes to fade.
   assert.ok(!!(await page.$('.ed-conflict[data-level="error"]')), 'error card does not fade');
 });
 // Table edge menus, driven the way a person does: hover the row (or the
@@ -3226,7 +3236,7 @@ check('messages: a failed save is a sticky error card under the toolbar', DESKTO
 const tableMenu = async (page, kind, target, label) => {
   await page.evaluate(() => document.querySelector('.ed-block[data-block-type="table"]').scrollIntoView({ block: 'center' }));
   const box = await target.boundingBox();
-  await page.mouse.move(box.x + 12, box.y + box.height / 2); await wait(300);
+  await page.mouse.move(box.x + 12, box.y + box.height / 2); await still(page);
   const g = await page.evaluate((k) => { const e = document.querySelector('.ed-te-grip-' + k); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, kind);
   assert.ok(g, 'guard: the ' + kind + ' grip is showing');
   await page.mouse.click(g.x, g.y); await wait(300);
@@ -3249,7 +3259,7 @@ check('messages: a notice sits at the bottom and goes away by itself', DESKTOP, 
   });
   assert.ok(n, 'notice present'); assert.ok(n.text.includes('最後一欄'), n.text);
   assert.strictEqual(n.role, 'status'); assert.ok(n.bottom >= 16 && n.bottom <= 48, 'near the bottom ' + JSON.stringify(n));
-  await wait(4600);
+  await until(() => page.$('.ed-conflict[data-level="notice"]'), (e) => !e);
   assert.strictEqual(!!(await page.$('.ed-conflict[data-level="notice"]')), false, 'notice faded');
   await page.keyboard.press('Escape');
 });
@@ -3474,7 +3484,7 @@ check('tables: the last column still refuses, and says how to remove the table',
 const openTeMenuByGrip = async (page, kind, target) => {
   await page.evaluate(() => document.querySelector('.ed-block[data-block-type="table"]').scrollIntoView({ block: 'center' }));
   const box = await target.boundingBox();
-  await page.mouse.move(box.x + 12, box.y + box.height / 2); await wait(300);
+  await page.mouse.move(box.x + 12, box.y + box.height / 2); await still(page);
   const g = await page.evaluate((k) => { const e = document.querySelector('.ed-te-grip-' + k); if (!e || e.hidden) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, kind);
   assert.ok(g, 'guard: the ' + kind + ' grip is showing');
   await page.mouse.click(g.x, g.y); await wait(300);
@@ -3637,7 +3647,7 @@ const addBars = (page) => page.evaluate(() => {
 });
 const hoverFirstBodyCell = async (page) => {
   const box = await page.locator('.ed-block[data-block-type="table"] tbody td').first().boundingBox();
-  await page.mouse.move(box.x + 5, box.y + 5); await wait(150);
+  await page.mouse.move(box.x + 5, box.y + 5); await still(page);
 };
 // A real click at a bar's centre, after asserting the browser's own hit test
 // answers the bar there.
@@ -3668,9 +3678,9 @@ check('table-bar: hovering the table shows both bars along the grid', DESKTOP, a
 }, { md: TBL_MD });
 check('table-bar: bars hide 300 ms after the pointer leaves', DESKTOP, async (page) => {
   await hoverFirstBodyCell(page);
-  await page.mouse.move(5, 5); await wait(100);
+  await page.mouse.move(5, 5); await wait(100); // The time is the subject: still shown 100 ms after leaving (TB_ADDBAR_HIDE_MS is 300).
   assert.strictEqual((await addBars(page)).row.shown, true, 'still shown at 100 ms');
-  await wait(350);
+  await until(() => addBars(page), (b) => !b.row.shown);
   const b = await addBars(page);
   assert.deepStrictEqual([b.row.shown, b.col.shown], [false, false]);
 }, { md: TBL_MD });
@@ -5967,7 +5977,7 @@ check('toolbar-transient: 圖片 on an empty one survives a window blur while th
     document.activeElement.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
     window.dispatchEvent(new Event('blur'));
   });
-  await wait(300);
+  await quiet(page);
   assert.strictEqual(await transientCount(page), 1, 'the transient is still there');
   // MIGRATED by v3.15.0 T10 (R41): setFiles + renderIdle -> pickImage().
   await pickImage(page, chooser);
@@ -6644,7 +6654,7 @@ check('slash: near the viewport bottom the menu opens above the caret', DESKTOP,
     const s = [...document.querySelectorAll('.ed-wys-armed')].find((el) => el.textContent === 'Target.');
     window.scrollBy(0, s.getBoundingClientRect().bottom - (innerHeight - 60));
   });
-  await wait(200);
+  await quiet(page);
   const y = await page.evaluate(() => [...document.querySelectorAll('.ed-wys-armed')].find((el) => el.textContent === 'Target.').getBoundingClientRect().bottom);
   assert.ok(y > 900 - 120 && y <= 900, 'the paragraph sits in the last 120px: ' + y);
   await focusSurface(page, 'Target.', 7);
@@ -6690,7 +6700,7 @@ check('slash: scrolling closes the menu', DESKTOP, async (page) => {
 async function plusClick(page, text, opts) {
   const o = opts || {};
   const sel = await blockByText(page, text);
-  await page.hover(sel); await wait(150);
+  await page.hover(sel); await still(page);
   const box = await page.locator(sel + ' > .ed-insert').boundingBox();
   assert.ok(box, 'plusClick: no ＋ on ' + JSON.stringify(text));
   if (o.alt) await page.keyboard.down('Alt');
@@ -7733,13 +7743,13 @@ const linkCard = (page) => page.evaluate(() => {
 check('link-card: a caret resting in a link for 300 ms shows its card under the link', DESKTOP, async (page) => {
   await focusSurface(page, 'See docs now.', 6);
   assert.strictEqual((await linkCard(page)).open, false, 'not before 300 ms');
-  await wait(450);
+  await until(() => linkCard(page), (c) => c.open);
   assert.deepStrictEqual(await linkCard(page), { open: true, href: 'https://a.example/', belowLink: true });
 }, { md: LINKS_MD });
 // GUARD (green before the change): hovering never shows a card.
 check('link-card: hovering a link shows nothing', DESKTOP, async (page) => {
   const box = await page.locator('.content a[href="https://a.example/"]').boundingBox();
-  await page.mouse.move(box.x + 5, box.y + 5); await wait(600);
+  await page.mouse.move(box.x + 5, box.y + 5); await wait(600); // The time is the subject: past LINK_CARD_DELAY, a hover still shows no card.
   assert.strictEqual((await linkCard(page)).open, false);
 }, { md: LINKS_MD });
 check('link-card: leaving the link or Esc hides it, and Esc does not revert typing', DESKTOP, async (page, boot) => {
@@ -8707,7 +8717,7 @@ check('raw-box: a quote below a split clicked while the undo renders, whose redr
   await wait(100); await page.keyboard.press('Control+z');
   await wait(600);
   await clickQuote(); await settle(page);
-  await settleR86(page); await wait(300); await settleR86(page);
+  await settleR86(page); await quiet(page); await settleR86(page);
   assert.strictEqual(renderTotal(page) - t0, 3, 'guard: split, undo, and the redraw that failed');
   assert.deepStrictEqual({ box: await rawValue(), notice: await noticeText(page) },
     { box: null, notice: '文件已更新，請重試這個操作' }, 'refused: no box on the stale screen');
@@ -8967,7 +8977,7 @@ for (const [op, path] of [['轉換 標題 1', ['轉換成', '標題 1']], ['建�
 }
 check('gutter-unique: ＋ on a paragraph just emptied is refused with the notice and opens nothing below the paragraph below (T9a R64)', DESKTOP, async (page, boot) => {
   const sel = await r64Empty(page);
-  await page.hover(sel); await wait(150);
+  await page.hover(sel); await quiet(page);
   const box = await page.locator(sel + ' > .ed-insert').boundingBox();
   assert.ok(box, 'guard: the emptied paragraph has its ＋');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await settleR86(page);
@@ -9034,7 +9044,7 @@ check('render-guard: a raw box reopened after a forced redraw needs a unique blo
   await wait(100); await page.keyboard.press('Control+z');
   await wait(600);
   const b = await ffNthBox(page, 'blockquote', 1); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await settle(page);
-  await settleR86(page); await wait(300); await settleR86(page);
+  await settleR86(page); await quiet(page); await settleR86(page);
   assert.strictEqual(await ffRaw(page), '> # Q', 'guard: the box opened on the stale screen');
   await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
   await page.keyboard.press('Control+Enter'); await settleR86(page);
@@ -9057,7 +9067,7 @@ const ffEmptyOmega = {
 for (const [how, act] of Object.entries(ffEmptyOmega)) {
   check('emptied-para: a paragraph emptied by ' + how + ' and left is removed, no <br>, one undo step (R95)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Omega.', 6);
-    await act(page); await wait(200);
+    await act(page); await quiet(page);
     assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), '', 'guard: the surface is empty');
     await page.locator('.ed-block[data-block-type="heading"] .ed-wys-armed').click(); await renderIdle(page);
     assert.deepStrictEqual(await paragraphs(page), ['Alpha.', 'Zulu.'], 'screen = file');
@@ -9485,12 +9495,12 @@ check('code-edit: a reconciliation that lands while the edit is open reopens it 
   // Clicked while the undo renders, as R83's quote is: the click settles
   // first, and the block opens once the redraw has failed too.
   await clickText(page, 'code');
-  await settleR86(page); await wait(300); await settleR86(page);
+  await settleR86(page); await quiet(page); await settleR86(page);
   assert.strictEqual(renderTotal(page) - t0, 3, 'guard: split, undo, and the redraw that failed');
   await page.keyboard.press('End'); await page.keyboard.type(' ab');
   assert.deepStrictEqual(await codeEdit(page), { text: 'code ab', caret: 7, focused: true }, 'guard: the edit is open on the stale screen');
   await page.keyboard.press('Escape');
-  await settleR86(page); await wait(300); await settleR86(page);
+  await settleR86(page); await quiet(page); await settleR86(page);
   assert.strictEqual(renderTotal(page) - t0, 4, 'guard: the commit ran the owed redraw');
   assert.deepStrictEqual({ raw: await rawBox(page), edit: await codeEdit(page) },
     { raw: { value: '```\ncode ab\n```', caret: 11, focused: true }, edit: null });
@@ -9637,7 +9647,7 @@ const langMenu = (page) => page.evaluate(() => {
     focused: document.activeElement === f, w: Math.round(m.getBoundingClientRect().width),
     cursor: (m.querySelector('[data-ed-lang-cursor]') || {}).textContent || null };
 });
-const hoverCodeBlock = async (page) => { await page.hover(CODE_PRE); await wait(200); };
+const hoverCodeBlock = async (page) => { await page.hover(CODE_PRE); await still(page); };
 check('code-chips: hovering a code block shows Verilog and copy at its top-right', DESKTOP, async (page) => {
   assert.strictEqual(await chipsState(page), null, 'guard: no chips while the pointer is elsewhere');
   await hoverCodeBlock(page);
@@ -9646,7 +9656,7 @@ check('code-chips: hovering a code block shows Verilog and copy at its top-right
   assert.ok(s.right >= 4 && s.right <= 10, 'right inset: ' + s.right);
   assert.ok(s.top >= 4 && s.top <= 10, 'top inset: ' + s.top);
   assert.deepStrictEqual({ label: s.label, h: s.h, hit: s.hit, copyLabel: s.copyLabel }, { label: 'Verilog', h: 24, hit: true, copyLabel: '複製程式碼' });
-  await page.mouse.move(5, 5); await wait(200);
+  await page.mouse.move(5, 5); await until(() => chipsState(page), (v) => v === null);
   assert.strictEqual(await chipsState(page), null, 'hidden again when the pointer leaves');
 }, { md: CODE_MD });
 check('code-chips: picking Python rewrites only the fence word, one undo step', DESKTOP, async (page, boot) => {
@@ -9798,7 +9808,7 @@ check('code-chips: the language chip on a code block below a split whose undo an
   await wait(600);
   await hoverCodeBlock(page);
   await page.click('.ed-code-lang'); await settle(page);
-  await settleR86(page); await wait(300); await settleR86(page);
+  await settleR86(page); await quiet(page); await settleR86(page);
   assert.strictEqual(renderTotal(page) - t0, 3, 'guard: split, undo, and the redraw that failed');
   assert.deepStrictEqual({ edit: await codeEdit(page), menu: await langMenu(page), notice: await noticeText(page) },
     { edit: null, menu: null, notice: '文件已更新，請重試這個操作' }, 'refused: no edit on the stale screen');
@@ -10136,14 +10146,14 @@ check('diagram-panel: the preview follows dark mode', DESKTOP, async (page) => {
   // not "outside any block", so the panel stays open across the switch.
   const toggle = () => page.locator('#md2doc-theme-toggle').click();
   await openDiagPanel(page, '.graphviz svg');
-  await toggle(); await wait(400);
+  await toggle(); await quiet(page);
   assert.deepStrictEqual(await diagPanel(page).then((s) => s && s.focused), true, 'guard: the panel is open and keeps focus');
   const g = await page.evaluate(() => {
     const svg = document.querySelector('.ed-diagram-preview svg');
     return { dark: document.documentElement.getAttribute('data-md2doc-theme'), recoloured: !!svg && svg.hasAttribute('data-md2doc-recoloured') };
   });
   assert.deepStrictEqual(g, { dark: 'dark', recoloured: true });
-  await toggle(); await wait(400);
+  await toggle(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-diagram-preview svg').hasAttribute('data-md2doc-recoloured')), false,
     'back to light: the recolour is taken off');
   await page.keyboard.press('Escape'); await renderIdle(page);
@@ -10296,7 +10306,7 @@ check('diagram-panel: Ctrl+S on a source with a syntax error keeps the panel ope
 check('theme: the toggle keeps an open code edit and a paragraph edit open with their typing (R58)', DESKTOP, async (page, boot) => {
   const toggle = () => page.locator('#md2doc-theme-toggle').click();
   await clickText(page, 'endmodule'); await page.keyboard.type('q');
-  await toggle(); await wait(300);
+  await toggle(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-md2doc-theme')), 'dark', 'guard: dark');
   assert.deepStrictEqual(await codeEdit(page), { text: 'module m;\nendmoduleq', caret: 20, focused: true }, 'the code edit is open, typing kept');
   await page.keyboard.type('r');
@@ -10335,13 +10345,13 @@ check('diagram-panel: Esc puts the diagram back drawn for the theme now on scree
       live: !!svg && svg.hasAttribute('data-md2doc-live'), renders: window.__mmRenders };
   });
   assert.deepStrictEqual(await read(), { panel: 0, visible: true, live: true, renders: 1 }, 'drawn once, dark');
-  await toggle(); await wait(1500);
+  await toggle(); await until(read, (r) => r.visible && !r.live); await quiet(page);
   const light = await read();
   assert.deepStrictEqual({ visible: light.visible, live: light.live }, { visible: true, live: false }, 'the next toggle redraws it light');
   // Graphviz: opened in dark, closed in light.
   await toggle(); await wait(400);
   await openDiagPanel(page, '.graphviz svg');
-  await toggle(); await wait(400);
+  await toggle(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-md2doc-theme')), null, 'guard: light');
   await page.keyboard.press('Escape'); await renderIdle(page);
   assert.deepStrictEqual(await page.evaluate(() => {
@@ -10422,11 +10432,11 @@ check('image-toolbar: hovering an image shows 替換 替代文字 圖說 刪除 
     { texts: ['替換', '替代文字', '圖說', '刪除'], delErr: true, inContent: false, hit: true, size: [160, 100] });
   // The toolbar itself keeps the pointer; leaving both hides it after a moment.
   const box = await page.locator('.ed-imgtb').boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await wait(450);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await wait(450); // The time is the subject: longer than IMGTB_HIDE_MS with the pointer on the toolbar.
   assert.ok(await imgTbState(page), 'still shown with the pointer on it');
-  await page.mouse.move(5, 5); await wait(150);
+  await page.mouse.move(5, 5); await wait(150); // The time is the subject: inside IMGTB_HIDE_MS after leaving.
   assert.ok(await imgTbState(page), 'not yet hidden 150 ms after leaving');
-  await wait(450);
+  await until(() => imgTbState(page), (v) => v === null);
   assert.strictEqual(await imgTbState(page), null, 'hidden after the pointer left both');
 }, IMG_OPTS);
 // v3.38.2: the toolbar (fixed, z-index 15) used to stay over the ⠿ menu (z-index 6
@@ -10435,7 +10445,7 @@ check('image-toolbar: hovering an image shows 替換 替代文字 圖說 刪除 
 check('image-toolbar: an open ⠿ menu is on top; the toolbar stays away until it closes', DESKTOP, async (page) => {
   const handle = page.locator('.content .ed-block[data-block-type="paragraph"]:has(img) .ed-handle');
   await hoverImg(page);
-  await handle.hover(); await wait(250);
+  await handle.hover(); await wait(250); // The time is the subject: most of IMGTB_HIDE_MS with the pointer on the handle.
   assert.ok(await imgTbState(page), 'guard: the toolbar is still up with the pointer on ⠿ (the case that covered the menu)');
   await handle.click(); await wait(300);
   const menu = await page.evaluate(() => {
@@ -10455,13 +10465,13 @@ check('image-toolbar: an open ⠿ menu is on top; the toolbar stays away until i
   // crossing it (and the rest of the picture) must not bring the toolbar back.
   const ib = await page.locator(IMG_SEL).boundingBox();
   await page.mouse.move(5, 5); await wait(100);
-  await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2, { steps: 4 }); await wait(250);
-  await page.mouse.move(ib.x + ib.width - 3, ib.y + ib.height - 3, { steps: 4 }); await wait(250);
+  await page.mouse.move(ib.x + ib.width / 2, ib.y + ib.height / 2, { steps: 4 }); await quiet(page);
+  await page.mouse.move(ib.x + ib.width - 3, ib.y + ib.height - 3, { steps: 4 }); await quiet(page);
   assert.strictEqual(await imgTbState(page), null, 'the pointer over the picture and the menu does not bring the toolbar over the open menu');
   await handle.click(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-handle-menu') && document.querySelector('.ed-handle-menu').isConnected), false,
     'guard: a second press on ⠿ closed the menu');
-  await page.mouse.move(5, 5); await wait(100); await hoverImg(page);
+  await page.mouse.move(5, 5); await quiet(page); await hoverImg(page);
   assert.ok(await imgTbState(page), 'menu closed: hovering the picture shows the toolbar again');
 }, IMG_OPTS);
 check('image-toolbar: 替代文字 rewrites only the brackets, one undo step', DESKTOP, async (page, boot) => {
@@ -10470,7 +10480,7 @@ check('image-toolbar: 替代文字 rewrites only the brackets, one undo step', D
   assert.strictEqual(await page.evaluate(() => document.activeElement === document.querySelector('.ed-imgtb-input')), true, 'the input has focus');
   await page.keyboard.type('new words'); await page.keyboard.press('Enter'); await renderIdle(page);
   // (A pointer left over the re-rendered picture may bring the toolbar back: that is the hover rule.)
-  await page.mouse.move(5, 5); await wait(450);
+  await page.mouse.move(5, 5); await until(() => imgTbState(page), (v) => v === null);
   assert.strictEqual(await imgTbState(page), null, 'toolbar gone after applying');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![new words](assets/a.png "T")\n\nOmega.\n');
   await page.keyboard.press('Control+z'); await renderIdle(page);
@@ -10539,7 +10549,7 @@ const IMG2_ASSETS = { 'assets/a.png': PNG_160, 'assets/b.png': PNG_160 };
 const IMG2_MD = '# D\n\nAlpha.\n\n![one](assets/a.png)\n\n![two](assets/b.png)\n\nOmega.\n';
 const imgConflictText = (page) => page.evaluate(() => { const b = document.querySelector('.ed-conflict'); return b ? b.textContent : ''; });
 check('image-toolbar: 替換 across a render that moved the block ids replaces the picture that was pointed at (final I1)', DESKTOP, async (page, boot) => {
-  await page.locator(IMG_SEL).nth(1).hover(); await wait(250);
+  await page.locator(IMG_SEL).nth(1).hover(); await quiet(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
   assert.strictEqual(await page.evaluate(() => window.__edTestForceRerender()), true, 'guard: the forced render ran');
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('New.');
@@ -10585,7 +10595,7 @@ check('image-toolbar: a paragraph with text around an image shows no toolbar', D
   const n = await page.locator('.content .ed-block img').count();
   assert.strictEqual(n, 4, 'guard: four pictures on the page');
   for (let i = 0; i < n; i++) {
-    await page.locator('.content .ed-block img').nth(i).hover(); await wait(250);
+    await page.locator('.content .ed-block img').nth(i).hover(); await quiet(page);
     assert.strictEqual(await imgTbState(page), null, 'no toolbar over picture ' + i);
   }
 }, { md: '# D\n\nSee ![a](assets/a.png) here.\n\n[![b](assets/a.png)](http://example.com)\n\n![c](assets/a.png) ![d](assets/a.png)\n', assets: { 'assets/a.png': PNG_160 } });
@@ -10931,7 +10941,7 @@ const clickCell = async (page, text) => { await page.locator('.content td.ed-wys
 check('dirty (v3.17.2 A6): a screenshot\'s caret style on a table being edited is not an edit, and leaving writes nothing', DESKTOP, async (page, boot) => {
   await clickCell(page, 'y');
   assert.deepStrictEqual(await dirtyMarks(page), { status: 'clean', dot: false, guard: false }, 'guard: clean with the caret in a cell');
-  await page.screenshot({ caret: 'hide' }); await wait(200);
+  await page.screenshot({ caret: 'hide' }); await quiet(page);
   assert.deepStrictEqual(await dirtyMarks(page), { status: 'clean', dot: false, guard: false }, 'the screenshot is not an edit');
   const before = renderTotal(page);
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
@@ -11268,7 +11278,7 @@ check('v3173 C6: the link field stays inside the viewport when its selection nea
     const r = document.createRange(); r.setStart(p.firstChild, 6); r.setEnd(p.firstChild, 11);
     window.scrollBy(0, r.getBoundingClientRect().top - 40);
   });
-  await wait(250);
+  await quiet(page);
   await page.keyboard.press('Control+k');
   assert.strictEqual((await linkField(page)).open, true, 'guard: the field is open');
   assert.ok(await page.evaluate(() => { const b = document.querySelector('.ed-linkbar'); return b.getBoundingClientRect().top > 40; }), 'guard: the field opened below the selection');
@@ -11277,7 +11287,7 @@ check('v3173 C6: the link field stays inside the viewport when its selection nea
     const r = document.createRange(); r.setStart(p.firstChild, 6); r.setEnd(p.firstChild, 11);
     window.scrollBy(0, r.getBoundingClientRect().bottom - (innerHeight - 8));
   });
-  await wait(250);
+  await quiet(page);
   const f = await page.evaluate(() => { const b = document.querySelector('.ed-linkbar'); if (!b || !b.isConnected) return null; const r = b.getBoundingClientRect(); return { bottom: r.bottom, vh: innerHeight }; });
   assert.ok(f, 'the field is still open (the selection is in view)');
   assert.ok(f.bottom <= f.vh, 'field bottom ' + f.bottom + ' <= viewport ' + f.vh);
@@ -12957,7 +12967,7 @@ const keyboardAlt = async (page) => {
   await page.keyboard.press('ArrowDown'); await wait(250);
   await page.keyboard.press('Enter'); await wait(300);
   await page.keyboard.press('Tab');
-  await page.keyboard.press('Enter'); await wait(300);
+  await page.keyboard.press('Enter'); await still(page);
   assert.strictEqual((await imgTbState(page)).inputShown, true, 'guard: the keyboard-opened field is showing');
 };
 for (const [label, key] of [['Tab', 'Tab'], ['Shift+Tab', 'Shift+Tab']]) {
@@ -13252,7 +13262,7 @@ async function emptySurfaceOf(page, text, kept) {
     if (await page.evaluate(() => document.activeElement.textContent === '')) break;
     await page.keyboard.press('Delete'); await wait(40);
   }
-  await wait(150);
+  await still(page);
   const html = await page.evaluate(() => document.activeElement.innerHTML);
   assert.ok((kept || ['<!-- keep -->']).every((k) => html.indexOf(k) !== -1) && html.replace(/<!--[\s\S]*?-->|<br>/g, '') === '',
     'emptied, the comment still in the surface: ' + html);
@@ -13338,7 +13348,7 @@ async function emptySurfaceV31712(page, text, kept) {
     if (await page.evaluate(() => /^[ \t\n\r ]*$/.test(document.activeElement.textContent))) break;
     await page.keyboard.press('Delete'); await wait(40);
   }
-  await wait(150);
+  await still(page);
   const html = await page.evaluate(() => document.activeElement.innerHTML);
   assert.ok((kept || []).every((k) => html.indexOf(k) !== -1) &&
     /^(?:\s|&nbsp;)*$/.test(html.replace(/<!--[\s\S]*?-->|<br>/g, '')), 'emptied, the comments still in the surface: ' + html);
@@ -13898,7 +13908,7 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
           if (c.opts.before) await c.opts.before(page, boot, context);
           await page.goto(boot.url, { waitUntil: 'load' });
           await page.waitForSelector('.ed-toolbar');
-          await wait(400);
+          await quiet(page);
           await c.fn(page, boot);
           assert.deepStrictEqual(errs, [], 'page errors');
           console.log('ok   [' + engine + '] ' + c.name);
@@ -13976,7 +13986,7 @@ check('v3178 D2: Ctrl+B / Ctrl+I / Ctrl+K inside code change nothing and open no
   await page.keyboard.press('Control+b'); await wait(150);
   await page.keyboard.press('Control+i'); await wait(150);
   await page.keyboard.press('Control+u'); await wait(150);
-  await page.keyboard.press('Control+k'); await wait(300);
+  await page.keyboard.press('Control+k'); await quiet(page);
   const r = await page.evaluate(() => ({ html: document.querySelector('.ed-block[data-block-id="1"]').innerHTML, field: !!document.querySelector('.ed-linkbar') }));
   assert.ok(!/<(strong|em|b|i|u|a)[ >]/.test(r.html), 'no mark element in the DOM: ' + r.html);
   assert.strictEqual(r.field, false, 'no link field');
@@ -14168,7 +14178,7 @@ check('v31713 K2: the toolbar save keeps the caret, W typed while the save is ou
   await page.locator('[data-ed-tb="save"]').click(); await renderIdle(page);
   await page.keyboard.type('W');
   assert.ok(out, 'W was typed while the save was out');
-  await wait(900); await renderIdle(page);
+  await quiet(page);
   await page.unroute('**/api/save');
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- one\n- AlphaxW\n- three\n\nNext.\n', 'the bytes on disk');
 }, { md: '# Doc\n\n- one\n- Alpha\n- three\n\nNext.\n' });
@@ -15110,7 +15120,7 @@ async function v3180Insert(page, boot, how, text, md, want) {
   else { await focusSurface(page, text, text.length); await tb(page, how); }
   // ＋ / 在上方／在下方插入 open the "/" menu with no "/" typed; 文字 closes it.
   await slashPick(page, '文字');
-  await page.keyboard.type('P'); await wait(100);
+  await page.keyboard.type('P'); await still(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
   await tb(page, 'undo');
@@ -15310,7 +15320,7 @@ for (const [label, md, want] of [
     await v3180Insert(page, boot, 'insert-before', 'two', md, want);
     await tb(page, 'redo');
     assert.strictEqual(await saveAndRead(page, boot), want, 'redo writes it again');
-    await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.ed-toolbar'); await wait(400);
+    await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.ed-toolbar'); await quiet(page);
     assert.strictEqual(await page.evaluate(() => {
       const p = document.querySelector('.content .ed-block[data-list-para="1"]');
       return p && [p.getAttribute('data-indent'), p.firstElementChild.textContent].join(',');
@@ -15414,7 +15424,7 @@ check('v3180 merge: Delete at the end of P before a paragraph after the list wri
 }, { md: '- one\n\n  P\n\nEnd.\n' });
 check('v3180 merge: Backspace in an emptied P removes it, the caret at the end of one', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 1);
-  await page.keyboard.press('Backspace'); await wait(100);
+  await page.keyboard.press('Backspace'); await quiet(page);
   await page.keyboard.press('Backspace'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.deepStrictEqual(await caretNow(page), { text: 'one', offset: 3, transient: false }, 'the caret');
@@ -15424,7 +15434,7 @@ check('v3180 merge: Backspace in an emptied P removes it, the caret at the end o
 }, { md: V3180_B12 });
 check('v3180 merge: Delete in an emptied P removes it, the caret at the start of two', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 1);
-  await page.keyboard.press('Backspace'); await wait(100);
+  await page.keyboard.press('Backspace'); await quiet(page);
   await page.keyboard.press('Delete'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.deepStrictEqual(await caretNow(page), { text: 'two', offset: 0, transient: false }, 'the caret');
@@ -15447,7 +15457,7 @@ check('v3180 merge: Delete at the end of a typed paragraph above P pulls P up in
   await focusSurface(page, 'P', 0);
   await page.keyboard.press('Enter'); await renderIdle(page); await wait(150);
   await page.click('[data-ed-transient] .ed-wys-armed'); await wait(150);
-  await page.keyboard.type('Q'); await wait(100);
+  await page.keyboard.type('Q'); await quiet(page);
   await page.keyboard.press('Delete'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '- one\n\n  QP\n\n  - two\n  - three\n- four\n', 'the bytes on disk');
@@ -15484,7 +15494,7 @@ check('v3180 para: Enter at the very start of P opens a continuation above it, t
   assert.deepStrictEqual(await caretNow(page), { text: 'P', offset: 0, transient: false }, 'the caret stays at P\'s start');
   assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'nothing written while it is empty');
   await page.click('[data-ed-transient] .ed-wys-armed'); await quiet(page);
-  await page.keyboard.type('Q'); await wait(100);
+  await page.keyboard.type('Q'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '- one\n\n  Q\n\n  P\n\n  - two\n  - three\n- four\n', 'Q lands above P');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: V3180_B12 });
@@ -15509,7 +15519,7 @@ for (const [label, item, want] of [
   check('v3180 para: ＋ on one, ' + label + ' (an empty ' + item + ' marker after P), W', DESKTOP, async (page, boot) => {
     await plusClick(page, 'one');
     await slashPick(page, label);
-    await page.keyboard.type('W'); await wait(100);
+    await page.keyboard.type('W'); await quiet(page);
     assert.strictEqual(await noticeText(page), null, 'no notice');
     assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
   }, { md: '- one\n\n  P\n- four\n' });
@@ -15530,7 +15540,7 @@ check('v3180 slash: ＋ on a nested item, 項目符號列表, writes a tight sib
   await slashPick(page, '項目符號列表'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n  -\n', 'the bytes on disk, the empty item');
-  await page.keyboard.type('W'); await wait(100);
+  await page.keyboard.type('W'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n  - W\n', 'W goes into the new item');
 }, { md: V3180_NEST });
 // 編號列表 / 待辦清單 under a nested BULLET item take the other pre-T4 paths
@@ -15540,7 +15550,7 @@ for (const [label, want] of [['編號列表', '# Doc\n\n- alpha\n  - child\n  1.
   check('v3180 slash: ＋ on a nested item, ' + label + ', W, writes it at that depth, tight', DESKTOP, async (page, boot) => {
     await plusClick(page, 'child');
     await slashPick(page, label); await renderIdle(page); await quiet(page);
-    await page.keyboard.type('W'); await wait(100);
+    await page.keyboard.type('W'); await quiet(page);
     assert.strictEqual(await noticeText(page), null, 'no notice');
     assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
   }, { md: V3180_NEST });
@@ -15549,7 +15559,7 @@ check('v3180 slash: 在上方插入 on a nested item below its sibling, 項目�
   await focusSurface(page, 'three', 5);
   await tb(page, 'insert-before');
   await slashPick(page, '項目符號列表'); await renderIdle(page); await quiet(page);
-  await page.keyboard.type('W'); await wait(100);
+  await page.keyboard.type('W'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '- one\n  - two\n  - W\n  - three\n- four\n', 'the bytes on disk');
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
@@ -15560,7 +15570,7 @@ check('v3180 slash: ＋ on a nested item, 文字, still makes the continuation P
   await plusClick(page, 'child');
   assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '項目符號列表', '編號列表', '待辦清單'], 'the menu offers 文字 and the list items');
   await slashPick(page, '文字');
-  await page.keyboard.type('P'); await wait(100);
+  await page.keyboard.type('P'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n\n  P\n', 'the bytes on disk');
 }, { md: V3180_NEST });
@@ -15588,7 +15598,7 @@ check('v3180 slash: ＋ on a nested item under an ordered parent, 項目符號�
 check('v3180 slash: ＋ on a nested item with a child, 文字, para: alpha\'s continuation after the subtree (ER S2 Task 7f, T4 §5.2)', DESKTOP, async (page, boot) => {
   await plusClick(page, 'child');
   await slashPick(page, '文字');
-  await page.keyboard.type('para'); await wait(100);
+  await page.keyboard.type('para'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n    - grand\n\n  para\n', 'the bytes on disk');
 }, { md: '# Doc\n\n- alpha\n  - child\n    - grand\n' });
@@ -15614,7 +15624,7 @@ for (const [label, keys, md, at, want] of [
     await plusClick(page, at);
     await page.keyboard.type(keys); await renderIdle(page); await quiet(page);
     assert.strictEqual(await noticeText(page), null, 'no notice');
-    await page.keyboard.type('W'); await wait(100);
+    await page.keyboard.type('W'); await quiet(page);
     assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
   }, { md });
 }
@@ -15629,25 +15639,25 @@ for (const [id, md, at, want] of [
 ]) {
   check('v3180 toolbar: 在下方插入 on a nested item, toolbar ' + id + ', W, writes a tight sibling at its depth (final review I1)', DESKTOP, async (page, boot) => {
     await focusSurface(page, at, 1);
-    await tb(page, 'insert-after'); await wait(150);
+    await tb(page, 'insert-after'); await quiet(page);
     assert.deepStrictEqual(await tbOn(page, ['list', 'ordered-list', 'check']), [true, true, true], 'the three list buttons are on');
-    await tb(page, id); await wait(200);
+    await tb(page, id); await quiet(page);
     assert.strictEqual(await noticeText(page), null, 'no notice');
-    await page.keyboard.type('W'); await wait(100);
+    await page.keyboard.type('W'); await quiet(page);
     assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
   }, { md });
 }
 check('v3180 toolbar: 在上方插入 on a nested item below its sibling, toolbar 清單, W, writes the sibling right above it (final review I1)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'three', 5);
-  await tb(page, 'insert-before'); await wait(150);
-  await tb(page, 'list'); await wait(200);
+  await tb(page, 'insert-before'); await quiet(page);
+  await tb(page, 'list'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
-  await page.keyboard.type('W'); await wait(100);
+  await page.keyboard.type('W'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '- one\n  - two\n  - W\n  - three\n- four\n', 'the bytes on disk');
 }, { md: V3180_B12_SRC });
 check('v3180 shortcut: in that block every other kind stays refused (PR-8)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'two', 1);
-  await tb(page, 'insert-after'); await wait(150);
+  await tb(page, 'insert-after'); await quiet(page);
   assert.deepStrictEqual(await tbOn(page, ['headings', 'quote', 'code', 'table', 'line', 'image']),
     [false, false, false, false, false, false], 'the other block buttons stay off');
   await page.keyboard.type('## '); await renderIdle(page); await quiet(page);
@@ -15665,7 +15675,7 @@ check('v3180 shortcut: "- " typed before text in that block is refused, the text
 }, { md: V3180_B12_SRC });
 check('v3180 shortcut: a depth paragraph below a continuation P refuses "- " and keeps the list buttons off', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 1);
-  await tb(page, 'insert-after'); await wait(150);
+  await tb(page, 'insert-after'); await quiet(page);
   assert.deepStrictEqual(await tbOn(page, ['list', 'ordered-list', 'check']), [false, false, false], 'the list buttons are off');
   await page.keyboard.press('Escape'); await quiet(page);
   await page.keyboard.type('- '); await renderIdle(page); await quiet(page);
@@ -15679,7 +15689,7 @@ check('v3180 para: a rich paste with markdown characters in P is refused, Ctrl+S
   await focusSurface(page, 'P', 1);
   await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true })));
   await clipboardEvent(page, 'paste', 'foo_bar', '<span>foo_bar</span>');
-  await wait(300);
+  await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice for the plain paste');
   assert.strictEqual(await saveAndRead(page, boot), '- one\n\n  Pfoo_bar\n\n  - two\n  - three\n- four\n', 'the plain paste lands in P');
   await focusSurface(page, 'Pfoo_bar', 8);
@@ -15695,7 +15705,7 @@ check('v3180 slash: ＋ on the top-level item of a list ending in a nested item,
   await plusClick(page, 'alpha');
   assert.strictEqual((await slashMenu(page)).labels.length, 25, 'the whole menu');
   await slashPick(page, '標題 2'); await renderIdle(page); await quiet(page);
-  await page.keyboard.type('H'); await wait(100);
+  await page.keyboard.type('H'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n\n## H\n', 'the bytes on disk');
 }, { md: V3180_NEST });
@@ -15754,7 +15764,7 @@ for (const [text, kind, run, to] of [
   check('v3181 K11 / K13: input into ' + kind + ' after 圖片 with no file chosen is written: ' + to[1].trim(), DESKTOP, async (page, boot) => {
     await focusSurface(page, text, text.length);
     await v3182ImageCancelled(page);
-    await run(page); await wait(100);
+    await run(page); await quiet(page);
     assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace(to[0], to[1]), 'the bytes on disk');
   }, { md: V3181_MD });
 }
@@ -15787,7 +15797,7 @@ for (const [what, run, to] of [
 ]) {
   check('v3181 K11: ' + what + ' after Ctrl+S on an untouched paragraph is written', DESKTOP, async (page, boot) => {
     await v3181Focus(page, 'Alpha.', 'Ctrl+S');
-    await run(page); await wait(100);
+    await run(page); await quiet(page);
     assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', to), 'the bytes on disk');
   }, { md: V3181_MD });
 }
@@ -15833,7 +15843,7 @@ check('v3181 K13: a drag across cells from the focused cell after Ctrl+S selects
     return [r.left + r.width / 2, r.top + r.height / 2];
   }));
   await page.mouse.move(pts[0][0], pts[0][1]); await page.mouse.down();
-  await page.mouse.move(pts[1][0], pts[1][1], { steps: 6 }); await page.mouse.up(); await wait(100);
+  await page.mouse.move(pts[1][0], pts[1][1], { steps: 6 }); await page.mouse.up(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-cell-range').length), 2, 'two cells in the range');
   await page.keyboard.press('Delete');
   assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), [['A', 'B'], ['', ''], ['a2', 'b2']]);
@@ -15848,7 +15858,7 @@ for (const [cell, kind] of [['A', 'the first header cell'], ['a1', 'a body cell'
     check('v3181 K13: ' + what + ' with ' + kind + ' focused after Ctrl+S works, and typing goes on where it does in an open edit', DESKTOP, async (page, boot) => {
       await v3181Focus(page, cell, 'Ctrl+S');
       await act(page); await renderIdle(page);
-      await page.keyboard.type('T'); await wait(100);
+      await page.keyboard.type('T'); await quiet(page);
       assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), want(cell));
     }, { md: V3181_MD });
   }
@@ -15858,7 +15868,7 @@ check('v3181 K13: composed text (IME) in an untouched cell after Ctrl+S is writt
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '你' });
-  await wait(150);
+  await quiet(page);
   assert.deepStrictEqual(mdTable(await commitAndRead(page, boot))[1], ['a1你', 'b1']);
 }, { md: V3181_MD, engines: ['chromium'] });
 // ── v3.18.1 K15: the caret in a loose list item is in its <p> ──
@@ -15888,7 +15898,7 @@ for (const [how, run] of V3181_K15) {
         const n = getSelection().anchorNode;
         return !!(n.nodeType === 1 ? n : n.parentElement).closest('.ed-li-text > p');
       }), true, 'the caret is inside the item\'s <p>');
-      await act(page); await wait(100);
+      await act(page); await quiet(page);
       const disk = await commitAndRead(page, boot);
       assert.strictEqual(await noticeText(page), null, 'no notice');
       assert.strictEqual(disk, V3181_LOOSE.replace('- one\n', '- ' + at + add + '\n'), 'the bytes on disk');
@@ -15902,7 +15912,7 @@ for (const [what, act, add] of [
   check('v3181 K15: ' + what + ' right after Enter in the middle of a loose list item is written', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'one', 1);
     await page.keyboard.press('Enter'); await renderIdle(page); await wait(250);
-    await act(page); await wait(100);
+    await act(page); await quiet(page);
     const disk = await commitAndRead(page, boot);
     assert.strictEqual(await noticeText(page), null, 'no notice');
     assert.strictEqual(disk, V3181_LOOSE.replace('- one\n', '- o\n\n- ' + add + 'ne\n'), 'the bytes on disk');
@@ -15925,7 +15935,7 @@ for (const how of ['Ctrl+S', 'Ctrl+Z', 'Escape']) {
 }
 check('v3181 arrow: ArrowDown inside a paragraph with no burst and text below the caret stays in it', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'L1L2', 1);
-  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(200);
+  await page.keyboard.press('Control+s'); await quiet(page);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('End'); await page.keyboard.type('Q');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nL1<br>L2Q\n\nOmega.\n');
 }, { md: '# Doc\n\nL1<br>L2\n\nOmega.\n' });
@@ -15940,7 +15950,7 @@ for (const [text, kind, from, to] of [
 ]) {
   check('v3181 K16: Ctrl+A, Backspace and a paste in ' + kind + ' writes the pasted text alone', DESKTOP, async (page, boot) => {
     await focusSurface(page, text, text.length);
-    await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); await wait(150);
+    await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); await quiet(page);
     await clipboardEvent(page, 'paste', 'foo', null);
     assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace(from, to), 'the bytes on disk');
   }, { md: V3181_MD });
@@ -15948,7 +15958,7 @@ for (const [text, kind, from, to] of [
 check('v3181 K16: an emptied loose item brought back by Ctrl+Z and Ctrl+Y, then a paste, writes the pasted text alone', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'one', 3);
   await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); await wait(600);
-  await page.keyboard.press('Control+z'); await wait(200); await page.keyboard.press('Control+y'); await wait(200);
+  await page.keyboard.press('Control+z'); await quiet(page); await page.keyboard.press('Control+y'); await quiet(page);
   await clipboardEvent(page, 'paste', 'foo', null);
   assert.strictEqual(await commitAndRead(page, boot), V3181_LOOSE.replace('- one\n', '- foo\n'), 'the bytes on disk');
 }, { md: V3181_LOOSE });
@@ -16018,7 +16028,7 @@ for (const [text, kind, from, to] of [['Alpha.', 'a paragraph', 'Alpha.\n', '**A
     await focusSurface(page, text, text.length);
     await v3182Select(page, 0, 2);
     assert.deepStrictEqual(await v3182Bubble(page), { bubble: true, bold: true }, 'guard: up before');
-    await page.keyboard.press('Control+s'); await renderIdle(page); await wait(250);
+    await page.keyboard.press('Control+s'); await quiet(page);
     assert.strictEqual(await page.evaluate(() => String(getSelection())), text.slice(0, 2), 'the selection stands');
     assert.deepStrictEqual(await v3182Bubble(page), { bubble: true, bold: true });
     await page.click('.ed-seltb-b'); await quiet(page);
@@ -16028,10 +16038,10 @@ for (const [text, kind, from, to] of [['Alpha.', 'a paragraph', 'Alpha.\n', '**A
 // Guard: the Tab walk's own full-cell selection keeps the bubble down (Task 15).
 check('v3182 K14: Ctrl+S after a Tab to a cell does not raise the bubble over the cell Tab selected', DESKTOP, async (page) => {
   await focusSurface(page, 'a1', 2);
-  await page.keyboard.press('Tab'); await wait(150);
+  await page.keyboard.press('Tab'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => String(getSelection())), 'b1', 'guard: Tab selected the cell');
   assert.strictEqual(await page.locator('.ed-seltb-b').isVisible(), false, 'guard: down before');
-  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(250);
+  await page.keyboard.press('Control+s'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => String(getSelection())), 'b1', 'still selected');
   assert.strictEqual(await page.locator('.ed-seltb-b').isVisible(), false, 'down after');
 }, { md: V3181_MD });
@@ -16052,7 +16062,7 @@ for (const [what, act] of [
   check('v3182 K14: after 圖片 with no file chosen, ' + what + ' raises the bubble', DESKTOP, async (page) => {
     await focusSurface(page, 'Alpha.', 6);
     await v3182ImageCancelled(page);
-    await act(page); await wait(300);
+    await act(page); await quiet(page);
     assert.deepStrictEqual(await v3182Bubble(page), { bubble: true, bold: true });
   }, { md: V3181_MD });
 }
@@ -16062,7 +16072,7 @@ for (const how of Object.keys(V3182_HOWS).concat(['圖片 with no file chosen'])
     else { await focusSurface(page, 'b', 1); await v3182ImageCancelled(page); }
     await page.keyboard.press('Tab'); await renderIdle(page); await quiet(page);
     assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\n- a\n  - b\n\n## Sub\n', 'indented');
-    await page.keyboard.press('Control+s'); await renderIdle(page); await wait(200);
+    await page.keyboard.press('Control+s'); await quiet(page);
     await page.keyboard.press('Shift+Tab'); await renderIdle(page); await quiet(page);
     assert.strictEqual(await saveLandedV31714(page, boot), '# Doc\n\n- a\n- b\n\n## Sub\n', 'and back');
   }, { md: '# Doc\n\n- a\n- b\n\n## Sub\n' });
@@ -16094,7 +16104,7 @@ check('v3182 K14: Enter at the start, X, Escape: Ctrl+Z brings X back before it 
   await focusSurface(page, 'Alpha.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.strictEqual(await transientCount(page), 1, 'guard: the empty paragraph above');
-  await page.keyboard.type('X'); await page.keyboard.press('Escape'); await wait(100);
+  await page.keyboard.type('X'); await page.keyboard.press('Escape'); await quiet(page);
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'XAlpha.');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nXAlpha.\n\nOmega.\n');
@@ -16104,7 +16114,7 @@ check('v3182 K14: Ctrl+Z after Ctrl+S on an untouched paragraph still undoes the
   await page.keyboard.type('Z');
   await page.evaluate(() => document.activeElement.blur()); await renderIdle(page); await wait(150);
   await focusSurface(page, 'Alpha.', 6); await renderIdle(page);
-  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(250);
+  await page.keyboard.press('Control+s'); await quiet(page);
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
 }, { md: BASE_MD });
@@ -16140,7 +16150,7 @@ for (const [kind, src, want] of V3182_LINES) {
       check('v3182 K18: ' + what + ' in ' + kind + ' after ' + how + ' adds no <br>', DESKTOP, async (page, boot) => {
         await focusSurface(page, 'L1L2', 4); await page.keyboard.press('Control+End');
         await act(page); await wait(120);
-        await ins(page); await wait(100);
+        await ins(page); await quiet(page);
         const disk = await commitAndRead(page, boot);
         if (kind === 'a cell') assert.deepStrictEqual(mdTable(disk)[1], [head + tail, 'x']);
         else assert.strictEqual(disk, '# Doc\n\n' + want(head + tail), 'the bytes on disk');
@@ -16162,7 +16172,7 @@ for (const [what, md, text, at, want] of [
 ]) {
   check('v3182 K18 guard: a paste at ' + what + ' keeps the breaks', DESKTOP, async (page, boot) => {
     await focusSurface(page, text, md === 'L1<br>' ? 2 : 4);
-    await at(page); await wait(100);
+    await at(page); await quiet(page);
     await clipboardEvent(page, 'paste', 'foo', null);
     assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n' + want + '\n\nOmega.\n');
   }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
@@ -16208,7 +16218,7 @@ check('v3182 K19: one Ctrl+Z takes a paste after a space back, the space stays',
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.type('x '); await wait(500);
   await clipboardEvent(page, 'paste', 'foo', null);
-  await page.keyboard.press('Control+z'); await wait(150);
+  await page.keyboard.press('Control+z'); await quiet(page);
   await page.keyboard.type('y');
   assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', 'Alpha.x y\n'));
 }, { md: V3181_MD });
@@ -16284,7 +16294,7 @@ for (const [text, kind, to] of [
 }
 check('v3182 K24: three saves in a row mid-text keep the caret', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 1);
-  for (const c of ['x', 'y', 'z']) { await page.keyboard.type(c); await page.keyboard.press('Control+s'); await wait(900); }
+  for (const c of ['x', 'y', 'z']) { await page.keyboard.type(c); await pressSave(page); }
   await page.keyboard.type('!');
   assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', 'Axyz!lpha.\n'));
 }, { md: V3181_MD });
@@ -16295,13 +16305,13 @@ check('v3182 K24 guard: a click elsewhere in the block while the save renders ke
   await focusSurface(page, 'Alpha.', 1);
   await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(150);
   await clickChar(page, 'Axlpha.', 5); await page.keyboard.type('y');
-  await renderIdle(page); await wait(300);
+  await quiet(page);
   assert.strictEqual((await commitAndRead(page, boot)).replace('Omega.Z', 'Omega.'), V3181_MD.replace('Alpha.\n', 'Axlphya.\n'));
 }, { md: V3181_MD });
 check('v3182 K24: the status is clean after a mid-text save and one Ctrl+Z still undoes the edit', DESKTOP, async (page, boot) => {
   await v3182Prime(page);
   await focusSurface(page, 'Alpha.', 1);
-  await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type('x'); await pressSave(page);
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar-status').getAttribute('data-state')), 'clean');
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual((await commitAndRead(page, boot)).replace('Omega.Z', 'Omega.'), V3181_MD);
@@ -16378,12 +16388,12 @@ for (const [kind, wrap, key] of [
 for (const [text, kind] of [['Sub', 'a heading'], ['Alpha.', 'a paragraph'], ['one', 'a list item']]) {
   check('v3182 K14: after X and Escape in ' + kind + ' the status is clean, and stays so after leaving', DESKTOP, async (page) => {
     await focusSurface(page, text, text.length);
-    await page.keyboard.type('X'); await wait(100);
+    await page.keyboard.type('X'); await quiet(page);
     const st = () => page.evaluate(() => [document.querySelector('.ed-toolbar-status').getAttribute('data-state'), /●/.test(document.title)]);
     assert.deepStrictEqual(await st(), ['dirty', true], 'guard: dirty while X is there');
     await page.keyboard.press('Escape'); await quiet(page);
     assert.deepStrictEqual(await st(), ['clean', false], 'after Escape');
-    await page.evaluate(() => document.activeElement.blur()); await wait(300);
+    await page.evaluate(() => document.activeElement.blur()); await quiet(page);
     assert.deepStrictEqual(await st(), ['clean', false], 'after leaving');
   }, { md: V3181_MD });
 }
@@ -16392,7 +16402,7 @@ for (const [text, kind] of [['Sub', 'a heading'], ['Alpha.', 'a paragraph'], ['o
 for (const [text, kind, from, to] of [['Sub', 'a heading', '## Sub\n', '## **Su**bxy\n'], ['Alpha.', 'a paragraph', 'Alpha.\n', '**Al**pha.xy\n'], ['one', 'a list item', '- one\n', '- **on**exy\n']]) {
   check('v3182 K27: after two saves with typing in ' + kind + ' the toolbar works on it, and B is written', DESKTOP, async (page, boot) => {
     await focusSurface(page, text, text.length);
-    for (const c of ['x', 'y']) { await page.keyboard.type(c); await page.keyboard.press('Control+s'); await wait(900); }
+    for (const c of ['x', 'y']) { await page.keyboard.type(c); await pressSave(page); }
     assert.deepStrictEqual(await tbOn(page, ['table', 'insert-after']), [true, true], 'the block buttons are on');
     await v3182Select(page, 0, 2);
     assert.deepStrictEqual(await v3182Bubble(page), { bubble: true, bold: true });
@@ -16404,7 +16414,7 @@ check('v3182 K27: typing, then 圖片 with no file chosen, leaves the toolbar wo
   await v3182Prime(page);
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.type('x');
-  await v3182ImageCancelled(page); await wait(300);
+  await v3182ImageCancelled(page); await quiet(page);
   assert.deepStrictEqual(await tbOn(page, ['table', 'insert-after']), [true, true], 'the block buttons are on');
 }, { md: V3181_MD });
 // Final review M2: a new paragraph has no block id until it is written.
@@ -16429,12 +16439,12 @@ for (const [what, act, to] of [
 // Final review M3.
 check('v3182 K21: two spaces typed at a heading\'s end before Ctrl+S are both there after it', DESKTOP, async (page) => {
   await focusSurface(page, 'Sub', 3);
-  await page.keyboard.type('x  '); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type('x  '); await pressSave(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent.replace(/\u00a0/g, ' ')), 'Subx  ');
 }, { md: V3181_MD });
 check('v3182 K21: a space typed at a heading\'s start and Ctrl+S keep the caret at the start', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Sub', 3);
-  await page.keyboard.press('Home'); await page.keyboard.type(' '); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.press('Home'); await page.keyboard.type(' '); await pressSave(page);
   await page.keyboard.type('foo');
   assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('## Sub\n', '## fooSub\n'));
 }, { md: V3181_MD });
@@ -16443,7 +16453,7 @@ for (const [how, prime] of [['', false], [' (a later render)', true]]) {
   check('v3182 K21: x, a space, Ctrl+S in a heading, then leaving, writes nothing more and is not dirty' + how, DESKTOP, async (page, boot) => {
   if (prime) await v3182Prime(page);
   await focusSurface(page, 'Sub', 3);
-  await page.keyboard.type('x '); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type('x '); await pressSave(page);
   const saved = fs.readFileSync(boot.mdPath, 'utf8');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar-status').getAttribute('data-state')), 'clean', 'clean');
   assert.strictEqual(await commitAndRead(page, boot), saved, 'the bytes on disk');
@@ -16476,7 +16486,7 @@ check('v3182 K21: the toolbar undo of a typed space leaves no space on screen', 
   await page.evaluate(() => { const s = [...document.querySelectorAll('.ed-wys-armed')].find((e) => /^Alpha\./.test(e.textContent)); s.focus(); getSelection().selectAllChildren(s); getSelection().collapseToEnd(); });
   await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Alpha.\u00a0', 'guard: the typed space is in the file and on screen');
-  await tb(page, 'undo'); await wait(250);
+  await tb(page, 'undo'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-armed')].find((e) => /^Alpha\./.test(e.textContent)).textContent), 'Alpha.');
 }, { md: V3181_MD });
 check('v3182 K22: the toolbar undo of a Shift+Enter leaves no extra line', DESKTOP, async (page) => {
@@ -16486,14 +16496,14 @@ check('v3182 K22: the toolbar undo of a Shift+Enter leaves no extra line', DESKT
   await focusSurface(page, 'L1', 2); await page.keyboard.press('Control+End'); await wait(100);
   const brs = () => page.evaluate(() => [...document.querySelectorAll('.ed-wys-armed')].find((e) => /^L1/.test(e.textContent)).querySelectorAll('br').length);
   const was = await brs();
-  await tb(page, 'undo'); await wait(250);
+  await tb(page, 'undo'); await quiet(page);
   assert.ok(was >= 2, 'guard: the break was written, got ' + was);
   assert.strictEqual(await brs(), 1);
 }, { md: '# Doc\n\nL1<br>\n\nOmega.\n' });
 // Guard: the caret at the end of the text before a trailing break stays there.
 check('v3182 K22 guard: text typed before a trailing break goes on before it after Ctrl+S', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'L1', 2);
-  await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type('x'); await pressSave(page);
   await page.keyboard.type('foo');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nL1xfoo<br>\n\nOmega.\n');
 }, { md: '# Doc\n\nL1<br>\n\nOmega.\n' });
@@ -16519,7 +16529,7 @@ for (const [md, offered, off] of [
 check('v3181 K12: 編號列表 there still makes a sibling item at that depth', DESKTOP, async (page, boot) => {
   await plusClick(page, 'c1');
   await slashPick(page, '編號列表'); await renderIdle(page); await quiet(page);
-  await page.keyboard.type('N'); await wait(100);
+  await page.keyboard.type('N'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '- parent\n  1. c1\n\n     P\n  2. N\n- after\n', 'the bytes on disk');
   assert.deepStrictEqual(await blockList(page), ['li:parent', 'li:c1', 'paragraph:P', 'li:N', 'li:after'], 'N is an item, not text of P');
@@ -16556,7 +16566,7 @@ for (const [text, at, keys, from, to, what] of V3183_BOLD) {
       await page.keyboard.press('Control+b');
       if (keys) await page.keyboard.type(keys);
       await wait(150);
-      if (fin === 'Ctrl+S') { await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300); }
+      if (fin === 'Ctrl+S') { await page.keyboard.press('Control+s'); await quiet(page); }
       const disk = fin === 'Ctrl+S' ? fs.readFileSync(boot.mdPath, 'utf8') : await commitAndRead(page, boot);
       assert.strictEqual(await noticeText(page), null, 'no notice');
       assert.strictEqual(disk, V3183_MD.replace(from, to), 'the bytes on disk');
@@ -16574,7 +16584,7 @@ check('v3183 K31: in a heading, Ctrl+B with the whole text selected twice gives 
   await focusSurface(page, 'Sub', 0);
   await v3182Select(page, 0, 3);
   await page.keyboard.press('Control+b'); await wait(150);
-  await page.keyboard.press('Control+b'); await wait(150);
+  await page.keyboard.press('Control+b'); await quiet(page);
   await page.keyboard.type('Top');
   assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Sub\n', '## Top\n'), 'the bytes on disk');
   assert.strictEqual(await noticeText(page), null, 'no notice');
@@ -16582,15 +16592,15 @@ check('v3183 K31: in a heading, Ctrl+B with the whole text selected twice gives 
 check('v3183 K31: in a heading, Ctrl+B foo, Ctrl+Z and Ctrl+Y write the bold and no notice', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Sub', 3);
   await page.keyboard.press('Control+b'); await page.keyboard.type('foo'); await wait(700);
-  await page.keyboard.press('Control+z'); await wait(150);
-  await page.keyboard.press('Control+y'); await wait(150);
+  await page.keyboard.press('Control+z'); await quiet(page);
+  await page.keyboard.press('Control+y'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Subfoo', 'guard: the redo put foo back');
   assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Sub\n', '## Sub**foo**\n'), 'the bytes on disk');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: V3183_MD });
 check('v3183 K31: in a heading, the caret stays where it was typed after Ctrl+B foo', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Sub', 1);
-  await page.keyboard.press('Control+b'); await page.keyboard.type('fo'); await wait(150);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('fo'); await quiet(page);
   await page.keyboard.type('o'); await page.keyboard.press('Control+b'); await page.keyboard.type('X');
   assert.strictEqual(await commitAndRead(page, boot), V3183_MD.replace('## Sub\n', '## S**foo**Xub\n'), 'the bytes on disk');
 }, { md: V3183_MD });
@@ -16625,13 +16635,13 @@ for (const [text, kind, from, to] of V3183_LIT) {
 }
 check('v3183 K28: a list item keeps `x^2^` literal and stays editable', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'one', 3);
-  await page.keyboard.type(' x^2^'); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type(' x^2^'); await pressSave(page);
   await page.keyboard.type('foo'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), V3181_MD.replace('- one\n', '- one x\\^2\\^foo\n'), 'the bytes on disk');
 }, { md: V3181_MD });
 check('v3183 K28: `^` inside inline code is written bare', DESKTOP, async (page, boot) => {
   await focusSurfaceStarting(page, 'Alpha', 15);
-  await page.keyboard.type('Za^b^'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
+  await page.keyboard.type('Za^b^'); await page.keyboard.press('Control+s'); await quiet(page);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nAlpha `x^y^` end.Za\\^b\\^\n', 'the bytes on disk');
 }, { md: '# Doc\n\nAlpha `x^y^` end.\n' });
 
@@ -16657,15 +16667,15 @@ for (const [type, change, want] of [
       (new Function('s', 'return (' + src + ')(s)'))(s);
       s.dispatchEvent(new InputEvent('input', { inputType: t, bubbles: true, composed: true }));
     }, [type, change.toString()]);
-    await wait(150);
+    await quiet(page);
     assert.strictEqual(await commitAndRead(page, boot), V3181_MD.replace('Alpha.\n', want), 'the bytes on disk');
   }, type === 'insertHTML' ? { md: V3181_MD, engines: ['webkit'] } : { md: V3181_MD });
 }
 check('v3183 K31: Ctrl+B at the end of code in a heading types plain into the code (no mark in code)', DESKTOP, async (page, boot) => {
   await focusSurfaceStarting(page, 'Use', 6);
-  await page.keyboard.press('Control+b'); await page.keyboard.type('foo'); await wait(150);
+  await page.keyboard.press('Control+b'); await page.keyboard.type('foo'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.querySelectorAll('code strong, code b').length), 0, 'no mark inside the code');
-  await page.keyboard.press('Control+s'); await renderIdle(page); await wait(300);
+  await page.keyboard.press('Control+s'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n## Use `cdfoo` now\n', 'the bytes on disk');
 }, { md: '# Doc\n\n## Use `cd` now\n' });
@@ -16676,7 +16686,7 @@ for (const [md, pre, off, typed, want] of [
 ]) {
   check('v3183 K28: ' + JSON.stringify(typed) + ' typed right before inline code holding the same character stays text and editable', DESKTOP, async (page, boot) => {
     await focusSurfaceStarting(page, pre, off);
-    await page.keyboard.type(typed); await page.keyboard.press('Control+s'); await wait(900);
+    await page.keyboard.type(typed); await pressSave(page);
     await page.keyboard.type('foo'); await quiet(page);
     assert.strictEqual(await page.evaluate(() => !!document.activeElement.closest('.ed-wys-armed')), true, 'the surface still has the caret');
     assert.strictEqual(await saveAndRead(page, boot), want, 'the bytes on disk');
@@ -16815,7 +16825,7 @@ check('v3184 K33 guard: Z, Ctrl+S, then Ctrl+B and foo while it renders write fo
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await wait(150);
   await page.keyboard.press('Control+b'); await page.keyboard.type('foo');
-  await renderIdle(page); await wait(300);
+  await quiet(page);
   assert.strictEqual(await v3184SaveAndRead(page, boot), V3183_MD.replace('Alpha.\n', 'Alpha.Z**foo**\n'), 'the bytes on disk');
 }, { md: V3183_MD });
 // The same with the word picked by a double-click (a pointer press: the held
@@ -16921,7 +16931,7 @@ for (const [kind, wrap] of V3185_CODE) {
 // Guard (as v3182 K19 guard): a U+00A0 that is in the source stays.
 check('v3185 K32 guard: a source U+00A0 in front of inline code is kept', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha cd end.', 5);
-  await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type('x'); await pressSave(page);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\nAlphax `cd` end.\n\nOmega.\n');
 }, { md: '# Doc\n\nAlpha `cd` end.\n\nOmega.\n' });
 // The same around other inline marks and on the far side of the code span.
@@ -16932,7 +16942,7 @@ for (const [what, md, text, at, to] of [
 ]) {
   check('v3185 K32: x typed beside the space next to ' + what + ' and Ctrl+S write a space', DESKTOP, async (page, boot) => {
     await focusSurface(page, text, at);
-    await page.keyboard.type('x'); await page.keyboard.press('Control+s'); await wait(900);
+    await page.keyboard.type('x'); await pressSave(page);
     assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '# Doc\n\n' + to + '\n\nOmega.\n', 'the bytes on disk');
   }, { md: '# Doc\n\n' + md + '\n\nOmega.\n' });
 }
@@ -16940,7 +16950,7 @@ for (const [what, md, text, at, to] of [
 // two characters in the file (the K32 fix only asks about a visible character).
 check('v3185 K32 guard: a space typed before the space in front of inline code keeps both', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha cd end.', 5);
-  await page.keyboard.type(' '); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.type(' '); await pressSave(page);
   const line = fs.readFileSync(boot.mdPath, 'utf8').split('\n')[2];
   assert.strictEqual(line.replace(/ /g, ' '), 'Alpha  `cd` end.', 'two spaces before the code, got ' + JSON.stringify(line));
 }, { md: '# Doc\n\nAlpha `cd` end.\n\nOmega.\n' });
@@ -16978,7 +16988,7 @@ for (const [kind, wrap] of V3186_LINK) {
     if (kind !== 'a paragraph' && kind !== 'a cell' && !/^a paste at the end|^Shift\+Enter at the end/.test(what)) continue;
     check('v3186 K30: ' + what + ' of a link in ' + kind + ' goes outside it', DESKTOP, async (page, boot) => {
       await v3186CaretInLink(page, 'Alpha link end.', at);
-      await act(page); await wait(100);
+      await act(page); await quiet(page);
       const disk = await commitAndRead(page, boot);
       if (kind === 'a cell') assert.deepStrictEqual(mdTable(disk)[1], [to, 'x']);
       else assert.strictEqual(disk, '# Doc\n\n' + wrap(to), 'the bytes on disk');
@@ -17004,7 +17014,7 @@ check('v3186 K30: a paste at the end of a link that ends its block goes after it
 for (const [kind, wrap] of V3186_LINK) {
   check('v3186 K34: Shift+Enter before a space in ' + kind + ' and typing keep the space', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha end.', 5);
-    await page.keyboard.press(kind === 'a cell' ? 'Enter' : 'Shift+Enter'); await page.keyboard.type('foo'); await wait(100);
+    await page.keyboard.press(kind === 'a cell' ? 'Enter' : 'Shift+Enter'); await page.keyboard.type('foo'); await quiet(page);
     const disk = await commitAndRead(page, boot);
     if (kind === 'a cell') assert.deepStrictEqual(mdTable(disk)[1], ['Alpha<br>foo end.', 'x']);
     else assert.strictEqual(disk, '# Doc\n\n' + wrap('Alpha<br>foo end.'), 'the bytes on disk');
@@ -17012,7 +17022,7 @@ for (const [kind, wrap] of V3186_LINK) {
 }
 check('v3186 K34: Shift+Enter before a space, Ctrl+S and typing keep the space', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha end.', 5);
-  await page.keyboard.press('Shift+Enter'); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.press('Shift+Enter'); await pressSave(page);
   await page.keyboard.type('foo');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha<br>foo end.\n\nOmega.\n');
 }, { md: '# Doc\n\nAlpha end.\n\nOmega.\n' });
@@ -17031,7 +17041,7 @@ check('v3186 K34 guard: a space typed at the start of a line after Shift+Enter i
 const v3186Nbsp = (s) => JSON.stringify(s).replace(/\u00a0/g, '<U+00A0>');
 check('v3186 K29 guard: a paragraph made of one typed space keeps it as U+00A0', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 0);
-  await page.keyboard.press('Shift+End'); await page.keyboard.type(' '); await page.keyboard.press('Control+s'); await wait(900);
+  await page.keyboard.press('Shift+End'); await page.keyboard.type(' '); await pressSave(page);
   assert.strictEqual(v3186Nbsp(fs.readFileSync(boot.mdPath, 'utf8')), v3186Nbsp(V3181_MD.replace('Alpha.\n', '\u00a0\n')));
 }, { md: V3181_MD });
 
@@ -17295,7 +17305,7 @@ check('v31810 K35 guard: a source U+00A0 behind inline code is kept through a de
 check('v31810 K35 guard: the last word deleted leaves its space a U+00A0', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'See cd end', 10);
   for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
-  await page.keyboard.press('Control+s'); await wait(900);
+  await pressSave(page);
   assert.strictEqual(v3186Nbsp(fs.readFileSync(boot.mdPath, 'utf8')), v3186Nbsp('# Doc\n\nSee `cd`\u00a0\n\nOmega.\n'));
 }, { md: '# Doc\n\nSee `cd` end\n\nOmega.\n' });
 
@@ -17421,7 +17431,7 @@ for (const [what, text, at] of [['in a paragraph', 'ab cd', 5], ['in a list item
   check('v31812 K39: Ctrl+S with Caps Lock (key S) saves typing ' + what, DESKTOP, async (page, boot) => {
     await focusSurface(page, text, at);
     await page.keyboard.type('xy');
-    await page.keyboard.press('Control+S'); await wait(900);
+    await pressSave(page, 'Control+S');
     assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes(text + 'xy'), 'saved: ' + JSON.stringify(fs.readFileSync(boot.mdPath, 'utf8')));
   }, { md: '# Doc\n\nab cd\n\n- li one\n\nOmega.\n' });
 }
@@ -17598,7 +17608,7 @@ for (const vp of [{ width: 600, height: 900 }, PHONE]) {
 }
 check('v324 narrow toolbar: back above 600px every button returns to the row', { width: 600, height: 900 }, async (page) => {
   assert.ok((await v24Bar(page)).overflowed.length > 0, 'guard: cut at 600px');
-  await page.setViewportSize({ width: 1440, height: 900 }); await wait(300);
+  await page.setViewportSize({ width: 1440, height: 900 }); await quiet(page);
   const b = await v24Bar(page);
   assert.deepStrictEqual([b.overflowed, b.more], [[], null]);
   assert.strictEqual(b.stateText, '已儲存', 'the words are back');
@@ -17642,10 +17652,10 @@ for (const w of [1280, 1080, 900, 800, 600, 390]) {
 }
 check('v324 narrow toolbar: the keyboard cursor walks onto ⋯ and Enter opens it', { width: 600, height: 900 }, async (page) => {
   await focusSurface(page, 'Alpha.', 3);
-  await page.keyboard.press('Alt+F10'); await wait(150);
+  await page.keyboard.press('Alt+F10'); await quiet(page);
   await page.keyboard.press('End'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'more');
-  await page.keyboard.press('Enter'); await wait(200);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-toolbar-more-menu')), true);
 }, { md: BASE_MD });
 
@@ -17673,20 +17683,20 @@ const v24Sheet = (page) => page.evaluate(() => {
 });
 check('v324 shortcut sheet: 「?」 outside the text opens it as approved', DESKTOP, async (page, boot) => {
   await page.evaluate(() => document.activeElement && document.activeElement.blur()); await wait(150); // nothing editable holds the focus
-  await page.keyboard.press('?'); await wait(300);
+  await page.keyboard.press('?'); await quiet(page);
   const s = await v24Sheet(page);
   assert.ok(s, 'the sheet opened');
   assert.deepStrictEqual({ w: s.w, top: s.top, centred: s.centred, z: s.z, scrimZ: s.scrimZ, title: s.title, focusClose: s.focusClose, cols: s.cols, foot: s.foot, pressed: s.pressed, kbd: s.kbd },
     { w: 560, top: 70, centred: true, z: '1001', scrimZ: '1000', title: '鍵盤快捷鍵', focusClose: true, cols: 2, foot: 'Mac 上 Ctrl 換成 ⌘。', pressed: 'true', kbd: ['12px', '2px', '1px', '4px'] });
   assert.deepStrictEqual(s.rows, V24_SHEET_ROWS);
-  await page.keyboard.press('?'); await wait(200);
+  await page.keyboard.press('?'); await quiet(page);
   assert.strictEqual(await v24Sheet(page), null, '「?」 again closes it');
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD);
 }, { md: BASE_MD });
 check('v324 shortcut sheet: keys typed behind it go nowhere; Esc, ✕ and the scrim close it', DESKTOP, async (page, boot) => {
   await page.click('[data-ed-tb="shortcuts"]'); await quiet(page);
   assert.ok(await v24Sheet(page), 'the toolbar button opens it');
-  await page.keyboard.type('zz'); await page.keyboard.press('Control+z'); await wait(200);
+  await page.keyboard.type('zz'); await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD);
   assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.indexOf('zz')), -1, 'nothing typed');
   await page.keyboard.press('Escape'); await quiet(page);
@@ -17701,7 +17711,7 @@ check('v324 shortcut sheet: keys typed behind it go nowhere; Esc, ✕ and the sc
 }, { md: BASE_MD });
 check('v324 shortcut sheet: 「?」 typed in a paragraph is text, not the sheet; the caret returns after the sheet', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
-  await page.keyboard.type('?'); await wait(150);
+  await page.keyboard.type('?'); await quiet(page);
   assert.strictEqual(await v24Sheet(page), null);
   await page.click('[data-ed-tb="shortcuts"]'); await wait(300);
   await page.keyboard.press('Escape'); await quiet(page);
@@ -17735,7 +17745,7 @@ const v24Find = (page) => page.evaluate(() => {
 check('v324 find: Ctrl+F opens the bar as approved, marks every match and the current one', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha tx_ready one.', 2);
   await page.keyboard.press('Control+f'); await wait(200);
-  await page.keyboard.type('tx_ready'); await wait(300);
+  await page.keyboard.type('tx_ready'); await quiet(page);
   const f = await v24Find(page);
   assert.deepStrictEqual({ w: f.w, right: f.right, top: f.top - f.toolbarH, count: f.count, focus: f.focus, placeholders: f.placeholders, titles: f.titles, texts: f.texts, pressed: f.pressed },
     { w: 380, right: 16, top: 8, count: '1 / 3', focus: 'find', placeholders: ['尋找', '取代為'],
@@ -17744,11 +17754,11 @@ check('v324 find: Ctrl+F opens the bar as approved, marks every match and the cu
     assert.deepStrictEqual([f.marks, f.current], [['tx_ready', 'tx_ready'], ['tx_ready']], 'two marks and the current one');
   }
   assert.deepStrictEqual([f.curOutline, f.curInView], ['2px solid', true]);
-  await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual((await v24Find(page)).count, '2 / 3', 'Enter: next');
-  await page.keyboard.press('Shift+Enter'); await wait(150);
+  await page.keyboard.press('Shift+Enter'); await quiet(page);
   assert.strictEqual((await v24Find(page)).count, '1 / 3', 'Shift+Enter: previous');
-  await page.keyboard.press('Shift+Enter'); await wait(150);
+  await page.keyboard.press('Shift+Enter'); await quiet(page);
   assert.strictEqual((await v24Find(page)).count, '3 / 3', 'round the ends');
   await page.keyboard.press('Escape'); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => ({ bar: !!document.querySelector('.ed-find'), marks: window.CSS && CSS.highlights ? (CSS.highlights.get('md2doc-find') || { size: 0 }).size : 0,
@@ -17757,16 +17767,16 @@ check('v324 find: Ctrl+F opens the bar as approved, marks every match and the cu
 }, { md: V24_MD });
 check('v324 find: no match says 沒有結果 in the error colour; the two toggles narrow the search', DESKTOP, async (page) => {
   await page.click('[data-ed-tb="find"]'); await wait(200);
-  await page.keyboard.type('zzz'); await wait(200);
+  await page.keyboard.type('zzz'); await quiet(page);
   let f = await v24Find(page);
   assert.deepStrictEqual([f.count, f.none], ['沒有結果', true]);
-  await page.keyboard.press('Control+a'); await page.keyboard.type('TX_READY'); await wait(200);
+  await page.keyboard.press('Control+a'); await page.keyboard.type('TX_READY'); await quiet(page);
   assert.strictEqual((await v24Find(page)).count, '1 / 3', 'case-insensitive by default');
   await page.click('[data-ed-find="case"]'); await quiet(page);
   f = await v24Find(page);
   assert.deepStrictEqual([f.count, await page.evaluate(() => document.querySelector('[data-ed-find="case"]').getAttribute('aria-pressed'))], ['沒有結果', 'true']);
   await page.click('[data-ed-find="case"]');
-  await page.fill('.ed-find-input', 'tx'); await wait(200);
+  await page.fill('.ed-find-input', 'tx'); await quiet(page);
   assert.strictEqual((await v24Find(page)).count, '1 / 3', 'a part of a word matches');
   await page.click('[data-ed-find="word"]'); await quiet(page);
   assert.strictEqual((await v24Find(page)).count, '沒有結果', 'whole word: tx is not a word of tx_ready');
@@ -17774,7 +17784,7 @@ check('v324 find: no match says 沒有結果 in the error colour; the two toggle
   assert.strictEqual(await v24Find(page), null, '✕ closes');
 }, { md: V24_MD });
 check('v324 find: Ctrl+H focuses 取代為; 取代 writes the current one; 全部取代 writes the rest as ONE undo step', DESKTOP, async (page, boot) => {
-  await page.keyboard.press('Control+h'); await wait(200);
+  await page.keyboard.press('Control+h'); await quiet(page);
   assert.strictEqual((await v24Find(page)).focus, 'replace');
   await page.fill('.ed-find-input', 'tx_ready'); await page.dispatchEvent('.ed-find-input', 'input'); await wait(200);
   await page.fill('.ed-find-replace', 'rdy');
@@ -17799,8 +17809,8 @@ check('v324 find: the notice\'s 復原 takes the 全部取代 back', DESKTOP, as
   assert.strictEqual(await saveAndRead(page, boot), V24_MD);
 }, { md: V24_MD });
 check('v324 find: a match inside a code block and a diagram source is found and replaced; a match across a marker is not', DESKTOP, async (page, boot) => {
-  await page.keyboard.press('Control+h'); await wait(200);
-  await page.fill('.ed-find-input', 'ab'); await page.dispatchEvent('.ed-find-input', 'input'); await wait(300);
+  await page.keyboard.press('Control+h'); await quiet(page);
+  await page.fill('.ed-find-input', 'ab'); await page.dispatchEvent('.ed-find-input', 'input'); await quiet(page);
   assert.strictEqual((await v24Find(page)).count, '1 / 4', 'a*b*, the code line and the two in the diagram');
   await page.fill('.ed-find-replace', 'XY');
   await page.click('[data-ed-find="replace-all"]'); await renderIdle(page); await quiet(page);
@@ -17850,7 +17860,7 @@ for (const [q, label, want, kind] of [
 ]) {
   check('v324 slash: "/' + q + '" inserts ' + label, DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
-    await page.keyboard.type('/' + q); await wait(150);
+    await page.keyboard.type('/' + q); await quiet(page);
     await slashPick(page, label);
     if (kind === 'raw') assert.strictEqual((await rawBox(page) || {}).focused, true, 'its raw box opens');
     await page.keyboard.type('Four');
@@ -17861,11 +17871,11 @@ for (const [q, label, want, kind] of [
 check('v324 slash: 暫存器欄位 inserts a 32-bit register that draws, with MD 原始碼 instead of 編輯波形', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/reg'); await wait(150);
-  await slashPick(page, '暫存器欄位'); await wait(1200);
+  await slashPick(page, '暫存器欄位'); await quiet(page);
   const disk = await saveAndRead(page, boot);
   assert.ok(disk.indexOf('```wavedrom\n{ reg: [') !== -1, disk);
   const svg = page.locator('.ed-block[data-block-type="code"] svg').first();
-  await svg.hover(); await wait(300);
+  await svg.hover(); await quiet(page);
   const btn = await page.evaluate(() => { const b = document.querySelector('.ed-wave-edit-btn'); return b && !b.hidden ? b.textContent : null; });
   assert.strictEqual(btn, 'MD 原始碼', 'the hover button opens the source');
   await page.click('.ed-wave-edit-btn'); await wait(500);
@@ -17873,7 +17883,7 @@ check('v324 slash: 暫存器欄位 inserts a 32-bit register that draws, with MD
 }, { md: BASE_MD });
 check('v324 slash: draw.io 圖 writes assets/diagram.drawio and draws it', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
-  await page.keyboard.type('/draw'); await wait(150);
+  await page.keyboard.type('/draw'); await quiet(page);
   await uploadThenRender(page, 'diagram', () => slashPick(page, 'draw.io 圖'));
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![](assets/diagram.drawio)\n\nOmega.\n');
   const file = path.join(path.dirname(boot.mdPath), 'assets', 'diagram.drawio');
@@ -17926,7 +17936,7 @@ check('v324 caption: the image title is drawn under it, centred on the image wid
   assert.deepStrictEqual({ text: c.text, font: c.font, align: c.align, sameWidth: c.sameWidth, sameLeft: c.sameLeft, wraps: c.wraps },
     { text: '圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', font: '13px', align: 'center', sameWidth: true, sameLeft: true, wraps: true });
   assert.ok(c.gap >= 4 && c.gap <= 12, 'about 6px under the image: ' + c.gap);
-  await page.hover('.content img'); await wait(300);
+  await page.hover('.content img'); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-imgtb-btn')].map((b) => b.textContent)), ['替換', '替代文字', '圖說', '刪除']);
   await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => { const i = document.querySelector('.ed-imgtb-input'); return [i.value, i.placeholder, document.activeElement === i]; }),
@@ -17988,7 +17998,7 @@ for (const [row, run] of [
   ['套用原始碼 Ctrl+Enter', async (page, boot) => { await page.locator('.content blockquote').first().click(); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Control+Enter'); await renderIdle(page); assert.ok((await saveAndRead(page, boot)).includes('> # Quote.!')); }],
   ['離開編輯 Esc', async (page, boot) => { await page.locator('.content blockquote').first().click(); await renderIdle(page); await page.keyboard.type('!'); await page.keyboard.press('Escape'); await renderIdle(page); assert.strictEqual(await page.evaluate(() => !!document.querySelector('textarea.ed-raw')), false); assert.ok((await saveAndRead(page, boot)).includes('> # Quote.!')); }],
   ['在上方插入 Alt+點 ＋', async (page) => { await plusClick(page, 'Omega.', { alt: true }); assert.deepStrictEqual((await blockList(page)).slice(-2), ['~paragraph:', 'paragraph:Omega.']); }],
-  ['儲存 Ctrl+S', async (page, boot) => { await focusSurface(page, 'Omega.', 6); await page.keyboard.type('S'); await page.keyboard.press('Control+s'); await wait(900); assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes('Omega.S')); }],
+  ['儲存 Ctrl+S', async (page, boot) => { await focusSurface(page, 'Omega.', 6); await page.keyboard.type('S'); await pressSave(page); assert.ok(fs.readFileSync(boot.mdPath, 'utf8').includes('Omega.S')); }],
   ['復原／重做 Ctrl+Z／Ctrl+Y', async (page, boot) => {
     await focusSurface(page, 'Omega.', 6); await page.keyboard.type('Z');
     await page.locator('.ed-block', { hasText: 'Alpha beta.' }).click(); await renderIdle(page);
@@ -17999,9 +18009,9 @@ for (const [row, run] of [
   }],
   ['尋找／取代 Ctrl+F／Ctrl+H', async (page) => {
     await focusSurface(page, 'Omega.', 2);
-    await page.keyboard.press('Control+f'); await wait(200);
+    await page.keyboard.press('Control+f'); await quiet(page);
     assert.strictEqual((await v24Find(page) || {}).focus, 'find');
-    await page.keyboard.press('Control+h'); await wait(200);
+    await page.keyboard.press('Control+h'); await quiet(page);
     assert.strictEqual((await v24Find(page) || {}).focus, 'replace');
   }],
   ['列印 Ctrl+P (the browser\'s own: the page leaves the key alone)', async (page) => {
@@ -18016,7 +18026,7 @@ for (const [row, run] of [
   // The cursor lands on the first enabled button: 儲存 is off on a clean file,
   // so 匯出 (since v3.26.0 right after it; it was 復原 before).
   ['移到工具列 Alt+F10', async (page) => { await focusSurface(page, 'Omega.', 2); await page.keyboard.press('Alt+F10'); await quiet(page); assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'export'); }],
-  ['這張表 ?', async (page) => { await page.evaluate(() => document.activeElement && document.activeElement.blur()); await wait(100); await page.keyboard.press('?'); await wait(300); assert.ok(await v24Sheet(page)); }],
+  ['這張表 ?', async (page) => { await page.evaluate(() => document.activeElement && document.activeElement.blur()); await quiet(page); await page.keyboard.press('?'); await quiet(page); assert.ok(await v24Sheet(page)); }],
 ]) {
   check('v324 sheet keys: ' + row, DESKTOP, run, { md: V24_KEYS_MD });
 }
@@ -18276,7 +18286,7 @@ check('cards 22: the server stops — the card, and 下載 .md saves the screen,
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('.ed-conflict button', { hasText: '下載 .md' }).click()]);
   assert.strictEqual(dl.suggestedFilename(), 'doc.md');
   assert.strictEqual(fs.readFileSync(await dl.path(), 'utf8'), '# Doc\n\nAlpha paragraph. unsaved\n\nOmega.\n');
-  await wait(1500);
+  await until(() => page.evaluate(() => [...document.querySelectorAll('.ed-conflict')].map((x) => x.getAttribute('data-server-stopped') + ':' + x.textContent).join('|')), (t) => t === '1:編輯伺服器已停止，變更尚未儲存。下載 .md');
   const after = await page.evaluate(() => [...document.querySelectorAll('.ed-conflict')].map((x) => x.getAttribute('data-server-stopped') + ':' + x.textContent));
   assert.deepStrictEqual(after, ['1:編輯伺服器已停止，變更尚未儲存。下載 .md'], 'the card is back after the download');
 }, { md: CARDS_MD });
@@ -18354,7 +18364,7 @@ for (const vp of [DESKTOP, { width: 1280, height: 720 }]) {
 check('v3240 outline: a heading\'s jump margin follows the toolbar, 12px in screenshot mode', DESKTOP, async (page) => {
   const margin = () => page.evaluate(() => getComputedStyle(document.getElementById('sec-5')).scrollMarginTop);
   assert.strictEqual(await margin(), '56px', 'the 44px toolbar and 12px');
-  await page.locator('#capture-mode-toggle').click(); await wait(300);
+  await page.locator('#capture-mode-toggle').click(); await quiet(page);
   assert.strictEqual(await margin(), '12px');
 }, { md: V323_LONG });
 check('v3240 outline: a renamed heading and a new one show in the TOC, and their rows jump', DESKTOP, async (page, boot) => {
@@ -18375,7 +18385,7 @@ check('v3240 outline: a renamed heading and a new one show in the TOC, and their
   const h = await v323HeadingHit(page, 'brand-new');
   assert.ok(h.onHeading && !h.underToolbar && h.top >= h.toolbarBottom, JSON.stringify(h));
   // The search reads the same live sections.
-  await page.fill('#doc-search-input', 'renamed'); await page.press('#doc-search-input', 'Enter'); await wait(300);
+  await page.fill('#doc-search-input', 'renamed'); await page.press('#doc-search-input', 'Enter'); await quiet(page);
   const hits = await page.evaluate(() => Array.from(document.querySelectorAll('.search-result-item')).map((e) => e.textContent));
   assert.ok(hits.length === 1 && hits[0].includes('Sec 2 renamed'), 'search finds the renamed heading: ' + JSON.stringify(hits));
   const disk = await saveAndRead(page, boot);
@@ -18418,7 +18428,7 @@ check('v3380 toc: a chevron press toggles its branch, keeps the caret and the sc
   assert.deepStrictEqual(after, { open: !before.open, aria: String(!before.open) }, 'the press toggles the branch: ' + JSON.stringify([before, after]));
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Plain text two.', 'the caret stayed in the paragraph');
   assert.strictEqual(await page.evaluate(() => scrollY), y0, 'the page did not move');
-  await page.keyboard.type('Q'); await page.keyboard.press('Control+s'); await renderIdle(page); await wait(400);
+  await page.keyboard.type('Q'); await page.keyboard.press('Control+s'); await quiet(page);
   const rows = await v338Rows(page);
   for (const r of rows.filter((x) => x.kids)) assert.strictEqual(r.aria, String(r.open), 'aria-expanded matches after the outline refresh: ' + JSON.stringify(r));
   assert.strictEqual((rows.find((r) => r.text === 'Sec 1') || {}).open, after.open, 'the branch kept its state across the render');
@@ -18433,7 +18443,7 @@ check('v3380 toc: on a phone the drawer\'s chevron is a 40px target and a tap to
   // WebKit's first composited drawer frames can come late on a cold
   // shader cache (CLAUDE.md): read once the drawer has slid in.
   let a = await f();
-  for (let t = 0; t < 40 && a.x < 0; t++) { await wait(100); a = await f(); }
+  a = await until(f, (v) => v.x >= 0, 4000);
   assert.ok(a.w >= 39.5 && a.h >= 39.5 && a.hit, 'a 40 x 40 chevron on top: ' + JSON.stringify(a));
   const y0 = await page.evaluate(() => scrollY);
   await page.touchscreen.tap(a.x, a.y); await quiet(page);
@@ -18508,9 +18518,9 @@ for (const [what, typed, want] of [
 }
 check('v3240 inline: one Ctrl+Z after the swap gives the typed characters back', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
-  await page.keyboard.type(' **bold**'); await wait(100);
+  await page.keyboard.type(' **bold**'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.querySelectorAll('strong').length), 1, 'guard: swapped');
-  await page.keyboard.press('Control+z'); await wait(200);
+  await page.keyboard.press('Control+z'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Alpha. **bold**');
   assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha. \\*\\*bold\\*\\*');
 }, { md: '# Doc\n\nAlpha.\n\nOmega.\n' });
@@ -18530,7 +18540,7 @@ check('v3240 inline: an IME character composed right after the swap is plain', D
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '你' });
-  await renderIdle(page); await wait(100);
+  await quiet(page);
   assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha.**粗**你');
 }, { md: '# Doc\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 check('v3240 inline: Ctrl+E makes the selection inline code', DESKTOP, async (page, boot) => {
@@ -18538,7 +18548,7 @@ check('v3240 inline: Ctrl+E makes the selection inline code', DESKTOP, async (pa
   await page.keyboard.down('Shift');
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
   await page.keyboard.up('Shift');
-  await page.keyboard.press('Control+e'); await wait(100);
+  await page.keyboard.press('Control+e'); await quiet(page);
   assert.strictEqual((await commitAndRead(page, boot)).split('\n')[2], 'Alpha `beta`.');
 }, { md: '# Doc\n\nAlpha beta.\n\nOmega.\n' });
 
@@ -18623,9 +18633,9 @@ check('v3290 inline math: a press on the formula opens its LaTeX under it; typin
   assert.ok(chip.open, 'the chip is marked open');
   assert.ok(pop.rect.top >= chip.rect.bottom && pop.rect.top - chip.rect.bottom <= 12, 'under the chip: ' + JSON.stringify([pop.rect, chip.rect]));
   assert.ok(Math.abs(pop.rect.left - chip.rect.left) <= 1, 'at the chip\'s left edge');
-  await page.keyboard.type('_{bus}'); await wait(150);
+  await page.keyboard.type('_{bus}'); await quiet(page);
   assert.deepStrictEqual(await v3290ChipState(page).then((c) => [c.raw, c.tex]), ['$W_{bus}$', 'W_{bus}'], 'redrawn while typing');
-  await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await v3290Pop(page), null, 'closed');
   assert.strictEqual(await page.evaluate(() => document.activeElement.tagName), 'P', 'back in the paragraph');
   await page.keyboard.type('Z');
@@ -18633,7 +18643,7 @@ check('v3290 inline math: a press on the formula opens its LaTeX under it; typin
 }, { md: V3280_MATH });
 check('v3290 inline math: LaTeX that does not parse says so in red and keeps the last good drawing', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await wait(300);
-  await page.keyboard.type('^{2}}'); await wait(150);
+  await page.keyboard.type('^{2}}'); await quiet(page);
   const pop = await v3290Pop(page);
   assert.ok(/^LaTeX 有誤：/.test(pop.err), pop.err);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-math-err')).color), 'rgb(207, 34, 46)');
@@ -18644,7 +18654,7 @@ check('v3290 inline math: LaTeX that does not parse says so in red and keeps the
 }, { md: V3280_MATH });
 check('v3290 inline math: a press elsewhere closes the field and writes it; one Ctrl+Z takes it back', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await wait(300);
-  await page.keyboard.press('End'); await page.keyboard.type('+1'); await wait(100);
+  await page.keyboard.press('End'); await page.keyboard.type('+1'); await quiet(page);
   await page.locator('.ed-block[data-block-type="paragraph"] p', { hasText: 'Omega.' }).click(); await renderIdle(page);
   assert.strictEqual(await v3290Pop(page), null);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n其中 $W+1$ 為寬度。\n\nOmega.\n');
@@ -18653,15 +18663,15 @@ check('v3290 inline math: a press elsewhere closes the field and writes it; one 
 }, { md: V3280_MATH });
 check('v3290 inline math: Backspace right after the formula removes it whole', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await wait(300);
-  await page.keyboard.press('Enter'); await wait(150);
-  await page.keyboard.press('Backspace'); await wait(100);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.press('Backspace'); await quiet(page);
   assert.strictEqual(await page.locator('.ed-block .ed-math').count(), 0);
   // The two spaces left around it: the browser may keep one as U+00A0.
   assert.strictEqual((await commitAndRead(page, boot)).replace(/\u00a0/g, ' '), '# Doc\n\n其中  為寬度。\n\nOmega.\n');
 }, { md: V3280_MATH });
 check('v3290 inline math: a field left empty removes the formula', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await quiet(page);
-  await page.keyboard.press('Backspace'); await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('Backspace'); await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await page.locator('.ed-block .ed-math').count(), 0);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中  為寬度。\n\nOmega.\n');
 }, { md: V3280_MATH });
@@ -18673,10 +18683,10 @@ check('v3290 inline math: a typed $ next to a formula is escaped, so nothing new
 }, { md: V3280_MATH });
 check('v3290 inline math: formulas in a list item and a table cell open the same field', DESKTOP, async (page, boot) => {
   await v3290Chip(page, 0).click(); await wait(300);
-  await page.keyboard.press('End'); await page.keyboard.type('_1'); await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('End'); await page.keyboard.type('_1'); await page.keyboard.press('Enter'); await quiet(page);
   await v3290Chip(page, 1).click(); await quiet(page);
   assert.strictEqual((await v3290Pop(page)).value, 'y');
-  await page.keyboard.press('End'); await page.keyboard.type('_2'); await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('End'); await page.keyboard.type('_2'); await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n- item $x_1$ here\n\n| k | v |\n|---|---|\n| a | $y_2$ |\n');
 }, { md: '# Doc\n\n- item $x$ here\n\n| k | v |\n|---|---|\n| a | $y$ |\n' });
 check('v3290 inline math: an IME character composed right after the formula lands after it', DESKTOP, async (page, boot) => {
@@ -18685,7 +18695,7 @@ check('v3290 inline math: an IME character composed right after the formula land
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄋ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '你' });
-  await renderIdle(page); await wait(100);
+  await quiet(page);
   assert.strictEqual(await page.locator('.ed-block .ed-math').count(), 1, 'the formula is still one chip');
   // 3C: a CJK character right after a formula needs no space.
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W$你 為寬度。\n\nOmega.\n');
@@ -18695,9 +18705,9 @@ check('v3290 inline math: an IME composition in the LaTeX field is not taken as 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄅ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '寬' });
-  await wait(150);
+  await quiet(page);
   assert.strictEqual((await v3290Pop(page)).value, 'W寬', 'still open');
-  await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W寬$ 為寬度。\n\nOmega.\n');
 }, { md: V3280_MATH, engines: ['chromium'] });
 check('v3290 inline math: the caret steps over the formula with the arrow keys', DESKTOP, async (page, boot) => {
@@ -18726,7 +18736,7 @@ check('v3290 block math: a press opens the LaTeX under the formula, which redraw
   assert.strictEqual(st.value, 'R = \\frac{a}{b}');
   assert.ok(st.field.top >= st.formula.bottom, 'the field is under the formula');
   assert.strictEqual(st.legend, 'Esc 或點外面：完成Ctrl+Enter：完成');
-  await page.keyboard.type(' + c'); await wait(150);
+  await page.keyboard.type(' + c'); await quiet(page);
   st = await v3290Block(page);
   assert.strictEqual(st.tex, 'R = \\frac{a}{b} + c', 'redrawn');
   await page.keyboard.press('Escape'); await renderIdle(page);
@@ -18735,7 +18745,7 @@ check('v3290 block math: a press opens the LaTeX under the formula, which redraw
 }, { md: V3280_BLOCK });
 check('v3290 block math: LaTeX that does not parse keeps the last good formula, red, and that is what is written', DESKTOP, async (page, boot) => {
   await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await wait(300);
-  await page.keyboard.type(' + \\frac{'); await wait(150);
+  await page.keyboard.type(' + \\frac{'); await quiet(page);
   const st = await v3290Block(page);
   assert.ok(/^LaTeX 有誤：/.test(st.err), st.err);
   // ' + \\' to ' + \\frac{' never parse: ' + ' is the last good LaTeX.
@@ -18787,7 +18797,7 @@ check('v3290 footnote: a pasted block of text lands on its one line', DESKTOP, a
     dt.setData('text/plain', ' a\n\n# b\n- c');
     document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   });
-  await wait(150);
+  await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpha[^1] text.\n\n[^1]: Note one. a # b - c\n\nOmega.\n');
 }, { md: V3280_FN });
 check('v3290 footnote: with the caret in a footnote the block buttons are off, the marks are not', DESKTOP, async (page) => {
@@ -18858,7 +18868,7 @@ check('v3290 inline math: a formula pressed while another edit is still being wr
   await v3290Chip(page).click();
   // The formula opens once the other edit's commit has landed.
   await until(() => v3290Pop(page), (p) => p && p.focused); await quiet(page);
-  await page.keyboard.press('End'); await page.keyboard.type('_1'); await page.keyboard.press('Enter'); await wait(150);
+  await page.keyboard.press('End'); await page.keyboard.type('_1'); await page.keyboard.press('Enter'); await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W_1$ 為寬度。\n\nOmega.Q\n');
 }, { md: V3280_MATH });
 check('v3290 文件資訊: ＋ 新增欄位 puts the caret on a name in the new row; Tab to its value; the line goes in above ---', DESKTOP, async (page, boot) => {
@@ -18883,7 +18893,7 @@ check('v3290 文件資訊: a new row left without a name is dropped and writes n
 check('v3290 文件資訊: the × at a row\'s end shows on hover and takes the row out (its nested lines too); one Ctrl+Z puts it back', DESKTOP, async (page, boot) => {
   const del = page.locator('.ed-block[data-ed-fm] .ed-fm-row', { has: page.locator('dt', { hasText: 'reviewers' }) }).locator('.ed-fm-del');
   assert.strictEqual(await del.evaluate((b) => getComputedStyle(b).opacity), '0', 'hidden until hovered');
-  await page.locator('.ed-block[data-ed-fm] .ed-fm-lock').hover(); await wait(150);
+  await page.locator('.ed-block[data-ed-fm] .ed-fm-lock').hover(); await quiet(page);
   assert.strictEqual(await del.evaluate((b) => getComputedStyle(b).opacity), '1');
   await del.click(); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), V3280_FM.replace('reviewers:\n  - 林\n  - 陳\n', ''));
@@ -18932,9 +18942,9 @@ const typeAndErase = async (page, ch) => {
 check('hint-caret: Enter, "/" then Backspace: the caret is at the hint\'s start and typing lands there', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   assert.deepStrictEqual(await hintCaret(page), HINT_AT_START, 'guard: right after Enter');
-  await page.keyboard.type('/'); await wait(250);
+  await page.keyboard.type('/'); await quiet(page);
   assert.strictEqual((await slashMenu(page)).open, true, 'guard: the menu opened');
-  await page.keyboard.press('Backspace'); await wait(250);
+  await page.keyboard.press('Backspace'); await quiet(page);
   assert.strictEqual((await slashMenu(page)).open, false, 'the menu closed');
   assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
   await page.keyboard.type('Z');
@@ -18971,23 +18981,23 @@ check('hint-caret: the empty document, "/" then Backspace', DESKTOP, async (page
 }, { md: '' });
 check('hint-caret: a real paragraph emptied by Backspace', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'A', 1);
-  await page.keyboard.press('Backspace'); await wait(250);
+  await page.keyboard.press('Backspace'); await quiet(page);
   assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nZ\n\nOmega.\n');
 }, { md: '# D\n\nA\n\nOmega.\n' });
 check('hint-caret: a depth paragraph in a list, "/" then Backspace', DESKTOP, async (page, boot) => {
   await plusClick(page, 'child');
-  await slashPick(page, '文字'); await wait(150);
+  await slashPick(page, '文字'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.closest('.ed-block').getAttribute('data-list-para')), '1', 'guard: a depth transient');
   await typeAndErase(page, '/');
   assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
-  await page.keyboard.type('P'); await wait(100);
+  await page.keyboard.type('P'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n\n  P\n');
 }, { md: '# Doc\n\n- alpha\n  - child\n' });
 check('hint-caret: Enter, a letter then Ctrl+Z', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
-  await page.keyboard.type('a'); await wait(250);
+  await page.keyboard.type('a'); await quiet(page);
   await page.keyboard.press('Control+z'); await quiet(page);
   assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
   await page.keyboard.type('Z');
@@ -18995,10 +19005,10 @@ check('hint-caret: Enter, a letter then Ctrl+Z', DESKTOP, async (page, boot) => 
 }, { md: BASE_MD });
 check('hint-caret: Enter, "/", Esc closes the menu, then Backspace', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
-  await page.keyboard.type('/'); await wait(250);
+  await page.keyboard.type('/'); await quiet(page);
   await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual((await slashMenu(page)).open, false, 'guard: Esc closed the menu');
-  await page.keyboard.press('Backspace'); await wait(250);
+  await page.keyboard.press('Backspace'); await quiet(page);
   assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
@@ -19010,7 +19020,7 @@ check('hint-caret: Enter, then an IME composition cancelled', DESKTOP, async (pa
   await wait(150);
   await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
   await cdp.send('Input.insertText', { text: '' });
-  await wait(250);
+  await quiet(page);
   assert.deepStrictEqual(await hintCaret(page), HINT_AT_START);
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n\nOmega.\n');
@@ -19053,7 +19063,7 @@ check('v3300 delta: a commit after the first is answered as a delta, and the pag
   const disk = await saveAndRead(page, boot);
   assert.strictEqual(disk, V3300_MD.replace('Second paragraph.', 'Second more paragraph.').replace('Omega.', 'Omega.!'));
   const fresh = await page.context().newPage();
-  await fresh.goto(boot.url.replace(/\?t=.*$/, ''), { waitUntil: 'load' }); await fresh.waitForSelector('.ed-toolbar'); await wait(400);
+  await fresh.goto(boot.url.replace(/\?t=.*$/, ''), { waitUntil: 'load' }); await fresh.waitForSelector('.ed-toolbar'); await quiet(page);
   assert.deepStrictEqual(edited, await v3300Blocks(fresh), 'same blocks, ids and text as a fresh open');
   await fresh.close();
 }, { md: V3300_MD });
@@ -19254,7 +19264,7 @@ check('v3320 quote list: an IME composition in an item is not taken as Enter', D
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄙ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '三' });
-  await wait(150);
+  await quiet(page);
   assert.strictEqual(await page.locator('.ed-quote-body li').count(), 4, 'no new item');
   assert.strictEqual(await commitAndRead(page, boot), V3320_MD.replace('> - three', '> - three三'));
 }, { md: V3320_MD, engines: ['chromium'] });
@@ -19479,7 +19489,7 @@ check('v3350 nested quote: an IME composition in the inner quote is not taken as
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄙ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '三' });
-  await wait(150);
+  await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-quote-body blockquote > p').length), 2, 'no new paragraph');
   assert.strictEqual(await commitAndRead(page, boot), V3350_MD.replace('Inner two.', 'Inner two.三'));
 }, { md: V3350_MD, engines: ['chromium'] });
@@ -19563,7 +19573,7 @@ check('v3330 update: × hides it until tomorrow; a reload today asks nothing and
   assert.strictEqual(await v3330Banner(page), null);
   const tomorrow = new Date(); tomorrow.setHours(24, 0, 0, 0);
   assert.strictEqual(v3330Settings(V3330_X).snoozeUntil, tomorrow.getTime());
-  await page.goto(boot.url, { waitUntil: 'load' }); await wait(2200);
+  await page.goto(boot.url, { waitUntil: 'load' }); await wait(2200); // The time is the subject: past UPDATE_CHECK_DELAY_MS after the load, still no banner.
   assert.strictEqual(await v3330Banner(page), null);
   assert.strictEqual(page.__ghReqs.length, 1, 'no second request the same day');
 }, V3330_X);
@@ -19578,12 +19588,12 @@ check('v3330 update: ⋯ → 這一版不再提醒 keeps that version quiet; ⋯
   assert.strictEqual(v3330Settings(V3330_SKIP).skip, '3.32.0');
   // A newer one than the skipped version is offered again.
   fs.writeFileSync(path.join(V3330_SKIP.cfg, 'settings.json'), JSON.stringify({ update: Object.assign(v3330Settings(V3330_SKIP), { latest: '3.33.0' }) }));
-  await page.goto(boot.url, { waitUntil: 'load' }); await wait(600);
+  await page.goto(boot.url, { waitUntil: 'load' }); await until(() => v3330Banner(page), Boolean);
   assert.strictEqual((await v3330Banner(page)).text, 'md2doc 3.33.0 已推出　你用的是 3.31.0。');
   await page.click('.ed-update-more'); await wait(150);
   await page.click('.ed-update-off'); await wait(300);
   assert.strictEqual(v3330Settings(V3330_SKIP).enabled, false);
-  await page.goto(boot.url, { waitUntil: 'load' }); await wait(600);
+  await page.goto(boot.url, { waitUntil: 'load' }); await wait(600); // The time is the subject: as long as the banner took to show above, and none shows.
   assert.strictEqual(await v3330Banner(page), null);
 }, V3330_SKIP);
 check('v3330 update: a check already made today asks nothing; its result still shows', DESKTOP, async (page) => {
@@ -19637,7 +19647,7 @@ check('v3330 update: the shortcut sheet shows this version and the 檢查更新 
 }, V3330_SW);
 check('v3330 update: the screenshot mode hides the banner', DESKTOP, async (page) => {
   await wait(600);
-  await page.locator('.reader-sidebar #capture-mode-toggle').click(); await wait(300);
+  await page.locator('.reader-sidebar #capture-mode-toggle').click(); await quiet(page);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-update')).display), 'none');
 }, v3330({ state: () => ({ lastCheck: Date.now(), latest: '3.32.0', asset: V3330_ZIP }) }));
 
@@ -19697,12 +19707,12 @@ check('v3360 update: the offer is 「更新到 X.Y.Z」; it starts the launcher,
   const waiting = await v3360Bar(page);
   assert.deepStrictEqual([waiting.text, waiting.buttons], ['正在下載 md2doc 3.32.0　0.0 MB', ['取消']], 'shown before the launcher writes');
   V3360_GO.progress({ phase: 'downloading', received: 13002342, total: 32505856 });
-  await wait(1300);
+  await until(() => v3360Bar(page), (b) => !!b && b.fill === '40%');
   assert.deepStrictEqual(await v3360Bar(page), { tone: '', text: '正在下載 md2doc 3.32.0　12.4 / 31.0 MB', buttons: ['取消'], fill: '40%' });
   await page.click('.ed-update-cancel'); await wait(300);
   assert.ok(fs.existsSync(path.join(V3360_GO.root, '_update', 'cancel')), 'the cancel file the download checks');
   V3360_GO.progress({ phase: 'canceled' });
-  await wait(1300);
+  await until(() => v3360Bar(page), (b) => !!b && b.buttons[0] === '更新到 3.32.0');
   assert.strictEqual((await v3360Bar(page)).buttons[0], '更新到 3.32.0', 'back to the offer');
 }, V3360_GO);
 // Batch 2 (approved preview v2): the round, and the same tab back at its place.
@@ -19718,10 +19728,10 @@ const V3360_MD = '# Doc\n\n' + Array.from({ length: 30 }, (_, i) => 'Para ' + i 
 const V3360_READY = v3360({ progress: { phase: 'verifying', version: '3.32.0' } });
 V3360_READY.md = V3360_MD;
 check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab comes back at its place with the caret', DESKTOP, async (page, boot) => {
-  await wait(800);
+  await until(() => v3360Bar(page), (b) => !!b && b.text === '正在確認檔案是 md2doc 官方發行的…');
   assert.deepStrictEqual((await v3360Bar(page)).text, '正在確認檔案是 md2doc 官方發行的…');
   V3360_READY.progress({ phase: 'ready' });
-  await wait(1300);
+  await until(() => v3360Bar(page), (b) => !!b && b.buttons[0] === '儲存並更新');
   const ready = await v3360Bar(page);
   assert.deepStrictEqual([ready.tone, ready.text, ready.buttons],
     ['', 'md2doc 3.32.0 已下載並驗證　更新時會先存檔，換好後回到這裡，大約 5 秒。', ['儲存並更新', '稍後', '稍後']]);
@@ -19737,10 +19747,10 @@ check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab
   // The round reaches this page as it reaches any open page (a press on this
   // banner would scroll to it first): unsaved, so it asks, then saves.
   const applied = v3360Post(boot.srv, 'apply');
-  await wait(800);
+  await until(() => page.$('.ed-update-ask-yes'), Boolean);
   await page.click('.ed-update-ask-yes');
   assert.deepStrictEqual(await applied, { ok: true });
-  await wait(700);
+  await until(() => fs.readFileSync(boot.mdPath, 'utf8'), (t) => t === V3360_MD.replace('Para 17 text.', 'ParaZ 17 text.'));
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3360_MD.replace('Para 17 text.', 'ParaZ 17 text.'), 'saved first');
   const [cmd, a1, a2, plan] = V3360_READY.spawned[0] || [];
   assert.deepStrictEqual([cmd, a1, a2], ['md2doc.exe', '--update-apply', '--resume-plan']);
@@ -19749,7 +19759,7 @@ check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab
   const place = note.resume[boot.mdPath];
   assert.ok(place && place.top && place.caret && place.caret.line === 37, 'the place, by line: ' + JSON.stringify(place));
   assert.deepStrictEqual(await v3360Leave(page), ['正在更新 md2doc…', '已儲存。換好後這一頁會自動回來，回到你剛才的位置。', '請不要關掉這個分頁。']);
-  await wait(1500);
+  await wait(1500); // The time is the subject: no stopped-server card while the server is away.
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('[data-server-stopped]')), false, 'no 「伺服器已停止」 card');
   // The launcher's part, here: the session again on its old port with its old
   // token, and settings.json saying the install happened (version = current).
@@ -19797,16 +19807,18 @@ check('v3360 update: the checks, then ready: 儲存並更新 saves, the same tab
   // Typing goes on where it was.
   await page.keyboard.type('Y');
   await page.keyboard.press('Control+s');
-  await wait(1200);
+  await until(() => fs.readFileSync(boot.mdPath, 'utf8'), (t) => t === V3360_MD.replace('Para 17 text.', 'ParaZY 17 text.'));
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3360_MD.replace('Para 17 text.', 'ParaZY 17 text.'));
   // It goes by itself (10 s; 4 s here), as × does: the install note is cleared,
   // and the page under it does not move.
   const topBefore = await page.evaluate(() => Math.round([...document.querySelectorAll('.ed-block')].find((b) => b.getBoundingClientRect().bottom > 60).getBoundingClientRect().top));
-  await wait(2500);
+  // The note's own clock (4 s here): wait for it to go. Was wait(2500), which
+  // counted on the fixed 1200 ms the save above used to wait.
+  await until(() => v3360Bar(page), (b) => b === null);
   assert.strictEqual(await v3360Bar(page), null, 'the pinned note went by itself');
   const topAfter = await page.evaluate(() => Math.round([...document.querySelectorAll('.ed-block')].find((b) => b.getBoundingClientRect().bottom > 60).getBoundingClientRect().top));
   assert.strictEqual(topAfter, topBefore, 'nothing moved when it went');
-  await wait(300);
+  await until(() => JSON.parse(fs.readFileSync(path.join(V3360_READY.cfg, 'settings.json'), 'utf8')).update.installed, (v) => !v);
   const st = JSON.parse(fs.readFileSync(path.join(V3360_READY.cfg, 'settings.json'), 'utf8'));
   assert.ok(!st.update.installed, 'the install note is cleared: ' + JSON.stringify(st.update));
 }, V3360_READY);
@@ -19817,7 +19829,7 @@ check('v3360 update: a page with unsaved changes is asked first; 先不要更新
   await page.keyboard.type('Q');
   // What a peer's round does to this page.
   await v3360Post(boot.srv, 'prepare', { id: 'r1', version: '3.32.0' });
-  await wait(800);
+  await until(() => page.$('.ed-update-ask'), Boolean); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => {
     const a = document.querySelector('.ed-update-ask');
     return a ? [a.querySelector('b').textContent, a.querySelector('p').textContent, [...a.querySelectorAll('button')].map((b) => b.textContent)] : null;
@@ -19828,7 +19840,7 @@ check('v3360 update: a page with unsaved changes is asked first; 先不要更新
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-update-ask, .ed-update-leave')), false);
   await v3360Post(boot.srv, 'abort', { id: 'r1' });
   await v3360Post(boot.srv, 'prepare', { id: 'r2', version: '3.32.0' });
-  await wait(800);
+  await until(() => page.$('.ed-update-ask-yes'), Boolean);
   await page.click('.ed-update-ask-yes'); await wait(1500);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), V3330_MD.replace('Alpha.', 'Alpha.Q'), 'saved');
   const r2 = await v3360Post(boot.srv, 'round', { id: 'r2' });
@@ -19837,7 +19849,7 @@ check('v3360 update: a page with unsaved changes is asked first; 先不要更新
   assert.ok(await v3360Leave(page), 'the page waits for its server');
   // The round is called off elsewhere: the page is back to work.
   await v3360Post(boot.srv, 'abort', { id: 'r2' });
-  await wait(600);
+  await until(() => v3360Leave(page), (v) => v === null);
   assert.strictEqual(await v3360Leave(page), null);
   await page.keyboard.type('W');
   assert.strictEqual(await commitAndRead(page, boot), V3330_MD.replace('Alpha.', 'Alpha.QW'), 'the caret was kept');
@@ -19989,6 +20001,6 @@ check('v3340 quote task: an IME composition in a task item is not taken as Enter
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄙ', selectionStart: 1, selectionEnd: 1 });
   await cdp.send('Input.insertText', { text: '三' });
-  await wait(150);
+  await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), V3340_MD.replace('> - [ ] three', '> - [ ] three三'));
 }, { md: V3340_MD, engines: ['chromium'] });
