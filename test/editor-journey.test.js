@@ -3351,6 +3351,10 @@ async function main() {
     // 視窗座標與捲動無關，× 或 10 秒後自己收起。由 editor-click 的 v3360 update
     // 同分頁檢查斷言（捲動後仍在工具列下、自己收起、底下不動）。
     { sel: '.ed-update.ed-update-pinned', after: 'live' },
+    // v3.40.0：工具列「N 項圖表未附說明」打開的清單，掛在固定的工具列下面，
+    // 視窗座標與捲動無關（捲動不動它）；按清單外、Esc 或改變視窗大小就關。
+    // 由 editor-click 的 v3400 caption 檢查斷言清單內容與「前往」。
+    { sel: '.ed-cap-list',             after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
