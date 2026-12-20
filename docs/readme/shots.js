@@ -80,7 +80,7 @@ async function setDark(page) {
   await page.fill('#doc-search-input', 'tx_ready');
   await page.press('#doc-search-input', 'Enter');
   await wait(800);
-  await shot(page, 'search.jpg', undefined, 76);   // v3.38.0: the TOC's chevrons
+  await shot(page, 'search.jpg', undefined, 75);   // v3.38.0: the TOC's chevrons; v3.39.0: the hit bar (75 keeps the file under the one it replaced)
   await page.context().close();
 
   // Dark: timing diagram and state machine.

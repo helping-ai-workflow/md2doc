@@ -188,11 +188,11 @@ md2doc 自己下載的檔案不會被 Windows 標成「從網路下載」，所�
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/readme/search.jpg" alt="搜尋 tx_ready：側欄列出三筆結果，內文與目錄標黃"></td>
+    <td width="50%"><img src="docs/images/readme/search.jpg" alt="搜尋 tx_ready：側欄列出三筆結果，內文標黃，目錄裡符合的章節標黃並在左緣加一條深黃線"></td>
     <td width="50%"><img src="docs/images/readme/dark.jpg" alt="深色模式：WaveDrom 時序圖與上色的 Verilog 程式碼"></td>
   </tr>
   <tr>
-    <td><sub><b>搜尋。</b>按 Enter 搜尋，結果列出所在章節，內文與目錄標黃，「搜尋結果」旁的上下箭頭跳上一筆、下一筆。</sub></td>
+    <td><sub><b>搜尋。</b>按 Enter 搜尋，結果列出所在章節，內文標黃，目錄裡符合的章節標黃並在左緣多一條深黃線（色弱或黑白列印也看得出），「搜尋結果」旁的上下箭頭跳上一筆、下一筆。</sub></td>
     <td><sub><b>深色模式。</b>時序圖、狀態圖跟著變深；程式碼有語法上色（Verilog、Python、C、Tcl 等），滑過區塊出現複製鍵。</sub></td>
   </tr>
   <tr>
