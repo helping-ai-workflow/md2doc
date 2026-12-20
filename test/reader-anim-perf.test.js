@@ -489,32 +489,39 @@ check('large: layout time of an animated toggle stays within one relayout plus t
   // runner scales the bound with the cost. Following the sidebar costs a full
   // relayout PER FRAME: 3.5-5x calm when this was written.
   //
-  // Up to LAYOUT_ROUNDS rounds, each a fresh calm pair and then the animated
-  // pair, bound and measurement taken together; a direction passes in the
-  // first round in which it is within its bound, and every round is printed.
-  // The defect this guards (a full relayout per frame) is in every toggle, so
-  // it is over the bound in every round; one slow sample is not (PR #137's CI:
-  // expand 39.0ms against 38.6, where the other runs of the same job measured
-  // 21-23ms). The bound itself is unchanged.
+  // LAYOUT_ROUNDS rounds, each a fresh calm pair and then the animated pair;
+  // per direction the MEDIAN of the rounds' layout times is held against the
+  // median of their bounds (each round's bound from its own calm toggle, the
+  // formula unchanged), and every round is printed. A median, not a minimum:
+  // one slow sample (PR #137's CI: expand 39.0ms against 38.6, where the other
+  // runs measured 21-23ms) no longer decides the row, and a defect that costs a
+  // relayout per frame (3.5-5x calm) still moves the median over the bound.
   await parkOnHeading(page);
   const LAYOUT_ROUNDS = 3;
-  const failed = { collapse: [], expand: [] };
-  const passed = { collapse: false, expand: false };
-  for (let round = 1; round <= LAYOUT_ROUNDS && !(passed.collapse && passed.expand); round++) {
+  const rounds = { collapse: [], expand: [] };
+  for (let round = 1; round <= LAYOUT_ROUNDS; round++) {
     const calm = { collapse: await measureCalmToggle(page, cdp), expand: await measureCalmToggle(page, cdp) };
     for (const [dir, small] of [['collapse', base[engine].close], ['expand', base[engine].open]]) {
       const r = await measureToggle(page, cdp);
       report(engine, 'large ' + dir, r);
-      if (passed[dir]) continue; // a round that already passed this direction is only played to get back to the start
       const bound = 1.5 * calm[dir].layoutMs + 2 * small.layoutMs + 5;
-      const line = dir + ' (round ' + round + '): layout ' + r.layoutMs.toFixed(1) + 'ms in ' + r.layouts + ' layouts, bound ' + bound.toFixed(1) +
-        'ms = 1.5x calm ' + calm[dir].layoutMs.toFixed(1) + ' + 2x small ' + small.layoutMs.toFixed(1) + ' + 5 (small: ' + small.layouts + ' layouts)';
-      console.log('     [' + engine + '] large ' + line);
-      if (r.layoutMs > bound) failed[dir].push(line); else passed[dir] = true;
+      rounds[dir].push({ layoutMs: r.layoutMs, bound });
+      console.log('     [' + engine + '] large ' + dir + ' (round ' + round + '): layout ' + r.layoutMs.toFixed(1) + 'ms in ' + r.layouts +
+        ' layouts, bound ' + bound.toFixed(1) + 'ms = 1.5x calm ' + calm[dir].layoutMs.toFixed(1) + ' + 2x small ' + small.layoutMs.toFixed(1) +
+        ' + 5 (small: ' + small.layouts + ' layouts)');
     }
   }
-  const problems = ['collapse', 'expand'].filter((d) => !passed[d]).map((d) => failed[d].join('\n     '));
-  assert.ok(!problems.length, 'over the bound in every one of ' + LAYOUT_ROUNDS + ' rounds:\n     ' + problems.join('\n     '));
+  const median = (xs) => xs.slice().sort((x, y) => x - y)[Math.floor(xs.length / 2)];
+  const problems = [];
+  for (const dir of ['collapse', 'expand']) {
+    const m = median(rounds[dir].map((x) => x.layoutMs));
+    const mb = median(rounds[dir].map((x) => x.bound));
+    const line = dir + ': median layout ' + m.toFixed(1) + 'ms of ' + LAYOUT_ROUNDS + ' rounds, median bound ' + mb.toFixed(1) + 'ms ' +
+      JSON.stringify(rounds[dir].map((x) => [+x.layoutMs.toFixed(1), +x.bound.toFixed(1)]));
+    console.log('     [' + engine + '] large ' + line);
+    if (m > mb) problems.push(line);
+  }
+  assert.ok(!problems.length, problems.join('\n     '));
 }, { engines: ['chromium'] });
 
 check('large: motion starts promptly and never skips frames (Chromium; WebKit prints the latency)', LARGE_URL, async (page, cdp, engine) => {
