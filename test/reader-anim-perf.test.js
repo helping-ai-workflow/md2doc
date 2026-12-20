@@ -488,19 +488,33 @@ check('large: layout time of an animated toggle stays within one relayout plus t
   // end). All of it is measured on this machine in this run, so a slower CI
   // runner scales the bound with the cost. Following the sidebar costs a full
   // relayout PER FRAME: 3.5-5x calm when this was written.
+  //
+  // Up to LAYOUT_ROUNDS rounds, each a fresh calm pair and then the animated
+  // pair, bound and measurement taken together; a direction passes in the
+  // first round in which it is within its bound, and every round is printed.
+  // The defect this guards (a full relayout per frame) is in every toggle, so
+  // it is over the bound in every round; one slow sample is not (PR #137's CI:
+  // expand 39.0ms against 38.6, where the other runs of the same job measured
+  // 21-23ms). The bound itself is unchanged.
   await parkOnHeading(page);
-  const calm = { collapse: await measureCalmToggle(page, cdp), expand: await measureCalmToggle(page, cdp) };
-  const problems = [];
-  for (const [dir, small] of [['collapse', base[engine].close], ['expand', base[engine].open]]) {
-    const r = await measureToggle(page, cdp);
-    report(engine, 'large ' + dir, r);
-    const bound = 1.5 * calm[dir].layoutMs + 2 * small.layoutMs + 5;
-    const line = dir + ': layout ' + r.layoutMs.toFixed(1) + 'ms in ' + r.layouts + ' layouts, bound ' + bound.toFixed(1) +
-      'ms = 1.5x calm ' + calm[dir].layoutMs.toFixed(1) + ' + 2x small ' + small.layoutMs.toFixed(1) + ' + 5 (small: ' + small.layouts + ' layouts)';
-    console.log('     [' + engine + '] large ' + line);
-    if (r.layoutMs > bound) problems.push(line);
+  const LAYOUT_ROUNDS = 3;
+  const failed = { collapse: [], expand: [] };
+  const passed = { collapse: false, expand: false };
+  for (let round = 1; round <= LAYOUT_ROUNDS && !(passed.collapse && passed.expand); round++) {
+    const calm = { collapse: await measureCalmToggle(page, cdp), expand: await measureCalmToggle(page, cdp) };
+    for (const [dir, small] of [['collapse', base[engine].close], ['expand', base[engine].open]]) {
+      const r = await measureToggle(page, cdp);
+      report(engine, 'large ' + dir, r);
+      if (passed[dir]) continue; // a round that already passed this direction is only played to get back to the start
+      const bound = 1.5 * calm[dir].layoutMs + 2 * small.layoutMs + 5;
+      const line = dir + ' (round ' + round + '): layout ' + r.layoutMs.toFixed(1) + 'ms in ' + r.layouts + ' layouts, bound ' + bound.toFixed(1) +
+        'ms = 1.5x calm ' + calm[dir].layoutMs.toFixed(1) + ' + 2x small ' + small.layoutMs.toFixed(1) + ' + 5 (small: ' + small.layouts + ' layouts)';
+      console.log('     [' + engine + '] large ' + line);
+      if (r.layoutMs > bound) failed[dir].push(line); else passed[dir] = true;
+    }
   }
-  assert.ok(!problems.length, problems.join('\n     '));
+  const problems = ['collapse', 'expand'].filter((d) => !passed[d]).map((d) => failed[d].join('\n     '));
+  assert.ok(!problems.length, 'over the bound in every one of ' + LAYOUT_ROUNDS + ' rounds:\n     ' + problems.join('\n     '));
 }, { engines: ['chromium'] });
 
 check('large: motion starts promptly and never skips frames (Chromium; WebKit prints the latency)', LARGE_URL, async (page, cdp, engine) => {

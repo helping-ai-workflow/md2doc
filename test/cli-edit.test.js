@@ -141,11 +141,25 @@ function spawnDirect(files, extraOpts) {
   const opts = Object.assign({ files, open: false }, extraOpts);
   const script =
     `const { startEditSession } = require(${JSON.stringify(CLI_PATH)});\n` +
-    `startEditSession(${JSON.stringify(opts)}).catch((e) => { console.error(e); process.exit(1); });\n`;
+    `startEditSession(${JSON.stringify(opts)}).then(() => { process.stdout.write(${JSON.stringify(READY_LINE + '\n')}); })\n` +
+    `  .catch((e) => { console.error(e); process.exit(1); });\n`;
   const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
   const state = { out: '' };
   child.stdout.on('data', (c) => { state.out += c; });
   return { child, state };
+}
+
+// The edit URL is printed BEFORE startEditSession() installs its SIGINT
+// handler (lib/editor/cli.js: the URL lines, then require('./open.js') and the
+// rest, then process.on('SIGINT')), so a signal sent the moment the URL appears
+// can meet no handler and Node's default action kills the child: measured
+// under 8 busy loops, 1 in 20 runs of row (g) exited signal=SIGINT 9 ms after
+// its URL, and cli-edit failed 2 of 4 local test:parallel runs on it. A row that
+// signals the child waits for this line instead, which the child writes once
+// startEditSession() has resolved, i.e. with the handler in place.
+const READY_LINE = 'md2doc-test: edit session ready';
+async function waitForReady(state, timeoutMs) {
+  await waitFor(() => state.out.includes(READY_LINE), timeoutMs, 'the child\'s ready line');
 }
 
 async function waitForUrl(state, timeoutMs) {
@@ -378,6 +392,7 @@ async function waitForUrl(state, timeoutMs) {
   {
     const { child, state } = spawnDirect([a], { connectionGraceMs: 60000, neverOpenedGraceMs: 60000 });
     const url = await waitForUrl(state, 15000);
+    await waitForReady(state, 15000);
     const sock = await openBareSocket(url);
 
     child.kill('SIGINT');
@@ -425,12 +440,13 @@ async function waitForUrl(state, timeoutMs) {
     const script =
       'const { startEditSession } = require(' + JSON.stringify(CLI_PATH) + ');\n' +
       'startEditSession({ files: ' + JSON.stringify([c]) + ', open: false })\n' +
-      '  .then((srv) => { srv.close = () => {}; })\n' +
+      '  .then((srv) => { srv.close = () => {}; process.stdout.write(' + JSON.stringify(READY_LINE + '\n') + '); })\n' +
       '  .catch((e) => { console.error(e); process.exit(1); });\n';
     const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
     const state = { out: '' };
     child.stdout.on('data', (ch) => { state.out += ch; });
     await waitForUrl(state, 15000);
+    await waitForReady(state, 15000);
 
     try {
       child.kill('SIGINT');
