@@ -103,7 +103,7 @@ async function forkWorkers(file, label, fallback) {
   const k = workerCount(fallback);
   if (k <= 1) return null;
   const t0 = Date.now();
-  console.log(label + ': ' + k + ' workers (MD2DOC_WORKERS), round-robin shards' + (SHARD ? ' of shard ' + SHARD.index + '/' + SHARD.total : ''));
+  console.log(label + ': ' + k + ' workers (MD2DOC_WORKERS), shards' + (SHARD ? ' of shard ' + SHARD.index + '/' + SHARD.total : ''));
   const kids = [];
   for (let s = 1; s <= k; s++) {
     const env = Object.assign({}, process.env, { MD2DOC_SHARD: childShard(s, k), MD2DOC_SHARD_CHILD: '1' });
