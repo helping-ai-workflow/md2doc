@@ -12,6 +12,7 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const shardTool = require('./tools/shard.js');
+const segments = require('./tools/segments.js');
 const SUITES = ['reader-click', 'editor-click'];
 const ENGINES = ['chromium', 'webkit'];
 
@@ -139,6 +140,17 @@ for (const group of Object.keys(runSuites.LONG)) {
   const whole = listLong(file, {});
   assert.strictEqual(whole.length, gates, file + ': each of its ' + gates + ' seg.scenario() gates is reached exactly once');
   assert.deepStrictEqual(whole.map((l) => Number(l.split('\t')[0])), whole.map((_, i) => i), file + ': scenarios are numbered 0..n-1 in order');
+  // A cost table (test/tools/shard-costs/<suite>.json) names only scenarios
+  // that exist: a renamed or removed one would hold a stale place in the cost
+  // order. Re-measure (test/tools/shard-costs.js) or rename the key.
+  const costs = segments.costTable(path.basename(file, '.test.js'));
+  const nameOf = (l) => l.slice(l.indexOf('\t') + 1);
+  if (costs) {
+    const names = new Set(whole.map(nameOf));
+    assert.deepStrictEqual(Object.keys(costs).filter((n) => !names.has(n)), [], file + ': every name in its cost table is a scenario');
+    assert.ok(Object.values(costs).every((s) => typeof s === 'number' && s >= 0), file + ': cost table values are seconds');
+    console.log(group + ': cost table times ' + Object.keys(costs).length + ' of ' + whole.length + ' scenarios');
+  }
 
   const mine = jobs.filter((j) => j.group === group);
   const ciN = mine[0].shard ? mine[0].shard.total : 1;
@@ -149,15 +161,18 @@ for (const group of Object.keys(runSuites.LONG)) {
   for (const n of Array.from(new Set([2, 3, ciN])).filter((x) => x > 1).sort((a, b) => a - b)) {
     const seen = [];
     const sizes = [];
+    const costsOf = [];
     for (let i = 1; i <= n; i++) {
       const part = listLong(file, { MD2DOC_SHARD: i + '/' + n });
       assert.ok(part.length > 0, file + ' shard ' + i + '/' + n + ' is not empty');
       sizes.push(part.length);
+      if (costs) costsOf.push(Math.round(part.reduce((s, l) => s + (costs[nameOf(l)] || 0), 0)));
       seen.push(...part);
     }
     assert.strictEqual(new Set(seen).size, seen.length, file + ': ' + n + ' shards are disjoint');
     assert.deepStrictEqual(seen.slice().sort(), whole.slice().sort(), file + ': the union of ' + n + ' shards is the unsplit run');
-    console.log(group + ': ' + n + ' shard(s) = ' + sizes.join(' + ') + ' = ' + seen.length + ' scenarios' + (n === ciN ? '  <- ci.yml' : ''));
+    console.log(group + ': ' + n + ' shard(s) = ' + sizes.join(' + ') + ' = ' + seen.length + ' scenarios' + (n === ciN ? '  <- ci.yml' : '')
+      + (costs ? ', measured seconds ' + costsOf.join(' / ') : ''));
   }
 
   // A ci.yml job's workers split its shard again (test/tools/shard.js's

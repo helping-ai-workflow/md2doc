@@ -55,6 +55,36 @@ stops at its first throw; see "The Two Long Puppeteer Suites" in `CLAUDE.md` for
 the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long suite
 (`PARALLEL_WORKERS`); `main` never sees the split variables.
 
+**Scenario shards by measured cost (runtime shard balance, 2026-12-21).** A long suite with a cost
+table, `test/tools/shard-costs/<suite>.json` (today only `editor-client-runtime`), is not dealt out
+by index: `segments.js` splits it greedily into N bins of about equal measured seconds (the measured
+scenarios heaviest first, ties by name, each into the bin with the least seconds so far), and
+`MD2DOC_SHARD=i/N` runs bin i. Round-robin by index had put runtime's two heaviest scenarios (the S2
+T8 conversion matrix, 158 s, and the S3 T8 sweep, 151 s, measured under `test:parallel`) in the same
+shard of 3: 545–566 s against 273–295 s for the other two, which set the gate's wall time. The
+table's split is 370 / 369 / 370 s for N = 3 and 277 / 277 / 278 / 277 s for N = 4. Only the
+selection changes: inside a shard the scenarios still run in source order, `MD2DOC_LIST` still
+prints the source index, `MD2DOC_ONLY` still filters by name. The split depends only on the table, N
+and the scenario names, so every process computes the same bins and every scenario runs in exactly
+one shard of any N; `shard-partition.test.js` checks that for N = 2, 3 and CI's N, fails on a table
+name that is no longer a scenario, and prints each shard's measured seconds. A suite without a table
+(`editor-journey`) keeps the round-robin by index.
+
+- **A new scenario** needs no table entry to run: a name the table does not have weighs the table's
+  median (its default weight) and goes, in source order after the measured ones, into the bin with
+  the least seconds at that point. That is fine for a light scenario. A heavy one (a matrix, a sweep,
+  anything over ~20 s) should be measured and added in the same change, or one shard runs long.
+- **A renamed or removed scenario** fails `shard-partition.test.js` until its key is renamed or
+  dropped.
+- **Re-measure** under the gate's load and write the table:
+  `MD2DOC_TIMES=1 npm run test:parallel > run1.log 2>&1` (twice is better), then
+  `node test/tools/shard-costs.js editor-client-runtime run1.log run2.log`. The proportions matter,
+  not the absolute seconds, so a slower or faster machine gives about the same split.
+- **No worker split of a shard** on a suite with a table: `childShard`'s `(i + N*(s-1))/(N*K)` is a
+  bin of the N*K split, not a part of bin i/N, so `shard-partition.test.js` fails if `ci.yml` asks
+  for `runtime i/N xK`. Run more shards instead (`runtime x4` is four bins of 4, which is fine).
+- Another long suite gets the same by adding its table; nothing else changes.
+
 CI: `browser.yml` runs a `scope` job (docs-only.sh), then `click-checks` per engine × 4 shards
 (each runs shard i/4 of `reader-click` and then of `editor-click`, `MD2DOC_WORKERS: 4` inside the
 job), and `perf` (the four timing suites plus the edit page's layout count and, since v3.30.0, its render timing (`editor-render-perf`), alone on a runner), then
