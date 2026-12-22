@@ -343,7 +343,8 @@ that cost this repo 20 minutes a pop, twice in one batch:
 
 **Split into shards since test-speed-2 (`test/tools/segments.js`).** Each top-level scenario is
 `if (seg.scenario('name')) { … }` in the suite's own function, numbered in the order that function
-reaches the gates; a shard runs every N-th one, in order, and its first throw ends that shard only
+reaches the gates; a shard runs its bin of a split by measured seconds (`test/tools/shard-costs/`,
+see `docs/claude/browser-tests.md`), in source order, and its first throw ends that shard only
 (a worker that dies without its tally line fails the parent). What that asks of a scenario:
 
 - **A new scenario gets a gate** at the top level of the function, never inside a loop or a
