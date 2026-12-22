@@ -56,19 +56,24 @@ the gate. `run-suites.js --parallel` runs `main` beside 3 shards of each long su
 (`PARALLEL_WORKERS`); `main` never sees the split variables.
 
 **Scenario shards by measured cost (runtime shard balance, 2026-12-21).** A long suite with a cost
-table, `test/tools/shard-costs/<suite>.json` (today only `editor-client-runtime`), is not dealt out
+table, `test/tools/shard-costs/<suite>.json` (both have one: `editor-client-runtime` since #150,
+`editor-journey` since the journey shard balance, 2026-12-22), is not dealt out
 by index: `segments.js` splits it greedily into N bins of about equal measured seconds (the measured
 scenarios heaviest first, ties by name, each into the bin with the least seconds so far), and
 `MD2DOC_SHARD=i/N` runs bin i. Round-robin by index had put runtime's two heaviest scenarios (the S2
 T8 conversion matrix, 158 s, and the S3 T8 sweep, 151 s, measured under `test:parallel`) in the same
 shard of 3: 545–566 s against 273–295 s for the other two, which set the gate's wall time. The
-table's split is 370 / 369 / 370 s for N = 3 and 277 / 277 / 278 / 277 s for N = 4. Only the
+table's split is 370 / 369 / 370 s for N = 3 and 277 / 277 / 278 / 277 s for N = 4. Journey's
+round-robin was 356–367 / 516–527 / 414–422 s for N = 3 under `test:parallel` (then the gate's wall
+time) and 267 / 303 / 324 / 357 s for N = 4 alone; its table's split is 429 / 430 / 429 s and
+322 / 322 / 321 / 323 s (its heaviest: the V2 toolbar matrix 63 s, the V2 gutter-menu matrix 55 s,
+the V4 mark property 54 s). Only the
 selection changes: inside a shard the scenarios still run in source order, `MD2DOC_LIST` still
 prints the source index, `MD2DOC_ONLY` still filters by name. The split depends only on the table, N
 and the scenario names, so every process computes the same bins and every scenario runs in exactly
 one shard of any N; `shard-partition.test.js` checks that for N = 2, 3 and CI's N, fails on a table
 name that is no longer a scenario, and prints each shard's measured seconds. A suite without a table
-(`editor-journey`) keeps the round-robin by index.
+(none today) keeps the round-robin by index.
 
 - **A new scenario** needs no table entry to run: a name the table does not have weighs the table's
   median (its default weight) and goes, in source order after the measured ones, into the bin with
@@ -78,11 +83,13 @@ name that is no longer a scenario, and prints each shard's measured seconds. A s
   dropped.
 - **Re-measure** under the gate's load and write the table:
   `MD2DOC_TIMES=1 npm run test:parallel > run1.log 2>&1` (twice is better), then
-  `node test/tools/shard-costs.js editor-client-runtime run1.log run2.log`. The proportions matter,
+  `node test/tools/shard-costs.js editor-client-runtime run1.log run2.log` (and the same with
+  `editor-journey`: one pair of logs serves both). The proportions matter,
   not the absolute seconds, so a slower or faster machine gives about the same split.
 - **No worker split of a shard** on a suite with a table: `childShard`'s `(i + N*(s-1))/(N*K)` is a
   bin of the N*K split, not a part of bin i/N, so `shard-partition.test.js` fails if `ci.yml` asks
-  for `runtime i/N xK`. Run more shards instead (`runtime x4` is four bins of 4, which is fine).
+  for `runtime i/N xK` or `journey i/N xK`. Run more shards instead (`runtime x4` and `journey x4` are
+  four bins of 4, which is fine).
 - Another long suite gets the same by adding its table; nothing else changes.
 
 CI: `browser.yml` runs a `scope` job (docs-only.sh), then `click-checks` per engine × 4 shards
