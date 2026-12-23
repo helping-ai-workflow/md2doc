@@ -16,6 +16,7 @@ All notable changes to this project will be documented here. This project adhere
 
 ### Fixed
 
+- 深色模式下，draw.io 與 Visio 圖的線條與箭頭不再變成白色、在白底上看不見。
 - 多頁圖下方切換列的中文分頁名稱不再是亂碼。
 - 編輯中第一次插入多頁的 draw.io 或 Visio 圖，切換列不必重新載入就會出現。
 - 視窗寬約 1200px 時，「N 項圖表未附說明」不再蓋住工具列右邊的按鈕；寬度不夠時只留圖示與數字。

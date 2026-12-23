@@ -18001,6 +18001,17 @@ check('sheet menu: a page that is gone is said in red, same names are written as
   assert.deepStrictEqual([s.btn, s.red, s.shown], ['分頁：P（第 2 頁）', false, ['BOX2']]);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![](assets/d.drawio#2)\n\nend\n');
 }, { md: '# D\n\n![](<assets/d.drawio#Old Name>)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['P', 'P', '']) } });
+check('sheet menu: in dark mode a drawing keeps its light colours on its white plate, enlarged too', DESKTOP, async (page) => {
+  await page.click('#md2doc-theme-toggle'); await quiet(page);
+  const strokes = (sel) => page.evaluate((q) => [...document.querySelectorAll(q + ' rect, ' + q + ' path')].map((e) => getComputedStyle(e).stroke).filter((c) => c !== 'none'), sel);
+  const plate = await page.evaluate(() => getComputedStyle(document.querySelector('.content .drawio')).backgroundColor);
+  assert.strictEqual(plate, 'rgb(255, 255, 255)');
+  const inPage = await strokes('.content .drawio-page:not([hidden])');
+  assert.ok(inPage.length && inPage.every((c) => c === 'rgb(0, 0, 0)'), JSON.stringify(inPage));
+  await page.locator('.content .drawio svg').first().click(); await quiet(page);
+  const big = await page.evaluate(() => { const s = document.querySelector('.lightbox-canvas svg'); let e = s; while (e && /^(rgba\(0, 0, 0, 0\)|transparent)$/.test(getComputedStyle(e).backgroundColor)) e = e.parentElement; return getComputedStyle(e).backgroundColor; });
+  assert.deepStrictEqual([big, [...new Set(await strokes('.lightbox-canvas'))]], ['rgb(255, 255, 255)', ['rgb(0, 0, 0)']]);
+}, { md: '# D\n\n![](assets/d.drawio)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
 check('sheet menu: Enter on the selected drawing, arrows, Enter; Esc leaves it as it was', DESKTOP, async (page, boot) => {
   await page.locator('.content p', { hasText: 'top' }).click(); await page.keyboard.press('End'); await page.keyboard.press('ArrowDown'); await quiet(page);
   await page.keyboard.press('Enter'); await quiet(page);
