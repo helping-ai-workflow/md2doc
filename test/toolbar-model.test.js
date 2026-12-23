@@ -16,7 +16,7 @@ function ok(cond, msg) {
 // --- BUTTONS roster ----------------------------------------------------------
 
 ok(Array.isArray(tm.BUTTONS), 'BUTTONS is an array');
-eq(tm.BUTTONS.length, 25, '25 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出；v3.27.0 加尋找與取代、鍵盤快捷鍵）');
+eq(tm.BUTTONS.length, 26, '26 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出；v3.27.0 加尋找與取代、鍵盤快捷鍵；v3.42.0 加頁面／並排／原始碼）');
 ok(!tm.BUTTONS.some((b) => b.id === 'capture'), 'v3.21.3: the camera lives in the outline header, not the toolbar');
 ok(!tm.BUTTONS.some((b) => b.id === 'preview'), 'the source-mode button is gone');
 
@@ -63,7 +63,7 @@ const expectedByGroup = {
   inline: ['bold', 'italic', 'strike', 'inline-code', 'link'],
   indent: ['outdent', 'indent'],
   insert: ['table', 'insert-before', 'insert-after', 'line', 'image'],
-  view: ['find', 'outline', 'shortcuts'],
+  view: ['find', 'view-mode', 'outline', 'shortcuts'],
 };
 for (const g of tm.GROUPS) {
   eq(tm.BUTTONS.filter((b) => b.group === g).map((b) => b.id), expectedByGroup[g],
@@ -213,7 +213,7 @@ function baseCtx(overrides) {
 {
   const state = tm.deriveState(baseCtx({ blockType: null }));
   // v3.26.0: + export; v3.27.0: + the two panels (find, shortcuts), which touch no block.
-  const allowed = new Set(['undo', 'redo', 'outline', 'export', 'find', 'shortcuts']);
+  const allowed = new Set(['undo', 'redo', 'outline', 'export', 'find', 'view-mode', 'shortcuts']);
   for (const id of ids) {
     if (allowed.has(id)) {
       eq(state[id].disabled, false, id + ' stays enabled with no block');
@@ -231,9 +231,20 @@ function baseCtx(overrides) {
   const open = tm.deriveState(baseCtx({ findOpen: true, shortcutsOpen: true }));
   eq([open.find.active, open.shortcuts.active], [true, true], 'panels open: both pressed');
   eq([tm.BUTTONS.find((b) => b.id === 'find').toggle, tm.BUTTONS.find((b) => b.id === 'shortcuts').toggle], [true, true], 'both are toggles');
-  eq(ids.slice(-3), ['find', 'outline', 'shortcuts'], 'find left of outline, shortcuts the last button');
+  eq(ids.slice(-4), ['find', 'view-mode', 'outline', 'shortcuts'], 'the view button right after find, shortcuts the last button');
   eq([tm.BUTTONS.find((b) => b.id === 'find').icon, tm.BUTTONS.find((b) => b.id === 'shortcuts').icon], ['search', 'keyboard'], 'their icons');
   eq([tm.BUTTONS.find((b) => b.id === 'find').title, tm.BUTTONS.find((b) => b.id === 'shortcuts').title], ['尋找與取代 (Ctrl+F)', '鍵盤快捷鍵'], 'their titles');
+}
+
+// v3.42.0: the Markdown pane. The button carries the view's own icon and title;
+// with the pane up only what acts on the whole document, or at its caret, is on.
+{
+  const viewButton = { icon: 'code', title: 'T' };
+  eq(tm.deriveState(baseCtx({ viewButton }))['view-mode'].icon, 'code', 'the icon follows the view');
+  const st = tm.deriveState(baseCtx({ blockType: null, dirty: true, mdPane: true, viewButton }));
+  eq(ids.filter((id) => !st[id].disabled), ['save', 'export', 'undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts'], 'what stays on over the pane');
+  const inBlock = tm.deriveState(baseCtx({ hasSelection: true, dirty: false, exporting: true, mdPane: true, viewButton }));
+  eq(ids.filter((id) => !inBlock[id].disabled), ['undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts'], 'a clean document has nothing to save; an export is running');
 }
 
 {

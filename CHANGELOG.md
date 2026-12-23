@@ -3,6 +3,19 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.42.0 — 2026-12-23
+
+### Added
+
+- 編輯頁可以整頁改成 Markdown 編輯器：工具列 🔍 右邊的一顆按鈕（或 Ctrl+Alt+M）輪流切換 頁面 → 並排預覽 → 純原始碼。
+  原始碼有行號與顏色，預覽即時更新，兩邊一起捲動；切換時停在同一段，存檔、復原、尋找與取代、插入圖片都照常，
+  原始碼照打的樣子存，不會重新排版。
+- 「/」選單多了「Visio 圖」（`/visio`）：開啟只列出 `.vsdx` 的選檔視窗，選好就放進文件。
+
+### Fixed
+
+- 視窗寬約 1200px 時，「N 項圖表未附說明」不再蓋住工具列右邊的按鈕；寬度不夠時只留圖示與數字。
+
 ## v3.41.1 — 2026-12-23
 
 ### Fixed

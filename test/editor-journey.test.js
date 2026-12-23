@@ -1047,7 +1047,7 @@ async function main() {
       // ("did the toolbar collapse to its structural no-block floor")
       // this count has always pinned.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+        .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(b.active, 'BODY', 'B 態轉換後焦點不得掉到 BODY');
     assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 3 顆，got ' + b.enabled);
@@ -1100,7 +1100,7 @@ async function main() {
       // Review I2: `save` excluded — see the identical comment on the
       // conversion scenario above for why.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+        .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(h.active, 'BODY', 'H▾ 改既有標題層級後焦點不得掉到 BODY');
     assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 3 顆，got ' + h.enabled);
@@ -2019,7 +2019,7 @@ async function main() {
     // while an export runs), so it adds a constant 1 that would move the
     // no-block floor from 3 to 4 and every sentinel built on it.
     enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-      .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+      .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
   }));
 
   // v3.3.0 Task 19（Ruling T19-4）：這張表原本的 oracle 只讀「游標在哪／工具列
@@ -2350,6 +2350,23 @@ async function main() {
           : '必須開出一顆檔案挑選器，got filePickers ' + b.filePickers + ' → ' + a.filePickers },
       // 1000px 寬（見 v2Boot()）落在 toggleOutlineSidebar() 的 mobile 分支，
       // 它動的是 body 的 data-sidebar-open 與 .sidebar-toggle 的 aria-expanded。
+      // v3.42.0: 頁面 → 並排預覽. The press puts the Markdown pane up beside the
+      // page with the focus in it; afterPress records that and goes round the
+      // other two views, back to the page, the caret in its block.
+      { id: 'view-mode',    state: 'sel',  answer: 'caret',
+        afterPress: async (ctx) => {
+          const seen = () => ctx.page.evaluate(() => [document.documentElement.getAttribute('data-ed-view'),
+            document.activeElement.classList.contains('ed-md-ta')]);
+          const views = [];
+          for (let k = 0; k < 2; k++) {
+            views.push(await seen());
+            await ctx.page.click('.ed-toolbar [data-ed-tb="view-mode"]');
+            await new Promise((r) => setTimeout(r, 300));
+          }
+          await ctx.page.evaluate((v) => { window.__v24PanelSeen = v; }, JSON.stringify(views));
+        },
+        effect: (b, a) => a.panelSeen === JSON.stringify([['split', true], ['src', true]]) ? null
+          : '必須依序是並排、純原始碼，游標都在原始碼裡，got ' + a.panelSeen },
       { id: 'outline',      state: 'sel',  answer: 'caret',
         effect: (b, a) => b.sidebarOpen
           ? '前提失敗：抽屜在按之前就是開的，這一列量不到切換'
@@ -3012,7 +3029,7 @@ async function main() {
         // what the C1 primed variant needs), which would otherwise light
         // `save` and hide a real collapse-to-no-block behind a count of 5.
         enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-          .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+          .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
         banner: (document.querySelector('.ed-conflict') || {}).textContent || '',
       }));
       assertRoute(await patchRoutes(ctx), primed, 'V2h(' + name + ')');

@@ -1842,8 +1842,11 @@ function countInCode(source, needle) {
   // site: findReplace() — 取代 / 全部取代 write every replaced block through
   // one commitRangeEdit() over the lines from the first to the last and own
   // its rollback (+1). 1 declaration + 33 call lines = 34.
-  assert.strictEqual(helperCalls, 34,
-    'the helper must be DECLARED once and used on all thirty-three ' +
+  // MIGRATED by v3.42.0 (34 -> 35). ONE genuinely new commit-then-render
+  // site: commitMdText() — what is typed in the Markdown pane is written by one
+  // commitSourceText() and owns its rollback (+1). 1 declaration + 34 = 35.
+  assert.strictEqual(helperCalls, 35,
+    'the helper must be DECLARED once and used on all thirty-four ' +
     'commit-then-render call lines; found ' + helperCalls + ' code lines mentioning it');
 }
 
@@ -2629,9 +2632,10 @@ function countInCode(source, needle) {
     'the insertable-file rule must be defined exactly once');
   assert.strictEqual(count('const DRAWIO_NAME_RE = /\\.(drawio|xml|vsdx)$/i;'), 1,
     'the accepted diagram extensions must be written down exactly once on this side');
-  assert.strictEqual(count('insertableFile('), 4,
-    'the predicate must be defined once and asked at all three gates ' +
-    '(the drop filter, clipboardItemsOf and uploadImageBlob)');
+  // v3.42.0: + the Markdown pane's paste.
+  assert.strictEqual(count('insertableFile('), 5,
+    'the predicate must be defined once and asked at all four gates ' +
+    '(the drop filter, clipboardItemsOf, uploadImageBlob and the Markdown pane)');
   assert.strictEqual(count('files.filter(insertableFile)'), 1,
     'the drop filter must use the shared predicate, not a MIME-only test of its own');
   assert.strictEqual(count('if (!insertableFile(blob)) {'), 1,
