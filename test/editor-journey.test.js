@@ -2360,7 +2360,7 @@ async function main() {
           const views = [];
           for (let k = 0; k < 2; k++) {
             views.push(await seen());
-            await ctx.page.click('.ed-toolbar [data-ed-tb="view-mode"]');
+            await pressClick(ctx.page, '[data-ed-tb="view-mode"]', 80);
             await new Promise((r) => setTimeout(r, 300));
           }
           await ctx.page.evaluate((v) => { window.__v24PanelSeen = v; }, JSON.stringify(views));
