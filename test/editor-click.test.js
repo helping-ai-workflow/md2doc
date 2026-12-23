@@ -18023,6 +18023,28 @@ check('sheet menu: Enter on the selected drawing, arrows, Enter; Esc leaves it a
   assert.deepStrictEqual([(await sheetState(page)).shown, await page.locator('.ed-selected').count()], [['BOX2'], 1]);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\ntop\n\n![](assets/d.drawio#Two)\n\nend\n');
 }, { md: '# D\n\ntop\n\n![](assets/d.drawio)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+check('sheet menu: another page added to the file on disk only changes the list; the drawing and its marks stay', DESKTOP, async (page, boot) => {
+  await page.evaluate(() => { const b = document.querySelector('.content .drawio'); b.closest('.ed-block').__same = true;
+    const svg = b.querySelector('.drawio-page svg'); const w = document.createElement('span'); w.className = 'anno-inline-wrap'; svg.replaceWith(w); w.appendChild(svg); });
+  await sheetHover(page);
+  const before = await page.evaluate(() => document.querySelector('.content .drawio').getAttribute('data-ed-sheets'));
+  fs.writeFileSync(path.join(path.dirname(boot.mdPath), 'assets/d.drawio'), Buffer.from(sheetDrawio(['One', 'Two', 'Draft']), 'base64'));
+  await until(() => page.evaluate(() => document.querySelector('.content .drawio').getAttribute('data-ed-sheets')), (v) => v !== before, 30000);
+  assert.deepStrictEqual(await page.evaluate(() => [document.querySelector('.content .drawio').closest('.ed-block').__same === true, !!document.querySelector('.anno-inline-wrap'), !!document.querySelector('.ed-conflict')]), [true, true, false]);
+  await sheetHover(page); await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.deepStrictEqual((await sheetState(page)).items, ['全部分頁', '✓One', 'Two', 'Draft']);
+}, { md: '# D\n\n![](assets/d.drawio#One)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+check('sheet menu: Enter on a selected drawing partly off the screen scrolls it in and the menu stays', { width: 1100, height: 500 }, async (page) => {
+  await page.locator('.content p', { hasText: 'F11.' }).click(); await page.keyboard.press('End'); await page.keyboard.press('ArrowDown'); await quiet(page);
+  assert.strictEqual(await page.locator('.ed-selected .drawio').count(), 1, 'guard: the drawing is selected');
+  await page.evaluate(() => { const r = document.querySelector('.content .drawio').getBoundingClientRect(); window.scrollBy(0, r.top - innerHeight + 40); }); await quiet(page);
+  const y0 = await page.evaluate(() => scrollY);
+  await page.keyboard.press('Enter'); await quiet(page); await wait(200); // the scroll's own event comes later
+  const s = await page.evaluate(() => { const m = document.querySelector('.ed-sheettb-menu').getBoundingClientRect(); const t = document.querySelector('.ed-sheettb').getBoundingClientRect(); const b = document.querySelector('.content .drawio').getBoundingClientRect();
+    return { y: scrollY, at: Math.round(t.top - b.top), inView: m.height > 0 && m.top >= 0 && m.bottom <= innerHeight, focus: document.activeElement.textContent }; });
+  assert.ok(s.y > y0, 'guard: it scrolled');
+  assert.deepStrictEqual([s.at, s.inView, s.focus], [8, true, '全部分頁'], JSON.stringify(s));
+}, { md: '# D\n\n' + Array.from({ length: 12 }, (_, i) => 'F' + i + '.\n\n').join('') + '![](assets/d.drawio)\n\n' + 'end\n\n'.repeat(12), assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
 check('sheet menu: none on a one-page file or a picture; an open edit is kept until a page is picked', DESKTOP, async (page, boot) => {
   await sheetHover(page);
   assert.strictEqual((await sheetState(page)).btn, null, 'one page');
