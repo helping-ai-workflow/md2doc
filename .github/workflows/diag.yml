@@ -1,0 +1,12 @@
+name: diag
+on: { push: { branches: ['claude/laughing-franklin-xs5slb'] } }
+jobs:
+  d:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy: { fail-fast: false, matrix: { v: [1, 2] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4
+        with: { distribution: Ubuntu-24.04, wsl-version: '${{ matrix.v }}' }
+      - run: node windows/diag-open.js
