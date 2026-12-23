@@ -3,6 +3,28 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.41.0 — 2026-12-23
+
+### Added
+
+- 引用 Visio 檔：`![架構](arch.vsdx)` 在轉檔時畫進文件，不用安裝 Visio，編輯頁也可以插入、拖入，原檔改了會重畫。
+  由 draw.io v31.3.2 的匯入程式讀取（`vendor/drawio/vsdx-import.min.js`，307 KB）；背景頁畫在用到它的分頁下面，
+  嵌入的 EMF、BMP、PNG、JPEG 圖片都會畫。舊的 `.vsd` 與有密碼保護的檔案不支援，會提示另存成 `.vsdx`。
+- `.vsdx` 與 `.drawio` 用同一套寫法選分頁：`#分頁名稱` 或 `#2`（第 2 頁）。
+
+### Changed
+
+- 指定了分頁的 draw.io 圖只放那一頁：沒有切換列，其他分頁的內容也不再留在 HTML 裡。沒有指定分頁時照舊，全部分頁都能切換。
+- 找不到指定的分頁時仍放第 1 頁，但轉檔時會警告並列出這個檔案的分頁。
+- 路徑有空格卻沒有用 `< >` 包住時（整行會變成文字），轉檔時會提示正確寫法。
+- 游標在搜尋框或搜尋結果時按 Esc，會清除整個搜尋（文字、結果、內文標記），閱讀頁與編輯頁都一樣。
+  以前只清掉框裡的字，結果和標記還留著。手機上第一次 Esc 清除搜尋，再按一次才關閉側欄。
+
+### Fixed
+
+- 分頁名稱含 `&`，或空格寫成 `%20` 時，`#分頁名稱` 會選到第 1 頁。
+- 轉檔畫 draw.io 圖時，會向 `viewer.diagrams.net` 要一個用不到的程式檔；現在畫圖全程不連網。
+
 ## v3.40.1 — 2026-12-23
 
 ### Fixed

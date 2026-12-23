@@ -1058,14 +1058,24 @@ function assertNoAutoCloseFor(server, ms) {
       assert.strictEqual(i.status, 200, 'a png must still upload: ' + i.body);
       assert.ok(/\.png$/.test(JSON.parse(i.body).path), 'png keeps its extension');
 
+      // 8b. v3.41.0: a Visio .vsdx, by content as well (Windows names a media
+      //     type for it, which extFor() does not know either).
+      const vsdx = require('./tools/make-vsdx.js').makeVsdx([{ name: 'p', text: 'x' }]);
+      const v = await post({ fileId: 0, mime: 'application/vnd.ms-visio.drawing', name: 'arch.vsdx',
+        data: vsdx.toString('base64') });
+      assert.strictEqual(v.status, 200, 'a .vsdx must upload: ' + v.body);
+      assert.ok(fs.readFileSync(path.join(assetsDir, 'arch.vsdx')).equals(vsdx), 'byte for byte');
+      const w = await post({ fileId: 0, mime: '', name: 'fake.vsdx', data: b64(MXFILE) });
+      assert.strictEqual(w.status, 400, 'a .vsdx that is not a Visio file must be refused');
+
       // 9. Nothing refused above may have left anything behind.
       const landed = fs.readdirSync(assetsDir).sort();
-      assert.deepStrictEqual(landed, ['dot.png', 'flow.drawio', 'model.xml'],
-        'only the three accepted uploads may exist, got ' + JSON.stringify(landed));
+      assert.deepStrictEqual(landed, ['arch.vsdx', 'dot.png', 'flow.drawio', 'model.xml'],
+        'only the four accepted uploads may exist, got ' + JSON.stringify(landed));
     } finally {
       srv.close();
     }
-    console.log('server: /api/asset accepts drawio .drawio/.xml by content, refuses the rest — OK');
+    console.log('server: /api/asset accepts drawio .drawio/.xml and Visio .vsdx by content, refuses the rest — OK');
   }
 
   // ==========================================================================

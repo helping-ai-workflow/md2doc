@@ -187,10 +187,12 @@ assert.strictEqual(D.resolvePageIndex(names, '0'), 0,
   // `.split(/<svg/)` 之後往後找 `hidden` 找不到東西，因為它在 `<svg` 之前，不
   // 是之後。改成切 `<div class="drawio-page"` 本身：沒有 hidden 的那一頁在切
   // 開後緊接著就是 `>`，有 hidden 的則是 ` hidden>`。
+  // v3.41.0：指定了分頁就只放那一頁，別頁的內容不得留在輸出裡。
   const pageSegments = blocks[1].split('<div class="drawio-page"').slice(1);
-  const visibleOfSecond = pageSegments.findIndex((s) => s.startsWith('>'));
-  assert.strictEqual(visibleOfSecond, 1,
-    '#Flow 必須讓第二頁成為可見的那一頁。Got index ' + visibleOfSecond);
+  assert.strictEqual(pageSegments.length, 1, '#Flow 只放一頁');
+  assert.ok(pageSegments[0].startsWith('>'), '#Flow 那一頁是可見的');
+  assert.ok(blocks[1].includes('FLOW_BOX') && !blocks[1].includes('ARCH_BOX'),
+    '#Flow 的區塊只能有 Flow 頁的內容');
 }
 
 // 不是 drawio 的 .xml → 行為與今天完全相同

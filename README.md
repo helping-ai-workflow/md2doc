@@ -19,7 +19,7 @@ md2doc 是一個命令列工具（`md2doc`），在哪個資料夾都能用。�
 
 | 麻煩 | md2doc 怎麼處理 |
 |---|---|
-| 規格書裡的時序圖、狀態圖要另外畫、另外貼 | 在 Markdown 裡寫 `wavedrom`、`mermaid`、`dot` 程式碼區塊，或引用 `.drawio` 檔，轉檔時直接畫進去 |
+| 規格書裡的時序圖、狀態圖要另外畫、另外貼 | 在 Markdown 裡寫 `wavedrom`、`mermaid`、`dot` 程式碼區塊，或引用 `.drawio`、Visio `.vsdx` 檔，轉檔時直接畫進去 |
 | 轉出來的 HTML 一寄出去圖就破 | 本機圖片轉成 base64 內嵌，圖表在轉檔時就畫好放進去，打開時不用再畫；不連 CDN、不用裝 Graphviz 或 draw.io |
 | 長文件找不到東西 | 側欄目錄跟著閱讀位置展開，有子節的標題前有箭頭 ›，按箭頭只展開不跳轉；全文搜尋會在內文標出每一筆；側欄收起來是一條章節地圖，一樣點了就跳 |
 | 圖太小看不清楚 | 點一下圖就全螢幕開啟，可以縮放、平移，還能直接畫圈、畫箭頭做標註 |
@@ -44,7 +44,7 @@ npm install -g @helping-ai-workflow/md2doc
 或用 nvm：`nvm install 22 && nvm alias default 22`，再重新執行上面的 `npm install -g`。
 在舊版 Node.js 上執行 `md2doc` 會直接印出這段說明並結束。**Windows 免安裝版不受影響**：它自帶 Node.js。
 
-第一次安裝會下載 Chromium（約 170 MB），轉檔時畫 Mermaid 圖、轉 PDF、畫 `.drawio` 圖會用到。
+第一次安裝會下載 Chromium（約 170 MB），轉檔時畫 Mermaid 圖、轉 PDF、畫 `.drawio`、`.vsdx` 圖會用到。
 還沒有 Node.js，或安裝時出現 `EACCES`，見下方[常見問題](#安裝時出現-eacces-permission-denied)。
 
 **2. 轉檔**
@@ -192,7 +192,7 @@ md2doc 自己下載的檔案不會被 Windows 標成「從網路下載」，所�
     <td width="50%"><img src="docs/images/readme/dark.jpg" alt="深色模式：WaveDrom 時序圖與上色的 Verilog 程式碼"></td>
   </tr>
   <tr>
-    <td><sub><b>搜尋。</b>按 Enter 搜尋，結果列出所在章節，內文標黃，目錄裡符合的章節標黃並在左緣多一條深黃線（色弱或黑白列印也看得出），「搜尋結果」旁的上下箭頭跳上一筆、下一筆。</sub></td>
+    <td><sub><b>搜尋。</b>按 Enter 搜尋、Esc 清除，結果列出所在章節，內文標黃，目錄裡符合的章節標黃並在左緣多一條深黃線（色弱或黑白列印也看得出），「搜尋結果」旁的上下箭頭跳上一筆、下一筆。</sub></td>
     <td><sub><b>深色模式。</b>時序圖、狀態圖跟著變深；程式碼有語法上色（Verilog、Python、C、Tcl 等），滑過區塊出現複製鍵。</sub></td>
   </tr>
   <tr>
@@ -320,13 +320,34 @@ stateDiagram-v2
 digraph G { cpu -> bus -> uart }
 ```
 
-![系統架構](arch.drawio)        <!-- #Flow 選分頁名稱，#2 選第 2 頁 -->
+![系統架構](arch.drawio)
+
+![時脈樹](<assets/arch.vsdx#Clock Tree>)
 
 $$ f_{baud} = \frac{f_{clk}}{16 (div + 1)} $$
 ````
 
-四種圖都在轉檔時就畫好，HTML 裡不帶繪圖引擎，圖再多的文件打開也不會卡：WaveDrom 直接在 Node 裡畫；
-Mermaid 用 Chromium 畫，淺色、深色各一份，切換深淺只是換一張圖；Graphviz 與 draw.io 也在轉檔時畫好。
+### 引用 draw.io 與 Visio 檔，指定分頁
+
+用圖片語法引用 `.drawio`、`.xml`（draw.io 存的）或 Visio 的 `.vsdx`，在檔名後面用 `#` 選分頁：
+
+| 寫法 | 放進文件的內容 |
+|---|---|
+| `![架構](arch.drawio)` | 全部分頁，滑鼠移到圖上可以切換 |
+| `![架構](arch.drawio#Flow)` | 只有「Flow」這一頁 |
+| `![架構](arch.vsdx#2)` | 只有第 2 頁（從 1 數起；有分頁就叫「2」時，以名稱為準） |
+| `![架構](<assets/my arch.vsdx#Clock Tree>)` | 路徑或分頁名稱有空格時，用 `< >` 包住整個路徑（Markdown 標準寫法） |
+
+- 指定分頁時，其他分頁的內容不會放進 HTML。
+- 找不到指定的分頁時放第 1 頁，轉檔訊息會列出這個檔案有哪些分頁。
+- Visio 檔由內附的 draw.io 匯入程式讀取，不用安裝 Visio。圖和 Visio 畫的接近，線條粗細、字型可能略有不同。
+  背景頁會畫在用到它的分頁下面，不算頁數。舊的 `.vsd` 和有密碼保護的檔案，要先在 Visio 另存成一般的 `.vsdx`。
+- 編輯頁可以直接插入或拖入這些檔案；原檔改完存檔，頁面會跟著重畫。
+
+### 什麼時候畫
+
+這些圖都在轉檔時就畫好，HTML 裡不帶繪圖引擎，圖再多的文件打開也不會卡：WaveDrom 直接在 Node 裡畫；
+Mermaid 用 Chromium 畫，淺色、深色各一份，切換深淺只是換一張圖；Graphviz、draw.io 與 Visio 也在轉檔時畫好。
 
 沒有 Chromium 時，Mermaid 改在讀者打開頁面時才畫（引擎會放進 HTML），轉檔時印出 `[WARN] mermaid not pre-rendered`。
 WaveDrom 不需要 Chromium，只有寫法 md2doc 讀不懂時才改在瀏覽器裡畫。編輯模式（`--edit`）照舊在瀏覽器裡即時畫。
@@ -451,7 +472,7 @@ md2doc 啟動 Chromium（PDF、Mermaid、draw.io）時開著 Chromium 的沙箱�
 | `lib/md2doc.js` | 轉檔主程式（閱讀頁的 HTML、CSS、JavaScript 都在這裡） |
 | `lib/editor/` | `--edit` 的本機伺服器與編輯器 |
 | `lib/theme/` | 深色模式的配色表與切換 |
-| `vendor/drawio/` | 內附的 draw.io viewer（Apache-2.0） |
+| `vendor/drawio/` | 內附的 draw.io viewer 與 Visio 匯入程式（Apache-2.0） |
 | `test/` | 測試 |
 
 ```bash
@@ -473,5 +494,6 @@ node docs/readme/shots.js   # 重新產生 README 的截圖（用 docs/readme/de
 
 md2doc 本身是 **MIT**，見 [`LICENSE`](LICENSE)。
 
-npm 套件裡另外附了一個第三方檔案：`vendor/drawio/viewer-static.min.js`（draw.io／diagrams.net viewer v31.3.2），授權是 **Apache License 2.0**，
+npm 套件裡另外附了兩個第三方檔案：`vendor/drawio/viewer-static.min.js`（draw.io／diagrams.net viewer v31.3.2）與
+`vendor/drawio/vsdx-import.min.js`（同版 draw.io 的 Visio 匯入程式），授權是 **Apache License 2.0**，
 授權全文與 NOTICE 在 [`vendor/drawio/`](vendor/drawio/)。要做授權掃描，從 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 開始看。
