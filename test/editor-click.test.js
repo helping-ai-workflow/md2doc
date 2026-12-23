@@ -6548,6 +6548,28 @@ check('slash: no match closes after three more characters and keeps the text (M-
   assert.strictEqual((await slashMenu(page)).open, false, 'it stays closed');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n/usr/bin\n\nOmega.\n');
 }, { md: BASE_MD });
+check('slash: deleting back to the bare / opens the menu again, in a new and in an existing paragraph', DESKTOP, async (page, boot) => {
+  for (const fresh of [true, false]) {
+    await focusSurface(page, fresh ? 'Alpha.' : 'Omega.', 6);
+    if (fresh) { await page.keyboard.press('Enter'); await renderIdle(page); } else await page.keyboard.type(' ');
+    await page.keyboard.type('/zzzz'); await quiet(page);
+    assert.strictEqual((await slashMenu(page)).open, false, 'precondition: no match closed it');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+    await quiet(page);
+    assert.strictEqual((await slashMenu(page)).open, false, 'still closed at "/z"');
+    await page.keyboard.press('Backspace'); await quiet(page);
+    const m = await slashMenu(page);
+    assert.deepStrictEqual([m.open, m.labels.length], [true, 25]);
+    await page.keyboard.type('h2'); await quiet(page);
+    assert.deepStrictEqual((await slashMenu(page)).labels, ['標題 2']);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+    await quiet(page);
+    assert.strictEqual((await slashMenu(page)).open, false, 'the "/" itself deleted');
+  }
+  // A "/" inside a word is text, however the caret got behind it.
+  await page.keyboard.type('a/b'); await page.keyboard.press('Backspace'); await quiet(page);
+  assert.strictEqual((await slashMenu(page)).open, false);
+}, { md: BASE_MD });
 check('slash: Enter with no match closes the menu and splits', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/zz');
