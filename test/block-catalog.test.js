@@ -1,20 +1,22 @@
 'use strict';
 // v3.15.0 T1: the "/" menu's block catalogue (lib/editor/block-catalog.js) —
-// its items (16; 25 since v3.27.0), their groups, the filter (D7) and the skeletons (D5).
+// its items (16; 25 since v3.27.0; 26 since v3.42.0), their groups, the filter (D7) and the skeletons (D5).
 const assert = require('assert');
 const cat = require('../lib/editor/block-catalog.js');
 const ids = (q) => cat.filterSlashItems(q).map((i) => i.id);
 // v3.27.0 (7): + 標題 4, 折疊區塊, the five callouts (提示框), 暫存器欄位 and draw.io 圖.
 assert.deepStrictEqual(cat.SLASH_ITEMS.map((i) => i.id), ['text','h1','h2','h3','h4','ul','ol','task','quote','code','divider','table','image','details',
-  'note','tip','important','warning','caution','mermaid','graphviz','wavedrom','math','reg','drawio']);
+  'note','tip','important','warning','caution','mermaid','graphviz','wavedrom','math','reg','drawio','visio']);
 assert.deepStrictEqual(cat.SLASH_GROUPS.map((g) => g.label), ['基本','清單','區塊','提示框','圖表']);
-assert.strictEqual(ids('').length, 25);
+assert.strictEqual(ids('').length, 26);
 assert.deepStrictEqual(ids('表'), ['table']);
 assert.deepStrictEqual(ids('h2'), ['h2']);
 assert.deepStrictEqual(ids('code'), ['code']);
 assert.deepStrictEqual(ids('程式'), ['code']);
 assert.deepStrictEqual(ids('MER'), ['mermaid']);
-assert.deepStrictEqual(ids('圖'), ['image','mermaid','graphviz','drawio']);
+assert.deepStrictEqual(ids('圖'), ['image','mermaid','graphviz','drawio','visio']);
+assert.deepStrictEqual(ids('visio'), ['visio']);
+assert.deepStrictEqual(ids('vsdx'), ['visio']);
 assert.deepStrictEqual(ids('heading'), ['h1','h2','h3','h4']);
 assert.deepStrictEqual(ids('callout'), ['note','tip','important','warning','caution']);
 assert.deepStrictEqual(ids('reg'), ['reg']);
@@ -28,14 +30,14 @@ assert.deepStrictEqual(cat.SLASH_ITEMS.filter((i) => i.pristine === false).map((
 // The rest of the interface the client reads: labels, hints and lines in the
 // order the spec's table gives them, and the two items with no skeleton.
 assert.deepStrictEqual(cat.SLASH_ITEMS.map((i) => i.label), ['文字','標題 1','標題 2','標題 3','標題 4','項目符號列表','編號列表','待辦清單','引用','程式碼','分隔線','表格','圖片','折疊區塊',
-  '備註','提示','重要','警告','注意','Mermaid 圖','Graphviz 圖','WaveDrom 波形','數學公式','暫存器欄位','draw.io 圖']);
+  '備註','提示','重要','警告','注意','Mermaid 圖','Graphviz 圖','WaveDrom 波形','數學公式','暫存器欄位','draw.io 圖','Visio 圖']);
 assert.deepStrictEqual(cat.SLASH_ITEMS.map((i) => i.hint), ['','#','##','###','####','-','1.','[]','>','\x60\x60\x60','---','','','▸',
-  '[!NOTE]','[!TIP]','[!IMPORTANT]','[!WARNING]','[!CAUTION]','','','','$$','reg','']);
+  '[!NOTE]','[!TIP]','[!IMPORTANT]','[!WARNING]','[!CAUTION]','','','','$$','reg','','']);
 assert.deepStrictEqual(cat.SLASH_ITEMS.map((i) => i.group), ['basic','basic','basic','basic','basic','list','list','list','block','block','block','block','block','block',
-  'callout','callout','callout','callout','callout','diagram','diagram','diagram','diagram','diagram','diagram']);
+  'callout','callout','callout','callout','callout','diagram','diagram','diagram','diagram','diagram','diagram','diagram']);
 assert.deepStrictEqual(cat.SLASH_ITEMS.map((i) => i.icon).slice(13), ['square-chevron-down','info','lightbulb','message-square-warning','triangle-alert','octagon-alert',
-  'mermaid','graphviz','wavedrom','math','reg','workflow']);
-assert.deepStrictEqual(cat.SLASH_ITEMS.filter((i) => i.lines === null).map((i) => i.id), ['text', 'image', 'drawio']);
+  'mermaid','graphviz','wavedrom','math','reg','workflow','workflow']);
+assert.deepStrictEqual(cat.SLASH_ITEMS.filter((i) => i.lines === null).map((i) => i.id), ['text', 'image', 'drawio', 'visio']);
 assert.deepStrictEqual(cat.itemById('h4').lines, ['####']);
 assert.deepStrictEqual(cat.itemById('details').lines, ['<details>', '<summary>標題</summary>', '…', '</details>']);
 assert.deepStrictEqual(cat.itemById('warning').lines, ['> [!WARNING]', '> ']);
@@ -106,7 +108,7 @@ assert.deepStrictEqual(cat.filterSlashItems('', { listPara: true }).map((i) => i
 assert.deepStrictEqual(cat.filterSlashItems('p', { listPara: true }).map((i) => i.id), ['text']);
 assert.deepStrictEqual(cat.filterSlashItems('表', { listPara: true }).map((i) => i.id), []);
 assert.deepStrictEqual(cat.filterSlashItems('h', { listPara: true }).map((i) => i.id), []);
-assert.strictEqual(cat.filterSlashItems('', { listPara: false }).length, 25);
+assert.strictEqual(cat.filterSlashItems('', { listPara: false }).length, 26);
 // v3.18.0 T5 ruling R22: a depth paragraph made from a nested item also
 // offers the three list items, nothing else.
 assert.deepStrictEqual(cat.filterSlashItems('', { listPara: true, listItems: ['ul', 'ol', 'task'] }).map((i) => i.id), ['text', 'ul', 'ol', 'task']);
@@ -114,6 +116,6 @@ assert.deepStrictEqual(cat.filterSlashItems('', { listPara: true, listItems: ['u
 assert.deepStrictEqual(cat.filterSlashItems('', { listPara: true, listItems: ['task', 'ol'] }).map((i) => i.id), ['text', 'ol', 'task']);
 assert.deepStrictEqual(cat.filterSlashItems('', { listPara: true, listItems: [] }).map((i) => i.id), ['text']);
 assert.deepStrictEqual(cat.filterSlashItems('表', { listPara: true, listItems: ['ul', 'ol', 'task'] }).map((i) => i.id), []);
-assert.deepStrictEqual(cat.filterSlashItems('', { listPara: false, listItems: ['ul'] }).length, 25);
+assert.deepStrictEqual(cat.filterSlashItems('', { listPara: false, listItems: ['ul'] }).length, 26);
 assert.deepStrictEqual(cat.filterSlashItems('表', {}).map((i) => i.id), ['table']);
 console.log('block-catalog.test.js OK');

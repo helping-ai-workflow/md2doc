@@ -13100,9 +13100,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         const labels = await page.evaluate(() =>
           Array.from(document.querySelectorAll('.ed-slash-menu .ed-slash-item'))
             .map((b) => b.querySelector('.ed-slash-label').textContent));
-        // v3.27.0 (7): 25 items (16 before).
-        assert.deepStrictEqual(labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖'],
-          '＋ must open the "/" menu with all 25 blocks, in order');
+        // v3.27.0 (7): 25 items (16 before); v3.42.0: + Visio 圖.
+        assert.deepStrictEqual(labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖', 'Visio 圖'],
+          '＋ must open the "/" menu with all 26 blocks, in order');
         assert.deepStrictEqual(
           await page.evaluate(() => {
             const t = document.querySelectorAll('.ed-block[data-ed-transient]');

@@ -132,7 +132,14 @@ async function setDark(page) {
   for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft');
   await page.keyboard.up('Shift');
   await wait(500);
-  await shot(page, 'editor.jpg', undefined, 75);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨; v3.40.0: the caption placeholders and 「N 項圖表未附說明」 (75 keeps it under the file it replaced)
+  await shot(page, 'editor.jpg', undefined, 74);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨; v3.40.0: the caption placeholders and 「N 項圖表未附說明」 v3.42.0: the view button (74 keeps it under the file it replaced)
+
+  // v3.42.0: the source beside its preview, then back to the page.
+  await page.keyboard.press('Escape');
+  for (let i = 0; i < 3; i++) {
+    await page.locator('[data-ed-tb="view-mode"]').click(); await wait(700);
+    if (i === 0) await shot(page, 'md-source.jpg', { x: 0, y: 0, width: 1280, height: 400 }, 62);
+  }
 
   // Waveform editor.
   await page.keyboard.press('Escape');

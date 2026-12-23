@@ -1047,7 +1047,7 @@ async function main() {
       // ("did the toolbar collapse to its structural no-block floor")
       // this count has always pinned.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+        .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(b.active, 'BODY', 'B 態轉換後焦點不得掉到 BODY');
     assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 3 顆，got ' + b.enabled);
@@ -1100,7 +1100,7 @@ async function main() {
       // Review I2: `save` excluded — see the identical comment on the
       // conversion scenario above for why.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+        .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(h.active, 'BODY', 'H▾ 改既有標題層級後焦點不得掉到 BODY');
     assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 3 顆，got ' + h.enabled);
@@ -1919,7 +1919,7 @@ async function main() {
 
   // ══ V2: 工具列 + ⠿ 選單全矩陣 ═════════════════════════════════════════
   // 族群級的網：Task 3 只修了 convertBlockViaMenu() 一條路徑，這一段逐一
-  // 真實點擊 25 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
+  // 真實點擊 26 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
   // 按完之後還有著力點」。
   //
   // 每一列的「必需答案」是量測出來的，不是猜的（量測腳本見 task-11 報告）：
@@ -2019,7 +2019,7 @@ async function main() {
     // while an export runs), so it adds a constant 1 that would move the
     // no-block floor from 3 to 4 and every sentinel built on it.
     enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-      .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+      .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
   }));
 
   // v3.3.0 Task 19（Ruling T19-4）：這張表原本的 oracle 只讀「游標在哪／工具列
@@ -2150,8 +2150,8 @@ async function main() {
     })();
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
     // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。
-    // v3.26.0 加了匯出；v3.27.0 加了尋找與取代、鍵盤快捷鍵：25 顆。
-    assert.strictEqual(ids.length, 25, '工具列應為 25 顆，got ' + ids.length);
+    // v3.26.0 加了匯出；v3.27.0 加了尋找與取代、鍵盤快捷鍵；v3.42.0 加了顯示方式：26 顆。
+    assert.strictEqual(ids.length, 26, '工具列應為 26 顆，got ' + ids.length);
 
     const TB_ROWS = [
       // v3.4.0 §3: `ctx.dirty` is wired now (lib/editor/client.js's
@@ -2350,6 +2350,23 @@ async function main() {
           : '必須開出一顆檔案挑選器，got filePickers ' + b.filePickers + ' → ' + a.filePickers },
       // 1000px 寬（見 v2Boot()）落在 toggleOutlineSidebar() 的 mobile 分支，
       // 它動的是 body 的 data-sidebar-open 與 .sidebar-toggle 的 aria-expanded。
+      // v3.42.0: 頁面 → 並排預覽. The press puts the Markdown pane up beside the
+      // page with the focus in it; afterPress records that and goes round the
+      // other two views, back to the page, the caret in its block.
+      { id: 'view-mode',    state: 'sel',  answer: 'caret',
+        afterPress: async (ctx) => {
+          const seen = () => ctx.page.evaluate(() => [document.documentElement.getAttribute('data-ed-view'),
+            document.activeElement.classList.contains('ed-md-ta')]);
+          const views = [];
+          for (let k = 0; k < 2; k++) {
+            views.push(await seen());
+            await pressClick(ctx.page, '[data-ed-tb="view-mode"]', 80);
+            await new Promise((r) => setTimeout(r, 300));
+          }
+          await ctx.page.evaluate((v) => { window.__v24PanelSeen = v; }, JSON.stringify(views));
+        },
+        effect: (b, a) => a.panelSeen === JSON.stringify([['split', true], ['src', true]]) ? null
+          : '必須依序是並排、純原始碼，游標都在原始碼裡，got ' + a.panelSeen },
       { id: 'outline',      state: 'sel',  answer: 'caret',
         effect: (b, a) => b.sidebarOpen
           ? '前提失敗：抽屜在按之前就是開的，這一列量不到切換'
@@ -3012,7 +3029,7 @@ async function main() {
         // what the C1 primed variant needs), which would otherwise light
         // `save` and hide a real collapse-to-no-block behind a count of 5.
         enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-          .filter((x) => !x.disabled && ['save', 'export', 'find', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+          .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
         banner: (document.querySelector('.ed-conflict') || {}).textContent || '',
       }));
       assertRoute(await patchRoutes(ctx), primed, 'V2h(' + name + ')');
@@ -3355,6 +3372,9 @@ async function main() {
     // 視窗座標與捲動無關（捲動不動它）；按清單外、Esc 或改變視窗大小就關。
     // 由 editor-click 的 v3400 caption 檢查斷言清單內容與「前往」。
     { sel: '.ed-cap-list',             after: 'live' },
+    // v3.42.0：整頁的 Markdown 編輯區，釘在工具列下面，視窗座標與捲動無關；
+    // 並排時預覽捲動，它跟著捲自己的內容。由 editor-click 的 mdpane 檢查斷言。
+    { sel: '.ed-md-pane',              after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。

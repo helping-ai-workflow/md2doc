@@ -6469,13 +6469,13 @@ async function typeInFirstBodyCell(page, text) {
   await wait(150);
   await page.keyboard.type(text);
 }
-// v3.27.0 (7): 25 items (16 before), in five groups.
-check('slash: "/" in an empty paragraph opens 25 items under the caret', DESKTOP, async (page) => {
+// v3.27.0 (7): 25 items (16 before), in five groups; v3.42.0: + Visio 圖.
+check('slash: "/" in an empty paragraph opens 26 items under the caret', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/');
   const m = await slashMenu(page);
-  assert.strictEqual(m.labels.length, 25);
-  assert.deepStrictEqual(m.labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖']);
+  assert.strictEqual(m.labels.length, 26);
+  assert.deepStrictEqual(m.labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖', 'Visio 圖']);
   assert.strictEqual(m.cursor, '文字');
   assert.deepStrictEqual([m.below, m.inView], [true, true]);
   assert.deepStrictEqual(await caretNow(page), { text: '/', offset: 1, transient: true }, 'focus stays in the paragraph');
@@ -6559,7 +6559,7 @@ check('slash: deleting back to the bare / opens the menu again, in a new and in 
     assert.strictEqual((await slashMenu(page)).open, false, 'still closed at "/z"');
     await page.keyboard.press('Backspace'); await quiet(page);
     const m = await slashMenu(page);
-    assert.deepStrictEqual([m.open, m.labels.length], [true, 25]);
+    assert.deepStrictEqual([m.open, m.labels.length], [true, 26]);
     await page.keyboard.type('h2'); await quiet(page);
     assert.deepStrictEqual((await slashMenu(page)).labels, ['標題 2']);
     for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
@@ -6740,7 +6740,7 @@ check('plus: ＋ opens an empty paragraph below with the menu on it', DESKTOP, a
   await plusClick(page, 'Alpha.');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
   const m = await slashMenu(page);
-  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 25, '文字', true]);
+  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 26, '文字', true]);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
 }, { md: BASE_MD });
 check('plus: typing after ＋ filters, Enter inserts', DESKTOP, async (page, boot) => {
@@ -9132,7 +9132,7 @@ check('emptied-para: the first Ctrl+Z after an emptied paragraph is removed brin
 check('slash: ＋\'s menu stays open through an IME composition and filters on its commit (R96)', DESKTOP, async (page) => {
   await plusClick(page, 'Alpha.'); await quiet(page);
   const m0 = await slashMenu(page);
-  assert.deepStrictEqual([m0.open, m0.labels.length], [true, 25], 'guard: the menu is open on all 25 items');
+  assert.deepStrictEqual([m0.open, m0.labels.length], [true, 26], 'guard: the menu is open on all 26 items');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄅ', selectionStart: 1, selectionEnd: 1 });
   await quiet(page);
@@ -9144,7 +9144,7 @@ check('slash: ＋\'s menu stays open through an IME composition and filters on i
   await quiet(page);
   const m3 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length], m2: [m2.open, m2.labels.length], m3: [m3.open, m3.labels] },
-    { m1: [true, 25], m2: [true, 25], m3: [true, ['表格']] });
+    { m1: [true, 26], m2: [true, 26], m3: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 check('slash: after "/" an IME composition keeps the list until its commit, which filters it (R96)', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -9157,7 +9157,7 @@ check('slash: after "/" an IME composition keeps the list until its commit, whic
   await quiet(page);
   const m2 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length, m1.empty], m2: [m2.open, m2.labels] },
-    { m1: [true, 25, null], m2: [true, ['表格']] });
+    { m1: [true, 26, null], m2: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 
 // R97 (I5, R75): the bottom add bar stops above the block under the table:
@@ -10456,7 +10456,7 @@ check('image-toolbar: hovering an image shows 替換 替代文字 圖說 刪除 
   assert.deepStrictEqual({ texts: s.texts, delErr: s.delErr, inContent: s.inContent, hit: s.hit, size: [s.imgW, s.imgH] },
     { texts: ['替換', '替代文字', '圖說', '刪除'], delErr: true, inContent: false, hit: true, size: [160, 100] });
   // The toolbar itself keeps the pointer; leaving both hides it after a moment.
-  const box = await page.locator('.ed-imgtb').boundingBox();
+  const box = await page.locator('.ed-imgtb:not(.ed-sheettb)').boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await wait(450); // The time is the subject: longer than IMGTB_HIDE_MS with the pointer on the toolbar.
   assert.ok(await imgTbState(page), 'still shown with the pointer on it');
   await page.mouse.move(5, 5); await wait(150); // The time is the subject: inside IMGTB_HIDE_MS after leaving.
@@ -15728,7 +15728,7 @@ check('v3180 para: a rich paste with markdown characters in P is refused, Ctrl+S
 // a heading after the list is made from ＋ on the top-level item.
 check('v3180 slash: ＋ on the top-level item of a list ending in a nested item, 標題 2, H, writes the heading after the list (final review M1)', DESKTOP, async (page, boot) => {
   await plusClick(page, 'alpha');
-  assert.strictEqual((await slashMenu(page)).labels.length, 25, 'the whole menu');
+  assert.strictEqual((await slashMenu(page)).labels.length, 26, 'the whole menu');
   await slashPick(page, '標題 2'); await renderIdle(page); await quiet(page);
   await page.keyboard.type('H'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
@@ -17620,7 +17620,7 @@ for (const vp of [{ width: 600, height: 900 }, PHONE]) {
     });
     assert.strictEqual(m.w, 200);
     assert.ok(Math.abs(m.right - m.btnRight) <= 1 || m.right <= vp.width - 4, 'right-aligned to ⋯ (or held inside the viewport): ' + JSON.stringify(m));
-    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['270px', 'auto', 'true']);
+    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['304px', 'auto', 'true']);
     const titles = Object.fromEntries(require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => [x.id, x.title]));
     assert.deepStrictEqual(m.rows, b.overflowed.map((id) => ({ id, label: titles[id], icon: true })), 'one row per moved button: its icon and title');
     // A row runs its button: the last moved one is 鍵盤快捷鍵 (the row's end).
@@ -17688,7 +17688,7 @@ check('v324 narrow toolbar: the keyboard cursor walks onto ⋯ and Enter opens i
 const V24_SHEET_ROWS = [
   '文字', '粗體:Ctrl B', '斜體:Ctrl I', '底線:Ctrl U', '連結:Ctrl K', '行內程式碼:Ctrl E', '換行（同一段）:Shift Enter', '貼上純文字:Ctrl Shift V',
   '區塊', '插入選單:/', '縮排／取消縮排:Tab', '套用原始碼:Ctrl Enter', '離開編輯:Esc', '上移／下移區塊:Ctrl Shift ↑/↓', '建立副本:Ctrl D', '轉成文字／標題 1–3:Ctrl Alt 0–3', '在上方插入:Alt ＋點 ＋',
-  '文件', '儲存:Ctrl S', '復原:Ctrl Z', '重做:Ctrl Y', '尋找／取代:Ctrl F/H', '列印:Ctrl P', '移到工具列:Alt F10', '這張表:?',
+  '文件', '儲存:Ctrl S', '復原:Ctrl Z', '重做:Ctrl Y', '尋找／取代:Ctrl F/H', '列印:Ctrl P', '移到工具列:Alt F10', '切換頁面／並排／原始碼:Ctrl Alt M', '這張表:?',
 ];
 const v24Sheet = (page) => page.evaluate(() => {
   const p = document.querySelector('.ed-shortcuts');
@@ -17855,7 +17855,7 @@ check('v324 raw box: Esc applies a math box', DESKTOP, async (page, boot) => {
 }, { md: '# D\n\n$$\nx^2\n$$\n\nOmega.\n' });
 
 // ── 7: the "/" menu's new items ──
-check('v324 slash: groups, hints, the callout colours and the scroll of the 25-item menu', DESKTOP, async (page) => {
+check('v324 slash: groups, hints, the callout colours and the scroll of the 26-item menu', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/'); await wait(200);
   const m = await page.evaluate(() => {
@@ -17956,6 +17956,108 @@ check('drawing block: ⠿ stands on a draw.io / Visio drawing as on a picture, w
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), DRAWING_MD, 'the file is as it was');
 }, { md: DRAWING_MD, assets: DRAWING_ASSETS });
 
+// v3.42.0: 「分頁」 on a drawing (approved preview EfZP87M4r3Y42XKexGWVqV).
+const { makeVsdx: sheetVsdx } = require('./tools/make-vsdx.js');
+const SHEET_VSDX = sheetVsdx([{ name: '總覽', text: 'ALPHA' }, { name: 'Clock Tree', text: 'BRAVO' }, { name: 'A', text: 'CHARLIE' }]).toString('base64');
+const sheetDrawio = (names) => Buffer.from('<mxfile>' + names.map((n, i) => '<diagram name="' + n + '" id="' + i + '"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+  '<mxCell id="2" value="BOX' + (i + 1) + '" vertex="1" parent="1"><mxGeometry x="0" y="0" width="300" height="120" as="geometry"/></mxCell></root></mxGraphModel></diagram>').join('') + '</mxfile>').toString('base64');
+const sheetState = (page) => page.evaluate(() => {
+  const t = document.querySelector('.ed-sheettb'); const m = t.querySelector('.ed-sheettb-menu');
+  const shown = [...document.querySelectorAll('.content .drawio-page')].filter((p) => !p.hidden).map((p) => p.textContent.trim().replace(/\s+/g, ' '));
+  return { btn: t.hidden ? null : t.querySelector('.ed-imgtb-btn').textContent, red: t.querySelector('.ed-imgtb-btn').hasAttribute('data-missing'),
+    items: t.hidden || m.hidden ? null : [...m.querySelectorAll('.ed-sheettb-item')].map((b) => (b.getAttribute('aria-checked') === 'true' ? '✓' : '') + b.textContent),
+    shown, bar: [...document.querySelectorAll('.content .drawio-sheetbar button')].map((b) => b.textContent) };
+});
+const sheetHover = async (page) => { await page.mouse.move(5, 5); await page.locator('.content .drawio').first().hover(); await quiet(page); };
+const sheetPick = async (page, name) => { await page.click('.ed-sheettb .ed-imgtb-btn'); await page.locator('.ed-sheettb-item', { hasText: name }).click(); await renderIdle(page); await quiet(page); };
+check('sheet menu: a Visio page is picked on the drawing, another after it, then all; Ctrl+Z takes it back', DESKTOP, async (page, boot) => {
+  await sheetHover(page);
+  let s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.bar], ['分頁：全部', ['總覽', 'Clock Tree', 'A']], 'the switcher reads Chinese names');
+  await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.deepStrictEqual((await sheetState(page)).items, ['✓全部分頁', '總覽', 'Clock Tree', 'A']);
+  await page.keyboard.press('Escape');
+  assert.strictEqual((await sheetState(page)).items, null, 'Esc closes the menu');
+  await sheetPick(page, 'Clock Tree');
+  s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.shown, s.bar], ['分頁：Clock Tree', ['BRAVO'], []], 'the button is still there, on the page picked');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![x](<assets/v.vsdx#Clock Tree> "T")\n\nend\n');
+  await sheetHover(page); await sheetPick(page, '總覽');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![x](assets/v.vsdx#總覽 "T")\n\nend\n');
+  await sheetHover(page); await sheetPick(page, '全部分頁');
+  assert.deepStrictEqual((await sheetState(page)).bar.length, 3);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![x](assets/v.vsdx "T")\n\nend\n');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.deepStrictEqual((await sheetState(page)).shown, ['ALPHA']);
+}, { md: '# D\n\n![x](assets/v.vsdx "T")\n\nend\n', assets: { 'assets/v.vsdx': SHEET_VSDX } });
+check('sheet menu: a page that is gone is said in red, same names are written as numbers', DESKTOP, async (page, boot) => {
+  await sheetHover(page);
+  let s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.red], ['找不到分頁「Old Name」', true]);
+  await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.deepStrictEqual((await sheetState(page)).items, ['全部分頁', 'P', 'P（第 2 頁）', '第 3 頁']);
+  await page.locator('.ed-sheettb-item', { hasText: '第 2 頁' }).click(); await renderIdle(page); await quiet(page);
+  s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.red, s.shown], ['分頁：P（第 2 頁）', false, ['BOX2']]);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![](assets/d.drawio#2)\n\nend\n');
+}, { md: '# D\n\n![](<assets/d.drawio#Old Name>)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['P', 'P', '']) } });
+check('sheet menu: in dark mode a drawing keeps its light colours on its white plate, enlarged too', DESKTOP, async (page) => {
+  await page.click('#md2doc-theme-toggle'); await quiet(page);
+  const strokes = (sel) => page.evaluate((q) => [...document.querySelectorAll(q + ' rect, ' + q + ' path')].map((e) => getComputedStyle(e).stroke).filter((c) => c !== 'none'), sel);
+  const plate = await page.evaluate(() => getComputedStyle(document.querySelector('.content .drawio')).backgroundColor);
+  assert.strictEqual(plate, 'rgb(255, 255, 255)');
+  const inPage = await strokes('.content .drawio-page:not([hidden])');
+  assert.ok(inPage.length && inPage.every((c) => c === 'rgb(0, 0, 0)'), JSON.stringify(inPage));
+  await page.locator('.content .drawio svg').first().click(); await quiet(page);
+  const big = await page.evaluate(() => { const s = document.querySelector('.lightbox-canvas svg'); let e = s; while (e && /^(rgba\(0, 0, 0, 0\)|transparent)$/.test(getComputedStyle(e).backgroundColor)) e = e.parentElement; return getComputedStyle(e).backgroundColor; });
+  assert.deepStrictEqual([big, [...new Set(await strokes('.lightbox-canvas'))]], ['rgb(255, 255, 255)', ['rgb(0, 0, 0)']]);
+}, { md: '# D\n\n![](assets/d.drawio)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+check('sheet menu: Enter on the selected drawing, arrows, Enter; Esc leaves it as it was', DESKTOP, async (page, boot) => {
+  await page.locator('.content p', { hasText: 'top' }).click(); await page.keyboard.press('End'); await page.keyboard.press('ArrowDown'); await quiet(page);
+  await page.keyboard.press('Enter'); await quiet(page);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), '全部分頁');
+  await page.keyboard.press('Escape'); await quiet(page);
+  assert.deepStrictEqual([(await sheetState(page)).btn, await page.locator('.ed-selected').count()], [null, 1], 'back on the selected drawing');
+  await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await renderIdle(page); await quiet(page);
+  assert.deepStrictEqual([(await sheetState(page)).shown, await page.locator('.ed-selected').count()], [['BOX2'], 1]);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\ntop\n\n![](assets/d.drawio#Two)\n\nend\n');
+}, { md: '# D\n\ntop\n\n![](assets/d.drawio)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+check('sheet menu: another page added to the file on disk only changes the list; the drawing and its marks stay', DESKTOP, async (page, boot) => {
+  await page.evaluate(() => { const b = document.querySelector('.content .drawio'); b.closest('.ed-block').__same = true;
+    const svg = b.querySelector('.drawio-page svg'); const w = document.createElement('span'); w.className = 'anno-inline-wrap'; svg.replaceWith(w); w.appendChild(svg); });
+  await sheetHover(page);
+  const before = await page.evaluate(() => document.querySelector('.content .drawio').getAttribute('data-ed-sheets'));
+  fs.writeFileSync(path.join(path.dirname(boot.mdPath), 'assets/d.drawio'), Buffer.from(sheetDrawio(['One', 'Two', 'Draft']), 'base64'));
+  await until(() => page.evaluate(() => document.querySelector('.content .drawio').getAttribute('data-ed-sheets')), (v) => v !== before, 30000);
+  assert.deepStrictEqual(await page.evaluate(() => [document.querySelector('.content .drawio').closest('.ed-block').__same === true, !!document.querySelector('.anno-inline-wrap'), !!document.querySelector('.ed-conflict')]), [true, true, false]);
+  await sheetHover(page); await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.deepStrictEqual((await sheetState(page)).items, ['全部分頁', '✓One', 'Two', 'Draft']);
+}, { md: '# D\n\n![](assets/d.drawio#One)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+check('sheet menu: Enter on a selected drawing partly off the screen scrolls it in and the menu stays', { width: 1100, height: 500 }, async (page) => {
+  await page.locator('.content p', { hasText: 'F11.' }).click(); await page.keyboard.press('End'); await page.keyboard.press('ArrowDown'); await quiet(page);
+  assert.strictEqual(await page.locator('.ed-selected .drawio').count(), 1, 'guard: the drawing is selected');
+  await page.evaluate(() => { const r = document.querySelector('.content .drawio').getBoundingClientRect(); window.scrollBy(0, r.top - innerHeight + 40); }); await quiet(page);
+  const y0 = await page.evaluate(() => scrollY);
+  await page.keyboard.press('Enter'); await quiet(page); await wait(200); // the scroll's own event comes later
+  const s = await page.evaluate(() => { const m = document.querySelector('.ed-sheettb-menu').getBoundingClientRect(); const t = document.querySelector('.ed-sheettb').getBoundingClientRect(); const b = document.querySelector('.content .drawio').getBoundingClientRect();
+    return { y: scrollY, at: Math.round(t.top - b.top), inView: m.height > 0 && m.top >= 0 && m.bottom <= innerHeight, focus: document.activeElement.textContent }; });
+  assert.ok(s.y > y0, 'guard: it scrolled');
+  assert.deepStrictEqual([s.at, s.inView, s.focus], [8, true, '全部分頁'], JSON.stringify(s));
+}, { md: '# D\n\n' + Array.from({ length: 12 }, (_, i) => 'F' + i + '.\n\n').join('') + '![](assets/d.drawio)\n\n' + 'end\n\n'.repeat(12), assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+check('sheet menu: none on a one-page file or a picture; an open edit is kept until a page is picked', DESKTOP, async (page, boot) => {
+  await sheetHover(page);
+  assert.strictEqual((await sheetState(page)).btn, null, 'one page');
+  await page.locator('.content img').hover(); await quiet(page);
+  assert.strictEqual((await sheetState(page)).btn, null, 'a picture');
+  await page.locator('.content p', { hasText: 'end' }).click(); await page.keyboard.press('End'); await page.keyboard.type('ing');
+  await page.locator('.content .drawio').nth(1).hover(); await quiet(page);
+  await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent.trim()), 'ending', 'the text keeps the focus');
+  await page.locator('.ed-sheettb-item', { hasText: 'Two' }).click(); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![](assets/s.drawio)\n\n![](assets/a.png)\n\n![](assets/d.drawio#Two)\n\nending\n');
+}, { md: '# D\n\n![](assets/s.drawio)\n\n![](assets/a.png)\n\n![](assets/d.drawio)\n\nend\n', assets: { 'assets/a.png': PNG_160, 'assets/s.drawio': sheetDrawio(['S']), 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+
 // ── 8: ⠿ 上移／下移 ──
 const v24Menu = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu > .ed-handle-menu-btn')].filter((b) => !b.hidden)
   .map((b) => b.textContent + (b.disabled ? '[off]' : '') + (b.getAttribute('data-hint') ? '|' + getComputedStyle(b, '::after').content.replace(/"/g, '') : '')));
@@ -18002,7 +18104,7 @@ check('v324 caption: the image title is drawn under it, centred on the image wid
     { text: '圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', font: '13px', align: 'center', sameWidth: true, sameLeft: true, wraps: true });
   assert.ok(c.gap >= 4 && c.gap <= 12, 'about 6px under the image: ' + c.gap);
   await page.hover('.content img'); await quiet(page);
-  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-imgtb-btn')].map((b) => b.textContent)), ['替換', '替代文字', '圖說', '刪除']);
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-imgtb:not(.ed-sheettb) .ed-imgtb-btn')].map((b) => b.textContent)), ['替換', '替代文字', '圖說', '刪除']);
   await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => { const i = document.querySelector('.ed-imgtb-input'); return [i.value, i.placeholder, document.activeElement === i]; }),
     ['圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', '圖說', true]);
@@ -18091,10 +18193,279 @@ for (const [row, run] of [
   // The cursor lands on the first enabled button: 儲存 is off on a clean file,
   // so 匯出 (since v3.26.0 right after it; it was 復原 before).
   ['移到工具列 Alt+F10', async (page) => { await focusSurface(page, 'Omega.', 2); await page.keyboard.press('Alt+F10'); await quiet(page); assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'export'); }],
+  ['切換頁面／並排／原始碼 Ctrl+Alt+M', async (page) => {
+    for (const view of ['split', 'src', null]) {
+      await page.keyboard.press('Control+Alt+KeyM'); await quiet(page);
+      assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-ed-view')), view);
+    }
+  }],
   ['這張表 ?', async (page) => { await page.evaluate(() => document.activeElement && document.activeElement.blur()); await quiet(page); await page.keyboard.press('?'); await quiet(page); assert.ok(await v24Sheet(page)); }],
 ]) {
   check('v324 sheet keys: ' + row, DESKTOP, run, { md: V24_KEYS_MD });
 }
+
+// ══ v3.42.0: the document as Markdown (頁面 → 並排預覽 → 純原始碼) ══
+const MDP_MD = '# 規格\n\n第一段 **valid**。\n\n' +
+  Array.from({ length: 24 }, (_, i) => '## 第 ' + (i + 1) + ' 節\n\n第 ' + (i + 1) + ' 節的內文，長到在一半寬的欄位裡要折行，換行的位置上色那一層和輸入框必須完全一樣，名稱是 tx_valid_' + (i + 1) + '。\n\n').join('') + '完。\n';
+const mdpState = (page) => page.evaluate(() => {
+  const ta = document.querySelector('.ed-md-ta');
+  const pane = document.querySelector('.ed-md-pane');
+  const btn = document.querySelector('[data-ed-tb="view-mode"]');
+  const main = document.querySelector('main.content');
+  const h2 = [...main.querySelectorAll('h2')];
+  const box = pane && pane.getBoundingClientRect();
+  return { view: document.documentElement.getAttribute('data-ed-view'), title: btn.title, label: btn.getAttribute('aria-label'),
+    focus: !!ta && document.activeElement === ta, line: ta ? ta.value.slice(0, ta.selectionStart).split('\n').length : null,
+    value: ta ? ta.value : null, inert: main.inert, side: (document.querySelector('.reader-sidebar') || { getClientRects: () => [] }).getClientRects().length ? 'shown' : 'none',
+    box: box && [box.left, box.top, box.width, box.bottom].map(Math.round), src: pane && Math.round(pane.scrollTop), y: Math.round(scrollY),
+    text: main.textContent, topHeading: (h2.find((h) => h.getBoundingClientRect().bottom > 60) || {}).textContent };
+});
+const mdpGo = async (page, times) => {
+  for (let i = 0; i < times; i++) { await page.click('[data-ed-tb="view-mode"]'); await renderIdle(page); await quiet(page); }
+};
+check('mdpane: one button goes 頁面 → 並排預覽 → 純原始碼 → 頁面, its title and icon say where it is; the file is untouched', DESKTOP, async (page, boot) => {
+  const icons = [];
+  const icon = () => page.evaluate(() => document.querySelector('[data-ed-tb="view-mode"]').innerHTML);
+  icons.push(await icon());
+  assert.strictEqual((await mdpState(page)).title, '目前：頁面。按一下換成並排預覽 (Ctrl+Alt+M)');
+  await mdpGo(page, 1); icons.push(await icon());
+  let s = await mdpState(page);
+  assert.deepStrictEqual([s.view, s.title, s.label, s.focus, s.value === MDP_MD, s.inert, s.side],
+    ['split', '目前：並排預覽。按一下換成純原始碼 (Ctrl+Alt+M)', '目前：並排預覽。按一下換成純原始碼 (Ctrl+Alt+M)', true, true, true, 'none']);
+  assert.deepStrictEqual([s.box[0], s.box[2], s.box[3]], [0, 720, 900], 'the left half, to the bottom');
+  await page.keyboard.press('Control+Alt+KeyM'); await quiet(page); icons.push(await icon());
+  s = await mdpState(page);
+  assert.deepStrictEqual([s.view, s.title, s.focus, s.box[2]], ['src', '目前：純原始碼。按一下換成頁面 (Ctrl+Alt+M)', true, 1440]);
+  assert.strictEqual(new Set(icons).size, 3, 'three icons');
+  await page.keyboard.press('Control+Alt+KeyM'); await quiet(page);
+  s = await mdpState(page);
+  assert.deepStrictEqual([s.view, s.value, s.inert, s.side !== 'none'], [null, null, false, true], 'the page as it was');
+  assert.strictEqual(await page.title(), '規格', 'nothing to save');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), MDP_MD);
+}, { md: MDP_MD });
+check('mdpane: the coloured copy breaks its lines where the box does, at every width', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  for (const width of [1440, 900, 420]) {
+    await page.setViewportSize({ width, height: 900 }); await quiet(page);
+    const h = await page.evaluate(() => { const ta = document.querySelector('.ed-md-ta'); const c = document.querySelector('.ed-md-copy');
+      const own = ta.style.height; ta.style.height = '0'; const need = ta.scrollHeight; ta.style.height = own;
+      return { need, copy: Math.round(c.getBoundingClientRect().height), text: [...c.children].map((d) => d.textContent).join('\n') === ta.value }; });
+    assert.ok(Math.abs(h.need - h.copy) <= 1 && h.text, width + ': ' + JSON.stringify(h));
+  }
+}, { md: MDP_MD });
+check('mdpane: typing redraws the preview; Ctrl+Z and Ctrl+Y step the document; Ctrl+S right after a key saves all of it', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block', { hasText: '第一段' }).first().click();
+  await mdpGo(page, 1);
+  let s = await mdpState(page);
+  assert.strictEqual(s.line, 3, 'the caret is on the paragraph it was in');
+  await page.keyboard.press('End'); await page.keyboard.type(' HELLO');
+  s = await until(() => mdpState(page), (x) => x.text.includes('HELLO'), 5000);
+  assert.ok(s.text.includes('HELLO'), 'the preview has it');
+  assert.ok((await page.title()).startsWith('●'), 'unsaved');
+  await renderIdle(page);
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  s = await mdpState(page);
+  assert.deepStrictEqual([s.value === MDP_MD, s.text.includes('HELLO'), s.focus, s.line], [true, false, true, 3], 'undone in both');
+  await page.keyboard.press('Control+y'); await renderIdle(page); await quiet(page);
+  s = await mdpState(page);
+  assert.deepStrictEqual([s.value.includes('HELLO'), s.text.includes('HELLO')], [true, true], 'redone in both');
+  await page.keyboard.press('Enter'); await page.keyboard.type('next');
+  assert.strictEqual(await saveAndRead(page, boot), MDP_MD.replace('**valid**。', '**valid**。 HELLO\nnext'));
+  assert.strictEqual(await page.title(), '規格');
+}, { md: MDP_MD });
+check('mdpane: what was typed is on the page the moment the view goes back, the caret in its block', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 2);
+  await page.keyboard.press('Control+End'); await page.keyboard.type('- a\n    1. odd\n\n\n\nLast.');
+  await mdpGo(page, 1);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'Last.');
+  await page.keyboard.type('X');
+  assert.strictEqual(await commitAndRead(page, boot), MDP_MD + '- a\n    1. odd\n\n\n\nXLast.', 'every blank line and space as typed');
+}, { md: MDP_MD });
+check('mdpane: text still open on the page goes along into the source', DESKTOP, async (page) => {
+  await page.locator('.ed-block', { hasText: '第一段' }).first().click(); await page.keyboard.press('End'); await page.keyboard.type('OPEN');
+  await mdpGo(page, 1);
+  assert.strictEqual((await mdpState(page)).value, MDP_MD.replace('**valid**。', '**valid**。OPEN'));
+}, { md: MDP_MD });
+check('mdpane: both columns scroll together, from either side, and the section read stays through the three views', DESKTOP, async (page) => {
+  await page.evaluate(() => [...document.querySelectorAll('main h2')][11].scrollIntoView()); await page.evaluate(() => scrollBy(0, -60)); await quiet(page);
+  const at = (await mdpState(page)).topHeading;
+  assert.strictEqual(at, '第 12 節', 'guard');
+  const srcTop = () => page.evaluate(() => { const p = document.querySelector('.ed-md-pane'); const t = p.getBoundingClientRect().top;
+    const d = [...document.querySelectorAll('.ed-md-line')].find((x) => /^## /.test(x.textContent) && x.getBoundingClientRect().bottom > t + 4); return d && d.textContent; });
+  await mdpGo(page, 1);
+  assert.strictEqual(await srcTop(), '## 第 12 節', 'split');
+  await mdpGo(page, 1);
+  assert.strictEqual(await srcTop(), '## 第 12 節', 'source alone');
+  await mdpGo(page, 1);
+  assert.strictEqual((await mdpState(page)).topHeading, '第 12 節', 'the page again');
+  await mdpGo(page, 1);
+  const end = async (x, dy) => { await page.mouse.move(x, 500); await page.mouse.wheel(0, dy); await wait(400); await quiet(page); return mdpState(page); };
+  let s = await end(300, -20000); assert.deepStrictEqual([s.src, s.y], [0, 0], 'source to its top');
+  s = await end(1000, 20000); assert.ok(s.y > 1000 && s.src > 1000, 'preview to its end ' + s.y + ' ' + s.src);
+  s = await end(1000, -20000); assert.deepStrictEqual([s.src, s.y], [0, 0], 'preview to its top');
+}, { md: MDP_MD, engines: ['chromium'] });
+check('mdpane: a press on the preview puts the caret on that block\'s source', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  const b = await page.evaluate(() => { const r = [...document.querySelectorAll('main h2')][1].getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
+  await page.mouse.click(b.x, b.y); await quiet(page);
+  const s = await mdpState(page);
+  assert.deepStrictEqual([s.focus, s.value.split('\n')[s.line - 1]], [true, '## 第 2 節']);
+}, { md: MDP_MD });
+check('mdpane: 尋找 and 取代 read the source, markers included; Esc leaves the match selected', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 2);
+  await page.keyboard.press('Control+f'); await wait(200); await page.keyboard.type('**valid**'); await quiet(page);
+  assert.strictEqual((await v24Find(page)).count, '1 / 1', 'a marker is text here');
+  await page.keyboard.press('Escape'); await quiet(page);
+  assert.strictEqual(await page.evaluate(() => { const t = document.querySelector('.ed-md-ta'); return t.value.slice(t.selectionStart, t.selectionEnd); }), '**valid**');
+  await page.keyboard.press('Control+h'); await wait(200);
+  await page.fill('.ed-find-input', 'tx_valid_'); await page.dispatchEvent('.ed-find-input', 'input'); await quiet(page);
+  assert.strictEqual((await v24Find(page)).count, '1 / 24');
+  await page.fill('.ed-find-replace', 'rx_'); await page.click('[data-ed-find="replace-all"]'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await noticeText(page), '已取代 24 處');
+  assert.strictEqual(await saveAndRead(page, boot), MDP_MD.replace(/tx_valid_/g, 'rx_'));
+  await page.keyboard.press('Escape'); await page.focus('.ed-md-ta'); await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual((await mdpState(page)).value, MDP_MD, 'one step back');
+}, { md: MDP_MD });
+check('mdpane: Tab indents, Shift+Tab takes it back, Esc then Tab leaves the box', DESKTOP, async (page) => {
+  await mdpGo(page, 2);
+  const val = () => page.evaluate(() => document.querySelector('.ed-md-ta').value);
+  await page.keyboard.press('Tab'); assert.strictEqual(await val(), '  - a\n- b\n');
+  await page.keyboard.press('Control+a'); await page.keyboard.press('Tab'); assert.strictEqual(await val(), '    - a\n  - b\n');
+  await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Shift+Tab'); assert.strictEqual(await val(), '- a\n- b\n');
+  await page.keyboard.press('Escape'); await page.keyboard.press('Tab');
+  assert.deepStrictEqual([await val(), (await mdpState(page)).focus], ['- a\n- b\n', false]);
+}, { md: '- a\n- b\n', engines: ['chromium'] });
+check('mdpane: 圖片 on the toolbar puts the picture in at the caret', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 1);
+  await page.keyboard.press('Control+End');
+  const chooserP = page.waitForEvent('filechooser');
+  await page.click('[data-ed-tb="image"]');
+  await (await chooserP).setFiles({ name: 'pic.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160, 'base64') });
+  const s = await until(() => mdpState(page), (x) => x.value.includes('![]('), 5000);
+  assert.ok(/\nOmega\.\n!\[\]\(assets\/[^)]+\.png\)$/.test(s.value), s.value);
+  assert.strictEqual(await saveAndRead(page, boot), s.value);
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: a render that fails keeps what was typed; the next key writes it all', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 2);
+  await page.route('**/api/render*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }));
+  await page.keyboard.press('Control+End'); await page.keyboard.type('KEEP'); await wait(900); await quiet(page);
+  assert.ok((await mdpState(page)).value.endsWith('KEEP'));
+  assert.ok((await page.title()).startsWith('●'), 'still unsaved');
+  await page.unroute('**/api/render*');
+  await page.keyboard.type('!'); await wait(500); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nOmega.\nKEEP!');
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: a file changed elsewhere reloads into the same view; opened again it is the page', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 2);
+  await wait(50); fs.writeFileSync(boot.mdPath, '# D\n\nOutside.\n');
+  const s = await until(() => mdpState(page).catch(() => ({})), (x) => (x.value || '').includes('Outside.'), 15000);
+  assert.deepStrictEqual([s.view, s.value], ['src', '# D\n\nOutside.\n']);
+  await page.reload(); await quiet(page);
+  assert.strictEqual((await mdpState(page)).view, null);
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: on a phone the source is over the preview, half and half', PHONE, async (page) => {
+  await page.keyboard.press('Control+Alt+KeyM'); await quiet(page);
+  const s = await mdpState(page);
+  const main = await page.evaluate(() => document.querySelector('main.content h1').getBoundingClientRect().top);
+  assert.deepStrictEqual([s.view, s.box[0], s.box[2]], ['split', 0, 390]);
+  assert.ok(Math.abs(s.box[3] - (844 + s.box[1]) / 2) <= 1 && main >= s.box[3], JSON.stringify([s.box, main]));
+}, { md: MDP_MD });
+check('mdpane: an IME composition is not cut by the pause; what it makes is written', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 2);
+  await page.keyboard.press('Control+End');
+  const cdp = await page.context().newCDPSession(page);
+  const before = renderCounters.get(page).total;
+  await cdp.send('Input.imeSetComposition', { text: 'ㄓㄨ', selectionStart: 2, selectionEnd: 2 });
+  await wait(2000);
+  assert.strictEqual(renderCounters.get(page).total, before, 'nothing is written while composing');
+  await cdp.send('Input.insertText', { text: '主' });
+  await wait(600); await renderIdle(page);
+  assert.ok((await mdpState(page)).text.includes('主'), 'the preview has it');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nOmega.\n主');
+}, { md: '# D\n\nOmega.\n', engines: ['chromium'] });
+check('mdpane: emptied, the source keeps the caret and what is typed next', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 1);
+  await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); await wait(700); await renderIdle(page); await quiet(page);
+  await page.keyboard.type('New.'); await wait(500); await renderIdle(page);
+  const s = await mdpState(page);
+  assert.deepStrictEqual([s.value, s.focus], ['New.', true]);
+  assert.strictEqual(await saveAndRead(page, boot), 'New.');
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: a press below the preview\'s last block starts nothing on the page', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  await page.mouse.click(1000, 800); await quiet(page);
+  assert.deepStrictEqual([await page.locator('[data-ed-transient]').count(), (await mdpState(page)).focus], [0, true]);
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: Alt+F10 works the toolbar from the source, and types nothing', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  await page.keyboard.press('Alt+F10'); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'view-mode', 'the toolbar has the keys');
+  await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  const s = await mdpState(page);
+  assert.deepStrictEqual([s.view, s.value], ['src', '# D\n\nOmega.\n'], '⌨, then ← skips the disabled 大綱 to the view button');
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: a view change waits for a picture still uploading', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 2);
+  await page.route('**/api/asset*', async (r) => { await wait(700); await r.continue(); });
+  await page.keyboard.press('Control+End');
+  const chooserP = page.waitForEvent('filechooser');
+  await page.click('[data-ed-tb="image"]');
+  await (await chooserP).setFiles({ name: 'pic.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160, 'base64') });
+  await page.click('[data-ed-tb="view-mode"]');
+  await until(() => mdpState(page), (x) => x.view === null, 5000); await renderIdle(page); await quiet(page);
+  assert.ok((await saveAndRead(page, boot)).includes('![](assets/'));
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: AltGr+M (µ on a German keyboard) is typing, not the shortcut', DESKTOP, async (page) => {
+  const prevented = await page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 'µ', code: 'KeyM', ctrlKey: true, altKey: true, modifierAltGraph: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(ev); return ev.defaultPrevented; });
+  await quiet(page);
+  assert.deepStrictEqual([prevented, (await mdpState(page)).view], [false, null]);
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: printed from the split view, the page starts at the top and takes the whole width', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  await page.setViewportSize({ width: 720, height: 1000 }); await page.emulateMedia({ media: 'print' }); await quiet(page);
+  const r = await page.evaluate(() => { const l = getComputedStyle(document.querySelector('.page-layout')); return { pad: parseFloat(l.paddingTop), left: l.marginLeft, pane: getComputedStyle(document.querySelector('.ed-md-pane')).display }; });
+  assert.ok(r.pad < 100 && r.left === '0px' && r.pane === 'none', JSON.stringify(r));
+}, { md: MDP_MD });
+check('mdpane: the toolbar keeps only what works on the source', DESKTOP, async (page) => {
+  await page.locator('.ed-block', { hasText: '第一段' }).first().click();
+  await mdpGo(page, 1);
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-toolbar-btn')].filter((b) => !b.disabled).map((b) => b.getAttribute('data-ed-tb'))),
+    ['export', 'undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts']);
+  await page.keyboard.type('x'); await quiet(page);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('[data-ed-tb="save"]').disabled), false);
+}, { md: MDP_MD });
+
+check('toolbar status: 「N 項圖表未附說明」 never stands over a button, at any width', DESKTOP, async (page) => {
+  const seen = {};
+  for (let width = 1440; width >= 1080; width -= 40) {
+    await page.setViewportSize({ width, height: 900 }); await quiet(page);
+    const r = await page.evaluate(() => { const vis = (e) => e && e.getClientRects().length;
+      const cap = document.querySelector('.ed-cap-status'); const words = cap.querySelector('.ed-cap-status-text');
+      return { cap: cap.getBoundingClientRect().left, last: Math.max(...[...document.querySelectorAll('.ed-toolbar-btn, .ed-toolbar-more')].filter(vis).map((b) => b.getBoundingClientRect().right)),
+        words: !!vis(words), name: !!vis(document.querySelector('.ed-fname')) }; });
+    assert.ok(r.cap >= r.last, width + ': ' + JSON.stringify(r));
+    seen[width] = r;
+  }
+  assert.ok(seen[1440].words && seen[1440].name, 'all of it where there is room ' + JSON.stringify(seen[1440]));
+  await page.setViewportSize({ width: 1440, height: 900 }); await mdpGo(page, 1);
+  assert.deepStrictEqual(await page.evaluate(() => ['.ed-cap-status', '.ed-fname'].map((s) => document.querySelector(s).getClientRects().length)), [0, 1], 'over the source: the name alone');
+}, { md: '# D\n\n![](a.png)\n\n![](b.png)\n' });
+
+check('slash visio: 「/visio」 is the one item, takes .vsdx only, and writes the drawing in', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
+  const chooserP = page.waitForEvent('filechooser');
+  await page.keyboard.type('/visio');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['Visio 圖']);
+  await page.keyboard.press('Enter');
+  const chooser = await chooserP;
+  assert.strictEqual(await chooser.element().getAttribute('accept'), '.vsdx');
+  await chooser.setFiles({ name: 'arch.vsdx', mimeType: 'application/octet-stream', buffer: Buffer.from(DRAWING_ASSETS['assets/v.vsdx'], 'base64') });
+  await until(() => page.evaluate(() => document.querySelectorAll('main .drawio svg, main svg').length), (n) => n > 0, 8000);
+  await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![](assets/arch.vsdx)\n\nOmega.\n');
+}, { md: BASE_MD });
+
 
 // ── v3.22.1 (batch 1): the edit page's Content-Security-Policy ──
 // Before, a document's raw HTML ran with the editor's rights: an <img onerror>
