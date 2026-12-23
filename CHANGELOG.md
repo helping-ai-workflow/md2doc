@@ -3,6 +3,15 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.41.1 — 2026-12-23
+
+### Fixed
+
+- 點 draw.io 或 Visio 圖放大時，圖右邊的空白不再被當成圖的一部分，圖會放大到填滿視窗。
+  扁的小圖下方也不再多出一段空白。
+- 編輯頁的 draw.io 與 Visio 圖，上方不再多一行可以打字的空白列；⠿ 與 ＋ 直接對齊圖片，和一般圖片相同。
+- 打 `/` 後輸入找不到的字，再刪回只剩 `/` 時，插入選單會重新出現。
+
 ## v3.41.0 — 2026-12-23
 
 ### Added

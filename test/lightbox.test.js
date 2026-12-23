@@ -298,6 +298,45 @@ const ctrlWheel = (deltaY) => `(() => {
       console.log('lightbox test: the page behind the lightbox is really locked — OK');
     }
 
+    // ── v3.41.1: a draw.io / Visio drawing opens at its own size ───────────
+    // Its svg used to take the whole column, and the blank beside the drawing
+    // was scaled as part of the picture.
+    {
+      const src = path.join(tmpDir, 'drawing.md');
+      const out = path.join(tmpDir, 'drawing.html');
+      fs.copyFileSync(path.join(__dirname, 'fixtures', 'drawio-two-pages.drawio'), path.join(tmpDir, 'two.drawio'));
+      fs.writeFileSync(path.join(tmpDir, 'v.vsdx'), require('./tools/make-vsdx.js').makeVsdx([{ name: 'p', text: 'VISIO' }]));
+      fs.writeFileSync(src, '# D\n\n![a](two.drawio)\n\n![b](v.vsdx)\n');
+      const r = spawnSync(process.execPath, [LIB, src, out], { cwd: REPO, encoding: 'utf8' });
+      assert.strictEqual(r.status, 0, 'drawing fixture renders: ' + r.stderr);
+      const dp = await browser.newPage();
+      await dp.setViewport({ width: 1400, height: 800 });
+      await dp.goto('file://' + out, { waitUntil: 'load' });
+      for (let i = 0; i < 2; i++) {
+        const m = await dp.evaluate((n) => {
+          const box = document.querySelectorAll('.drawio')[n];
+          const svg = box.querySelector('.drawio-page:not([hidden]) svg');
+          const own = [parseFloat(svg.style.minWidth), parseFloat(svg.style.minHeight)];
+          const inline = svg.getBoundingClientRect();
+          const col = box.clientWidth;
+          svg.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          const canvas = document.querySelector('.lightbox-canvas');
+          const c = canvas.getBoundingClientRect();
+          // What is painted, so blank inside the canvas counts against it.
+          const right = Math.max(...[...canvas.querySelector('svg').querySelectorAll('path, rect, ellipse')]
+            .map((e) => e.getBoundingClientRect().right));
+          return { own, inline: [inline.width, inline.height], col, ratio: c.width / c.height, filled: (right - c.left) / c.width };
+        }, i);
+        assert.ok(m.own[0] < m.col, 'precondition: the drawing is narrower than the column, ' + JSON.stringify(m));
+        assert.deepStrictEqual(m.inline, m.own, 'on the page it has its own size, ' + JSON.stringify(m));
+        assert.ok(Math.abs(m.ratio - m.own[0] / m.own[1]) < 0.02, 'the lightbox canvas has the drawing\'s shape, ' + JSON.stringify(m));
+        assert.ok(m.filled > 0.85, 'the drawing reaches the right of the canvas, ' + JSON.stringify(m));
+        await dp.keyboard.press('Escape');
+      }
+      await dp.close();
+      console.log('lightbox test: a draw.io / Visio drawing opens without the blank beside it — OK');
+    }
+
     console.log('md2doc lightbox test passed');
   } finally {
     await browser.close();
