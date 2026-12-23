@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.41.1 — 2026-12-23
+
+### Fixed
+
+- 點 draw.io 或 Visio 圖放大時，圖右邊的空白不再被當成圖的一部分，圖會放大到填滿視窗。
+  扁的小圖下方也不再多出一段空白。
+
 ## v3.41.0 — 2026-12-23
 
 ### Added

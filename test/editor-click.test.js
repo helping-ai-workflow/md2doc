@@ -9828,6 +9828,8 @@ check('code-chips: the chips come back when an edit ends with the pointer still 
   await clickText(page, 'endmodule');
   await page.keyboard.press('Escape'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await codeEdit(page), null, 'guard: the edit ended');
+  // The editor shows them from a 120 ms timer, which quiet() does not wait for.
+  await page.waitForSelector('.ed-code-chips:not([hidden])', { timeout: 5000 }).catch(() => {});
   assert.ok(await chipsState(page), 'chips shown again');
 }, { md: CODE_MD });
 check('code-chips: scrolling the block sideways keeps its chips (M1)', DESKTOP, async (page) => {
