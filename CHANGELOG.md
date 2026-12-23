@@ -10,6 +10,7 @@ All notable changes to this project will be documented here. This project adhere
 - 引用 Visio 檔：`![架構](arch.vsdx)` 在轉檔時畫進文件，不用安裝 Visio，編輯頁也可以插入、拖入，原檔改了會重畫。
   由 draw.io v31.3.2 的匯入程式讀取（`vendor/drawio/vsdx-import.min.js`，307 KB）；背景頁畫在用到它的分頁下面，
   嵌入的 EMF、BMP、PNG、JPEG 圖片都會畫。舊的 `.vsd` 與有密碼保護的檔案不支援，會提示另存成 `.vsdx`。
+  用程式產生、還沒經過 Visio 存檔的檔案，終端機會提醒先用 Visio 開啟並存檔一次。
 - `.vsdx` 與 `.drawio` 用同一套寫法選分頁：`#分頁名稱` 或 `#2`（第 2 頁）。
 
 ### Changed

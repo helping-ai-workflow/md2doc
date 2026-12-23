@@ -4,6 +4,9 @@
 //   makeVsdx([{ name, nameU, text, background, backPage, id, media }]) -> Buffer
 // Each page holds one 2 x 1 inch box with `text`. `backPage` is the id of the
 // background page drawn under it. `deflate: false` stores the parts.
+// `field: 'N' | 'IX'` holds the text in a field numbered by that attribute (Visio
+// saves IX, visiowork writes N); `loose` adds a glued connector Visio has not
+// placed yet, `loose: 3` the same one with its ends worked out.
 
 const zlib = require('zlib');
 
@@ -60,7 +63,12 @@ function pageXml(p) {
     '<Section N="Geometry" IX="0"><Row T="RelMoveTo" IX="1"><Cell N="X" V="0"/><Cell N="Y" V="0"/></Row>' +
     [[1, 0], [1, 1], [0, 1], [0, 0]].map(([x, yy], i) =>
       `<Row T="RelLineTo" IX="${i + 2}"><Cell N="X" V="${x}"/><Cell N="Y" V="${yy}"/></Row>`).join('') +
-    `</Section><Text>${esc(p.text)}</Text></Shape>${picture}</Shapes></PageContents>`;
+    '</Section>' + (p.field
+      ? `<Section N="Field"><Row ${p.field}="0">${cell('Value', esc(p.text))}</Row></Section><Text><fld IX="0">${esc(p.text)}</fld></Text>`
+      : `<Text>${esc(p.text)}</Text>`) + `</Shape>${picture}` +
+    (p.loose === undefined ? '' : '<Shape ID="9" Type="Shape">' + ['BeginX', 'BeginY', 'EndX', 'EndY'].map((n) =>
+      `<Cell N="${n}" V="${p.loose}" F="_WALKGLUE(BegTrigger,EndTrigger,WalkPreference)"/>`).join('') + '</Shape>') +
+    '</Shapes></PageContents>';
 }
 
 function makeVsdx(pages, opts = {}) {

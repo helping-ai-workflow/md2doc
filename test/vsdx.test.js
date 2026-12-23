@@ -127,6 +127,20 @@ const ref = (frag) => `![d](<assets/test x/test.vsdx${frag}>)\n\n`;
   assert.deepStrictEqual(bare.warnings,
     ['[WARN] a path with a space needs < > around it, shown as text: write (<assets/test x/test.vsdx#arch a>)']);
 
+  // ── A file a program wrote and Visio has not saved: its field text is drawn
+  // (draw.io's importer knows a field's row by IX only), and the terminal says
+  // what to do. Only a page that is shown counts. ──
+  fs.writeFileSync(path.join(dir, 'made.vsdx'), makeVsdx([
+    { name: 'n', text: 'ONE_BOX', field: 'N' }, { name: 'ix', text: 'TWO_BOX', field: 'IX' },
+    { name: 'loose', text: 'THREE_BOX', loose: 0 }, { name: 'placed', text: 'FOUR_BOX', loose: 3 },
+  ]));
+  const madeWarning = (names) => '[WARN] made.vsdx was written by a program and not saved by Visio since (' + names +
+    '): lines or labels may be missing or misplaced. Open it in Visio and save it once';
+  const made = await render('![d](made.vsdx)\n');
+  assert.deepStrictEqual(made.boxes[0].texts, [['ONE_BOX'], ['TWO_BOX'], ['THREE_BOX'], ['FOUR_BOX']]);
+  assert.deepStrictEqual(made.warnings, [madeWarning('n, loose')]);
+  assert.deepStrictEqual((await render('![d](made.vsdx#ix)\n\n![d](made.vsdx#placed)\n')).warnings, []);
+
   // ── Files that cannot be drawn: a visible box, still watched ──
   fs.writeFileSync(path.join(dir, 'half.vsdx'), fs.readFileSync(file).subarray(0, 600));
   const half = await render('![d](half.vsdx)\n');
