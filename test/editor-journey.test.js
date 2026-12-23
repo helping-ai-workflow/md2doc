@@ -3372,6 +3372,9 @@ async function main() {
     // 視窗座標與捲動無關（捲動不動它）；按清單外、Esc 或改變視窗大小就關。
     // 由 editor-click 的 v3400 caption 檢查斷言清單內容與「前往」。
     { sel: '.ed-cap-list',             after: 'live' },
+    // v3.42.0：整頁的 Markdown 編輯區，釘在工具列下面，視窗座標與捲動無關；
+    // 並排時預覽捲動，它跟著捲自己的內容。由 editor-click 的 mdpane 檢查斷言。
+    { sel: '.ed-md-pane',              after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
