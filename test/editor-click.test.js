@@ -18281,6 +18281,50 @@ check('mdpane: an IME composition is not cut by the pause; what it makes is writ
   assert.ok((await mdpState(page)).text.includes('主'), 'the preview has it');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nOmega.\n主');
 }, { md: '# D\n\nOmega.\n', engines: ['chromium'] });
+check('mdpane: emptied, the source keeps the caret and what is typed next', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 1);
+  await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); await wait(700); await renderIdle(page); await quiet(page);
+  await page.keyboard.type('New.'); await wait(500); await renderIdle(page);
+  const s = await mdpState(page);
+  assert.deepStrictEqual([s.value, s.focus], ['New.', true]);
+  assert.strictEqual(await saveAndRead(page, boot), 'New.');
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: a press below the preview\'s last block starts nothing on the page', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  await page.mouse.click(1000, 800); await quiet(page);
+  assert.deepStrictEqual([await page.locator('[data-ed-transient]').count(), (await mdpState(page)).focus], [0, true]);
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: Alt+F10 works the toolbar from the source, and types nothing', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  await page.keyboard.press('Alt+F10'); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')), 'view-mode', 'the toolbar has the keys');
+  await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  const s = await mdpState(page);
+  assert.deepStrictEqual([s.view, s.value], ['src', '# D\n\nOmega.\n'], '⌨, then ← skips the disabled 大綱 to the view button');
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: a view change waits for a picture still uploading', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 2);
+  await page.route('**/api/asset*', async (r) => { await wait(700); await r.continue(); });
+  await page.keyboard.press('Control+End');
+  const chooserP = page.waitForEvent('filechooser');
+  await page.click('[data-ed-tb="image"]');
+  await (await chooserP).setFiles({ name: 'pic.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160, 'base64') });
+  await page.click('[data-ed-tb="view-mode"]');
+  await until(() => mdpState(page), (x) => x.view === null, 5000); await renderIdle(page); await quiet(page);
+  assert.ok((await saveAndRead(page, boot)).includes('![](assets/'));
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: AltGr+M (µ on a German keyboard) is typing, not the shortcut', DESKTOP, async (page) => {
+  const prevented = await page.evaluate(() => { const ev = new KeyboardEvent('keydown', { key: 'µ', code: 'KeyM', ctrlKey: true, altKey: true, modifierAltGraph: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(ev); return ev.defaultPrevented; });
+  await quiet(page);
+  assert.deepStrictEqual([prevented, (await mdpState(page)).view], [false, null]);
+}, { md: '# D\n\nOmega.\n' });
+check('mdpane: printed from the split view, the page starts at the top and takes the whole width', DESKTOP, async (page) => {
+  await mdpGo(page, 1);
+  await page.setViewportSize({ width: 720, height: 1000 }); await page.emulateMedia({ media: 'print' }); await quiet(page);
+  const r = await page.evaluate(() => { const l = getComputedStyle(document.querySelector('.page-layout')); return { pad: parseFloat(l.paddingTop), left: l.marginLeft, pane: getComputedStyle(document.querySelector('.ed-md-pane')).display }; });
+  assert.ok(r.pad < 100 && r.left === '0px' && r.pane === 'none', JSON.stringify(r));
+}, { md: MDP_MD });
 check('mdpane: the toolbar keeps only what works on the source', DESKTOP, async (page) => {
   await page.locator('.ed-block', { hasText: '第一段' }).first().click();
   await mdpGo(page, 1);
