@@ -493,13 +493,17 @@ async function main(argv) {
     // v3.40.1: `md2doc --edit` inside WSL opened File Explorer, not the
     // browser: explorer.exe takes the '=' of `?t=<token>` as its own syntax.
     // Judged by the request reaching a server, never by the exit code. What
-    // explorer.exe does with the same URL is recorded, not asserted.
+    // explorer.exe does with the same URL is recorded, not asserted (measured on
+    // WSL 1 and 2: it opened the Documents folder, no request).
     await check('md2doc inside WSL: the tokened edit URL reaches the default browser', async () => {
         const seen = [];
         const server = http.createServer((req, res) => { seen.push(req.url); res.end('ok'); });
         await new Promise((r) => server.listen(0, '127.0.0.1', r));
         const reached = async (p, cmd, args, ms) => {
-            const r = spawnSync('wsl.exe', ['-d', DISTRO, '--exec', cmd, ...args], { stdio: 'ignore', timeout: 60000 });
+            // Through sh, which looks cmd up in the distro's full PATH as node
+            // does there: `--exec` itself searches without the Windows part
+            // ("execvpe(rundll32.exe) failed", measured on WSL 1 and 2).
+            const r = spawnSync('wsl.exe', ['-d', DISTRO, '--exec', 'sh', '-c', 'exec "$@"', 'sh', cmd, ...args], { stdio: 'ignore', timeout: 60000 });
             const t0 = Date.now();
             while (!seen.includes(p) && Date.now() - t0 < ms) await sleep(100);
             return { reached: seen.includes(p), ms: Date.now() - t0, status: r.status, error: r.error && r.error.message };
@@ -508,10 +512,10 @@ async function main(argv) {
             const base = `http://127.0.0.1:${server.address().port}`;
             const p = '/edit/0?t=' + 'ab12'.repeat(12);
             const { cmd, args } = resolveViewerCommand(base + p, { platform: 'linux', wsl: true });
-            const got = await reached(p, cmd, args, 60000);
+            const got = await reached(p, cmd, args, 30000);
             const old = '/edit/1?t=' + 'ab12'.repeat(12);
-            facts.openUrl = { [cmd]: got, 'explorer.exe': await reached(old, 'explorer.exe', [base + old], 10000) };
-            if (!got.reached) fail(`${cmd} ${args.join(' ')}: no request in 60 s (${JSON.stringify(got)}; seen ${JSON.stringify(seen)})`);
+            facts.openUrl = { [cmd]: got, 'explorer.exe': await reached(old, 'explorer.exe', [base + old], 5000) };
+            if (!got.reached) fail(`${cmd} ${args.join(' ')}: no request in 30 s (${JSON.stringify(got)}; seen ${JSON.stringify(seen)})`);
             return JSON.stringify(facts.openUrl);
         } finally {
             server.closeAllConnections();
