@@ -9157,7 +9157,7 @@ check('slash: after "/" an IME composition keeps the list until its commit, whic
   await quiet(page);
   const m2 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length, m1.empty], m2: [m2.open, m2.labels] },
-    { m1: [true, 25, null], m2: [true, ['表格']] });
+    { m1: [true, 26, null], m2: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 
 // R97 (I5, R75): the bottom add bar stops above the block under the table:
@@ -10456,7 +10456,7 @@ check('image-toolbar: hovering an image shows 替換 替代文字 圖說 刪除 
   assert.deepStrictEqual({ texts: s.texts, delErr: s.delErr, inContent: s.inContent, hit: s.hit, size: [s.imgW, s.imgH] },
     { texts: ['替換', '替代文字', '圖說', '刪除'], delErr: true, inContent: false, hit: true, size: [160, 100] });
   // The toolbar itself keeps the pointer; leaving both hides it after a moment.
-  const box = await page.locator('.ed-imgtb').boundingBox();
+  const box = await page.locator('.ed-imgtb:not(.ed-sheettb)').boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await wait(450); // The time is the subject: longer than IMGTB_HIDE_MS with the pointer on the toolbar.
   assert.ok(await imgTbState(page), 'still shown with the pointer on it');
   await page.mouse.move(5, 5); await wait(150); // The time is the subject: inside IMGTB_HIDE_MS after leaving.
@@ -18082,7 +18082,7 @@ check('v324 caption: the image title is drawn under it, centred on the image wid
     { text: '圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', font: '13px', align: 'center', sameWidth: true, sameLeft: true, wraps: true });
   assert.ok(c.gap >= 4 && c.gap <= 12, 'about 6px under the image: ' + c.gap);
   await page.hover('.content img'); await quiet(page);
-  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-imgtb-btn')].map((b) => b.textContent)), ['替換', '替代文字', '圖說', '刪除']);
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-imgtb:not(.ed-sheettb) .ed-imgtb-btn')].map((b) => b.textContent)), ['替換', '替代文字', '圖說', '刪除']);
   await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await quiet(page);
   assert.deepStrictEqual(await page.evaluate(() => { const i = document.querySelector('.ed-imgtb-input'); return [i.value, i.placeholder, document.activeElement === i]; }),
     ['圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行', '圖說', true]);
