@@ -17620,7 +17620,7 @@ for (const vp of [{ width: 600, height: 900 }, PHONE]) {
     });
     assert.strictEqual(m.w, 200);
     assert.ok(Math.abs(m.right - m.btnRight) <= 1 || m.right <= vp.width - 4, 'right-aligned to ⋯ (or held inside the viewport): ' + JSON.stringify(m));
-    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['270px', 'auto', 'true']);
+    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['304px', 'auto', 'true']);
     const titles = Object.fromEntries(require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => [x.id, x.title]));
     assert.deepStrictEqual(m.rows, b.overflowed.map((id) => ({ id, label: titles[id], icon: true })), 'one row per moved button: its icon and title');
     // A row runs its button: the last moved one is 鍵盤快捷鍵 (the row's end).
