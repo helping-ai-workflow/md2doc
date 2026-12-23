@@ -846,6 +846,50 @@ assert.doesNotMatch(html, /\.toc a \{[^}]*text-overflow: ellipsis;[^}]*\}/, 'TOC
       await dotPage.close();
     }
 
+    // ── v3.41.0: Esc in the search clears it ───────────────────────────────
+    // The browser's own Esc only empties the box; the results and the marks
+    // used to stay. In the phone drawer the first Esc clears, the second closes.
+    {
+      const esc = await browser.newPage();
+      const state = () => esc.evaluate(() => ({
+        value: document.getElementById('doc-search-input').value,
+        results: document.querySelectorAll('.search-result-item').length,
+        marks: document.querySelectorAll('mark.search-hit').length,
+        panelHidden: document.getElementById('search-results').hidden,
+        drawer: document.body.hasAttribute('data-sidebar-open'),
+        focus: document.activeElement.id,
+      }));
+      const search = async () => {
+        await esc.focus('#doc-search-input');
+        await esc.keyboard.type('zebrafinch');
+        await esc.keyboard.press('Enter');
+        const s = await state();
+        assert.ok(s.results > 0 && s.marks > 0, 'precondition: the search found something. got ' + JSON.stringify(s));
+      };
+      const cleared = (drawer) => ({ value: '', results: 0, marks: 0, panelHidden: true, drawer, focus: 'doc-search-input' });
+      try {
+        await esc.setViewport({ width: 1400, height: 800 });
+        await esc.goto('file://' + htmlPath, { waitUntil: 'load' });
+        await search();
+        await esc.keyboard.press('Escape');
+        assert.deepStrictEqual(await state(), cleared(false), 'Esc in the box clears the box, the results and the marks');
+        await search();
+        await esc.click('#search-next');
+        await esc.keyboard.press('Escape');
+        assert.deepStrictEqual(await state(), cleared(false), 'Esc on the result arrows clears too, focus back in the box');
+        await esc.setViewport({ width: 400, height: 800 });
+        await esc.reload({ waitUntil: 'load' });
+        await esc.evaluate(() => document.getElementById('sidebar-toggle').click());
+        await search();
+        await esc.keyboard.press('Escape');
+        assert.deepStrictEqual(await state(), cleared(true), 'the first Esc leaves the drawer open');
+        await esc.keyboard.press('Escape');
+        assert.strictEqual((await state()).drawer, false, 'the next Esc closes it');
+      } finally {
+        await esc.close();
+      }
+    }
+
     console.log('md2doc reader-panels test passed');
   } finally {
     await browser.close();

@@ -22,4 +22,15 @@
 必須完全離線可用，而且這支 viewer 根本不會進到輸出的 HTML 裡（只在建置時的
 headless Chromium 內跑）。
 
-更新時：換檔、更新上面的日期與 sha256、跑 `node test/drawio.test.js`。
+## `vsdx-import.min.js`：Visio 匯入程式
+
+同一個 tag（`v31.3.2`）的 `src/main/webapp/js/extensions.min.js`（3,855,491 bytes，
+sha256 `9bba619b9959307157afa72ab9ead78dfd6bb3b86e52158954160ec4ac64c5e8`）裡讀 `.vsdx` 的那一段，
+由 `extract-vsdx-import.js` 切出來，沒有改任何字元；其餘（Mermaid、ELK、GraphML、JSZip…）用不到，不收。
+
+- 取得日期：2026-12-23
+- 大小與 sha256：307,333 bytes，`f2c950653f912c166d2eb9193fecd19bbc65087b9da660d114665e6e376a4d64`
+- 它呼叫的 JSZip 由 `lib/drawio.js` 以 `lib/vsdx.js` 解好的內容代答。
+
+更新時兩個檔案要換同一個版本：換 viewer、用新的 `extensions.min.js` 跑 `node vendor/drawio/extract-vsdx-import.js <檔案>`、
+更新上面的日期與 sha256、跑 `node test/drawio.test.js` 與 `node test/vsdx.test.js`。

@@ -3530,6 +3530,9 @@ check('frozen: a wheel in the lightbox keeps it frozen', DESKTOP, async (page) =
   await page.mouse.move(pt.x, pt.y);
   await wheelAt(page, 0, 120);
   await page.keyboard.press('Escape'); await settle(page);
+  // That Esc closed the picture; the search under it is still there.
+  assert.deepStrictEqual(await page.evaluate(() => [document.querySelector('.lightbox').hidden, document.querySelectorAll('.search-result-item').length > 0]),
+    [true, true], 'Esc closes the lightbox and keeps the search');
   await page.evaluate(() => window.scrollBy(0, 1500)); await settle(page);
   const r = await readingLine(page);
   assert.notStrictEqual(r.expected, frozenAt, 'the scroll moved the line off the frozen section, ' + JSON.stringify(r));

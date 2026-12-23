@@ -3,7 +3,8 @@ NOTICE — third-party code vendored into @helping-ai-workflow/md2doc
 
 md2doc's own source is MIT (see the LICENSE file at the root of this
 package). This directory is NOT md2doc's own source: it is a verbatim
-copy of one file from the draw.io / diagrams.net project, which is
+copy of one file, and of part of a second (vsdx-import.min.js, last
+section), from the draw.io / diagrams.net project, which is
 licensed under the Apache License, Version 2.0. The full licence text
 sits next to this file, in `vendor/drawio/LICENSE`, so it travels with
 the artifact it covers.
@@ -107,3 +108,28 @@ AMBIGUITIES, stated rather than resolved silently:
     bundled here: both are looked up as pre-existing globals that this
     build never provides. No attribution is owed for code that is not
     present, and none is claimed.
+
+
+The second vendored file
+------------------------
+
+  path      vendor/drawio/vsdx-import.min.js
+  project   draw.io (diagrams.net) — https://github.com/jgraph/drawio
+  version   v31.3.2
+  upstream  two verbatim runs of src/main/webapp/js/extensions.min.js at
+            tag v31.3.2 (sha256
+            9bba619b9959307157afa72ab9ead78dfd6bb3b86e52158954160ec4ac64c5e8),
+            joined by a newline; cut by extract-vsdx-import.js beside it
+  size      307,333 bytes
+  sha256    f2c950653f912c166d2eb9193fecd19bbc65087b9da660d114665e6e376a4d64
+  licence   Apache License 2.0 — vendor/drawio/LICENSE
+  vendored  2026-12-23
+
+ESTABLISHED FROM UPSTREAM'S BUILD (etc/build/build.xml at that tag): the
+second run is the compiled js/diagramly/vsdx/bmpDecoder.js,
+js/diagramly/vsdx/importer.js and js/diagramly/emf/emf-svg.js, all in the
+jgraph/drawio repository; the first two carry "Copyright (c) 2020-2025,
+JGraph Holdings Ltd / draw.io AG". bmpDecoder.js also names its original
+author, shaozilee (https://github.com/shaozilee/bmp-js, MIT). The first run
+is the Closure Compiler's runtime helpers ($jscomp; Google, Apache-2.0).
+JSZip, bundled elsewhere in extensions.min.js, is not in this file.

@@ -14,8 +14,9 @@ describes.
 | Path | What | Licence | Detail |
 |---|---|---|---|
 | `vendor/drawio/viewer-static.min.js` | draw.io / diagrams.net viewer, v31.3.2, 4,151,717 bytes | **Apache License 2.0** | [`vendor/drawio/LICENSE`](vendor/drawio/LICENSE), [`vendor/drawio/NOTICE`](vendor/drawio/NOTICE) |
+| `vendor/drawio/vsdx-import.min.js` | draw.io's Visio importer, cut from `extensions.min.js` v31.3.2, 307,333 bytes | **Apache License 2.0** | same two files |
 
-That single 4 MB file is a verbatim copy of
+The 4 MB viewer is a verbatim copy of
 `src/main/webapp/js/viewer-static.min.js` from
 [jgraph/drawio](https://github.com/jgraph/drawio) at tag `v31.3.2`
 (sha256 `2fabaaa3e28d5f80f943285a2ce19c22cf870857203255f1e0347ef93693a297`).

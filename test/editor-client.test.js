@@ -2614,10 +2614,10 @@ function countInCode(source, needle) {
     return n;
   };
 
-  // The dialog's filter must name the two diagram extensions. A MIME-only
+  // The dialog's filter must name the three diagram extensions. A MIME-only
   // accept list greys them out in the OS file picker -- the reported symptom.
-  assert.strictEqual(count("input.accept = 'image/png,image/jpeg,image/gif,image/webp,.drawio,.xml'"), 1,
-    'the file dialog must accept .drawio and .xml alongside the raster MIME types');
+  assert.strictEqual(count("input.accept = 'image/png,image/jpeg,image/gif,image/webp,.drawio,.xml,.vsdx'"), 1,
+    'the file dialog must accept .drawio, .xml and .vsdx alongside the raster MIME types');
 
   // "Is this file insertable" must exist ONCE and be asked at every gate. The
   // first cut of v3.4.1 widened the dialog and the uploader but left the
@@ -2627,7 +2627,7 @@ function countInCode(source, needle) {
   // one predicate, one regex.
   assert.strictEqual(count('function insertableFile(f) {'), 1,
     'the insertable-file rule must be defined exactly once');
-  assert.strictEqual(count('const DRAWIO_NAME_RE = /\\.(drawio|xml)$/i;'), 1,
+  assert.strictEqual(count('const DRAWIO_NAME_RE = /\\.(drawio|xml|vsdx)$/i;'), 1,
     'the accepted diagram extensions must be written down exactly once on this side');
   assert.strictEqual(count('insertableFile('), 4,
     'the predicate must be defined once and asked at all three gates ' +

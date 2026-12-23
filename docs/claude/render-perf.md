@@ -16,7 +16,9 @@ live (`renderMermaid`). `test/diagram-load-perf.test.js` (`test:browser`) holds 
 and the parity with the live drawing.
 
 **Render-time perf (v3.23.0).** Four rules the speed depends on; each has a test.
-- *draw.io*: `lib/drawio.js` keeps ONE viewer page per browser (`viewerPageEntry(`; diagrams drawn one
+- *draw.io and Visio*: `lib/drawio.js` keeps ONE viewer page per browser (`viewerPageEntry(`, plus one
+  importer page when a document has a `.vsdx`: `bakeVsdxSvg(` turns it into an mxfile there, `lib/vsdx.js`
+  reads the zip and page list in Node, `test/vsdx.test.js`; both pages are offline; diagrams drawn one
   after another, the `.mxgraph` element removed after each, the page dropped if it crashed, replaced
   after `VIEWER_PAGE_RECYCLE` diagrams), and `renderMarkdown` bakes each distinct `.drawio` text once
   per render through a memo (`createSvgMemo(`, keyed by SHA-256; `html` and `bodyHtml` share it).
