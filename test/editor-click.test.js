@@ -17897,6 +17897,43 @@ check('v324 slash: draw.io 圖 writes assets/diagram.drawio and draws it', DESKT
   assert.strictEqual(await page.evaluate(() => !!document.querySelector('.content .drawio svg, .content [data-drawio] svg, .content svg')), true, 'drawn');
 }, { md: BASE_MD });
 
+// v3.41.1: the drawing's paragraph used to leave an empty, typeable line above
+// it, and ⠿ stood on that line. A drawing now behaves as a picture does: the
+// same offsets, nothing to type in, the same keys, the same click.
+const DRAWING_MD = '# D\n\npic\n\n![](assets/a.png)\n\ndrawio\n\n![](assets/d.drawio)\n\nvisio\n\n![](assets/v.vsdx)\n\nend\n';
+const DRAWING_ASSETS = {
+  'assets/a.png': PNG_160,
+  'assets/d.drawio': fs.readFileSync(path.join(__dirname, 'fixtures', 'drawio-two-pages.drawio')).toString('base64'),
+  'assets/v.vsdx': require('./tools/make-vsdx.js').makeVsdx([{ name: 'p', text: 'VISIO' }]).toString('base64'),
+};
+check('drawing block: ⠿ stands on a draw.io / Visio drawing as on a picture, with no line to type in', DESKTOP, async (page, boot) => {
+  const seen = {};
+  for (const [name, ext] of [['pic', 'img'], ['drawio', '.drawio'], ['visio', '.drawio']]) {
+    const at = await page.evaluate(([n, sel]) => {
+      const box = [...document.querySelectorAll('.ed-block')].find((b) => b.previousElementSibling && b.previousElementSibling.textContent.trim().startsWith(n));
+      const pic = box.querySelector(sel);
+      pic.scrollIntoView({ block: 'center' });
+      const top = box.getBoundingClientRect().top;
+      return { type: box.dataset.blockType, line: box.dataset.blockId, editable: box.querySelectorAll('.ed-wys-armed').length,
+        pic: Math.round(pic.getBoundingClientRect().top - top), grip: Math.round(box.querySelector('.ed-handle').getBoundingClientRect().top - top) };
+    }, [name, ext]);
+    const id = at.line; delete at.line;
+    // Down from the paragraph before it, then a click on the picture.
+    await page.locator('.ed-block p', { hasText: name }).first().click();
+    await page.keyboard.press('End'); await page.keyboard.press('ArrowDown'); await quiet(page);
+    at.down = await page.evaluate((i) => { const b = document.querySelector('.ed-block[data-block-id="' + i + '"]'); return [b.className, b.contains(document.activeElement)]; }, id);
+    await page.keyboard.press('Escape'); await quiet(page);
+    await page.locator('.ed-block[data-block-id="' + id + '"] ' + (ext === 'img' ? 'img' : 'svg')).first().click(); await quiet(page);
+    at.opens = await page.evaluate(() => (() => { const l = document.querySelector('.lightbox'); return !!l && !l.hidden; })());
+    await page.keyboard.press('Escape'); await quiet(page);
+    seen[name] = at;
+  }
+  assert.deepStrictEqual([seen.pic.type, seen.pic.editable, seen.pic.grip], ['paragraph', 0, 0], JSON.stringify(seen));
+  assert.deepStrictEqual(seen.drawio, seen.pic);
+  assert.deepStrictEqual(seen.visio, seen.pic);
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), DRAWING_MD, 'the file is as it was');
+}, { md: DRAWING_MD, assets: DRAWING_ASSETS });
+
 // ── 8: ⠿ 上移／下移 ──
 const v24Menu = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu > .ed-handle-menu-btn')].filter((b) => !b.hidden)
   .map((b) => b.textContent + (b.disabled ? '[off]' : '') + (b.getAttribute('data-hint') ? '|' + getComputedStyle(b, '::after').content.replace(/"/g, '') : '')));
