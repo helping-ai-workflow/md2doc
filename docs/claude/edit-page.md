@@ -210,3 +210,14 @@ One toolbar button (`view-mode`, Ctrl+Alt+M by `e.code`) cycles 頁面 → 並�
   `restoreViewAfterReload()` runs last in the file, after every `const` it reaches.
 - Over the pane the toolbar keeps only `MD_PANE_ALLOWED` (toolbar-model.js); the caption line and the update banner are
   hidden until the page is back.
+
+## 「分頁」 on a drawing (v3.42.0)
+
+Approved preview: EfZP87M4r3Y42XKexGWVqV (choice A). `client.js` `sheetsOf(` / `showSheetToolbarFor(` /
+`openSheetMenu(` / `pickSheet(`; the element is `.ed-imgtb.ed-sheettb`, so every press rule of the image
+toolbar covers it. `bakeDrawio(…, edit)` puts `data-ed-sheets` (base64 UTF-8 JSON `{ names, refs, at }`;
+`at` -1 all pages, -2 a page the file has not) on the box in edit mode only. `refs` is what goes after `#`
+(`pageRefsOf` in `lib/drawio.js`: the name, or the number for a repeated or missing name). Opened by the
+mouse the menu takes no focus, so an open edit stays open until a page is picked; opened by Enter on the
+selected drawing it does. Checks: `sheet menu:` in `test/editor-click.test.js`, `pageRefsOf` in
+`test/vsdx.test.js`. Not covered: a drawing inside a list item, a quote, a table or a line of text.

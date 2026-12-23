@@ -17956,6 +17956,75 @@ check('drawing block: ⠿ stands on a draw.io / Visio drawing as on a picture, w
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), DRAWING_MD, 'the file is as it was');
 }, { md: DRAWING_MD, assets: DRAWING_ASSETS });
 
+// v3.42.0: 「分頁」 on a drawing (approved preview EfZP87M4r3Y42XKexGWVqV).
+const { makeVsdx: sheetVsdx } = require('./tools/make-vsdx.js');
+const SHEET_VSDX = sheetVsdx([{ name: '總覽', text: 'ALPHA' }, { name: 'Clock Tree', text: 'BRAVO' }, { name: 'A', text: 'CHARLIE' }]).toString('base64');
+const sheetDrawio = (names) => Buffer.from('<mxfile>' + names.map((n, i) => '<diagram name="' + n + '" id="' + i + '"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+  '<mxCell id="2" value="BOX' + (i + 1) + '" vertex="1" parent="1"><mxGeometry x="0" y="0" width="300" height="120" as="geometry"/></mxCell></root></mxGraphModel></diagram>').join('') + '</mxfile>').toString('base64');
+const sheetState = (page) => page.evaluate(() => {
+  const t = document.querySelector('.ed-sheettb'); const m = t.querySelector('.ed-sheettb-menu');
+  const shown = [...document.querySelectorAll('.content .drawio-page')].filter((p) => !p.hidden).map((p) => p.textContent.trim().replace(/\s+/g, ' '));
+  return { btn: t.hidden ? null : t.querySelector('.ed-imgtb-btn').textContent, red: t.querySelector('.ed-imgtb-btn').hasAttribute('data-missing'),
+    items: t.hidden || m.hidden ? null : [...m.querySelectorAll('.ed-sheettb-item')].map((b) => (b.getAttribute('aria-checked') === 'true' ? '✓' : '') + b.textContent),
+    shown, bar: [...document.querySelectorAll('.content .drawio-sheetbar button')].map((b) => b.textContent) };
+});
+const sheetHover = async (page) => { await page.mouse.move(5, 5); await page.locator('.content .drawio').first().hover(); await quiet(page); };
+const sheetPick = async (page, name) => { await page.click('.ed-sheettb .ed-imgtb-btn'); await page.locator('.ed-sheettb-item', { hasText: name }).click(); await renderIdle(page); await quiet(page); };
+check('sheet menu: a Visio page is picked on the drawing, another after it, then all; Ctrl+Z takes it back', DESKTOP, async (page, boot) => {
+  await sheetHover(page);
+  let s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.bar], ['分頁：全部', ['總覽', 'Clock Tree', 'A']], 'the switcher reads Chinese names');
+  await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.deepStrictEqual((await sheetState(page)).items, ['✓全部分頁', '總覽', 'Clock Tree', 'A']);
+  await page.keyboard.press('Escape');
+  assert.strictEqual((await sheetState(page)).items, null, 'Esc closes the menu');
+  await sheetPick(page, 'Clock Tree');
+  s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.shown, s.bar], ['分頁：Clock Tree', ['BRAVO'], []], 'the button is still there, on the page picked');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![x](<assets/v.vsdx#Clock Tree> "T")\n\nend\n');
+  await sheetHover(page); await sheetPick(page, '總覽');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![x](assets/v.vsdx#總覽 "T")\n\nend\n');
+  await sheetHover(page); await sheetPick(page, '全部分頁');
+  assert.deepStrictEqual((await sheetState(page)).bar.length, 3);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![x](assets/v.vsdx "T")\n\nend\n');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.deepStrictEqual((await sheetState(page)).shown, ['ALPHA']);
+}, { md: '# D\n\n![x](assets/v.vsdx "T")\n\nend\n', assets: { 'assets/v.vsdx': SHEET_VSDX } });
+check('sheet menu: a page that is gone is said in red, same names are written as numbers', DESKTOP, async (page, boot) => {
+  await sheetHover(page);
+  let s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.red], ['找不到分頁「Old Name」', true]);
+  await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.deepStrictEqual((await sheetState(page)).items, ['全部分頁', 'P', 'P（第 2 頁）', '第 3 頁']);
+  await page.locator('.ed-sheettb-item', { hasText: '第 2 頁' }).click(); await renderIdle(page); await quiet(page);
+  s = await sheetState(page);
+  assert.deepStrictEqual([s.btn, s.red, s.shown], ['分頁：P（第 2 頁）', false, ['BOX2']]);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![](assets/d.drawio#2)\n\nend\n');
+}, { md: '# D\n\n![](<assets/d.drawio#Old Name>)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['P', 'P', '']) } });
+check('sheet menu: Enter on the selected drawing, arrows, Enter; Esc leaves it as it was', DESKTOP, async (page, boot) => {
+  await page.locator('.content p', { hasText: 'top' }).click(); await page.keyboard.press('End'); await page.keyboard.press('ArrowDown'); await quiet(page);
+  await page.keyboard.press('Enter'); await quiet(page);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), '全部分頁');
+  await page.keyboard.press('Escape'); await quiet(page);
+  assert.deepStrictEqual([(await sheetState(page)).btn, await page.locator('.ed-selected').count()], [null, 1], 'back on the selected drawing');
+  await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await renderIdle(page); await quiet(page);
+  assert.deepStrictEqual([(await sheetState(page)).shown, await page.locator('.ed-selected').count()], [['BOX2'], 1]);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\ntop\n\n![](assets/d.drawio#Two)\n\nend\n');
+}, { md: '# D\n\ntop\n\n![](assets/d.drawio)\n\nend\n', assets: { 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+check('sheet menu: none on a one-page file or a picture; an open edit is kept until a page is picked', DESKTOP, async (page, boot) => {
+  await sheetHover(page);
+  assert.strictEqual((await sheetState(page)).btn, null, 'one page');
+  await page.locator('.content img').hover(); await quiet(page);
+  assert.strictEqual((await sheetState(page)).btn, null, 'a picture');
+  await page.locator('.content p', { hasText: 'end' }).click(); await page.keyboard.press('End'); await page.keyboard.type('ing');
+  await page.locator('.content .drawio').nth(1).hover(); await quiet(page);
+  await page.click('.ed-sheettb .ed-imgtb-btn');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent.trim()), 'ending', 'the text keeps the focus');
+  await page.locator('.ed-sheettb-item', { hasText: 'Two' }).click(); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![](assets/s.drawio)\n\n![](assets/a.png)\n\n![](assets/d.drawio#Two)\n\nending\n');
+}, { md: '# D\n\n![](assets/s.drawio)\n\n![](assets/a.png)\n\n![](assets/d.drawio)\n\nend\n', assets: { 'assets/a.png': PNG_160, 'assets/s.drawio': sheetDrawio(['S']), 'assets/d.drawio': sheetDrawio(['One', 'Two']) } });
+
 // ── 8: ⠿ 上移／下移 ──
 const v24Menu = (page) => page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu > .ed-handle-menu-btn')].filter((b) => !b.hidden)
   .map((b) => b.textContent + (b.disabled ? '[off]' : '') + (b.getAttribute('data-hint') ? '|' + getComputedStyle(b, '::after').content.replace(/"/g, '') : '')));

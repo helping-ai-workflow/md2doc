@@ -1919,7 +1919,7 @@ async function main() {
 
   // ══ V2: 工具列 + ⠿ 選單全矩陣 ═════════════════════════════════════════
   // 族群級的網：Task 3 只修了 convertBlockViaMenu() 一條路徑，這一段逐一
-  // 真實點擊 25 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
+  // 真實點擊 26 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
   // 按完之後還有著力點」。
   //
   // 每一列的「必需答案」是量測出來的，不是猜的（量測腳本見 task-11 報告）：
@@ -2150,8 +2150,8 @@ async function main() {
     })();
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
     // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。
-    // v3.26.0 加了匯出；v3.27.0 加了尋找與取代、鍵盤快捷鍵：25 顆。
-    assert.strictEqual(ids.length, 25, '工具列應為 25 顆，got ' + ids.length);
+    // v3.26.0 加了匯出；v3.27.0 加了尋找與取代、鍵盤快捷鍵；v3.42.0 加了顯示方式：26 顆。
+    assert.strictEqual(ids.length, 26, '工具列應為 26 顆，got ' + ids.length);
 
     const TB_ROWS = [
       // v3.4.0 §3: `ctx.dirty` is wired now (lib/editor/client.js's

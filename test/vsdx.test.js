@@ -171,6 +171,17 @@ const ref = (frag) => `![d](<assets/test x/test.vsdx${frag}>)\n\n`;
     assert.deepStrictEqual(loaded, []);
   }
 
+  // What the edit page's 分頁 menu writes leads back to the page it was picked for.
+  for (const names of [['A', 'Clock Tree', 'A', ''], ['2', 'x'], ['50% load', 'a > b', 'c\\d', ' lead', 'A &amp; B', '總覽', 'p#q']]) {
+    const refs = D.pageRefsOf(names);
+    refs.forEach((r, i) => {
+      const f = D.findPage(names, r);
+      assert.deepStrictEqual([f.found, f.index], [true, i], JSON.stringify([names[i], r]));
+      assert.ok(!/[<>\\\n]/.test(r), r);
+    });
+  }
+  assert.deepStrictEqual(D.pageRefsOf(['A', 'Clock Tree', 'A', '']), ['A', 'Clock Tree', '3', '4']);
+
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('vsdx.test.js OK');
 })().catch((e) => { console.error(e); process.exit(1); });
