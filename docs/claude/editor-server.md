@@ -18,6 +18,12 @@ must go through the inject list or the template (outside `<main>`), never an inl
 and nothing may `eval`: edit mode draws WaveDrom with `md2docWaveNoEval` (the codec's
 `parseSource`) instead of `ProcessAll`. `test/editor-click.test.js`'s `csp:` checks count the violations.
 
+**Opening the edit URL on WSL (v3.40.1).** `resolveViewerCommand(` in `lib/editor/open.js` gives a URL to
+`rundll32.exe url.dll,FileProtocolHandler`, never to `explorer.exe`, which opens a folder when the URL
+has a `=` (every edit URL's `?t=`). File paths still go to `explorer.exe`. When the edit URL's shape
+changes, `windows/wsl-smoke.js`'s "tokened edit URL reaches the default browser" is the check that
+tries it for real; `test/open-viewer.test.js` only pins the command.
+
 **匯出 (v3.26.0).** The toolbar's `export` button (right after `save`, before the first separator;
 `toggleToolbarExportMenu(` in `client.js`, the H▾ menu's own `toolbarMenuEl` machinery) posts the
 page's text, as `/api/render` does, to `POST /api/export` `{ fileId, format: 'pdf'|'html', text, temp? }`.

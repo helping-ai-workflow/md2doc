@@ -2,18 +2,20 @@
 const assert = require('assert');
 const { resolveViewerCommand } = require('../lib/editor/open.js');
 
-// WSL + URL → explorer.exe with the raw URL, wslpath never consulted
+// WSL + URL → url.dll's FileProtocolHandler with the raw URL (explorer.exe opens
+// a folder when the URL has a '=', which every edit URL's ?t=<token> does),
+// wslpath never consulted
 // (live-verified: `wslpath -w '<url>'` exits 0 with a mangled path, it does
 // not fail, so the URL case must be detected before any wslpath call).
 {
     let wslpathCalled = false;
-    const { cmd, args } = resolveViewerCommand('http://127.0.0.1:1234/edit/0', {
+    const { cmd, args } = resolveViewerCommand('http://127.0.0.1:1234/edit/0?t=0123abcd', {
         platform: 'linux',
         wsl: true,
         wslpathFn: () => { wslpathCalled = true; return { status: 0, stdout: 'garbage' }; },
     });
-    assert.strictEqual(cmd, 'explorer.exe');
-    assert.deepStrictEqual(args, ['http://127.0.0.1:1234/edit/0']);
+    assert.strictEqual(cmd, 'rundll32.exe');
+    assert.deepStrictEqual(args, ['url.dll,FileProtocolHandler', 'http://127.0.0.1:1234/edit/0?t=0123abcd']);
     assert.strictEqual(wslpathCalled, false, 'wslpath must not be consulted for URL targets');
 }
 
@@ -24,8 +26,8 @@ const { resolveViewerCommand } = require('../lib/editor/open.js');
         wsl: true,
         wslpathFn: () => { throw new Error('should not be called'); },
     });
-    assert.strictEqual(cmd, 'explorer.exe');
-    assert.deepStrictEqual(args, ['https://example.com/x']);
+    assert.strictEqual(cmd, 'rundll32.exe');
+    assert.deepStrictEqual(args, ['url.dll,FileProtocolHandler', 'https://example.com/x']);
 }
 
 // WSL + file path → wslpath conversion path, success case

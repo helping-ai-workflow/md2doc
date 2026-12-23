@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.40.1 — 2026-12-23
+
+### Fixed
+
+- 在 WSL 裡執行 `md2doc 檔案.md --edit`（npm 版）會打開檔案總管，而不是瀏覽器。v3.22.1 起編輯頁網址帶有 `?t=…`，
+  Windows 的 `explorer.exe` 看到網址裡的 `=` 就改開資料夾；現在改交給 Windows 的預設瀏覽器處理。Windows 免安裝版不受影響。
+
 ## v3.40.0 — 2026-12-20
 
 ### Added

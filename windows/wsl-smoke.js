@@ -27,6 +27,9 @@
 //   - symlinks inside the distro (relative and absolute): Windows cannot
 //     follow them, so md2doc must answer "input not found" with the WSL hint
 //     (lib/wsl-path.js), never a crash, and the launcher's log must say why;
+//   - the npm md2doc run INSIDE the distro hands its edit URL to Windows
+//     (lib/editor/open.js): the command it picks, run from the distro, makes
+//     the default browser ask for that URL, `?t=` and all;
 //   - a stopped distro (wsl --terminate): the launcher still gets its URL.
 //
 // Every check runs even when an earlier one failed, so one CI run reports
@@ -41,6 +44,7 @@ const path = require('path');
 const http = require('http');
 const { spawnSync } = require('child_process');
 const { htmlProblems, newestLog, eolOf } = require('./smoke.js');
+const { resolveViewerCommand } = require('../lib/editor/open.js');
 
 // ── Pure helpers (unit-tested on every platform by test/windows-package.test.js) ──
 
@@ -485,6 +489,35 @@ async function main(argv) {
     });
 
     for (const port of sessions.splice(0)) stopSession(port);
+
+    // v3.40.1: `md2doc --edit` inside WSL opened File Explorer, not the
+    // browser: explorer.exe takes the '=' of `?t=<token>` as its own syntax.
+    // Judged by the request reaching a server, never by the exit code. What
+    // explorer.exe does with the same URL is recorded, not asserted.
+    await check('md2doc inside WSL: the tokened edit URL reaches the default browser', async () => {
+        const seen = [];
+        const server = http.createServer((req, res) => { seen.push(req.url); res.end('ok'); });
+        await new Promise((r) => server.listen(0, '127.0.0.1', r));
+        const reached = async (p, cmd, args, ms) => {
+            const r = spawnSync('wsl.exe', ['-d', DISTRO, '--exec', cmd, ...args], { stdio: 'ignore', timeout: 60000 });
+            const t0 = Date.now();
+            while (!seen.includes(p) && Date.now() - t0 < ms) await sleep(100);
+            return { reached: seen.includes(p), ms: Date.now() - t0, status: r.status, error: r.error && r.error.message };
+        };
+        try {
+            const base = `http://127.0.0.1:${server.address().port}`;
+            const p = '/edit/0?t=' + 'ab12'.repeat(12);
+            const { cmd, args } = resolveViewerCommand(base + p, { platform: 'linux', wsl: true });
+            const got = await reached(p, cmd, args, 60000);
+            const old = '/edit/1?t=' + 'ab12'.repeat(12);
+            facts.openUrl = { [cmd]: got, 'explorer.exe': await reached(old, 'explorer.exe', [base + old], 10000) };
+            if (!got.reached) fail(`${cmd} ${args.join(' ')}: no request in 60 s (${JSON.stringify(got)}; seen ${JSON.stringify(seen)})`);
+            return JSON.stringify(facts.openUrl);
+        } finally {
+            server.closeAllConnections();
+            server.close();
+        }
+    });
 
     await check('a stopped distro: the launcher still gets its URL', async () => {
         const t = spawnSync('wsl.exe', ['--terminate', distro], { encoding: 'utf8' });
