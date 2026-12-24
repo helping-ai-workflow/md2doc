@@ -3,6 +3,22 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.42.1 — 2026-12-24
+
+### Fixed
+
+- Windows 免安裝版：按「設為 .md 的預設程式」後，若電腦上還有別的程式（例如 VS Code）會開 `.md`，雙擊仍由那個程式開啟，
+  視窗卻說會用 md2doc。原因是 Windows 沒有採用 md2doc 寫入的預設值，要由使用者親自選一次。
+  現在按下按鈕會打開 Windows 設定裡 md2doc 的那一頁，視窗顯示的是 Windows 實際會用的程式，選好後自動更新。
+- 編輯頁的「MD 原始碼」框：套用（Ctrl+Enter、✓）後，畫面還沒更新完就存檔、再按一次或點別處，同一段文字會寫進檔案兩次。現在只會寫一次。
+
+### Changed
+
+- `md2doc.exe` 的視窗精簡成一行標題、一行說明和兩顆按鈕：**啟用 md2doc**（原「設為 .md 的預設程式」）與
+  **停用 md2doc**（原「取消登記」）；有新版時上方多一顆更新按鈕。關閉用右上角的 ✕ 或 Esc。狀態改變時視窗不再閃動。
+- 啟用時不再刪除你原本選過的預設程式；停用時只清除指向 md2doc 的預設程式，不再清掉別的程式。
+- `md2doc.exe --status-json` 的 `isDefault` 改用 Windows 的答案，並多了 `defaults`（兩個副檔名各由哪個程式開啟）。
+
 ## v3.42.0 — 2026-12-23
 
 ### Added
