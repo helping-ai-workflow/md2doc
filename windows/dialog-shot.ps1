@@ -34,6 +34,7 @@ Add-Type -Namespace Md2doc -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 '@
@@ -204,7 +205,15 @@ try {
     Write-Host 'followed the choice, 停用 and 啟用 without moving; Settings never opened'
   }
 
-  [void][Md2doc.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+  if ($State -eq 'next-step') {
+    # A real Esc: the button just pressed (啟用) is disabled now, and the
+    # keyboard must not be lost with it.
+    Start-Sleep -Milliseconds 300
+    [Md2doc.Win]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero); [Md2doc.Win]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+    if (-not $proc.WaitForExit(5000)) { throw 'Esc did not close the dialog after 啟用' }
+  } else {
+    [void][Md2doc.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+  }
   if (-not $proc.WaitForExit(10000)) { throw 'the dialog did not close on WM_CLOSE' }
   if ($proc.ExitCode -ne 0) { throw "md2doc.exe exited $($proc.ExitCode) after the dialog" }
 } finally {

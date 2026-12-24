@@ -70,15 +70,22 @@ pub struct View {
     pub can_disable: bool,
 }
 
-/// A program's name, cut so the line stays one line.
+/// A program's name, cut so the line stays one line. Measured in columns: a
+/// CJK character is twice as wide as a Latin one.
 fn short(name: &str) -> String {
     const MAX: usize = 28;
+    let columns = |c: char| if c.is_ascii() { 1 } else { 2 };
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.chars().count() <= MAX {
-        name
-    } else {
-        name.chars().take(MAX - 1).chain(['…']).collect()
+    if name.chars().map(columns).sum::<usize>() <= MAX {
+        return name;
     }
+    let mut left = MAX - columns('…');
+    let kept = name.chars().take_while(|&c| {
+        let fits = columns(c) <= left;
+        left = left.saturating_sub(columns(c));
+        fits
+    });
+    kept.chain(['…']).collect()
 }
 
 /// `command` is the registered open command, `exe` this program.
@@ -115,12 +122,18 @@ pub fn dialog_buttons(download: Option<String>) -> Vec<(i32, String)> {
 /// A modal error box titled "md2doc".
 #[cfg(windows)]
 pub fn error(text: &str) {
+    error_over(std::ptr::null_mut(), text);
+}
+
+/// The same over `owner`, which takes no input until the box is closed.
+#[cfg(windows)]
+fn error_over(owner: windows_sys::Win32::Foundation::HWND, text: &str) {
     use crate::registry::apply::wide;
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let (text, title) = (wide(text), wide(TITLE));
     // SAFETY: both buffers are NUL-terminated and outlive the call.
     unsafe {
-        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+        MessageBoxW(owner, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -146,6 +159,7 @@ mod win {
     };
 
     const _: () = assert!(DIALOG_FLAGS == (TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS | TDF_CALLBACK_TIMER));
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus};
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, SW_SHOWNORMAL};
     use windows_sys::core::HRESULT;
@@ -189,6 +203,7 @@ mod win {
             if (old.can_enable, old.can_disable) != (self.shown.can_enable, self.shown.can_disable) {
                 self.enable_buttons(hwnd);
             }
+            free_focus(hwnd);
         }
 
         fn enable_buttons(&self, hwnd: HWND) {
@@ -203,9 +218,9 @@ mod win {
             let done = registry::register(&self.root, &self.exe);
             self.refresh(hwnd);
             match done {
-                Err(e) => error(&register_failed(&e)),
+                Err(e) => error_over(hwnd, &register_failed(&e)),
                 Ok(()) if !assoc::open_settings(&self.root, hwnd) => {
-                    error(&settings_failed(&assoc::read_defaults(&self.root)));
+                    error_over(hwnd, &settings_failed(&assoc::read_defaults(&self.root)));
                 }
                 Ok(()) => {}
             }
@@ -215,7 +230,21 @@ mod win {
             let done = registry::unregister(&self.root);
             self.refresh(hwnd);
             if let Err(e) = done {
-                error(&unregister_failed(&e));
+                error_over(hwnd, &unregister_failed(&e));
+            }
+        }
+    }
+
+    /// Disabling the focused button leaves the window with no focus at all, and
+    /// every key is lost, Esc included (measured). Given back to the dialog, the
+    /// focus goes to a button that is enabled, as when the dialog opens.
+    /// Called on every refresh; a window in the background is left alone.
+    fn free_focus(hwnd: HWND) {
+        // SAFETY: plain calls on this thread's own windows.
+        unsafe {
+            let focus = GetFocus();
+            if GetActiveWindow() == hwnd && (focus.is_null() || IsWindowEnabled(focus) == 0) {
+                SetFocus(hwnd);
             }
         }
     }
@@ -333,7 +362,7 @@ mod win {
         cfg.cxWidth = DIALOG_WIDTH;
         cfg.cButtons = buttons.len() as u32;
         cfg.pButtons = buttons.as_ptr();
-        cfg.nDefaultButton = ID_ENABLE; // never the update or 停用 on a stray Enter
+        cfg.nDefaultButton = ID_ENABLE; // not the update, which is first when there is one
         cfg.pfCallback = Some(callback);
         let state = RefCell::new(state);
         cfg.lpCallbackData = &state as *const RefCell<State> as isize;
@@ -392,6 +421,10 @@ mod tests {
         let (_, line, ..) = show(None, [long, Handler::NoDefault]);
         assert!(!line.contains('\n') && line.contains('…'), "{line}");
         assert!(line.chars().count() < 50, "{line}");
+        assert_eq!(short("Visual Studio Code"), "Visual Studio Code");
+        assert_eq!(short(&"字".repeat(14)), "字".repeat(14));
+        assert_eq!(short(&"字".repeat(15)), format!("{}…", "字".repeat(13)));
+        assert_eq!(short(&"a".repeat(29)), format!("{}…", "a".repeat(26)));
     }
 
     #[test]
