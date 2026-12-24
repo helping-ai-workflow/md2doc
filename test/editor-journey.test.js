@@ -744,9 +744,30 @@ const seg = require('./tools/segments.js').create('editor-journey');
 // the two panel buttons (尋找與取代, 鍵盤快捷鍵: on with or without a block,
 // so counting them would lift every "collapsed bar" sentinel by two).
 
+// The first /api/render of a process loads the renderer: measured 270-435 ms on
+// an idle machine, about 5 ms from then on. Scenarios settle a commit with fixed
+// sleeps of a few hundred ms, so under test:parallel whichever scenario a shard
+// ran FIRST failed now and then (R2, then R1). One throw-away edit pays for the
+// load before any scenario does.
+async function warmUpRender() {
+  const ctx = await newPage('# Warm-up\n\nParagraph.\n');
+  const sel = '.ed-block[data-block-type="paragraph"] .ed-wys-armed';
+  await ctx.page.waitForSelector(sel);
+  const rendered = ctx.page.waitForResponse((r) => r.url().indexOf('/api/render') !== -1, { timeout: 30000 });
+  await ctx.page.evaluate((s) => {
+    const el = document.querySelector(s);
+    el.focus();
+    document.execCommand('insertText', false, 'x');
+    el.blur();
+  }, sel);
+  await (await rendered).text();
+  await ctx.page.close(); ctx.srv.close();
+}
+
 async function main() {
   await require('./tools/segments.js').forkOrRun(__filename, 'editor-journey');
   if (!seg.listing) browser = await puppeteer.launch({ args: ['--no-sandbox'] });
+  if (!seg.listing) await warmUpRender();
 
   // ── R1: ✕ in a raw source editor DISCARDS; v3.27.0 (4A): Esc APPLIES ──
   // Until v3.27.0 Esc was the discard, and the text typed was gone without a
