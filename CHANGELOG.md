@@ -3,6 +3,20 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.42.1 — 2026-12-24
+
+### Fixed
+
+- Windows 免安裝版：按「設為 .md 的預設程式」後，若電腦上還有別的程式（例如 VS Code）會開 `.md`，雙擊仍由那個程式開啟，
+  視窗卻說會用 md2doc。原因是 Windows 沒有採用 md2doc 寫入的預設值，要由使用者親自選一次。
+  現在按下後會問 Windows 實際用哪個程式；還不是 md2doc 時，打開 Windows 設定裡 md2doc 的那一頁並說明要改哪些副檔名。
+- 對話框分別寫出 `.md` 和 `.markdown` 實際由哪個程式開啟，在設定裡選好後自動更新。
+
+### Changed
+
+- 「設為 .md 的預設程式」不再刪除你原本選過的預設程式。
+- `md2doc.exe --status-json` 的 `isDefault` 改用 Windows 的答案，並多了 `defaults`（兩個副檔名各由哪個程式開啟）。
+
 ## v3.42.0 — 2026-12-23
 
 ### Added

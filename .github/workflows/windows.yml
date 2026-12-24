@@ -217,8 +217,9 @@ jobs:
           if ($s.registered) { throw "still registered after --unregister: $($s | ConvertTo-Json -Compress)" }
           Write-Host "unregistered: $($s | ConvertTo-Json -Compress)"
 
-      # Issue #97: --register claims the .md / .markdown default, --unregister
-      # clears it, and self-heal (folder moved) rewrites paths only (the open
+      # Issue #97: --register writes the .md / .markdown class default and (since
+      # v3.42.1) leaves the user's own choice alone, --unregister clears both,
+      # and self-heal (folder moved) rewrites paths only (the open
       # command and the DefaultIcon, "<exe>",1). Every key
       # below is under the test root, FileExts included; the exe reads the same
       # MD2DOC_REG_ROOT, so it never sees the runner's real associations.
@@ -266,7 +267,9 @@ jobs:
             Get-Content -Raw $status | ConvertFrom-Json
           }
 
-          # 1. A foreign class default and a prior "Always" choice; --register takes over.
+          # 1. A foreign class default and a prior "Always" choice: --register
+          #    takes the class default; the choice stays and still decides, until
+          #    it is gone (the user's step in Settings, on a real machine).
           foreach ($ext in $exts) {
             Set-Default (ClassKey $ext) 'Notion-like'
             New-Item -Path "$(ClassKey $ext)\OpenWithProgids" -Force | Out-Null
@@ -279,8 +282,15 @@ jobs:
             $d = Get-Default (ClassKey $ext)
             if ($d -ne 'md2doc.markdown') { throw "$ext class default after --register: '$d'" }
           }
-          Assert-NoChoice
+          foreach ($ext in $exts) { foreach ($k in (ChoiceKeys $ext)) { if (-not (Test-Path $k)) { throw "--register deleted $k" } } }
           $s = Read-Status
+          if (-not $s.registered -or $s.isDefault) { throw "after --register, with another choice: $($s | ConvertTo-Json -Compress)" }
+          foreach ($ext in $exts) {
+            if ($s.defaults.$ext -ne 'Notion-like') { throw "$ext default: '$($s.defaults.$ext)', expected Notion-like" }
+            foreach ($k in (ChoiceKeys $ext)) { Remove-Item -Recurse -Force -Path $k }
+          }
+          $s = Read-Status
+          foreach ($ext in $exts) { if ($s.defaults.$ext -ne 'md2doc') { throw "$ext default: '$($s.defaults.$ext)', expected md2doc" } }
           if (-not $s.registered -or -not $s.isDefault) { throw "after --register: $($s | ConvertTo-Json -Compress)" }
           Write-Host "claimed: $($s | ConvertTo-Json -Compress)"
           # The .md file icon: the exe's second icon (index 1).
@@ -423,6 +433,9 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--register exited $($p.ExitCode)" }
           & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-registered.png') -State registered
+          # v3.42.1: 設為 .md 的預設程式 pressed while another program is the user's
+          # choice: the next step is shown, then follows the choice by itself.
+          & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-next-step.png') -State next-step
           # v3.33.0: with an update result in settings.json; since v3.36.0 the
           # offer installs in place (更新到 first), or with MD2DOC_NO_AUTO_INSTALL=1
           # it is the browser's 下載新版 again.

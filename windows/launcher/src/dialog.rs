@@ -9,9 +9,7 @@
 //! The text is drawn in the system UI font, which Windows links to a CJK face.
 //! It needs Common Controls v6, which build.rs embeds through md2doc.exe.manifest.
 
-use crate::registry::DefaultState;
-
-pub const SETTINGS_URI: &str = "ms-settings:defaultapps";
+use crate::assoc::{Defaults, Handler, SettingsPage};
 
 const ID_REGISTER: i32 = 100;
 const ID_UNREGISTER: i32 = 101;
@@ -27,11 +25,15 @@ pub const BUTTONS: [(i32, &str); 4] = [
     (ID_CLOSE, "關閉"),
 ];
 
-/// `TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS`: Esc and the title
-/// bar's ✕ still close the dialog, and the buttons stack as command links.
+/// `TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS | TDF_CALLBACK_TIMER`:
+/// Esc and the title bar's ✕ still close the dialog, the buttons stack as
+/// command links, and the timer re-reads the default app (v3.42.1).
 /// Spelled as numbers so the Linux tests can pin it; the Windows build checks
 /// it against windows-sys's constants.
-pub const DIALOG_FLAGS: i32 = 0x0008 | 0x0010;
+pub const DIALOG_FLAGS: i32 = 0x0008 | 0x0010 | 0x0800;
+
+/// How often the open dialog asks Windows again, so a choice made in Settings shows up.
+pub const REFRESH_MS: u32 = 1000;
 
 /// The error MessageBox's title and the dialog's window title.
 pub const TITLE: &str = "md2doc";
@@ -57,18 +59,43 @@ fn exe_of_command(cmd: &str) -> &str {
 pub const UNREGISTER_NOTE: &str =
     "取消登記也會清除 .md 與 .markdown 的預設程式，之後 Windows 會再問你要用哪個程式開啟。";
 
-/// Whether a double-click on a `.md` opens md2doc (issue #97).
-pub fn default_line(state: DefaultState) -> &'static str {
-    match state {
-        DefaultState::Md2doc => "按兩下 .md 檔會用 md2doc 開啟。",
-        DefaultState::Other => "按兩下 .md 檔會用其他程式開啟。",
-        DefaultState::NoDefault => ".md 檔目前沒有預設程式。",
+/// What a double-click runs, per extension, as Windows answers it.
+pub fn default_lines(d: &Defaults) -> String {
+    let mut out = String::from("按兩下會用哪個程式開啟：");
+    for (ext, h) in d.iter() {
+        let who = match h {
+            Handler::Md2doc => "md2doc",
+            Handler::Other(name) => name,
+            Handler::NoDefault => "尚未選擇，Windows 會先問你",
+        };
+        out.push_str(&format!("\n{ext}：{who}"));
     }
+    out
+}
+
+/// After 「設為 .md 的預設程式」: what is left for the user, or None once md2doc
+/// opens both extensions.
+pub fn next_step(d: &Defaults, page: SettingsPage) -> Option<String> {
+    let pending = d.pending();
+    if pending.is_empty() {
+        return None;
+    }
+    let exts = pending.join(" 和 ");
+    let how = match page {
+        SettingsPage::Md2doc => format!("已打開 Windows 設定的 md2doc 頁面，請在那裡把 {exts} 改成 md2doc。"),
+        SettingsPage::General => {
+            format!("已打開 Windows 的「預設應用程式」設定，請在那裡找到 {exts}，改成 md2doc。")
+        }
+        SettingsPage::Failed => {
+            format!("無法打開 Windows 設定。請自行打開「設定」的「預設應用程式」，把 {exts} 改成 md2doc。")
+        }
+    };
+    Some(format!("還差一步：Windows 要由你親自選一次預設程式。\n{how}\n選好後，這個視窗會自動更新。"))
 }
 
 /// The dialog's status: registration, then what a double-click runs.
-pub fn full_status(version: &str, command: Option<&str>, state: DefaultState) -> String {
-    format!("{}\n{}", status_text(version, command), default_line(state))
+pub fn full_status(version: &str, command: Option<&str>, defaults: &Defaults) -> String {
+    format!("{}\n\n{}", status_text(version, command), default_lines(defaults))
 }
 
 pub fn status_text(version: &str, command: Option<&str>) -> String {
@@ -108,16 +135,17 @@ pub(crate) use self::win::set_window_icon;
 #[cfg(windows)]
 mod win {
     use super::*;
+    use crate::assoc;
     use crate::registry::{self, apply::wide, RegRoot};
     use std::path::{Path, PathBuf};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, S_FALSE, S_OK, WPARAM};
     use windows_sys::Win32::UI::Controls::{
         TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDE_CONTENT,
-        TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS, TDM_ENABLE_BUTTON, TDM_SET_ELEMENT_TEXT,
-        TDN_BUTTON_CLICKED, TDN_CREATED,
+        TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_USE_COMMAND_LINKS, TDM_ENABLE_BUTTON,
+        TDM_SET_ELEMENT_TEXT, TDN_BUTTON_CLICKED, TDN_CREATED, TDN_TIMER,
     };
 
-    const _: () = assert!(DIALOG_FLAGS == (TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS));
+    const _: () = assert!(DIALOG_FLAGS == (TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS | TDF_CALLBACK_TIMER));
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, SW_SHOWNORMAL};
     use windows_sys::core::HRESULT;
@@ -131,34 +159,68 @@ mod win {
         install: bool,
         /// Set when 「更新到 X.Y.Z」 was pressed: the dialog closes, then the update runs.
         chosen_install: bool,
+        /// The last action's failure, shown until the next action.
+        error: Option<String>,
+        /// Set by 「設為 .md 的預設程式」 when Windows still wants the user's own
+        /// choice: the Settings page that was opened for it.
+        asked: Option<SettingsPage>,
+        /// Milliseconds of the dialog's timer at the last look at the default app.
+        checked_ms: u32,
         /// Kept alive while the dialog may still be reading it.
         content: Vec<u16>,
     }
 
     impl State {
-        fn status(&self, note: Option<String>) -> (String, bool) {
+        fn status(&self) -> (String, bool) {
             let cmd = registry::read_command(&self.root);
-            let state = registry::read_default_state(&self.root);
-            let mut text = full_status(crate::VERSION, cmd.as_deref(), state);
+            let defaults = assoc::read_defaults(&self.root);
+            let mut text = full_status(crate::VERSION, cmd.as_deref(), &defaults);
             if let Some(o) = &self.offer {
                 text.push('\n');
                 text.push_str(&crate::update::offer_line(o));
             }
-            if let Some(n) = note {
+            let step = self.asked.and_then(|page| next_step(&defaults, page));
+            for n in self.error.iter().chain(&step) {
                 text.push_str("\n\n");
-                text.push_str(&n);
+                text.push_str(n);
             }
             (text, cmd.is_some())
         }
 
         /// Shows the current status, and enables Unregister only when registered.
-        fn refresh(&mut self, hwnd: HWND, note: Option<String>) {
-            let (text, registered) = self.status(note);
-            self.content = wide(&text);
+        fn refresh(&mut self, hwnd: HWND) {
+            let (text, registered) = self.status();
+            self.show(hwnd, wide(&text), registered);
+        }
+
+        /// The timer's refresh: draws only when something changed, so a screen
+        /// reader is not told the same text every second.
+        fn refresh_if_changed(&mut self, hwnd: HWND) {
+            let (text, registered) = self.status();
+            let text = wide(&text);
+            if text != self.content {
+                self.show(hwnd, text, registered);
+            }
+        }
+
+        fn show(&mut self, hwnd: HWND, text: Vec<u16>, registered: bool) {
+            // The dialog may read the old buffer until it is sent the new one.
+            let old = std::mem::replace(&mut self.content, text);
             // SAFETY: hwnd is the live dialog; `content` outlives the message.
             unsafe {
                 SendMessageW(hwnd, TDM_SET_ELEMENT_TEXT as u32, TDE_CONTENT as WPARAM, self.content.as_ptr() as LPARAM);
                 SendMessageW(hwnd, TDM_ENABLE_BUTTON as u32, ID_UNREGISTER as WPARAM, registered as LPARAM);
+            }
+            drop(old);
+        }
+
+        /// 「設為 .md 的預設程式」: register, ask Windows what it runs now, and
+        /// when that is not md2doc open the page where the user chooses.
+        fn register(&mut self, hwnd: HWND) {
+            self.asked = None;
+            self.error = registry::register(&self.root, &self.exe).err().map(|e| register_failed(&e));
+            if self.error.is_none() && !assoc::read_defaults(&self.root).pending().is_empty() {
+                self.asked = Some(assoc::open_settings(&self.root, hwnd));
             }
         }
     }
@@ -199,18 +261,27 @@ mod win {
         match msg {
             TDN_CREATED => {
                 set_window_icon(hwnd);
-                state.refresh(hwnd, None);
+                state.refresh(hwnd);
+                S_OK
+            }
+            TDN_TIMER => {
+                let now = wparam as u32;
+                if now.wrapping_sub(state.checked_ms) >= REFRESH_MS {
+                    state.checked_ms = now;
+                    state.refresh_if_changed(hwnd);
+                }
                 S_OK
             }
             TDN_BUTTON_CLICKED => match wparam as i32 {
                 ID_REGISTER => {
-                    let note = registry::register(&state.root, &state.exe).err().map(|e| register_failed(&e));
-                    state.refresh(hwnd, note);
+                    state.register(hwnd);
+                    state.refresh(hwnd);
                     S_FALSE // keep the dialog open
                 }
                 ID_UNREGISTER => {
-                    let note = registry::unregister(&state.root).err().map(|e| unregister_failed(&e));
-                    state.refresh(hwnd, note);
+                    state.asked = None;
+                    state.error = registry::unregister(&state.root).err().map(|e| unregister_failed(&e));
+                    state.refresh(hwnd);
                     S_FALSE
                 }
                 ID_DOWNLOAD if state.install => {
@@ -228,11 +299,10 @@ mod win {
                     S_FALSE
                 }
                 ID_SETTINGS => {
-                    let (verb, uri) = (wide("open"), wide(SETTINGS_URI));
-                    // SAFETY: NUL-terminated buffers that outlive the call.
-                    unsafe {
-                        ShellExecuteW(hwnd, verb.as_ptr(), uri.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
-                    }
+                    let page = assoc::open_settings(&state.root, hwnd);
+                    // The next step, when one is shown, names the page now open.
+                    state.asked = state.asked.map(|_| page);
+                    state.refresh(hwnd);
                     S_FALSE
                 }
                 _ => S_OK, // Close, or Esc / the title bar's X (IDCANCEL)
@@ -249,8 +319,9 @@ mod win {
         // The version updates compare against (a test-update build may pretend to be older).
         let offer = crate::update::current_offer(&app_root, &crate::selfupdate::run::current_version());
         let install = offer.is_some() && crate::selfupdate::run::can_install(&app_root);
-        let mut state = State { root: root.clone(), exe: exe.to_path_buf(), offer, install, chosen_install: false, content: Vec::new() };
-        let (text, _) = state.status(None);
+        let mut state = State { root: root.clone(), exe: exe.to_path_buf(), offer, install, chosen_install: false,
+            error: None, asked: None, checked_ms: 0, content: Vec::new() };
+        let (text, _) = state.status();
         state.content = wide(&text);
         let title = wide(TITLE);
         let footer = wide(UNREGISTER_NOTE);
@@ -314,24 +385,51 @@ mod tests {
         );
     }
 
+    fn vscode() -> Handler {
+        Handler::Other("Visual Studio Code".into())
+    }
+
     #[test]
-    fn status_default_line() {
-        use crate::registry::DefaultState::*;
-        assert_eq!(default_line(Md2doc), "按兩下 .md 檔會用 md2doc 開啟。");
-        assert_eq!(default_line(Other), "按兩下 .md 檔會用其他程式開啟。");
-        assert_eq!(default_line(NoDefault), ".md 檔目前沒有預設程式。");
+    fn status_says_what_windows_runs() {
         assert_eq!(
-            full_status("3.20.1", Some(r#""C:\t\md2doc.exe" "%1""#), Md2doc),
-            "md2doc 3.20.1\n已登記為 .md 與 .markdown 的開啟程式：\nC:\\t\\md2doc.exe\n按兩下 .md 檔會用 md2doc 開啟。"
+            full_status("3.42.1", Some(r#""C:\t\md2doc.exe" "%1""#), &Defaults([vscode(), Handler::NoDefault])),
+            "md2doc 3.42.1\n已登記為 .md 與 .markdown 的開啟程式：\nC:\\t\\md2doc.exe\n\n\
+             按兩下會用哪個程式開啟：\n.md：Visual Studio Code\n.markdown：尚未選擇，Windows 會先問你"
         );
         assert_eq!(
-            full_status("3.20.1", None, NoDefault),
-            "md2doc 3.20.1\n尚未登記為 .md 的開啟程式。\n.md 檔目前沒有預設程式。"
+            full_status("3.42.1", None, &Defaults([Handler::Md2doc, Handler::Md2doc])),
+            "md2doc 3.42.1\n尚未登記為 .md 的開啟程式。\n\n按兩下會用哪個程式開啟：\n.md：md2doc\n.markdown：md2doc"
         );
         assert_eq!(
             UNREGISTER_NOTE,
             "取消登記也會清除 .md 與 .markdown 的預設程式，之後 Windows 會再問你要用哪個程式開啟。"
         );
+    }
+
+    #[test]
+    fn next_step_names_only_what_is_left() {
+        use SettingsPage::*;
+        assert_eq!(
+            next_step(&Defaults([vscode(), Handler::NoDefault]), Md2doc).unwrap(),
+            "還差一步：Windows 要由你親自選一次預設程式。\n\
+             已打開 Windows 設定的 md2doc 頁面，請在那裡把 .md 和 .markdown 改成 md2doc。\n\
+             選好後，這個視窗會自動更新。"
+        );
+        assert_eq!(
+            next_step(&Defaults([Handler::Md2doc, Handler::NoDefault]), Md2doc).unwrap().lines().nth(1).unwrap(),
+            "已打開 Windows 設定的 md2doc 頁面，請在那裡把 .markdown 改成 md2doc。"
+        );
+        assert_eq!(
+            next_step(&Defaults([vscode(), Handler::NoDefault]), General).unwrap().lines().nth(1).unwrap(),
+            "已打開 Windows 的「預設應用程式」設定，請在那裡找到 .md 和 .markdown，改成 md2doc。"
+        );
+        assert_eq!(
+            next_step(&Defaults([vscode(), Handler::NoDefault]), Failed).unwrap().lines().nth(1).unwrap(),
+            "無法打開 Windows 設定。請自行打開「設定」的「預設應用程式」，把 .md 和 .markdown 改成 md2doc。"
+        );
+        for page in [Md2doc, General, Failed] {
+            assert_eq!(next_step(&Defaults([Handler::Md2doc, Handler::Md2doc]), page), None);
+        }
     }
 
     #[test]
@@ -354,13 +452,13 @@ mod tests {
             "關閉",
         ]);
         assert_eq!(BUTTONS.map(|(id, _)| id), [ID_REGISTER, ID_UNREGISTER, ID_SETTINGS, ID_CLOSE]);
-        assert_eq!(SETTINGS_URI, "ms-settings:defaultapps");
     }
 
     #[test]
     fn command_links_and_cancellation() {
-        // TDF_ALLOW_DIALOG_CANCELLATION (0x08): Esc and ✕ close; TDF_USE_COMMAND_LINKS (0x10): vertical.
-        assert_eq!(DIALOG_FLAGS, 0x18);
+        // TDF_ALLOW_DIALOG_CANCELLATION (0x08): Esc and ✕ close; TDF_USE_COMMAND_LINKS (0x10): vertical;
+        // TDF_CALLBACK_TIMER (0x800): the default app is read again while the dialog is open.
+        assert_eq!(DIALOG_FLAGS, 0x818);
         assert_eq!(TITLE, "md2doc");
     }
 

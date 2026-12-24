@@ -4,6 +4,8 @@
 
 // Off Windows only the pure parts are built, for the unit tests.
 #[cfg_attr(not(windows), allow(dead_code))]
+mod assoc;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod dialog;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod edge;
@@ -37,7 +39,8 @@ enum Command {
     /// The right-click 「用 md2doc 轉成 PDF」 (`--pdf "%1"`): a PDF beside each file.
     Pdf(Vec<OsString>),
     /// Hidden flags for CI and scripts; they never show a dialog.
-    /// `--register` also makes md2doc the default; `--unregister` clears the default.
+    /// `--register` also writes the class default and never opens Settings (the
+    /// user's choice there is the dialog's step); `--unregister` clears the default.
     Register,
     Unregister,
     StatusJson(PathBuf),
@@ -117,15 +120,28 @@ fn json_str(s: &str) -> String {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-/// `--status-json`'s file: `{"version","registered","command","exe","isDefault"}`.
-fn status_json(version: &str, command: Option<&str>, exe: &str, is_default: bool) -> String {
+/// `--status-json`'s file: `{"version","registered","command","exe","isDefault","defaults"}`.
+/// `isDefault` is `.md`'s answer; `defaults` names each extension's program (null: none).
+fn status_json(version: &str, command: Option<&str>, exe: &str, defaults: &assoc::Defaults) -> String {
+    let each: Vec<String> = defaults
+        .iter()
+        .map(|(ext, h)| {
+            let who = match h {
+                assoc::Handler::Md2doc => json_str(registry::APP_NAME),
+                assoc::Handler::Other(name) => json_str(name),
+                assoc::Handler::NoDefault => "null".to_string(),
+            };
+            format!("{}:{who}", json_str(ext))
+        })
+        .collect();
     format!(
-        r#"{{"version":{},"registered":{},"command":{},"exe":{},"isDefault":{}}}"#,
+        r#"{{"version":{},"registered":{},"command":{},"exe":{},"isDefault":{},"defaults":{{{}}}}}"#,
         json_str(version),
         command.is_some(),
         command.map_or("null".to_string(), json_str),
         json_str(exe),
-        is_default
+        defaults.md_is_default(),
+        each.join(",")
     )
 }
 
@@ -149,7 +165,7 @@ fn run(cmd: Command) -> i32 {
                 VERSION,
                 registry::read_command(&root).as_deref(),
                 &exe.display().to_string(),
-                registry::read_default_state(&root).is_default(),
+                &assoc::read_defaults(&root),
             );
             std::fs::write(path, json).map_or(1, |_| 0)
         }
@@ -248,15 +264,17 @@ mod tests {
 
     #[test]
     fn status_json_shape() {
+        use crate::assoc::{Defaults, Handler};
+        let other = Defaults([Handler::Other("Visual Studio Code".into()), Handler::Md2doc]);
         assert_eq!(
-            status_json("3.19.0", Some(r#""C:\t\md2doc.exe" "%1""#), r"C:\t\md2doc.exe", true),
-            r#"{"version":"3.19.0","registered":true,"command":"\"C:\\t\\md2doc.exe\" \"%1\"","exe":"C:\\t\\md2doc.exe","isDefault":true}"#
+            status_json("3.19.0", Some(r#""C:\t\md2doc.exe" "%1""#), r"C:\t\md2doc.exe", &Defaults([Handler::Md2doc, Handler::NoDefault])),
+            r#"{"version":"3.19.0","registered":true,"command":"\"C:\\t\\md2doc.exe\" \"%1\"","exe":"C:\\t\\md2doc.exe","isDefault":true,"defaults":{".md":"md2doc",".markdown":null}}"#
         );
         assert_eq!(
-            status_json("3.19.0", None, "C:\\測試\u{1}.exe", false),
-            "{\"version\":\"3.19.0\",\"registered\":false,\"command\":null,\"exe\":\"C:\\\\測試\\u0001.exe\",\"isDefault\":false}"
+            status_json("3.19.0", None, "C:\\測試\u{1}.exe", &other),
+            "{\"version\":\"3.19.0\",\"registered\":false,\"command\":null,\"exe\":\"C:\\\\測試\\u0001.exe\",\"isDefault\":false,\"defaults\":{\".md\":\"Visual Studio Code\",\".markdown\":\"md2doc\"}}"
         );
-        let v: serde_json::Value = serde_json::from_str(&status_json("1", Some("a\"b"), "x", false)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&status_json("1", Some("a\"b"), "x", &other)).unwrap();
         assert_eq!(v["command"], "a\"b");
         assert_eq!(v["isDefault"], false);
     }

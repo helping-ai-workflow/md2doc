@@ -2,7 +2,7 @@
 # owner's: windows.yml only), saves a screenshot, checks its command links
 # through UI Automation, then closes it with WM_CLOSE (the dialog's ✕ / Esc path).
 #
-#   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered|update|update-off>
+#   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered|next-step|update|update-off>
 #
 # `update` (v3.33.0): a settings.json in a temporary MD2DOC_CONFIG_DIR holds an
 # update result the edit page would have kept (version 99.0.0), so the dialog
@@ -11,12 +11,16 @@
 # `update-off` sets MD2DOC_NO_AUTO_INSTALL=1, and the offer is the browser's
 # 下載新版 99.0.0 again.
 #
-# MD2DOC_REG_ROOT must be set: the dialog reads the registry test root, and
-# its buttons are never pressed here. Windows PowerShell 5.1 (UIAutomationClient).
+# `next-step` (v3.42.1): another program is the user's choice in the test root;
+# 設為 .md 的預設程式 is pressed, the dialog must say what is left to do, and
+# follow the choice when it changes (the test root never opens Settings).
+#
+# MD2DOC_REG_ROOT must be set: the dialog reads the registry test root. No
+# other button is pressed here. Windows PowerShell 5.1 (UIAutomationClient).
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
   [Parameter(Mandatory = $true)][string]$Out,
-  [Parameter(Mandatory = $true)][ValidateSet('registered', 'unregistered', 'update', 'update-off')][string]$State
+  [Parameter(Mandatory = $true)][ValidateSet('registered', 'unregistered', 'next-step', 'update', 'update-off')][string]$State
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:MD2DOC_REG_ROOT) { throw 'MD2DOC_REG_ROOT is not set: refusing to show a dialog over the real HKCU' }
@@ -28,6 +32,8 @@ Add-Type -Namespace Md2doc -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 '@
 
@@ -43,6 +49,26 @@ if ($State -like 'update*') {
   [System.IO.File]::WriteAllText((Join-Path $cfg 'settings.json'), $json)
   $env:MD2DOC_CONFIG_DIR = $cfg
 }
+function Texts($el) {
+  @($el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+    ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n"
+}
+function Wait-Text($el, $like, $notLike) {
+  $deadline = (Get-Date).AddSeconds(10)
+  do {
+    $t = Texts $el
+    if ($t -like "*$like*" -and (-not $notLike -or $t -notlike "*$notLike*")) { return }
+    Start-Sleep -Milliseconds 300
+  } while ((Get-Date) -lt $deadline)
+  throw "the dialog does not show '$like' (without '$notLike'); it shows: $t"
+}
+function Set-Choice($ext, $progid) {
+  $k = "HKCU:\Software\md2doc-test\$env:MD2DOC_REG_ROOT\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$ext\UserChoice"
+  New-Item -Path $k -Force | Out-Null
+  Set-ItemProperty -Path $k -Name 'ProgId' -Value $progid
+}
+if ($State -eq 'next-step') { foreach ($e in '.md', '.markdown') { Set-Choice $e 'Other.Editor' } }
+$settingsBefore = @(Get-Process -Name SystemSettings -ErrorAction SilentlyContinue).Count
 $proc = Start-Process -FilePath $Exe -PassThru
 try {
   $hwnd = [IntPtr]::Zero
@@ -56,6 +82,21 @@ try {
   Start-Sleep -Milliseconds 800 # TDN_CREATED's refresh and the first paint
   [void][Md2doc.Win]::SetForegroundWindow($hwnd)
   Start-Sleep -Milliseconds 300
+
+  if ($State -eq 'next-step') {
+    $dlg = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    Wait-Text $dlg '.markdown：Other.Editor' '還差一步'
+    # A real click: Invoke on a DirectUI command link is not dependable.
+    $isLink = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'CCCommandLink')
+    $link = @($dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isLink)) |
+      Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq '設為 .md 的預設程式' } | Select-Object -First 1
+    if (-not $link) { throw 'no command link 設為 .md 的預設程式' }
+    $b = $link.Current.BoundingRectangle
+    [void][Md2doc.Win]::SetCursorPos([int]($b.Left + $b.Width / 2), [int]($b.Top + $b.Height / 2))
+    [Md2doc.Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Md2doc.Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Wait-Text $dlg '把 .md 和 .markdown 改成 md2doc'
+    Start-Sleep -Milliseconds 500
+  }
 
   $r = New-Object Md2doc.Win+RECT
   [void][Md2doc.Win]::GetWindowRect($hwnd, [ref]$r)
@@ -119,13 +160,21 @@ try {
   $unregEnabled = $links[[array]::IndexOf($want, '取消登記')].Current.IsEnabled
   if ($State -eq 'registered' -and -not $unregEnabled) { throw '取消登記 is disabled while registered' }
   if ($State -eq 'unregistered' -and $unregEnabled) { throw '取消登記 is enabled while not registered' }
-  $texts = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-    ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-  $all = $texts -join "`n"
-  $status = if ($State -eq 'registered') { '已登記為 .md 與 .markdown 的開啟程式：' }
+  $all = Texts $win
+  $status = if ($State -in 'registered', 'next-step') { '已登記為 .md 與 .markdown 的開啟程式：' }
     elseif ($State -like 'update*') { '有新版本：md2doc 99.0.0' } else { '尚未登記為 .md 的開啟程式。' }
   foreach ($s in @($status, '取消登記也會清除 .md 與 .markdown 的預設程式')) {
     if ($all -notlike "*$s*") { throw "the dialog does not show '$s'; it shows: $all" }
+  }
+
+  if ($State -eq 'next-step') {
+    # What Settings would write, one extension at a time: the open dialog follows.
+    Set-Choice '.md' 'md2doc.markdown'
+    Wait-Text $win '把 .markdown 改成 md2doc' '.md 和 .markdown 改成'
+    Set-Choice '.markdown' 'md2doc.markdown'
+    Wait-Text $win '.markdown：md2doc' '還差一步'
+    if (@(Get-Process -Name SystemSettings -ErrorAction SilentlyContinue).Count -gt $settingsBefore) { throw 'the test root opened Windows Settings' }
+    Write-Host 'next step shown, then followed the choice; Settings never opened'
   }
 
   [void][Md2doc.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE

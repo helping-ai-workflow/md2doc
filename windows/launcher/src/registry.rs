@@ -4,10 +4,12 @@
 //! by `apply` on Windows:
 //! - `register_app`: the Open-with app (ProgID, Applications, Capabilities).
 //!   Self-heal after the folder moved runs this half only.
-//! - `claim_default`: the class default `Software\Classes\<ext>` = our ProgID,
-//!   and the per-user `UserChoice` / `UserChoiceLatest` keys deleted, since a
-//!   prior "Always" choice outranks the class default. Only the dialog's
-//!   button and `--register` run it.
+//! - `claim_default`: the class default `Software\Classes\<ext>` = our ProgID.
+//!   Only the dialog's button and `--register` run it. It is enough where no
+//!   other program handles the extension; elsewhere Windows wants the user's
+//!   own choice, made in Settings (assoc.rs). Since v3.42.1 the user's present
+//!   choice (`UserChoice` / `UserChoiceLatest`) is left alone: deleting it did
+//!   not make Windows use the class default, and lost the choice.
 //!
 //! Unregister removes the app and clears the class default whatever it points
 //! at, plus `UserChoice` / `UserChoiceLatest`, so Windows asks which app to use.
@@ -19,14 +21,15 @@
 //! while md2doc is the default). Self-heal rewrites them like `DefaultIcon`;
 //! Unregister deletes them. On Windows 11 they sit under 「顯示其他選項」.
 //! Nothing here ever WRITES `UserChoice` (Windows hashes it); it only deletes.
+use crate::assoc::{classify, Handler};
 use std::path::Path;
 
 pub const PROGID: &str = "md2doc.markdown";
 pub const APP_NAME: &str = "md2doc";
-const APP_EXE_KEY: &str = "md2doc.exe";
+pub const APP_EXE_KEY: &str = "md2doc.exe";
 const FRIENDLY_TYPE: &str = "Markdown document (md2doc)";
 const DESCRIPTION: &str = "Open Markdown files in md2doc's editor in your browser.";
-const EXTENSIONS: [&str; 2] = [".md", ".markdown"];
+pub const EXTENSIONS: [&str; 2] = [".md", ".markdown"];
 
 /// The HKCU-relative roots the plan writes under.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +108,7 @@ impl RegRoot {
         let base = format!(r"{}\{ext}", self.file_exts);
         [format!(r"{base}\UserChoice"), format!(r"{base}\UserChoiceLatest")]
     }
-    /// True for the isolated CI root (never reads machine-wide keys then).
+    /// True for the isolated CI root (never asks the real Windows then).
     pub fn is_test(&self) -> bool {
         self.base().is_some()
     }
@@ -225,14 +228,9 @@ pub fn app_ops(root: &RegRoot, exe: &Path) -> Vec<Op> {
     plan(root, exe).into_iter().map(Op::Set).collect()
 }
 
-/// md2doc becomes what a double-click runs: the class default, and no
-/// per-user choice left to outrank it. No backup of what was there.
+/// The class default only; the user's own choice stays. No backup of what was there.
 pub fn claim_ops(root: &RegRoot) -> Vec<Op> {
-    let mut v: Vec<Op> = EXTENSIONS.iter().map(|ext| Op::Set(entry(root.ext_key(ext), None, PROGID))).collect();
-    for ext in EXTENSIONS {
-        v.extend(root.user_choice_keys(ext).into_iter().map(Op::DeleteKey));
-    }
-    v
+    EXTENSIONS.iter().map(|ext| Op::Set(entry(root.ext_key(ext), None, PROGID))).collect()
 }
 
 /// Unregister: md2doc's keys and values, then the class default (whatever it
@@ -247,43 +245,14 @@ pub fn unregister_ops(root: &RegRoot) -> Vec<Op> {
     v
 }
 
-/// What a double-click on a `.md` runs, as far as md2doc can tell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DefaultState {
-    Md2doc,
-    Other,
-    NoDefault,
-}
-
-impl DefaultState {
-    pub fn is_default(self) -> bool {
-        self == DefaultState::Md2doc
-    }
-}
-
-fn non_empty(v: Option<&str>) -> Option<&str> {
-    v.map(str::trim).filter(|s| !s.is_empty())
-}
-
-/// Precedence as Explorer applies it: `UserChoiceLatest`, then `UserChoice`,
-/// then the HKCU class default, then the machine-wide (HKLM) one.
-pub fn default_state(
-    class_default: Option<&str>,
-    user_choice: Option<&str>,
-    user_choice_latest: Option<&str>,
-    machine_default: Option<&str>,
-) -> DefaultState {
-    let effective = non_empty(user_choice_latest)
-        .or(non_empty(user_choice))
-        .or(non_empty(class_default))
-        .or(non_empty(machine_default));
-    match effective {
-        None => DefaultState::NoDefault,
-        Some(p) if p.eq_ignore_ascii_case(PROGID) || p.eq_ignore_ascii_case(&format!(r"Applications\{APP_EXE_KEY}")) => {
-            DefaultState::Md2doc
-        }
-        Some(_) => DefaultState::Other,
-    }
+/// The registry test root's stand-in for Windows' answer (`assoc::read_defaults`):
+/// `UserChoiceLatest`, then `UserChoice`, then the class default. The real
+/// Windows does not follow the class default this simply, so nothing but the
+/// test root may use it.
+pub fn test_handler(class_default: Option<&str>, user_choice: Option<&str>, user_choice_latest: Option<&str>) -> Handler {
+    let set = |v: Option<&str>| v.is_some_and(|s| !s.trim().is_empty());
+    let progid = [user_choice_latest, user_choice, class_default].into_iter().find(|v| set(*v)).flatten();
+    classify(progid, None)
 }
 
 /// Keys Unregister deletes whole.
@@ -337,7 +306,7 @@ pub fn register_app(root: &RegRoot, exe: &Path) -> std::io::Result<()> {
     run_ops(app_ops(root, exe))
 }
 
-/// The class default and the per-user choices (the button / `--register` only).
+/// The class default (the button / `--register` only).
 #[cfg(windows)]
 pub fn claim_default(root: &RegRoot) -> std::io::Result<()> {
     run_ops(claim_ops(root))
@@ -366,21 +335,13 @@ pub fn unregister(root: &RegRoot) -> std::io::Result<()> {
     r
 }
 
-/// What a double-click on `.md` runs now. The test root never reads HKLM.
+/// `test_handler` over the test root's keys.
 #[cfg(windows)]
-pub fn read_default_state(root: &RegRoot) -> DefaultState {
-    use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
-    let ext = EXTENSIONS[0];
+pub fn read_test_handler(root: &RegRoot, ext: &str) -> Handler {
     let [uc, ucl] = root.user_choice_keys(ext);
     let progid = |k: &str| apply::get(k, Some("ProgId"));
     let latest = progid(&ucl).or_else(|| progid(&format!(r"{ucl}\ProgId")));
-    let machine = if root.is_test() {
-        None
-    } else {
-        apply::get_in(HKEY_LOCAL_MACHINE, &format!(r"Software\Classes\{ext}"), None)
-    };
-    default_state(apply::get(&root.ext_key(ext), None).as_deref(), progid(&uc).as_deref(), latest.as_deref(),
-        machine.as_deref())
+    test_handler(apply::get(&root.ext_key(ext), None).as_deref(), progid(&uc).as_deref(), latest.as_deref())
 }
 
 /// The registered open command, or None when md2doc is not registered.
@@ -403,7 +364,7 @@ pub(crate) mod apply {
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteKeyW, RegDeleteTreeW, RegEnumKeyExW,
         RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_ENUMERATE_SUB_KEYS, KEY_READ,
-        KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
+        KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
     };
     use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
@@ -484,6 +445,18 @@ pub(crate) mod apply {
             let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
             Some(String::from_utf16_lossy(&buf[..end]))
         }
+    }
+
+    /// A REG_DWORD value under any root key.
+    pub fn get_dword_in(root: HKEY, key: &str, name: &str) -> Option<u32> {
+        let (key, name) = (wide(key), wide(name));
+        let (mut value, mut bytes) = (0u32, 4u32);
+        // SAFETY: NUL-terminated names and a 4-byte buffer for a REG_DWORD.
+        let r = unsafe {
+            RegGetValueW(root, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(),
+                (&mut value as *mut u32).cast(), &mut bytes)
+        };
+        (r == ERROR_SUCCESS).then_some(value)
     }
 
     #[allow(dead_code)] // used by the CI registry test
@@ -730,14 +703,12 @@ mod tests {
     ];
 
     #[test]
-    fn claim_default_sets_class_defaults_and_drops_user_choice() {
+    fn claim_default_sets_class_defaults_and_keeps_user_choice() {
         let ops = claim_ops(&RegRoot::real());
-        let mut want = vec![
+        assert_eq!(ops, vec![
             Op::Set(entry(r"Software\Classes\.md", None, PROGID)),
             Op::Set(entry(r"Software\Classes\.markdown", None, PROGID)),
-        ];
-        want.extend(UC_KEYS.iter().map(|k| Op::DeleteKey(k.to_string())));
-        assert_eq!(ops, want);
+        ]);
     }
 
     #[test]
@@ -809,25 +780,18 @@ mod tests {
     }
 
     #[test]
-    fn default_state_three_ways() {
-        use DefaultState::*;
-        // (class default, UserChoice ProgId, UserChoiceLatest ProgId, HKLM default)
-        assert_eq!(default_state(Some(PROGID), None, None, None), Md2doc);
-        assert_eq!(default_state(Some("Markdown Document"), None, None, None), Other);
-        assert_eq!(default_state(None, None, None, None), NoDefault);
-        assert_eq!(default_state(Some(""), None, None, None), NoDefault);
-        // A UserChoice pointing elsewhere outranks md2doc's class default, and the other way round.
-        assert_eq!(default_state(Some(PROGID), Some("Notion.md"), None, None), Other);
-        assert_eq!(default_state(Some("Other"), Some(PROGID), None, None), Md2doc);
-        assert_eq!(default_state(Some("Other"), Some(r"Applications\md2doc.exe"), None, None), Md2doc);
-        // UserChoiceLatest outranks UserChoice.
-        assert_eq!(default_state(Some(PROGID), Some(PROGID), Some("Notion.md"), None), Other);
-        assert_eq!(default_state(None, Some("Notion.md"), Some(PROGID), None), Md2doc);
-        // With no HKCU default, the machine-wide one decides.
-        assert_eq!(default_state(None, None, None, Some("Notion.md")), Other);
-        assert_eq!(default_state(None, None, None, Some(PROGID)), Md2doc);
-        assert_eq!(default_state(Some(PROGID), None, None, Some("Notion.md")), Md2doc);
-        assert!(Md2doc.is_default() && !Other.is_default() && !NoDefault.is_default());
+    fn test_handler_order() {
+        use Handler::*;
+        let other = |s: &str| Other(s.to_string());
+        // (class default, UserChoice ProgId, UserChoiceLatest ProgId)
+        assert_eq!(test_handler(Some(PROGID), None, None), Md2doc);
+        assert_eq!(test_handler(Some("Markdown Document"), None, None), other("Markdown Document"));
+        assert_eq!(test_handler(None, None, None), NoDefault);
+        assert_eq!(test_handler(Some(""), None, None), NoDefault);
+        assert_eq!(test_handler(Some(PROGID), Some("Notion.md"), None), other("Notion.md"));
+        assert_eq!(test_handler(Some("Other"), Some(PROGID), None), Md2doc);
+        assert_eq!(test_handler(Some(PROGID), Some(PROGID), Some("Notion.md")), other("Notion.md"));
+        assert_eq!(test_handler(None, Some("Notion.md"), Some(PROGID)), Md2doc);
     }
 
     #[test]
@@ -900,16 +864,26 @@ mod tests {
             apply::set(&entry(format!(r"{}\OpenWithProgids", root.ext_key(ext)), Some("Markdown Document"), "")).unwrap();
         }
         plant_user_choice(&root, "Notion-like");
-        assert_eq!(read_default_state(&root), DefaultState::Other);
+        let answers = || crate::assoc::read_defaults(&root).0;
+        let notion = Handler::Other("Notion-like".into());
+        assert_eq!(answers(), [notion.clone(), notion.clone()]);
 
+        // The class default is claimed; the user's own choice stays, and still decides.
         register(&root, exe).unwrap();
         for ext in EXTENSIONS {
             assert_eq!(apply::get(&root.ext_key(ext), None).as_deref(), Some(PROGID), "{ext}");
             for k in root.user_choice_keys(ext) {
-                assert!(!apply::key_exists(&k), "{k} still exists");
+                assert!(apply::key_exists(&k), "{k} is gone");
             }
         }
-        assert_eq!(read_default_state(&root), DefaultState::Md2doc);
+        assert_eq!(answers(), [notion.clone(), notion]);
+        // No choice made yet: the class default decides.
+        for ext in EXTENSIONS {
+            for k in root.user_choice_keys(ext) {
+                apply::delete_key(&k).unwrap();
+            }
+        }
+        assert_eq!(answers(), [Handler::Md2doc, Handler::Md2doc]);
 
         plant_user_choice(&root, "Other");
         for ext in EXTENSIONS {
@@ -925,7 +899,7 @@ mod tests {
             assert_eq!(apply::get(&owp, Some("Markdown Document")).as_deref(), Some(""), "{owp}");
             assert_eq!(apply::get(&owp, Some(PROGID)), None, "{owp}");
         }
-        assert_eq!(read_default_state(&root), DefaultState::NoDefault);
+        assert_eq!(answers(), [Handler::NoDefault, Handler::NoDefault]);
         apply::delete_tree(&root.base().unwrap()).unwrap();
     }
 
