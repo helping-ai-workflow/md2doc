@@ -10,6 +10,7 @@ All notable changes to this project will be documented here. This project adhere
 - Windows 免安裝版：按「設為 .md 的預設程式」後，若電腦上還有別的程式（例如 VS Code）會開 `.md`，雙擊仍由那個程式開啟，
   視窗卻說會用 md2doc。原因是 Windows 沒有採用 md2doc 寫入的預設值，要由使用者親自選一次。
   現在按下按鈕會打開 Windows 設定裡 md2doc 的那一頁，視窗顯示的是 Windows 實際會用的程式，選好後自動更新。
+- 編輯頁的「MD 原始碼」框：套用（Ctrl+Enter、✓）後，畫面還沒更新完就存檔、再按一次或點別處，同一段文字會寫進檔案兩次。現在只會寫一次。
 
 ### Changed
 
