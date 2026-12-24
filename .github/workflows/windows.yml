@@ -218,7 +218,8 @@ jobs:
           Write-Host "unregistered: $($s | ConvertTo-Json -Compress)"
 
       # Issue #97: --register writes the .md / .markdown class default and (since
-      # v3.42.1) leaves the user's own choice alone, --unregister clears both,
+      # v3.42.1) leaves the user's own choice alone, --unregister clears both
+      # where they are md2doc's and leaves another program's alone,
       # and self-heal (folder moved) rewrites paths only (the open
       # command and the DefaultIcon, "<exe>",1). Every key
       # below is under the test root, FileExts included; the exe reads the same
@@ -317,9 +318,17 @@ jobs:
           }
           Write-Host "right-click verbs: $((Get-Default (VerbKey '.md' 'md2doc.open'))) / $((Get-Default (VerbKey '.md' 'md2doc.pdf')))"
 
-          # 2. Another app's default and choice; --unregister clears both, siblings stay.
+          # 2. --unregister with another app's default and choice: both stay.
+          #    Then with md2doc's: both go. Sibling values stay either way.
           Plant-Choice 'Other'
           foreach ($ext in $exts) { Set-Default (ClassKey $ext) 'Other' }
+          if ((Run-Exe '--unregister') -ne 0) { throw '--unregister failed' }
+          foreach ($ext in $exts) {
+            if ((Get-Default (ClassKey $ext)) -ne 'Other') { throw "--unregister changed the $ext class default: '$(Get-Default (ClassKey $ext))'" }
+            foreach ($k in (ChoiceKeys $ext)) { if (-not (Test-Path $k)) { throw "--unregister deleted another program's $k" } }
+          }
+          if ((Run-Exe '--register') -ne 0) { throw '--register failed' }
+          Plant-Choice 'md2doc.markdown'
           if ((Run-Exe '--unregister') -ne 0) { throw '--unregister failed' }
           foreach ($ext in $exts) {
             $d = Get-Default (ClassKey $ext)
@@ -418,8 +427,8 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "--unregister exited $($p.ExitCode)" }
 
       # v3.25.0: the status dialog, opened for real on the runner (never on a
-      # desktop of the owner's), its four command links checked through UI
-      # Automation (stacked, same width, 取消登記 disabled while unregistered)
+      # desktop of the owner's), its command links checked through UI
+      # Automation (stacked, same width, 停用 disabled while unregistered)
       # and screenshotted for review. Uploaded as md2doc-dialog-screenshots.
       - name: Status dialog (command links, zh-TW) screenshots (test root)
         shell: powershell
@@ -433,7 +442,7 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--register' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--register exited $($p.ExitCode)" }
           & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-registered.png') -State registered
-          # v3.42.1: 設為 .md 的預設程式 pressed while another program is the user's
+          # v3.42.1: 啟用 md2doc pressed while another program is the user's
           # choice: the next step is shown, then follows the choice by itself.
           & .\windows\dialog-shot.ps1 -Exe $exe -Out (Join-Path $shots 'dialog-next-step.png') -State next-step
           # v3.33.0: with an update result in settings.json; since v3.36.0 the

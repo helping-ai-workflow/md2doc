@@ -45,15 +45,20 @@ fn non_empty(v: Option<&str>) -> Option<&str> {
     v.map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// The two ProgIDs that mean md2doc: its own, and the one Explorer uses for an
+/// exe picked by hand.
+pub fn is_md2doc(progid: &str) -> bool {
+    let p = progid.trim();
+    p.eq_ignore_ascii_case(PROGID) || p.eq_ignore_ascii_case(&format!(r"Applications\{APP_EXE_KEY}"))
+}
+
 /// From the ProgID in effect and the program's display name (either may be missing).
 pub fn classify(progid: Option<&str>, app_name: Option<&str>) -> Handler {
     match non_empty(progid) {
         None => Handler::NoDefault,
         // What AssocQueryString answers when there is no association at all.
         Some(p) if p.eq_ignore_ascii_case("Unknown") => Handler::NoDefault,
-        Some(p) if p.eq_ignore_ascii_case(PROGID) || p.eq_ignore_ascii_case(&format!(r"Applications\{APP_EXE_KEY}")) => {
-            Handler::Md2doc
-        }
+        Some(p) if is_md2doc(p) => Handler::Md2doc,
         Some(p) => Handler::Other(non_empty(app_name).unwrap_or(p).to_string()),
     }
 }
@@ -65,8 +70,6 @@ pub enum SettingsPage {
     Md2doc,
     /// The general "Default apps" page.
     General,
-    /// Settings did not open.
-    Failed,
 }
 
 pub const SETTINGS_URI: &str = "ms-settings:defaultapps";
@@ -88,7 +91,7 @@ pub fn settings_page(build: u32, ubr: u32, registered: bool) -> SettingsPage {
 pub fn settings_uri(page: SettingsPage) -> &'static str {
     match page {
         SettingsPage::Md2doc => SETTINGS_URI_MD2DOC,
-        SettingsPage::General | SettingsPage::Failed => SETTINGS_URI,
+        SettingsPage::General => SETTINGS_URI,
     }
 }
 
@@ -132,12 +135,13 @@ mod win {
         }))
     }
 
-    /// Opens the best Settings page this Windows has. The test root opens nothing.
-    pub fn open_settings(root: &RegRoot, owner: HWND) -> SettingsPage {
-        let registered = registry::read_command(root).is_some();
+    /// Opens the best Settings page this Windows has; false when it did not
+    /// open. The test root opens nothing.
+    pub fn open_settings(root: &RegRoot, owner: HWND) -> bool {
         if root.is_test() {
-            return if registered { SettingsPage::Md2doc } else { SettingsPage::General };
+            return true;
         }
+        let registered = registry::read_command(root).is_some();
         const CV: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
         let build = apply::get_in(HKEY_LOCAL_MACHINE, CV, Some("CurrentBuildNumber")).and_then(|b| b.parse().ok());
         let ubr = apply::get_dword_in(HKEY_LOCAL_MACHINE, CV, "UBR");
@@ -148,7 +152,7 @@ mod win {
             ShellExecuteW(owner, verb.as_ptr(), uri.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)
         };
         // ShellExecuteW: anything up to 32 is an error code.
-        if r as isize > 32 { page } else { SettingsPage::Failed }
+        r as isize > 32
     }
 }
 

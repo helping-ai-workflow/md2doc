@@ -40,7 +40,8 @@ enum Command {
     Pdf(Vec<OsString>),
     /// Hidden flags for CI and scripts; they never show a dialog.
     /// `--register` also writes the class default and never opens Settings (the
-    /// user's choice there is the dialog's step); `--unregister` clears the default.
+    /// user's choice there is the dialog's step); `--unregister` clears the default
+    /// where it is md2doc.
     Register,
     Unregister,
     StatusJson(PathBuf),

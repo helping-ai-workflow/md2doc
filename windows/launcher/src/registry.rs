@@ -11,9 +11,9 @@
 //!   choice (`UserChoice` / `UserChoiceLatest`) is left alone: deleting it did
 //!   not make Windows use the class default, and lost the choice.
 //!
-//! Unregister removes the app and clears the class default whatever it points
-//! at, plus `UserChoice` / `UserChoiceLatest`: Windows then asks, or uses another
-//! registered app.
+//! Unregister removes the app, and the class default and `UserChoice` /
+//! `UserChoiceLatest` only where they point at md2doc (v3.42.1; before, whatever
+//! they pointed at): another program the user chose stays the default.
 //!
 //! v3.25.0: `register_app` also writes two Explorer right-click verbs, 「用 md2doc
 //! 開啟」 and 「用 md2doc 轉成 PDF」, under `SystemFileAssociations\<ext>\shell`.
@@ -22,7 +22,7 @@
 //! while md2doc is the default). Self-heal rewrites them like `DefaultIcon`;
 //! Unregister deletes them. On Windows 11 they sit under 「顯示其他選項」.
 //! Nothing here ever WRITES `UserChoice` (Windows hashes it); it only deletes.
-use crate::assoc::{classify, Handler};
+use crate::assoc::{classify, is_md2doc, Handler};
 use std::path::Path;
 
 pub const PROGID: &str = "md2doc.markdown";
@@ -234,14 +234,24 @@ pub fn claim_ops(root: &RegRoot) -> Vec<Op> {
     EXTENSIONS.iter().map(|ext| Op::Set(entry(root.ext_key(ext), None, PROGID))).collect()
 }
 
-/// Unregister: md2doc's keys and values, then the class default (whatever it
-/// points at) and the per-user choices. Other apps' `OpenWithProgids` stay.
-pub fn unregister_ops(root: &RegRoot) -> Vec<Op> {
+/// Unregister: md2doc's keys and values, then the class default and the
+/// per-user choices that point at md2doc, read through `get(key, value name)`.
+/// Other apps' `OpenWithProgids`, defaults and choices stay.
+pub fn unregister_ops(root: &RegRoot, get: impl Fn(&str, Option<&str>) -> Option<String>) -> Vec<Op> {
+    let ours = |key: &str, name: Option<&str>| get(key, name).is_some_and(|p| is_md2doc(&p));
     let mut v: Vec<Op> = owned_keys(root).into_iter().map(Op::DeleteTree).collect();
     v.extend(owned_values(root).into_iter().map(|(k, n)| Op::DeleteValue(k, Some(n))));
-    v.extend(EXTENSIONS.iter().map(|ext| Op::DeleteValue(root.ext_key(ext), None)));
     for ext in EXTENSIONS {
-        v.extend(root.user_choice_keys(ext).into_iter().map(Op::DeleteKey));
+        let class = root.ext_key(ext);
+        if ours(&class, None) {
+            v.push(Op::DeleteValue(class, None));
+        }
+        for k in root.user_choice_keys(ext) {
+            // `UserChoiceLatest` keeps its ProgId in a subkey of that name.
+            if ours(&k, Some("ProgId")) || ours(&format!(r"{k}\ProgId"), Some("ProgId")) {
+                v.push(Op::DeleteKey(k));
+            }
+        }
     }
     v
 }
@@ -313,7 +323,7 @@ pub fn claim_default(root: &RegRoot) -> std::io::Result<()> {
     run_ops(claim_ops(root))
 }
 
-/// The dialog's "Make md2doc the .md app" and `--register`: `register_app`, then `claim_default`.
+/// The dialog's 「啟用 md2doc」 and `--register`: `register_app`, then `claim_default`.
 #[cfg(windows)]
 pub fn register(root: &RegRoot, exe: &Path) -> std::io::Result<()> {
     let r = register_app(root, exe).and_then(|_| claim_default(root));
@@ -331,7 +341,7 @@ pub fn heal(root: &RegRoot, exe: &Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 pub fn unregister(root: &RegRoot) -> std::io::Result<()> {
-    let r = run_ops(unregister_ops(root));
+    let r = run_ops(unregister_ops(root, apply::get));
     apply::notify_assoc_changed();
     r
 }
@@ -589,7 +599,7 @@ mod tests {
             assert!(k.starts_with(prefix), "{k}");
         }
         let exe = Path::new(r"C:\t\md2doc.exe");
-        let all = app_ops(&root, exe).into_iter().chain(claim_ops(&root)).chain(unregister_ops(&root));
+        let all = app_ops(&root, exe).into_iter().chain(claim_ops(&root)).chain(unregister_ops(&root, |_, _| Some(PROGID.into())));
         for o in all {
             assert!(o.key().starts_with(prefix), "{o:?}");
         }
@@ -679,8 +689,8 @@ mod tests {
             assert!(has(&e, &pdf, Some("Icon"), r#""C:\md2doc test 測試\md2doc.exe",0"#), "{pdf}");
             assert!(has(&e, &format!(r"{pdf}\command"), None, r#""C:\md2doc test 測試\md2doc.exe" --pdf "%1""#));
             // Unregister deletes each verb whole; claiming the default never touches them.
-            assert!(unregister_ops(&r).contains(&Op::DeleteTree(open.clone())), "{open}");
-            assert!(unregister_ops(&r).contains(&Op::DeleteTree(pdf.clone())), "{pdf}");
+            assert!(unregister_ops(&r, |_, _| None).contains(&Op::DeleteTree(open.clone())), "{open}");
+            assert!(unregister_ops(&r, |_, _| None).contains(&Op::DeleteTree(pdf.clone())), "{pdf}");
             assert!(claim_ops(&r).iter().all(|o| !o.key().contains("SystemFileAssociations")));
         }
         // Self-heal (app_ops) rewrites them with the new path, like DefaultIcon.
@@ -720,24 +730,42 @@ mod tests {
     }
 
     #[test]
-    fn unregister_clears_class_defaults_and_user_choice() {
-        let ops = unregister_ops(&RegRoot::real());
-        // The class default goes whatever it points at; the key and its other values stay.
+    fn unregister_clears_only_md2docs_defaults() {
+        let r = RegRoot::real();
+        let choice = |o: &Op| matches!(o, Op::DeleteKey(_)) || matches!(o, Op::DeleteValue(_, None));
+        // Everything points at md2doc: all of it goes.
+        let ops = unregister_ops(&r, |_, _| Some(PROGID.into()));
         assert!(ops.contains(&Op::DeleteValue(r"Software\Classes\.md".into(), None)));
         assert!(ops.contains(&Op::DeleteValue(r"Software\Classes\.markdown".into(), None)));
         for k in UC_KEYS {
             assert!(ops.contains(&Op::DeleteKey(k.into())), "{k}");
         }
+        assert_eq!(ops.len(), 7 + 3 + 2 + 4);
+        // Another program's, or none: left alone. md2doc's own keys still go.
+        for other in [Some("VSCode.md".to_string()), None] {
+            let ops = unregister_ops(&r, |_, _| other.clone());
+            assert!(!ops.iter().any(choice), "{ops:?}");
+            assert_eq!(ops.len(), 7 + 3);
+        }
+        // One of each: .md chosen as md2doc (picked by exe), .markdown as VS Code.
+        let ops = unregister_ops(&r, |k, n| match (k, n) {
+            (k, Some("ProgId")) if k == UC_KEYS[0] => Some(r"Applications\md2doc.exe".into()),
+            (k, Some("ProgId")) if k == format!(r"{}\ProgId", UC_KEYS[1]) => Some(PROGID.into()),
+            (k, Some("ProgId")) if k == UC_KEYS[2] => Some("VSCode.markdown".into()),
+            _ => None,
+        });
+        assert_eq!(ops.into_iter().filter(choice).collect::<Vec<_>>(),
+            vec![Op::DeleteKey(UC_KEYS[0].into()), Op::DeleteKey(UC_KEYS[1].into())]);
         // Never the extension keys whole: other apps' OpenWithProgids live there.
+        let ops = unregister_ops(&r, |_, _| Some(PROGID.into()));
         assert!(!ops.contains(&Op::DeleteTree(r"Software\Classes\.md".into())));
         assert!(!ops.contains(&Op::DeleteTree(r"Software\Classes\.markdown".into())));
-        for k in owned_keys(&RegRoot::real()) {
+        for k in owned_keys(&r) {
             assert!(ops.contains(&Op::DeleteTree(k.clone())), "{k}");
         }
-        for (k, n) in owned_values(&RegRoot::real()) {
+        for (k, n) in owned_values(&r) {
             assert!(ops.contains(&Op::DeleteValue(k.clone(), Some(n.clone()))), "{k} {n}");
         }
-        assert_eq!(ops.len(), 7 + 3 + 2 + 4);
         assert!(ops.iter().all(|o| !matches!(o, Op::Set(_))));
     }
 
@@ -775,7 +803,7 @@ mod tests {
         assert_eq!(icon(r"D:\new place\md2doc.exe"), vec![r#""D:\new place\md2doc.exe",1"#.to_string()]);
         assert_eq!(default_icon(Path::new(r"C:\t\md2doc.exe")), r#""C:\t\md2doc.exe",1"#);
         // Unregister removes it: it sits under the ProgID key, deleted whole.
-        assert!(unregister_ops(&r).contains(&Op::DeleteTree(r"Software\Classes\md2doc.markdown".into())));
+        assert!(unregister_ops(&r, |_, _| None).contains(&Op::DeleteTree(r"Software\Classes\md2doc.markdown".into())));
         assert!(key.starts_with(&format!(r"{}\", owned_keys(&r)[0])));
         assert!(claim_ops(&r).iter().all(|o| !o.key().ends_with("DefaultIcon")));
     }
@@ -886,10 +914,21 @@ mod tests {
         }
         assert_eq!(answers(), [Handler::Md2doc, Handler::Md2doc]);
 
+        // Another program's default and choice survive Unregister.
         plant_user_choice(&root, "Other");
         for ext in EXTENSIONS {
             apply::set(&entry(root.ext_key(ext), None, "Other")).unwrap();
         }
+        unregister(&root).unwrap();
+        for ext in EXTENSIONS {
+            assert_eq!(apply::get(&root.ext_key(ext), None).as_deref(), Some("Other"), "{ext}");
+            for k in root.user_choice_keys(ext) {
+                assert!(apply::key_exists(&k), "{k} is gone");
+            }
+        }
+        // md2doc's own do not.
+        register(&root, exe).unwrap();
+        plant_user_choice(&root, PROGID);
         unregister(&root).unwrap();
         for ext in EXTENSIONS {
             assert_eq!(apply::get(&root.ext_key(ext), None), None, "{ext} class default still set");
