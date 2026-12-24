@@ -81,8 +81,8 @@ md2doc --edit spec.md
    `tar -xf md2doc-win-x64-vX.Y.Z.zip`（Windows 10 1803 以後與 Windows 11 內建 `tar`），
    或用 7-Zip 解壓。解出來是一個 `md2doc\` 資料夾。
 2. 雙擊資料夾裡的 `md2doc.exe`，按 **啟用 md2doc**。md2doc 會登記自己（含右鍵選單），並打開 Windows 設定裡 md2doc 的那一頁：
-   把 `.md` 和 `.markdown` 各改成 md2doc，之後雙擊就會用 md2doc 打開。預設程式要由你親自選，是 Windows 的規定。
-   Windows 10 與較舊的 Windows 11 會打開一般的「預設應用程式」頁，請在那裡找這兩個副檔名。
+   把 `.md` 改成 md2doc，之後雙擊就會用 md2doc 打開（同一頁也列出 `.markdown`，有在用這個副檔名再改）。預設程式要由你親自選，是 Windows 的規定。
+   Windows 10 與較舊的 Windows 11 會打開一般的「預設應用程式」頁，請在那裡找 `.md`。
    視窗會寫出現在的狀態，選好後自動變成「已啟用」。
    只會寫入目前使用者的登錄機碼（HKCU），不需要系統管理員權限。
 3. 想改回別的程式：在 Windows 設定裡改選，或在 `.md` 上按右鍵 →「開啟檔案」→ 選其他應用程式 → 勾「一律使用這個應用程式」。

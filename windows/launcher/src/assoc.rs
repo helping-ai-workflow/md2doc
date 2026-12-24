@@ -31,13 +31,10 @@ impl Defaults {
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &Handler)> {
         EXTENSIONS.into_iter().zip(&self.0)
     }
-    /// `.md` opens in md2doc (`--status-json`'s `isDefault`).
+    /// `.md` opens in md2doc: all the dialog asks for (`--status-json`'s `isDefault`).
+    /// `.markdown` is registered too, but hardly anyone uses it: never waited for.
     pub fn md_is_default(&self) -> bool {
         self.0[0] == Handler::Md2doc
-    }
-    /// The extensions that do not open in md2doc yet.
-    pub fn pending(&self) -> Vec<&'static str> {
-        self.iter().filter(|(_, h)| **h != Handler::Md2doc).map(|(ext, _)| ext).collect()
     }
 }
 
@@ -177,14 +174,11 @@ mod tests {
     }
 
     #[test]
-    fn pending_lists_each_extension() {
+    fn only_md_decides() {
         use Handler::*;
         let vs = || Other("Visual Studio Code".into());
-        assert_eq!(Defaults([vs(), NoDefault]).pending(), vec![".md", ".markdown"]);
-        assert_eq!(Defaults([Md2doc, NoDefault]).pending(), vec![".markdown"]);
-        assert_eq!(Defaults([vs(), Md2doc]).pending(), vec![".md"]);
-        assert!(Defaults([Md2doc, Md2doc]).pending().is_empty());
         assert!(Defaults([Md2doc, NoDefault]).md_is_default());
+        assert!(Defaults([Md2doc, vs()]).md_is_default());
         assert!(!Defaults([vs(), Md2doc]).md_is_default());
         assert!(!Defaults([NoDefault, Md2doc]).md_is_default());
     }

@@ -28,7 +28,8 @@ inferred, not documented. So:
   every state. The text stays exactly two lines and changes through `TDM_UPDATE_ELEMENT_TEXT`; `TDM_SET_ELEMENT_TEXT` lays the
   whole dialog out again, which is the flicker the owner rejected. Longer text (a failure) goes to a message box.
 - 啟用 registers, then always opens Settings at md2doc's page (`SETTINGS_URI_MD2DOC`; checked on that machine, it lists both
-  extensions), or the general page where the link is not supported (`settings_page(`). It is disabled once both open in md2doc.
+  extensions), or the general page where the link is not supported (`settings_page(`). It is disabled once `.md` opens in md2doc; `.markdown` is
+  registered but never waited for (owner, 2026-12-24: hardly anyone uses it).
   The dialog re-reads the answer every second (`TDN_TIMER`, `REFRESH_MS`). `--register` opens nothing.
 - Register does not delete `UserChoice` (it did not help, and lost the user's choice), and Unregister deletes it only when it is
   md2doc's. Never write `UserChoice` or its hash, never touch UCPD, never ask for administrator rights, never edit the MRU list to win.

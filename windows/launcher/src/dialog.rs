@@ -55,11 +55,8 @@ pub fn unregister_failed(e: &dyn std::fmt::Display) -> String {
 }
 
 /// Settings did not open: how to get there by hand.
-pub fn settings_failed(d: &Defaults) -> String {
-    let pending = d.pending();
-    let exts = if pending.is_empty() { crate::registry::EXTENSIONS.to_vec() } else { pending };
-    format!("無法打開 Windows 設定。請自行打開「設定」的「預設應用程式」，把 {} 改成 md2doc。", exts.join(" 和 "))
-}
+pub const SETTINGS_FAILED: &str =
+    "無法打開 Windows 設定。請自行打開「設定」的「預設應用程式」，把 .md 改成 md2doc。";
 
 /// Everything the dialog shows that can change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,12 +99,11 @@ pub fn view(command: Option<&str>, exe: &Path, d: &Defaults) -> View {
         let line = "目前啟用的是另一個資料夾裡的 md2doc。".to_string();
         return View { heading: "尚未啟用", line, can_enable: true, can_disable: true };
     }
-    let pending = d.pending();
-    if pending.is_empty() {
-        let line = "雙擊 .md 和 .markdown 會用 md2doc 開啟。".to_string();
+    if d.md_is_default() {
+        let line = "雙擊 .md 會用 md2doc 開啟。".to_string();
         return View { heading: "已啟用", line, can_enable: false, can_disable: true };
     }
-    let line = format!("在 Windows 設定把 {} 改成 md2doc。", pending.join(" 和 "));
+    let line = "在 Windows 設定把 .md 改成 md2doc。".to_string();
     View { heading: "還差一步", line, can_enable: true, can_disable: true }
 }
 
@@ -220,7 +216,7 @@ mod win {
             match done {
                 Err(e) => error_over(hwnd, &register_failed(&e)),
                 Ok(()) if !assoc::open_settings(&self.root, hwnd) => {
-                    error_over(hwnd, &settings_failed(&assoc::read_defaults(&self.root)));
+                    error_over(hwnd, SETTINGS_FAILED);
                 }
                 Ok(()) => {}
             }
@@ -403,11 +399,12 @@ mod tests {
             ("尚未啟用", "雙擊 .md 時，Windows 會先問你用哪個程式。".into(), true, false));
         // Registered, and Windows still runs something else (the bug of v3.42.0: it said md2doc).
         assert_eq!(show(HERE, [vscode(), NoDefault]),
-            ("還差一步", "在 Windows 設定把 .md 和 .markdown 改成 md2doc。".into(), true, true));
-        assert_eq!(show(HERE, [Md2doc, NoDefault]),
-            ("還差一步", "在 Windows 設定把 .markdown 改成 md2doc。".into(), true, true));
-        assert_eq!(show(HERE, [Md2doc, Md2doc]),
-            ("已啟用", "雙擊 .md 和 .markdown 會用 md2doc 開啟。".into(), false, true));
+            ("還差一步", "在 Windows 設定把 .md 改成 md2doc。".into(), true, true));
+        // Only .md counts: .markdown is never waited for.
+        for markdown in [Md2doc, NoDefault, vscode()] {
+            assert_eq!(show(HERE, [Md2doc, markdown]),
+                ("已啟用", "雙擊 .md 會用 md2doc 開啟。".into(), false, true));
+        }
         // Another copy is registered, whatever the default is.
         for d in [[Md2doc, Md2doc], [vscode(), NoDefault]] {
             assert_eq!(show(Some(r#""D:\old\md2doc.exe" "%1""#), d),
@@ -425,14 +422,6 @@ mod tests {
         assert_eq!(short(&"字".repeat(14)), "字".repeat(14));
         assert_eq!(short(&"字".repeat(15)), format!("{}…", "字".repeat(13)));
         assert_eq!(short(&"a".repeat(29)), format!("{}…", "a".repeat(26)));
-    }
-
-    #[test]
-    fn settings_failed_names_what_is_left() {
-        assert_eq!(settings_failed(&Defaults([vscode(), Handler::NoDefault])),
-            "無法打開 Windows 設定。請自行打開「設定」的「預設應用程式」，把 .md 和 .markdown 改成 md2doc。");
-        assert_eq!(settings_failed(&Defaults([Handler::Md2doc, Handler::NoDefault])),
-            "無法打開 Windows 設定。請自行打開「設定」的「預設應用程式」，把 .markdown 改成 md2doc。");
     }
 
     #[test]

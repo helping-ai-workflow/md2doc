@@ -114,13 +114,13 @@ try {
     $all -join ' | '
   }
   $LINE_NONE = '雙擊 .md 時，Windows 會先問你用哪個程式。'
-  $LINE_DONE = '雙擊 .md 和 .markdown 會用 md2doc 開啟。'
+  $LINE_DONE = '雙擊 .md 會用 md2doc 開啟。'
   if ($State -eq 'next-step') {
-    Wait-Text $dlg '在 Windows 設定把 .md 和 .markdown 改成 md2doc。'
+    Wait-Text $dlg '在 Windows 設定把 .md 改成 md2doc。'
     $layout = Layout
     Press '啟用 md2doc'
     Start-Sleep -Milliseconds 1500
-    Wait-Text $dlg '在 Windows 設定把 .md 和 .markdown 改成 md2doc。'
+    Wait-Text $dlg '在 Windows 設定把 .md 改成 md2doc。'
   }
 
   $r = New-Object Md2doc.Win+RECT
@@ -184,16 +184,14 @@ try {
   else { Wait-Text $win $LINE_DONE; Assert-Enabled $false $true }
 
   if ($State -eq 'next-step') {
-    # What Settings would write, one extension at a time: the open dialog follows.
+    # What Settings would write for .md: the open dialog follows. .markdown
+    # still belongs to the other program, and is not waited for.
     function Assert-Still($when) { $now = Layout; if ($now -ne $layout) { throw "the dialog moved ($when): $layout -> $now" } }
     Assert-Still 'after 啟用'
     Set-Choice '.md' 'md2doc.markdown'
-    Wait-Text $win '在 Windows 設定把 .markdown 改成 md2doc。'
-    Assert-Still '.md chosen'
-    Set-Choice '.markdown' 'md2doc.markdown'
     Wait-Text $win $LINE_DONE
     Assert-Enabled $false $true
-    Assert-Still 'both chosen'
+    Assert-Still '.md chosen'
     Press '停用 md2doc'
     Wait-Text $win $LINE_NONE
     Assert-Enabled $true $false
