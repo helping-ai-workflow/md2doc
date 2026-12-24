@@ -134,13 +134,14 @@ mod win {
 
     /// Opens the best Settings page this Windows has. The test root opens nothing.
     pub fn open_settings(root: &RegRoot, owner: HWND) -> SettingsPage {
+        let registered = registry::read_command(root).is_some();
+        if root.is_test() {
+            return if registered { SettingsPage::Md2doc } else { SettingsPage::General };
+        }
         const CV: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
         let build = apply::get_in(HKEY_LOCAL_MACHINE, CV, Some("CurrentBuildNumber")).and_then(|b| b.parse().ok());
         let ubr = apply::get_dword_in(HKEY_LOCAL_MACHINE, CV, "UBR");
-        let page = settings_page(build.unwrap_or(0), ubr.unwrap_or(0), registry::read_command(root).is_some());
-        if root.is_test() {
-            return page;
-        }
+        let page = settings_page(build.unwrap_or(0), ubr.unwrap_or(0), registered);
         let (verb, uri) = (apply::wide("open"), apply::wide(settings_uri(page)));
         // SAFETY: NUL-terminated buffers that outlive the call.
         let r = unsafe {

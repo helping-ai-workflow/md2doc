@@ -137,6 +137,7 @@ mod win {
     use super::*;
     use crate::assoc;
     use crate::registry::{self, apply::wide, RegRoot};
+    use std::cell::RefCell;
     use std::path::{Path, PathBuf};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, S_FALSE, S_OK, WPARAM};
     use windows_sys::Win32::UI::Controls::{
@@ -171,7 +172,7 @@ mod win {
     }
 
     impl State {
-        fn status(&self) -> (String, bool) {
+        fn status(&mut self) -> (String, bool) {
             let cmd = registry::read_command(&self.root);
             let defaults = assoc::read_defaults(&self.root);
             let mut text = full_status(crate::VERSION, cmd.as_deref(), &defaults);
@@ -180,6 +181,9 @@ mod win {
                 text.push_str(&crate::update::offer_line(o));
             }
             let step = self.asked.and_then(|page| next_step(&defaults, page));
+            if step.is_none() {
+                self.asked = None; // done: a later change elsewhere is not this step again
+            }
             for n in self.error.iter().chain(&step) {
                 text.push_str("\n\n");
                 text.push_str(n);
@@ -256,8 +260,17 @@ mod win {
         _lparam: LPARAM,
         data: isize,
     ) -> HRESULT {
-        // SAFETY: `data` is the &mut State passed by show_main, alive for the whole dialog.
-        let state = unsafe { &mut *(data as *mut State) };
+        // SAFETY: `data` is the RefCell<State> passed by show_main, alive for the whole dialog.
+        let cell = unsafe { &*(data as *const RefCell<State>) };
+        let id = wparam as i32;
+        if msg == TDN_BUTTON_CLICKED && ![ID_REGISTER, ID_UNREGISTER, ID_SETTINGS, ID_DOWNLOAD].contains(&id) {
+            return S_OK; // Close, or Esc / the title bar's X (IDCANCEL): always, even while busy
+        }
+        // Opening Settings or the browser can pump messages, so the timer or a
+        // second click may arrive inside an action: they are dropped.
+        let Ok(mut state) = cell.try_borrow_mut() else {
+            return if msg == TDN_BUTTON_CLICKED { S_FALSE } else { S_OK };
+        };
         match msg {
             TDN_CREATED => {
                 set_window_icon(hwnd);
@@ -272,7 +285,7 @@ mod win {
                 }
                 S_OK
             }
-            TDN_BUTTON_CLICKED => match wparam as i32 {
+            TDN_BUTTON_CLICKED => match id {
                 ID_REGISTER => {
                     state.register(hwnd);
                     state.refresh(hwnd);
@@ -300,12 +313,16 @@ mod win {
                 }
                 ID_SETTINGS => {
                     let page = assoc::open_settings(&state.root, hwnd);
-                    // The next step, when one is shown, names the page now open.
-                    state.asked = state.asked.map(|_| page);
+                    state.error = None;
+                    // A next step already shown names the page now open; a
+                    // failure is always said.
+                    if state.asked.is_some() || page == SettingsPage::Failed {
+                        state.asked = Some(page);
+                    }
                     state.refresh(hwnd);
                     S_FALSE
                 }
-                _ => S_OK, // Close, or Esc / the title bar's X (IDCANCEL)
+                _ => S_OK,
             },
             _ => S_OK,
         }
@@ -343,11 +360,13 @@ mod win {
         cfg.pButtons = buttons.as_ptr();
         cfg.nDefaultButton = ID_CLOSE;
         cfg.pfCallback = Some(callback);
-        cfg.lpCallbackData = &mut state as *mut State as isize;
+        let state = RefCell::new(state);
+        cfg.lpCallbackData = &state as *const RefCell<State> as isize;
         // SAFETY: every pointer in cfg refers to locals that outlive this call.
         unsafe {
             TaskDialogIndirect(&cfg, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
         }
+        let state = state.into_inner();
         if state.chosen_install {
             if let Some(o) = &state.offer {
                 crate::update_dialog::install(exe, &o.version, &o.url);

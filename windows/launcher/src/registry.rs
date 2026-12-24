@@ -12,7 +12,8 @@
 //!   not make Windows use the class default, and lost the choice.
 //!
 //! Unregister removes the app and clears the class default whatever it points
-//! at, plus `UserChoice` / `UserChoiceLatest`, so Windows asks which app to use.
+//! at, plus `UserChoice` / `UserChoiceLatest`: Windows then asks, or uses another
+//! registered app.
 //!
 //! v3.25.0: `register_app` also writes two Explorer right-click verbs, 「用 md2doc
 //! 開啟」 and 「用 md2doc 轉成 PDF」, under `SystemFileAssociations\<ext>\shell`.
