@@ -18374,8 +18374,15 @@ check('blank rows: ＋ on the next paragraph right after Enter keeps the empty l
 check('blank rows: a failed render writes nothing and keeps the caret', DESKTOP, async (page, boot) => {
   await caretIn(page, 'Alpha.', 6);
   await page.keyboard.press('Enter'); await renderIdle(page);
-  await page.route('**/api/render', (r) => r.fulfill({ status: 500, body: '{}' }));
+  // A page too busy to have taken page.route() up yet sends its next request
+  // straight to the server, and Playwright reports no request at all (CI,
+  // PR #158): the route is seen to answer before the Enter it is there for.
+  let hits = 0;
+  await page.route('**/api/render', (r) => { hits++; return r.fulfill({ status: 500, body: '{}' }); });
+  await until(async () => { await page.evaluate(() => fetch('/api/render').then(() => {}, () => {})); return hits; }, (n) => n > 0);
+  const before = hits;
   await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(hits - before, 1, 'guard: the Enter asked for one render, and it failed');
   await page.unroute('**/api/render');
   await page.keyboard.type('k');
   assert.strictEqual(await saveAndRead(page, boot), BASE_MD.replace('Alpha.\n', 'Alpha.\n\nk\n'));
