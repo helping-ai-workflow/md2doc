@@ -13870,7 +13870,7 @@ check('v3400 caption: a table\'s goes in a 表 N： paragraph above it, a diagra
   assert.strictEqual(await saveAndRead(page, boot), CAP4_MD.replace('| Bit |', '表 1：Control\n\n| Bit |').replace('```\n\nOmega', '```\n\n圖 2：Clock tree\n\nOmega'));
   const caps = await page.evaluate(() => [...document.querySelectorAll('.content p.md-caption')].map((p) => [p.textContent,
     p.classList.contains('md-caption-above') ? 'above' : p.classList.contains('md-caption-below') ? 'below' : '?', getComputedStyle(p).textAlign, getComputedStyle(p).fontSize]));
-  assert.deepStrictEqual(caps, [['表 1：Control', 'above', 'center', '13px'], ['圖 2：Clock tree', 'below', 'center', '13px']], 'the image caption\'s look');
+  assert.deepStrictEqual(caps, [['表 1：Control', 'above', 'left', '13px'], ['圖 2：Clock tree', 'below', 'center', '13px']], 'the image caption\'s look; a table\'s at its left edge (v3.43.1)');
 }, CAP4_OPTS);
 check('v3400 caption: Esc or leaving it empty writes nothing; there is no 略過 anywhere', DESKTOP, async (page, boot) => {
   await cap4Press(page, '圖 2：');
@@ -13911,7 +13911,7 @@ const capHint = (page) => page.evaluate(() => {
     const g = document.createRange(); g.selectNodeContents(n);
     for (const r of g.getClientRects()) add(n.data.slice(0, 12), r);
   }
-  for (const o of document.querySelectorAll('.ed-cap-slot')) if (o !== s && getComputedStyle(o).opacity !== '0') add(o.getAttribute('data-prefix'), o.getBoundingClientRect());
+  for (const o of document.querySelectorAll('.ed-cap-slot')) if (o !== s) add(o.getAttribute('data-prefix'), o.getBoundingClientRect());
   return { on: s.getAttribute('data-prefix'), lines: Math.round(h / (parseFloat(st.fontSize) * 1.5)), under };
 });
 check('v3400 caption: the key hint has nothing drawn under it, a figure right above a table or a list beside either', DESKTOP, async (page, boot) => {
@@ -13920,13 +13920,30 @@ check('v3400 caption: the key hint has nothing drawn under it, a figure right ab
     assert.deepStrictEqual(await capHint(page), { on: p, lines: 1, under: [] });
     await page.keyboard.press('Escape'); await quiet(page);
   }
-  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-cap-slot')].map((s) => getComputedStyle(s).opacity !== '0')), [true, true, true, true], 'every placeholder is back');
-  // The table's placeholder, out of sight while the figure's is open, still takes a press.
+  // From one placeholder straight to the one under it.
   await cap4Press(page, '圖 1：'); await cap4Press(page, '表 1：');
   assert.strictEqual((await capHint(page)).on, '表 1：');
   await page.keyboard.type('Regs'); await page.keyboard.press('Enter'); await renderIdle(page);
   assert.ok((await saveAndRead(page, boot)).includes('\n\n表 1：Regs\n\n| A |'));
 }, { md: '# D\n\n![](assets/a.png)\n\n| A |\n|---|\n| 1 |\n\nMid.\n\n```dot\ndigraph { a -> b }\n```\n\n- one\n- two\n\n| B |\n|---|\n| 2 |\n', assets: { 'assets/a.png': Buffer.from(PNG_1PX, 'base64') } });
+// v3.43.1 (owner choice A): a table's caption starts at the table's left edge,
+// a figure's stays centred, and the two back to back are 30px apart, as
+// captions and as placeholders, on the edit page and in the reader.
+const CAP_ADJ_MD = '![](assets/a.png "圖 1：甲")\n\n表 1：乙\n\n| A |\n|---|\n| 1 |\n\n```dot\ndigraph { a -> b }\n```\n\n圖 2：丙\n\n表 2：丁\n\n| B |\n|---|\n| 2 |\n\n```dot\ndigraph { c -> d }\n```\n\n| C |\n|---|\n| 3 |\n';
+const capPairs = (page) => page.evaluate(() => {
+  const figs = [...document.querySelectorAll('.md-figcaption, figcaption, .md-caption-below, .ed-block[data-cap="fig"] > .ed-cap-slot')];
+  const tabs = [...document.querySelectorAll('.md-caption-above, .ed-block[data-cap="tab"] > .ed-cap-slot')];
+  const tables = [...document.querySelectorAll('.content table')];
+  return tabs.map((t, i) => { const r = t.getBoundingClientRect();
+    return [Math.round(r.top - figs[i].getBoundingClientRect().bottom), getComputedStyle(figs[i]).textAlign, getComputedStyle(t).textAlign, Math.round(r.left - tables[i].getBoundingClientRect().left)]; });
+});
+check('v3400 caption: a table\'s starts at its left edge, 30px below a figure\'s, as captions and as placeholders', DESKTOP, async (page, boot) => {
+  await renderIdle(page);
+  assert.deepStrictEqual(await capPairs(page), [[30, 'center', 'left', 0], [30, 'center', 'left', 0], [30, 'center', 'left', 0]]);
+  const html = (await require('../lib/md2doc.js').renderMarkdown(CAP_ADJ_MD, boot.mdPath, {})).html;
+  await page.setContent(html); await quiet(page);
+  assert.deepStrictEqual((await capPairs(page)).slice(0, 2), [[30, 'center', 'left', 0], [30, 'center', 'left', 0]], 'the reader');
+}, { md: CAP_ADJ_MD, assets: { 'assets/a.png': PNG_160 } });
 check('v3400 caption: alt text, a diagram\'s own title or an existing caption paragraph means no placeholder', DESKTOP, async (page) => {
   assert.deepStrictEqual(await cap4State(page), { slots: [], status: null });
 }, { md: '# D\n\n![chip](assets/a.png)\n\n```dot\ndigraph { label="t"; a -> b }\n```\n\n表 1：x\n\n| A |\n|---|\n| 1 |\n\n```dot\ndigraph { c -> d }\n```\n\n圖 3：y\n', assets: { 'assets/a.png': PNG_160 } });
