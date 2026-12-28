@@ -3,6 +3,14 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.42.2 — 2026-12-28
+
+### Fixed
+
+- 圖片、draw.io 與 Visio 的「MD 原始碼」框和圖一樣窄（小圖只有 272px）；現在和其他區塊一樣，與頁面同寬。
+- 插入圖片、draw.io 或 Visio 時，選的檔案若已在 `.md` 所在資料夾（含子資料夾）裡，文件直接指向那個檔案。
+  以前一律複製到 `assets/`，從 `assets/` 選也會多出一份 `-2`。在別處的檔案仍複製到 `assets/`。
+
 ## v3.42.1 — 2026-12-24
 
 ### Fixed

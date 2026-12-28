@@ -94,4 +94,11 @@ CLI entry point: `bin/md2doc.js`. Shells out to `lib/md2doc.js` once per input, 
 output of that input (`node lib/md2doc.js in.md out.html out.pdf --list-outputs`; one render, the PDF
 printed in the render's own browser; before v3.23.0 it was once per `(input, format)` pair).
 
+**A picked file that is already in the folder is referenced, not copied (v3.42.2).** The browser never tells the page a
+file's path, so `POST /api/asset` looks for the same bytes under the document's folder (`lib/editor/find-asset.js`, breadth
+first, `assets/` first, bounded in entries and time; hidden folders, `node_modules` and links skipped) and answers
+`{ path, reused: true }`. A reused file leaves `writtenAssets`, so `DELETE /api/asset` cannot take it back. The draw.io starter
+sends `fresh: true` (two untouched starters are byte-equal and must stay two files). Tests that upload a picture beside an
+equal one use `PNG_160_NEW`.
+
 Tests live in `test/` — `md2doc.test.js` (renderer), `images.test.js` (image assets), `scroll-anchor.test.js` (zoom/resize reading position), `lightbox.test.js` (diagram popup), `cli.test.js`, `code-operator.test.js`, `highlight.test.js` (syntax colour), `code-edit.test.js` (the in-place code edit's pure core, `lib/editor/code-edit.js`), `theme-runtime.test.js` (`lib/theme/runtime.js` in a vm: the order of Mermaid renders on its serial chain); mostly regex assertions against rendered HTML. `editor-click.test.js` is the edit page's click-through check (Playwright, Chromium + WebKit, part of `test:browser`; the two IME checks run in Chromium only, `opts.engines`, because they drive composition through CDP); `wave-canvas.test.js` checks the wave editor's engine canvas the same way (also `test:browser` only — CI's `test` job installs no browsers). Run with `npm test`; a new file must be added to the `test` script in `package.json`.

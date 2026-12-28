@@ -10414,6 +10414,9 @@ const PNG_160 = (() => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 })();
 const IMG_MD = '# D\n\nAlpha.\n\n![chip top](assets/a.png "T")\n\nOmega.\n';
+// The same picture in other bytes: a picked file that already lies in the folder
+// byte for byte is referenced, not uploaded (v3.42.2).
+const PNG_160_NEW = Buffer.concat([Buffer.from(PNG_160, 'base64'), Buffer.from([0])]).toString('base64');
 const IMG_OPTS = { md: IMG_MD, assets: { 'assets/a.png': PNG_160 } };
 const IMG_SEL = '.content .ed-block[data-block-type="paragraph"] img';
 const imgTbState = (page) => page.evaluate(() => {
@@ -10547,7 +10550,7 @@ check('image-toolbar: 替換 rewrites only the path and keeps alt and title', DE
   await hoverImg(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
   assert.strictEqual(chooser.isMultiple(), false, 'a single-file picker');
-  await pickImage(page, chooser, PNG_160);
+  await pickImage(page, chooser, PNG_160_NEW);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![chip top](assets/dot.png "T")\n\nOmega.\n');
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), IMG_MD, 'one Ctrl+Z restores the path');
@@ -10580,7 +10583,7 @@ check('image-toolbar: 替換 across a render that moved the block ids replaces t
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('New.');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nNew.\n\n![one](assets/a.png)\n\n![two](assets/b.png)\n\nOmega.\n',
     'guard: a paragraph landed above both pictures while the dialog was open');
-  await pickImage(page, chooser, PNG_160);
+  await pickImage(page, chooser, PNG_160_NEW);
   assert.strictEqual(await imgConflictText(page), '', 'no notice, no error');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nNew.\n\n![one](assets/a.png)\n\n![two](assets/dot.png)\n\nOmega.\n');
 }, { md: IMG2_MD, assets: IMG2_ASSETS });
@@ -10594,7 +10597,7 @@ check('image-toolbar: 替換 refuses, uploading nothing, when the picture cannot
   await page.locator(IMG_SEL).nth(1).hover(); await quiet(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
   assert.strictEqual(await page.evaluate(() => window.__edTestForceRerender()), true, 'guard: the forced render ran');
-  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160, 'base64') });
+  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160_NEW, 'base64') });
   await quiet(page); await renderIdle(page);
   const notice = await imgConflictText(page);
   assert.ok(notice.indexOf('文件已更新，請重試這個操作') !== -1, 'the retry notice: ' + JSON.stringify(notice));
@@ -10634,14 +10637,14 @@ const dropPngOn = (page, selector, b64) => page.evaluate(({ sel, b64 }) => {
 }, { sel: selector, b64 });
 check('image-drop: a PNG dropped on an image replaces its path', DESKTOP, async (page, boot) => {
   const before = await blockList(page);
-  await uploadThenRender(page, 'dot', () => dropPngOn(page, IMG_SEL, PNG_160));
+  await uploadThenRender(page, 'dot', () => dropPngOn(page, IMG_SEL, PNG_160_NEW));
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![chip top](assets/dot.png "T")\n\nOmega.\n');
   assert.strictEqual((await blockList(page)).length, before.length, 'block count unchanged');
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), IMG_MD, 'one Ctrl+Z restores the path');
 }, IMG_OPTS);
 check('image-drop: a PNG dropped on a paragraph still inserts below it', DESKTOP, async (page, boot) => {
-  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160));
+  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160_NEW));
   const disk = await saveAndRead(page, boot);
   assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\n!\[chip top\]\(assets\/a\.png "T"\)\n\nOmega\.\n$/.test(disk), 'file: ' + JSON.stringify(disk));
 }, IMG_OPTS);
@@ -11149,7 +11152,7 @@ check('v3173 A4: a replace refused during the upload leaves no file in assets/',
   await hoverImg(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
   const posted = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/asset' && r.request().method() === 'POST');
-  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160, 'base64') });
+  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160_NEW, 'base64') });
   // While the upload is held, the picture's own paragraph changes.
   await wait(300);
   await openAlt(page);
@@ -11918,7 +11921,7 @@ check('v3173 B2: a text drop from outside the editor is left to the browser', DE
 check('v3173 B2: after a whole bold word moves, a PNG file dropped on a paragraph is still inserted', DESKTOP, async (page, boot) => {
   await selectInSurface(page, 'Alpha bravo charlie.', 6, 11);
   await dragSelectionTo(page, SURFACE_SEL, 'Omega delta.', 7);
-  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160));
+  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160_NEW));
   assert.strictEqual(await shownNotice(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), 'Alpha  charlie.\n\n![](assets/dot.png)\n\nOmega d**bravo**elta.\n');
 }, { md: 'Alpha **bravo** charlie.\n\nOmega delta.\n' });
@@ -12800,7 +12803,7 @@ async function d4Fire(page, steps) {
       const el = where === 'img' ? img : para; const B = where === 'img' ? R : P;
       el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true, clientX: B.left + 5, clientY: B.top + 5 }));
     }
-  }, { steps, png: PNG_1PX });
+  }, { steps, png: PNG_160_NEW });
 }
 check('v3174 D4: an in-page image drag carrying Files is refused, not uploaded', DESKTOP, async (page, boot) => {
   const assetsDir = path.join(path.dirname(boot.mdPath), 'assets');
@@ -17955,6 +17958,43 @@ check('drawing block: ⠿ stands on a draw.io / Visio drawing as on a picture, w
   assert.deepStrictEqual(seen.visio, seen.pic);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), DRAWING_MD, 'the file is as it was');
 }, { md: DRAWING_MD, assets: DRAWING_ASSETS });
+
+// v3.42.2: a picture's block is as wide as the picture, and so was its MD
+// 原始碼 box (272px for a small drawing). The box is as wide as a paragraph's.
+check('raw box: a picture, a drawing and a captioned picture open it as wide as a paragraph does', DESKTOP, async (page) => {
+  const width = async (n) => {
+    const id = await page.evaluate((i) => document.querySelectorAll('.content > .ed-block[data-block-id]')[i].dataset.blockId, n);
+    const box = page.locator('.ed-block[data-block-id="' + id + '"]');
+    await box.scrollIntoViewIfNeeded(); await box.hover(); await quiet(page);
+    await box.locator('.ed-handle').click();
+    await page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent.trim() === 'MD 原始碼').click());
+    await page.waitForSelector('textarea.ed-raw');
+    const w = await page.evaluate(() => Math.round(document.querySelector('textarea.ed-raw').getBoundingClientRect().width));
+    await page.keyboard.press('Escape'); await renderIdle(page); await quiet(page);
+    return w;
+  };
+  const seen = [];
+  for (let i = 1; i <= 6; i++) seen.push(await width(i));
+  assert.ok(seen[0] > 600, 'the paragraph\'s own box ' + seen);
+  assert.deepStrictEqual(seen, seen.map(() => seen[0]), 'paragraph, picture, captioned picture, draw.io, captioned draw.io, Visio');
+}, { md: '# D\n\nAlpha.\n\n![](assets/a.png)\n\n![x](assets/a.png "cap")\n\n![](assets/d.drawio)\n\n![x](assets/d.drawio "cap")\n\n![](assets/v.vsdx)\n\nend\n',
+  assets: DRAWING_ASSETS });
+
+// v3.42.2: the picked file already lies under the document's folder.
+check('insert: a file that is already in the folder is referenced where it is, not copied', DESKTOP, async (page, boot) => {
+  const dir = path.dirname(boot.mdPath);
+  const put = async (rel) => {
+    await focusSurface(page, 'Alpha.', 6);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.ed-toolbar [data-ed-tb="image"]')]);
+    const done = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/render');
+    await chooser.setFiles(path.join(dir, rel));
+    await done; await renderIdle(page); await quiet(page);
+  };
+  await put('assets/v.vsdx');
+  await put('fig/clk tree.png');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![](fig/clk%20tree.png)\n\n![](assets/v.vsdx)\n\nOmega.\n');
+  assert.deepStrictEqual([fs.readdirSync(path.join(dir, 'assets')), fs.readdirSync(path.join(dir, 'fig'))], [['v.vsdx'], ['clk tree.png']]);
+}, { md: BASE_MD, assets: { 'assets/v.vsdx': DRAWING_ASSETS['assets/v.vsdx'], 'fig/clk tree.png': PNG_160 } });
 
 // v3.42.0: 「分頁」 on a drawing (approved preview EfZP87M4r3Y42XKexGWVqV).
 const { makeVsdx: sheetVsdx } = require('./tools/make-vsdx.js');

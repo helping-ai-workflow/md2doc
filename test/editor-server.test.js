@@ -1078,6 +1078,47 @@ function assertNoAutoCloseFor(server, ms) {
     console.log('server: /api/asset accepts drawio .drawio/.xml and Visio .vsdx by content, refuses the rest — OK');
   }
 
+  // v3.42.2: bytes that already lie under the document's folder are answered
+  // with that file's own path; nothing is written, and DELETE cannot take it.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-asset-same-'));
+    const mdPath = path.join(dir, 'doc.md');
+    fs.writeFileSync(mdPath, '# D\n', 'utf8');
+    const X = '<mxfile><diagram name="Page-1"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>';
+    const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+    put('fig/deep/arch.drawio', X);
+    put('.hidden/h.drawio', X + '<!--h-->');
+    put('node_modules/n.drawio', X + '<!--n-->');
+    const srv = await createEditorServer({ files: [mdPath], clientJs: '' });
+    const post = async (name, text, extra) => {
+      const r = await req(srv.port, 'POST', '/api/asset', Object.assign({ fileId: 0, mime: '', name, data: Buffer.from(text).toString('base64') }, extra));
+      assert.strictEqual(r.status, 200, r.body);
+      const j = JSON.parse(r.body);
+      return [j.path, j.reused === true];
+    };
+    try {
+      assert.deepStrictEqual(await post('arch.drawio', X), ['fig/deep/arch.drawio', true], 'below the folder, wherever');
+      assert.ok(!fs.existsSync(path.join(dir, 'assets')), 'nothing written, no assets/ made');
+      put('fig/other.drawio', X);
+      assert.deepStrictEqual(await post('arch.drawio', X), ['fig/deep/arch.drawio', true], 'the picked name wins over a nearer copy');
+      assert.deepStrictEqual(await post('arch.drawio', X + '\n'), ['assets/arch.drawio', false], 'same name, other bytes: a new file');
+      assert.deepStrictEqual(await post('arch.xml', X), ['assets/arch.xml', false], 'another format is another file');
+      assert.deepStrictEqual(await post('h.drawio', X + '<!--h-->'), ['assets/h.drawio', false], 'hidden folders are not entered');
+      assert.deepStrictEqual(await post('n.drawio', X + '<!--n-->'), ['assets/n.drawio', false], 'nor node_modules');
+      assert.deepStrictEqual(await post('arch.drawio', X, { fresh: true }), ['assets/arch-2.drawio', false], 'a new diagram is a file of its own');
+      // Uploaded here, then referenced a second time: no longer an orphan.
+      assert.deepStrictEqual(await post('h.drawio', X + '<!--h-->'), ['assets/h.drawio', true]);
+      const del = await req(srv.port, 'DELETE', '/api/asset?path=' + encodeURIComponent('assets/h.drawio'), null, { headers: { 'content-type': 'application/json' } });
+      assert.strictEqual(del.status, 404, 'a file two places point at is not taken back');
+      assert.ok(fs.existsSync(path.join(dir, 'assets', 'h.drawio')));
+      const { findSameFile } = require('../lib/editor/find-asset.js');
+      assert.strictEqual(findSameFile(dir, Buffer.from(X), 'arch.drawio', '.drawio', { maxEntries: 1 }), null, 'past its bound it gives up');
+    } finally {
+      srv.close();
+    }
+    console.log('server: /api/asset references a file already in the folder instead of copying it — OK');
+  }
+
   // ==========================================================================
   // Liveness via a real connection (GET /api/alive), replacing the idle
   // timer as the signal that a browser tab is still open. A backgrounded
