@@ -4889,8 +4889,10 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const fileText1 = fs.readFileSync(mdPath, 'utf8');
       assert.strictEqual(fileBefore.split('First paragraph.').length, 2,
         'fixture sanity: "First paragraph." appears exactly once on disk');
-      assert.strictEqual(fileText1, fileBefore.replace('First paragraph.', 'WYSIWYG-EDITED-TEXT'),
-        'WYSIWYG: Enter-commit + save writes exactly the edited line; the transient writes nothing');
+      // MIGRATED by v3.43.0: and the empty line the Enter opened, as one more
+      // blank line.
+      assert.strictEqual(fileText1, fileBefore.replace('First paragraph.\n', 'WYSIWYG-EDITED-TEXT\n\n'),
+        'WYSIWYG: Enter-commit + save writes the edited line and the empty line below it, nothing else');
 
       await page.close();
       console.log('wysiwyg: Enter at the end of an edited paragraph commits it and opens an empty paragraph below — OK');
@@ -5526,6 +5528,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const sel2 = await paragraphSelByText(page, 'Burst undo target');
       const editEl2 = sel2 + ' > *';
       await openWysiwyg(page, sel2);
+      await settleEditor(page); // the click wrote the Enter's empty line (v3.43.0)
       // HARDENED (v3.1.0, controller Ruling 23): ONE synthetic `input`, not
       // nine keystrokes. createBurstHistory()'s noteTyping() snaps the text as
       // it stands whenever the gap since the previous keystroke has reached
@@ -5583,6 +5586,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // Second Ctrl+Z: local history is now exhausted (back to snapshot 0,
       // nothing pending) -> commits the burst (a no-op, unchanged) then
       // cascades to the document-level undo() stack, reverting EDIT-ONE.
+      await page.keyboard.down('Control');
+      await page.keyboard.press('KeyZ');
+      await page.keyboard.up('Control');
+      await settleEditor(page);
+      // MIGRATED by v3.43.0: the empty line the Enter opened was written as a
+      // blank row when the caret left it, an op of its own newer than EDIT-ONE.
       await page.keyboard.down('Control');
       await page.keyboard.press('KeyZ');
       await page.keyboard.up('Control');
@@ -10193,11 +10202,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.strictEqual(
           await page.evaluate(() => document.querySelectorAll('.ed-block[data-ed-transient]').length), 1,
           'the press leaves exactly one transient paragraph');
-        assert.strictEqual(await saveAndRead(page, lmdPath), '# List doc\n\n- alpha\n',
-          'ONE op on disk: the removal; the transient wrote nothing (the save keeps it: focus is inside)');
+        assert.strictEqual(await saveAndRead(page, lmdPath), '# List doc\n\n- alpha\n\n\n',
+          'the removal, and the empty line the caret is in (v3.43.0: a save writes it as a blank row)');
 
-        // Ctrl+Z #1: the transient is still empty, so this takes it away and
-        // pops nothing — the li removal is NOT reverted with it.
+        // Ctrl+Z #1 takes that row away, and only it: the li removal is NOT
+        // reverted with it.
         await page.keyboard.down('Control');
         await page.keyboard.press('KeyZ');
         await page.keyboard.up('Control');
@@ -10208,7 +10217,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.strictEqual(await runShapeOf(page, list0), '0:alpha',
           'Ctrl+Z #1 must remove ONLY the provisional paragraph — the li removal stays applied');
         assert.strictEqual(await saveAndRead(page, lmdPath), '# List doc\n\n- alpha\n',
-          'Ctrl+Z #1 popped no op: the file still holds the removal');
+          'Ctrl+Z #1 popped the row alone: the file still holds the removal');
 
         // Ctrl+Z #2: the first press that pops the undo stack — the emptied
         // li comes back.
@@ -12060,9 +12069,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         );
 
         const fileText = await saveAndRead(page, lmdPath);
-        assert.strictEqual(fileText, '# Doc\n\nTrailer',
-          'removing the only item of a one-item list must delete the whole block and absorb ' +
-          'exactly one blank separator, got:\n' + JSON.stringify(fileText));
+        // MIGRATED by v3.43.0: the empty line that took the item's place is
+        // kept by the save.
+        assert.strictEqual(fileText, '# Doc\n\n\nTrailer',
+          'removing the only item of a one-item list must delete the whole block, one empty ' +
+          'line in its place, got:\n' + JSON.stringify(fileText));
 
         // Follow-up edit after the removal: the trailing paragraph must
         // still be reachable and commit to the right place — proof the
@@ -12077,7 +12088,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           { timeout: 5000 }
         );
         const fileText2 = await saveAndRead(page, lmdPath);
-        assert.strictEqual(fileText2, '# Doc\n\nTrailer EDITED',
+        assert.strictEqual(fileText2, '# Doc\n\n\nTrailer EDITED',
           'a follow-up edit after the block-removal commit must still land in the right place, got:\n' +
           JSON.stringify(fileText2));
 
@@ -15320,8 +15331,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         }), true, 'and it has the caret');
         assert.strictEqual(fs.readFileSync(gmdPath, 'utf8'), rows.join('\n'),
           'nothing saved yet (fixture sanity for the byte checks below)');
-        assert.strictEqual(await saveAndRead(page, gmdPath), '# D\n\n- - b\n',
-          'before typing: the li removal (one op) stands and the transient wrote nothing');
+        assert.strictEqual(await saveAndRead(page, gmdPath), '# D\n\n- - b\n\n\n',
+          'before typing: the li removal (one op) stands, and the save keeps the empty line the caret is in (v3.43.0)');
         await page.keyboard.type('GHOST');
         await settleEditor(page);
         const after = await saveAndRead(page, gmdPath);
@@ -19330,7 +19341,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           await settleEditor(page);
 
           const after = await saveAndRead(page, mdPath);
-          assert.strictEqual(after, '# Doc\n\nlpha\n\nbravo\n',
+          // MIGRATED by v3.43.0: the Enter at the paragraph's start puts a
+          // blank row above it, which the file keeps.
+          assert.strictEqual(after, '# Doc\n\n\nlpha\n\nbravo\n',
             'Delete at the caret removes ONE CHARACTER — the burst short-circuit above the '
             + 'new branch keeps every key on an armed surface belonging to that surface. A '
             + 'branch ordered above it deletes the whole block instead, giving '
