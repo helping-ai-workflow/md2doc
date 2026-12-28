@@ -17996,6 +17996,229 @@ check('insert: a file that is already in the folder is referenced where it is, n
   assert.deepStrictEqual([fs.readdirSync(path.join(dir, 'assets')), fs.readdirSync(path.join(dir, 'fig'))], [['v.vsdx'], ['clk tree.png']]);
 }, { md: BASE_MD, assets: { 'assets/v.vsdx': DRAWING_ASSETS['assets/v.vsdx'], 'fig/clk tree.png': PNG_160 } });
 
+// ── v3.43.0: blank lines are rows (owner decision A, 「A，notion like」) ─────
+// A document is read as its rows: '_' an empty one, the text of any other;
+// `at` is the row the caret is in.
+const rowState = (page) => page.evaluate(() => {
+  const els = [...document.querySelectorAll('.content > .ed-block')];
+  const a = document.activeElement;
+  const text = (e) => { const c = e.cloneNode(true); c.querySelectorAll('button').forEach((b) => b.remove()); return c.textContent.trim() || '_'; };
+  return { rows: els.map(text).join(' '), at: els.findIndex((e) => e.contains(a)),
+    grips: els.every((e) => !!e.querySelector(':scope > .ed-handle') && !!e.querySelector(':scope > .ed-insert')) };
+});
+const rowsAre = async (page, rows, at, msg) => {
+  await renderIdle(page); await quiet(page);
+  const s = await rowState(page);
+  assert.deepStrictEqual([s.rows, s.at, s.grips], [rows, at, true], msg);
+};
+const rowBlock = (page, i) => page.locator('.content > .ed-block').nth(i);
+const rowGrip = async (page, i, sel) => { await page.mouse.move(5, 5); await rowBlock(page, i).hover(); await rowBlock(page, i).locator(':scope > ' + sel).click(); await quiet(page); };
+const pressDrawn = async (page, key) => { await page.keyboard.press(key); await renderIdle(page); await quiet(page); };
+
+// A click, then the offset: leaving an empty line writes it, and that render
+// may replace the element the click landed on.
+const caretIn = async (page, text, offset) => {
+  await page.locator('.content .ed-wys-armed').filter({ hasText: text }).first().click();
+  await renderIdle(page); await quiet(page);
+  assert.ok(await page.evaluate(([t, off]) => {
+    const s = document.activeElement;
+    if (s.textContent !== t) return false;
+    getSelection().setBaseAndExtent(s.firstChild, off, s.firstChild, off);
+    return true;
+  }, [text, offset]), 'the click left the caret in ' + text);
+};
+
+check('blank rows: Enter in an empty line adds one, each has ＋ and ⠿, and they stay in the file', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ Omega.', 2, 'the first Enter opens an empty line');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD, 'nothing is saved by it');
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ _ Omega.', 3, 'the second adds another');
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ _ _ Omega.', 4);
+  await page.keyboard.type('W');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nW\n\nOmega.\n', 'typed in the third, two above it');
+  await page.reload(); await page.waitForSelector('.ed-wys-armed'); await quiet(page);
+  await rowsAre(page, 'D Alpha. _ _ W Omega.', -1, 'still there when the file is opened again');
+}, { md: BASE_MD });
+
+check('blank rows: keys typed right after Enter are not lost', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+  await page.keyboard.type('abc');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nabc\n\nOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: an empty line Enter made stays when it is left, one ＋ made does not', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter');
+  await caretIn(page, 'Omega.', 6);
+  await rowsAre(page, 'D Alpha. _ Omega.', 3);
+  await rowGrip(page, 1, '.ed-insert');
+  await page.keyboard.press('Escape');
+  await caretIn(page, 'Omega.', 6);
+  await rowsAre(page, 'D Alpha. _ Omega.', 3, 'the menu was dismissed: no line');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: Ctrl+S with the caret in a new empty line writes it', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Omega.', 6);
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n\n\n');
+  await rowsAre(page, 'D Alpha. Omega. _', 3, 'the caret stays in it');
+  await page.keyboard.type('Z');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n\nZ\n');
+}, { md: BASE_MD });
+
+check('blank rows: Enter at a paragraph\'s start puts an empty line above it', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Omega.', 0);
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ Omega.', 3);
+  await pressDrawn(page, 'Enter');
+  await page.keyboard.type('X');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nXOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: an emptied paragraph is an empty line, and Enter there adds one', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
+  await caretIn(page, 'Omega.', 6);
+  await rowsAre(page, 'D _ Omega.', 2);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\nOmega.\n');
+  await page.keyboard.press('Control+z');
+  await rowsAre(page, 'D Alpha. Omega.', 2);
+  await caretIn(page, 'Alpha.', 6);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D _ _ Omega.', 2);
+}, { md: BASE_MD });
+
+check('blank rows: Backspace and Delete take one away, from inside and from either side', DESKTOP, async (page, boot) => {
+  await rowsAre(page, 'D Alpha. _ _ _ _ Omega. _', -1);
+  await rowBlock(page, 3).locator('p').click();
+  await pressDrawn(page, 'Backspace');
+  await rowsAre(page, 'D Alpha. _ _ _ Omega. _', 2, 'the caret goes to the line above');
+  await pressDrawn(page, 'Delete');
+  await rowsAre(page, 'D Alpha. _ _ Omega. _', 2, 'Delete: to the line that came up');
+  await caretIn(page, 'Omega.', 0);
+  await pressDrawn(page, 'Backspace');
+  await rowsAre(page, 'D Alpha. _ Omega. _', 3, 'Backspace at a paragraph\'s start eats the line above it');
+  await page.keyboard.type('x');
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.type('y');
+  await pressDrawn(page, 'Delete');
+  await rowsAre(page, 'D Alpha.y xOmega. _', 1);
+  await page.keyboard.type('z');
+  await rowBlock(page, 3).locator('p').click();
+  await pressDrawn(page, 'Backspace');
+  await rowsAre(page, 'D Alpha.yz xOmega.', 2);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.yz\n\nxOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\n\n\nOmega.\n\n\n' });
+
+check('blank rows: the arrows stop on them and Ctrl+Z takes an Enter back', DESKTOP, async (page) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('ArrowDown'); assert.strictEqual((await rowState(page)).at, 2);
+  await page.keyboard.press('ArrowDown'); assert.strictEqual((await rowState(page)).at, 3);
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ _ _ Omega.', 4);
+  await page.keyboard.press('Control+z');
+  await renderIdle(page); await quiet(page);
+  assert.strictEqual((await rowState(page)).rows, 'D Alpha. _ _ Omega.');
+  await caretIn(page, 'Omega.', 0);
+  await page.keyboard.press('ArrowUp'); assert.strictEqual((await rowState(page)).at, 3);
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n' });
+
+check('blank rows: ＋, "/", a shortcut and a toolbar button write in the empty line itself', DESKTOP, async (page, boot) => {
+  await rowGrip(page, 2, '.ed-insert');
+  await page.waitForSelector('.ed-slash-menu:not([hidden])');
+  await page.keyboard.type('標題 2'.slice(0, 2)); await page.keyboard.press('Escape');
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Backspace');
+  await rowBlock(page, 2).locator('p').click();
+  await page.keyboard.type('/quote'); await pressDrawn(page, 'Enter');
+  await page.keyboard.type('Q');
+  await caretIn(page, 'Alpha.', 6);
+  await rowsAre(page, 'D Alpha. Q _ _ Omega.', 1);
+  await rowBlock(page, 3).locator('p').click();
+  await page.keyboard.type('## '); await renderIdle(page); await page.keyboard.type('H');
+  await caretIn(page, 'Alpha.', 6);
+  await rowsAre(page, 'D Alpha. Q H _ Omega.', 1);
+  await rowBlock(page, 4).locator('p').click();
+  await pressToolbar(page, 'line'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n> Q\n\n## H\n\n---\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\n\nOmega.\n' });
+
+check('blank rows: ⠿ on an empty line: duplicate, move, delete, turn into a heading', DESKTOP, async (page, boot) => {
+  const pick = async (i, name) => { await rowGrip(page, i, '.ed-handle'); await page.locator('.ed-handle-menu-btn:visible', { hasText: name }).first().click(); await renderIdle(page); await quiet(page); };
+  await pick(2, '建立副本');
+  assert.strictEqual((await rowState(page)).rows, 'D Alpha. _ _ Omega.');
+  await pick(2, '上移');
+  assert.strictEqual((await rowState(page)).rows, 'D _ Alpha. _ Omega.');
+  await pick(3, '刪除');
+  assert.strictEqual((await rowState(page)).rows, 'D _ Alpha. Omega.');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\nAlpha.\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\nOmega.\n' });
+
+check('blank rows: ⠿ right after Enter, before anything is written, opens its menu', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter');
+  await rowGrip(page, 2, '.ed-handle'); await renderIdle(page); await quiet(page);
+  await page.locator('.ed-handle-menu-btn:visible', { hasText: '建立副本' }).first().click();
+  await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: drag a paragraph over them, and one of them over a paragraph', DESKTOP, async (page, boot) => {
+  const drag = async (from, to, below) => {
+    await page.mouse.move(5, 5); await rowBlock(page, from).hover();
+    const h = await rowBlock(page, from).locator(':scope > .ed-handle').boundingBox();
+    const t = await rowBlock(page, to).boundingBox();
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2); await page.mouse.down();
+    await page.mouse.move(h.x + 20, h.y + 20, { steps: 4 });
+    await page.mouse.move(t.x + 40, below ? t.y + t.height - 1 : t.y + 1, { steps: 8 });
+    await page.mouse.up(); await renderIdle(page); await quiet(page);
+  };
+  await drag(1, 4, false);
+  assert.strictEqual((await rowState(page)).rows, 'D _ _ Alpha. Omega.');
+  await drag(1, 4, false);
+  assert.strictEqual((await rowState(page)).rows, 'D _ Alpha. _ Omega.');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\nAlpha.\n\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n' });
+
+check('blank rows: a paste and a picture land in the empty line', DESKTOP, async (page, boot) => {
+  await rowBlock(page, 2).locator('p').click();
+  await page.evaluate(() => {
+    const d = new DataTransfer(); d.setData('text/plain', '## one\n\ntwo');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await renderIdle(page); await quiet(page);
+  await rowBlock(page, 4).locator('p').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.ed-toolbar [data-ed-tb="image"]')]);
+  const done = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/render');
+  await chooser.setFiles(path.join(path.dirname(boot.mdPath), 'assets/a.png'));
+  await done; await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n## one\n\ntwo\n\n![](assets/a.png)\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n', assets: { 'assets/a.png': PNG_160 } });
+
+check('blank rows: an empty file takes them, and Enter out of a list leaves one', DESKTOP, async (page, boot) => {
+  await page.locator('.content .ed-wys-armed').first().click();
+  await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter');
+  await rowsAre(page, '_ _ _', 2);
+  await page.keyboard.type('- a'); await renderIdle(page);
+  await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter');
+  await page.keyboard.type('E');
+  assert.strictEqual(await saveAndRead(page, boot), '\n\n- a\n\n\nE\n');
+}, { md: '' });
+
+check('blank rows: as high on the edit page as in the reader', DESKTOP, async (page) => {
+  const ed = await page.evaluate(() => { const y = (t) => [...document.querySelectorAll('.content p')].find((p) => p.textContent === t).getBoundingClientRect().top; return y('Omega.') - y('Alpha.'); });
+  const { html } = await require('../lib/md2doc.js').renderMarkdown('# D\n\nAlpha.\n\n\n\nOmega.\n', '/x/a.md', {});
+  await page.route('**/reader-copy', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+  await page.goto(new URL('/reader-copy', page.url()).href);
+  const rd = await page.evaluate(() => { const y = (t) => [...document.querySelectorAll('.content p')].find((p) => p.textContent === t).getBoundingClientRect().top; return y('Omega.') - y('Alpha.'); });
+  assert.ok(Math.abs(ed - rd) <= 1, 'edit ' + ed + ' vs reader ' + rd);
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n' });
+
 // v3.42.0: 「分頁」 on a drawing (approved preview EfZP87M4r3Y42XKexGWVqV).
 const { makeVsdx: sheetVsdx } = require('./tools/make-vsdx.js');
 const SHEET_VSDX = sheetVsdx([{ name: '總覽', text: 'ALPHA' }, { name: 'Clock Tree', text: 'BRAVO' }, { name: 'A', text: 'CHARLIE' }]).toString('base64');
