@@ -744,9 +744,30 @@ const seg = require('./tools/segments.js').create('editor-journey');
 // the two panel buttons (尋找與取代, 鍵盤快捷鍵: on with or without a block,
 // so counting them would lift every "collapsed bar" sentinel by two).
 
+// The first /api/render of a process loads the renderer: measured 270-435 ms on
+// an idle machine, about 5 ms from then on. Scenarios settle a commit with fixed
+// sleeps of a few hundred ms, so under test:parallel whichever scenario a shard
+// ran FIRST failed now and then (R2, then R1). One throw-away edit pays for the
+// load before any scenario does.
+async function warmUpRender() {
+  const ctx = await newPage('# Warm-up\n\nParagraph.\n');
+  const sel = '.ed-block[data-block-type="paragraph"] .ed-wys-armed';
+  await ctx.page.waitForSelector(sel);
+  const rendered = ctx.page.waitForResponse((r) => r.url().indexOf('/api/render') !== -1, { timeout: 30000 });
+  await ctx.page.evaluate((s) => {
+    const el = document.querySelector(s);
+    el.focus();
+    document.execCommand('insertText', false, 'x');
+    el.blur();
+  }, sel);
+  await (await rendered).text();
+  await ctx.page.close(); ctx.srv.close();
+}
+
 async function main() {
   await require('./tools/segments.js').forkOrRun(__filename, 'editor-journey');
   if (!seg.listing) browser = await puppeteer.launch({ args: ['--no-sandbox'] });
+  if (!seg.listing) await warmUpRender();
 
   // ── R1: ✕ in a raw source editor DISCARDS; v3.27.0 (4A): Esc APPLIES ──
   // Until v3.27.0 Esc was the discard, and the text typed was gone without a
@@ -1026,6 +1047,66 @@ async function main() {
       'R2: 衍生新 block 的提交只能發生一次，出現 ' + hits + ' 次:\n' + disk);
     await ctx.page.close(); ctx.srv.close();
     console.log('journey: raw-editor commit that spawns a block commits once — OK');
+  }
+
+  // ── v3.42.1: the box's own commit is still rendering ───────────────────
+  // The box stays open until its render lands. A save, a second Ctrl+Enter or
+  // a click elsewhere in that gap committed the same text AGAIN ("SPAWNED
+  // tail." twice in the file; 2 of 14 runs of the scenario above, at random).
+  // The render's answer is held here, so the gap is always there.
+  if (seg.scenario('raw-editor gesture during its own commit commits once')) {
+    const gestures = [
+      ['Ctrl+S', (page) => page.keyboard.press('KeyS'), true],
+      ['second Ctrl+Enter', (page) => page.keyboard.press('Enter'), true],
+      ['click elsewhere', (page) => page.click('.ed-block[data-block-type="paragraph"]'), false],
+    ];
+    for (const [name, act, ctrl] of gestures) {
+      const ctx = await newPage('# Doc\n\n```\ncode one\n```\n\nBravo paragraph.\n');
+      const sel = '.ed-block[data-block-type="code"]';
+      await ctx.page.hover(sel);
+      await pressClick(ctx.page, sel + ' .ed-handle', 80);
+      await ctx.page.waitForSelector('.ed-handle-menu-btn');
+      await ctx.page.evaluate(() => {
+        Array.from(document.querySelectorAll('.ed-handle-menu-btn'))
+          .find((x) => x.textContent.indexOf('原始碼') !== -1).click();
+      });
+      await ctx.page.waitForSelector('textarea.ed-raw');
+      await ctx.page.evaluate(() => {
+        const ta = document.querySelector('textarea.ed-raw');
+        ta.value = '```\ncode one\n```\n\nSPAWNED tail.';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        const real = window.fetch;
+        window.__heldRenders = [];
+        window.__holdRenders = true;
+        window.fetch = function (url) {
+          const go = () => real.apply(window, args);
+          const args = arguments;
+          if (!window.__holdRenders || String(url).indexOf('/api/render') === -1) return go();
+          return new Promise((resolve, reject) => {
+            window.__heldRenders.push(() => go().then(resolve, reject));
+          });
+        };
+      });
+      await ctx.page.keyboard.down('Control');
+      await ctx.page.keyboard.press('Enter');
+      await ctx.page.keyboard.up('Control');
+      await ctx.page.waitForFunction(() => window.__heldRenders.length === 1, { timeout: 5000 });
+      if (ctrl) await ctx.page.keyboard.down('Control');
+      await act(ctx.page);
+      if (ctrl) await ctx.page.keyboard.up('Control');
+      await new Promise((r) => setTimeout(r, 300));
+      await ctx.page.evaluate(() => {
+        window.__holdRenders = false;
+        window.__heldRenders.splice(0).forEach((go) => go());
+      });
+      await new Promise((r) => setTimeout(r, 900));
+      const disk = await saveAndRead(ctx);
+      assert.strictEqual(disk, '# Doc\n\n```\ncode one\n```\n\nSPAWNED tail.\n\nBravo paragraph.\n',
+        '套用還在重畫時的「' + name + '」不得把同一段再提交一次');
+      assert.strictEqual(ctx.errs.length, 0, name + '：不得有 pageerror: ' + ctx.errs.join(' | '));
+      await ctx.page.close(); ctx.srv.close();
+    }
+    console.log('journey: raw-editor gesture during its own commit commits once — OK');
   }
 
   // ── 轉換：B 態（無選取）必須還原焦點；A 態（有選取）必須不動 ──────────

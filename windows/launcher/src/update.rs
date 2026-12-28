@@ -98,17 +98,12 @@ pub fn current_offer(app_root: &Path, current: &str) -> Option<Offer> {
     offer_from_settings(&std::fs::read_to_string(file).ok()?, current)
 }
 
-/// The status line under the registration lines.
-pub fn offer_line(o: &Offer) -> String {
-    format!("有新版本：md2doc {}", o.version)
-}
-
 /// The command link: label, then its note (a command link draws the text
 /// after the first newline as its smaller second line). With `install` (the
 /// folder takes writes and nobody switched it off) it installs in place.
 pub fn offer_button(o: &Offer, install: bool) -> String {
     if install {
-        format!("更新到 {}\n下載、驗證後換進這個資料夾，你的文件和設定不受影響", o.version)
+        format!("更新到 {}\n安裝至本程式資料夾，覆蓋舊版本", o.version)
     } else {
         format!("下載新版 {}\n用瀏覽器下載 zip，解壓到新資料夾後打開裡面的 md2doc.exe", o.version)
     }
@@ -173,8 +168,7 @@ mod tests {
     #[test]
     fn texts() {
         let o = Offer { version: "3.32.0".into(), url: RELEASE_URL.into() };
-        assert_eq!(offer_line(&o), "有新版本：md2doc 3.32.0");
         assert_eq!(offer_button(&o, false), "下載新版 3.32.0\n用瀏覽器下載 zip，解壓到新資料夾後打開裡面的 md2doc.exe");
-        assert_eq!(offer_button(&o, true), "更新到 3.32.0\n下載、驗證後換進這個資料夾，你的文件和設定不受影響");
+        assert_eq!(offer_button(&o, true), "更新到 3.32.0\n安裝至本程式資料夾，覆蓋舊版本");
     }
 }

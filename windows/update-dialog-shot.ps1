@@ -98,7 +98,7 @@ try {
   $v = $cfg.version
 
   $proc = Start-Process -FilePath $cfg.exe -PassThru
-  $main = Wait-Dialog $proc "有新版本：md2doc $v" 20
+  $main = Wait-Dialog $proc "更新到 $v" 20
   Start-Sleep -Milliseconds 600
   Press-Link $main "更新到 $v"
 

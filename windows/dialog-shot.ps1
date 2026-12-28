@@ -2,21 +2,26 @@
 # owner's: windows.yml only), saves a screenshot, checks its command links
 # through UI Automation, then closes it with WM_CLOSE (the dialog's ✕ / Esc path).
 #
-#   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered|update|update-off>
+#   powershell -File windows/dialog-shot.ps1 <md2doc.exe> <out.png> <registered|unregistered|next-step|update|update-off>
 #
 # `update` (v3.33.0): a settings.json in a temporary MD2DOC_CONFIG_DIR holds an
 # update result the edit page would have kept (version 99.0.0), so the dialog
-# shows 有新版本 and its offer first (update.rs; it is never pressed). Since
+# shows its offer first (update.rs; it is never pressed). Since
 # v3.36.0 the offer is 更新到 99.0.0 (the exe's folder takes writes);
 # `update-off` sets MD2DOC_NO_AUTO_INSTALL=1, and the offer is the browser's
 # 下載新版 99.0.0 again.
 #
-# MD2DOC_REG_ROOT must be set: the dialog reads the registry test root, and
-# its buttons are never pressed here. Windows PowerShell 5.1 (UIAutomationClient).
+# `next-step` (v3.42.1): another program is the user's choice in the test root;
+# 啟用 md2doc is pressed, the dialog must say what is left to do, follow the
+# choice when it changes, then 停用 and 啟用 once more. Nothing in the window may
+# move meanwhile, and the test root never opens Settings.
+#
+# MD2DOC_REG_ROOT must be set: the dialog reads the registry test root. No
+# other button is pressed here. Windows PowerShell 5.1 (UIAutomationClient).
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
   [Parameter(Mandatory = $true)][string]$Out,
-  [Parameter(Mandatory = $true)][ValidateSet('registered', 'unregistered', 'update', 'update-off')][string]$State
+  [Parameter(Mandatory = $true)][ValidateSet('registered', 'unregistered', 'next-step', 'update', 'update-off')][string]$State
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:MD2DOC_REG_ROOT) { throw 'MD2DOC_REG_ROOT is not set: refusing to show a dialog over the real HKCU' }
@@ -28,11 +33,14 @@ Add-Type -Namespace Md2doc -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 '@
 
 # Top to bottom, as dialog.rs's BUTTONS lists them (dialog_buttons()).
-$want = @('設為 .md 的預設程式', '取消登記', '開啟 Windows 預設應用程式設定', '關閉')
+$want = @('啟用 md2doc', '停用 md2doc')
 $cfg = $null
 if ($State -like 'update*') {
   $want = @($(if ($State -eq 'update') { '更新到 99.0.0' } else { '下載新版 99.0.0' })) + $want
@@ -43,6 +51,26 @@ if ($State -like 'update*') {
   [System.IO.File]::WriteAllText((Join-Path $cfg 'settings.json'), $json)
   $env:MD2DOC_CONFIG_DIR = $cfg
 }
+function Texts($el) {
+  @($el.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+    ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n"
+}
+function Wait-Text($el, $like, $notLike) {
+  $deadline = (Get-Date).AddSeconds(10)
+  do {
+    $t = Texts $el
+    if ($t -like "*$like*" -and (-not $notLike -or $t -notlike "*$notLike*")) { return }
+    Start-Sleep -Milliseconds 300
+  } while ((Get-Date) -lt $deadline)
+  throw "the dialog does not show '$like' (without '$notLike'); it shows: $t"
+}
+function Set-Choice($ext, $progid) {
+  $k = "HKCU:\Software\md2doc-test\$env:MD2DOC_REG_ROOT\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$ext\UserChoice"
+  New-Item -Path $k -Force | Out-Null
+  Set-ItemProperty -Path $k -Name 'ProgId' -Value $progid
+}
+if ($State -eq 'next-step') { foreach ($e in '.md', '.markdown') { Set-Choice $e 'Other.Editor' } }
+$settingsBefore = @(Get-Process -Name SystemSettings -ErrorAction SilentlyContinue).Count
 $proc = Start-Process -FilePath $Exe -PassThru
 try {
   $hwnd = [IntPtr]::Zero
@@ -56,6 +84,44 @@ try {
   Start-Sleep -Milliseconds 800 # TDN_CREATED's refresh and the first paint
   [void][Md2doc.Win]::SetForegroundWindow($hwnd)
   Start-Sleep -Milliseconds 300
+
+  $dlg = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  # Command links reach UI Automation as panes of class CCCommandLink (measured
+  # on windows-latest), not as buttons.
+  $isButton = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'CCCommandLink')
+  function Find-Link($name) {
+    # A command link's name is its main text (its note, if any, follows a newline).
+    @($dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isButton)) |
+      Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq $name } | Select-Object -First 1
+  }
+  function Press($name) {
+    $link = Find-Link $name
+    if (-not $link) { throw "no command link $name" }
+    if (-not $link.Current.IsEnabled) { throw "$name is disabled" }
+    # A real click: Invoke on a DirectUI command link is not dependable.
+    $b = $link.Current.BoundingRectangle
+    [void][Md2doc.Win]::SetForegroundWindow($hwnd)
+    [void][Md2doc.Win]::SetCursorPos([int]($b.Left + $b.Width / 2), [int]($b.Top + $b.Height / 2))
+    [Md2doc.Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [Md2doc.Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  }
+  # The window's and every link's rectangle, as one string to compare.
+  function Layout {
+    $q = New-Object Md2doc.Win+RECT
+    [void][Md2doc.Win]::GetWindowRect($hwnd, [ref]$q)
+    $all = @("$($q.Left),$($q.Top),$($q.Right),$($q.Bottom)")
+    foreach ($name in $want) { $all += "$((Find-Link $name).Current.BoundingRectangle)" }
+    $all -join ' | '
+  }
+  $LINE_NONE = '雙擊 .md 時，Windows 會先問你用哪個程式。'
+  $LINE_DONE = '雙擊 .md 會用 md2doc 開啟。'
+  if ($State -eq 'next-step') {
+    Wait-Text $dlg '在 Windows 設定把 .md 改成 md2doc。'
+    $layout = Layout
+    Press '啟用 md2doc'
+    Start-Sleep -Milliseconds 1500
+    Wait-Text $dlg '在 Windows 設定把 .md 改成 md2doc。'
+  }
 
   $r = New-Object Md2doc.Win+RECT
   [void][Md2doc.Win]::GetWindowRect($hwnd, [ref]$r)
@@ -71,22 +137,12 @@ try {
   $bmp.Dispose()
   Write-Host "$State dialog: ${w}x${h}, saved $Out"
 
-  $win = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  $win = $dlg
   $title = $win.Current.Name
-  if ($title -ne 'md2doc') { throw "window title '$title', expected md2doc" }
-  # Command links reach UI Automation as panes of class CCCommandLink (measured
-  # on windows-latest), not as buttons.
-  $isButton = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'CCCommandLink')
+  if ($title -notmatch '^md2doc \d+\.\d+\.\d+$') { throw "window title '$title', expected md2doc and its version" }
   # The task dialog's DirectUI content can reach UI Automation a moment after
   # the window: ask again for up to 10 s before calling a button missing.
-  function Find-Links {
-    $buttons = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isButton))
-    foreach ($name in $want) {
-      # A command link's name is its main text (its note, if any, follows a newline).
-      $buttons | Where-Object { ($_.Current.Name -split "`n")[0].Trim() -eq $name } | Select-Object -First 1
-    }
-  }
+  function Find-Links { foreach ($name in $want) { Find-Link $name } }
   $deadline = (Get-Date).AddSeconds(10)
   do {
     $links = @(Find-Links)
@@ -116,19 +172,46 @@ try {
     if ([math]::Abs($rects[$i].Width - $rects[0].Width) -gt 2) { throw "'$($want[$i])' width $($rects[$i].Width) vs $($rects[0].Width)" }
   }
   Write-Host "links stacked at y = $(($rects | ForEach-Object { [int]$_.Top }) -join ', ')"
-  $unregEnabled = $links[[array]::IndexOf($want, '取消登記')].Current.IsEnabled
-  if ($State -eq 'registered' -and -not $unregEnabled) { throw '取消登記 is disabled while registered' }
-  if ($State -eq 'unregistered' -and $unregEnabled) { throw '取消登記 is enabled while not registered' }
-  $texts = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-    ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-  $all = $texts -join "`n"
-  $status = if ($State -eq 'registered') { '已登記為 .md 與 .markdown 的開啟程式：' }
-    elseif ($State -like 'update*') { '有新版本：md2doc 99.0.0' } else { '尚未登記為 .md 的開啟程式。' }
-  foreach ($s in @($status, '取消登記也會清除 .md 與 .markdown 的預設程式')) {
-    if ($all -notlike "*$s*") { throw "the dialog does not show '$s'; it shows: $all" }
+  function Assert-Enabled($enable, $disable) {
+    foreach ($p in @(@('啟用 md2doc', $enable), @('停用 md2doc', $disable))) {
+      $is = (Find-Link $p[0]).Current.IsEnabled
+      if ($is -ne $p[1]) { throw "$($p[0]) enabled: $is, expected $($p[1])" }
+    }
+  }
+  # The heading is not exposed to UI Automation; the line under it is.
+  if ($State -eq 'unregistered') { Wait-Text $win $LINE_NONE; Assert-Enabled $true $false }
+  elseif ($State -eq 'next-step') { Assert-Enabled $true $true }
+  else { Wait-Text $win $LINE_DONE; Assert-Enabled $false $true }
+
+  if ($State -eq 'next-step') {
+    # What Settings would write for .md: the open dialog follows. .markdown
+    # still belongs to the other program, and is not waited for.
+    function Assert-Still($when) { $now = Layout; if ($now -ne $layout) { throw "the dialog moved ($when): $layout -> $now" } }
+    Assert-Still 'after 啟用'
+    Set-Choice '.md' 'md2doc.markdown'
+    Wait-Text $win $LINE_DONE
+    Assert-Enabled $false $true
+    Assert-Still '.md chosen'
+    Press '停用 md2doc'
+    Wait-Text $win $LINE_NONE
+    Assert-Enabled $true $false
+    Assert-Still 'after 停用'
+    Press '啟用 md2doc'
+    Wait-Text $win $LINE_DONE
+    Assert-Still 'after 啟用 again'
+    if (@(Get-Process -Name SystemSettings -ErrorAction SilentlyContinue).Count -gt $settingsBefore) { throw 'the test root opened Windows Settings' }
+    Write-Host 'followed the choice, 停用 and 啟用 without moving; Settings never opened'
   }
 
-  [void][Md2doc.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+  if ($State -eq 'next-step') {
+    # A real Esc: the button just pressed (啟用) is disabled now, and the
+    # keyboard must not be lost with it.
+    Start-Sleep -Milliseconds 300
+    [Md2doc.Win]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero); [Md2doc.Win]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+    if (-not $proc.WaitForExit(5000)) { throw 'Esc did not close the dialog after 啟用' }
+  } else {
+    [void][Md2doc.Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+  }
   if (-not $proc.WaitForExit(10000)) { throw 'the dialog did not close on WM_CLOSE' }
   if ($proc.ExitCode -ne 0) { throw "md2doc.exe exited $($proc.ExitCode) after the dialog" }
 } finally {

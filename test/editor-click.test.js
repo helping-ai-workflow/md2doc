@@ -20039,7 +20039,7 @@ check('v3330 update: 下載新版 opens the zip in a new tab and shows the three
   const b = await v3330Banner(page);
   assert.strictEqual(b.steps, true, 'the steps are shown');
   assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-update-steps ol').textContent),
-    '把 zip 解壓到新資料夾（例如 下載\\md2doc-3.32.0\\）。打開新資料夾裡的 md2doc.exe，按 設為 .md 的預設程式。關掉所有 md2doc 編輯頁，再刪掉舊資料夾。');
+    '把 zip 解壓到新資料夾（例如 下載\\md2doc-3.32.0\\）。打開新資料夾裡的 md2doc.exe，按 啟用 md2doc。關掉所有 md2doc 編輯頁，再刪掉舊資料夾。');
   await page.bringToFront();
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\nAlpZha.\n\nOmega.\n');
