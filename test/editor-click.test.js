@@ -13896,6 +13896,37 @@ check('v3400 caption: the status line lists them; 前往 puts the caret in that 
   for (const p of ['圖 1：', '表 1：']) { await cap4Press(page, p); await page.keyboard.type('x'); await page.keyboard.press('Enter'); await renderIdle(page); }
   assert.deepStrictEqual(await cap4State(page), { slots: [], status: null }, 'no placeholder, no line');
 }, CAP4_OPTS);
+// v3.43.1: the key hint 「Enter 確定　Esc 取消」 floats outside the placeholder
+// being typed in; no glyph may be drawn under it. Its box against every other
+// text's, less the line box's own empty leading (3px).
+const capHint = (page) => page.evaluate(() => {
+  const s = document.querySelector('.ed-cap-slot[data-editing]');
+  if (!s) return null;
+  const st = getComputedStyle(s, '::after'); const h = parseFloat(st.height);
+  const top = s.getBoundingClientRect().top + parseFloat(st.top); const under = [];
+  const add = (name, r) => { if (Math.min(top + h, r.bottom) - Math.max(top, r.top) > 3) under.push(name); };
+  const w = document.createTreeWalker(document.querySelector('.content'), NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (!n.data.trim() || s.contains(n) || !n.parentElement.checkVisibility()) continue;
+    const g = document.createRange(); g.selectNodeContents(n);
+    for (const r of g.getClientRects()) add(n.data.slice(0, 12), r);
+  }
+  for (const o of document.querySelectorAll('.ed-cap-slot')) if (o !== s && getComputedStyle(o).opacity !== '0') add(o.getAttribute('data-prefix'), o.getBoundingClientRect());
+  return { on: s.getAttribute('data-prefix'), lines: Math.round(h / (parseFloat(st.fontSize) * 1.5)), under };
+});
+check('v3400 caption: the key hint has nothing drawn under it, a figure right above a table or a list beside either', DESKTOP, async (page, boot) => {
+  for (const p of ['圖 1：', '圖 2：', '表 1：', '表 2：']) {
+    await cap4Press(page, p);
+    assert.deepStrictEqual(await capHint(page), { on: p, lines: 1, under: [] });
+    await page.keyboard.press('Escape'); await quiet(page);
+  }
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-cap-slot')].map((s) => getComputedStyle(s).opacity !== '0')), [true, true, true, true], 'every placeholder is back');
+  // The table's placeholder, out of sight while the figure's is open, still takes a press.
+  await cap4Press(page, '圖 1：'); await cap4Press(page, '表 1：');
+  assert.strictEqual((await capHint(page)).on, '表 1：');
+  await page.keyboard.type('Regs'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.ok((await saveAndRead(page, boot)).includes('\n\n表 1：Regs\n\n| A |'));
+}, { md: '# D\n\n![](assets/a.png)\n\n| A |\n|---|\n| 1 |\n\nMid.\n\n```dot\ndigraph { a -> b }\n```\n\n- one\n- two\n\n| B |\n|---|\n| 2 |\n', assets: { 'assets/a.png': Buffer.from(PNG_1PX, 'base64') } });
 check('v3400 caption: alt text, a diagram\'s own title or an existing caption paragraph means no placeholder', DESKTOP, async (page) => {
   assert.deepStrictEqual(await cap4State(page), { slots: [], status: null });
 }, { md: '# D\n\n![chip](assets/a.png)\n\n```dot\ndigraph { label="t"; a -> b }\n```\n\n表 1：x\n\n| A |\n|---|\n| 1 |\n\n```dot\ndigraph { c -> d }\n```\n\n圖 3：y\n', assets: { 'assets/a.png': PNG_160 } });

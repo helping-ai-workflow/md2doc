@@ -184,7 +184,9 @@ mouseup / click are owned wherever WebKit lands them) starts an `activeEditor` s
 field); Enter / switch-away writes ONE `commitFencedRangeAndRender` over the block's lines (`capValueOf(`: the image's title, a
 `表 N：…` paragraph above, a `圖 N：…` paragraph after the fence). The toolbar's 「N 項圖表未附說明」 is `.ed-cap-status`, first in
 `.ed-toolbar-status` (so `layoutToolbar` / `fitFileName` make room), and its list `.ed-cap-list`. Both `.ed-cap-slot` and
-`.ed-cap-list` are in `CAPTURE_HIDE_EDITOR`. No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
+`.ed-cap-list` are in `CAPTURE_HIDE_EDITOR`. While one is typed in, its key hint (`::after`) floats below a figure's, above a
+table's; a figure and a table back to back hide each other's placeholder by `opacity` (a press must still reach it), and the
+block being edited keeps a 15px margin on that side (v3.43.1). No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
 engines), the 14-figure page-break row in cli-pdf.
 
 ## The document as Markdown (v3.42.0)

@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.43.1 — 2026-12-28
+
+### Fixed
+
+- 編輯圖或表的說明時，提示「Enter 確定　Esc 取消」不再和旁邊的字疊在一起：圖緊接著表時，另一個「請輸入說明」會先隱藏，結束編輯就回來；
+  旁邊是清單時會讓出空間；圖很窄時提示維持一行。
+
 ## v3.43.0 — 2026-12-28
 
 ### Added
