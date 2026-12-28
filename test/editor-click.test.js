@@ -18219,6 +18219,92 @@ check('blank rows: as high on the edit page as in the reader', DESKTOP, async (p
   assert.ok(Math.abs(ed - rd) <= 1, 'edit ' + ed + ' vs reader ' + rd);
 }, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n' });
 
+// Two items of one list cannot have an empty line between them in Markdown.
+const LISTS_ROWS = '- a\n- b\n\n\nT\n\n\n- c\n';
+const dragRow = async (page, from, to, below) => {
+  await page.mouse.move(5, 5); await rowBlock(page, from).hover();
+  const h = await rowBlock(page, from).locator('.ed-handle').first().boundingBox();
+  const t = await rowBlock(page, to).boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2); await page.mouse.down();
+  await page.mouse.move(h.x + 20, h.y + 20, { steps: 4 });
+  await page.mouse.move(t.x + 40, below ? t.y + t.height - 1 : t.y + 1, { steps: 8 });
+  await page.mouse.up(); await renderIdle(page); await quiet(page);
+};
+for (const [what, from, to, below, want, notice] of [
+  ['an empty line between two items is refused', 2, 1, false, LISTS_ROWS, true],
+  ['an item below the empty line after its list is refused', 1, 2, true, LISTS_ROWS, true],
+  ['the paragraph between two lists above them: they meet tight', 3, 0, false, 'T\n\n- a\n- b\n- c\n', false],
+  ['the paragraph between two lists into the first', 3, 1, false, '- a\n\nT\n\n- b\n- c\n', false],
+  ['an item over the paragraph: the empty lines stay round it', 5, 2, false, '- a\n- b\n- c\n\n\nT\n\n\n', false],
+]) {
+  check('blank rows: drag beside lists, ' + what, DESKTOP, async (page, boot) => {
+    await dragRow(page, from, to, below);
+    assert.deepStrictEqual([await saveAndRead(page, boot), await noticeText(page)],
+      [want, notice ? '無法把區塊放進清單項目之間' : null]);
+  }, { md: LISTS_ROWS });
+}
+check('blank rows: the paragraph between two lists deleted or made an item leaves one tight list', DESKTOP, async (page, boot) => {
+  await rowGrip(page, 3, '.ed-handle');
+  await page.locator('.ed-handle-menu-btn:visible', { hasText: '刪除' }).first().click(); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- b\n- c\n', '⠿ 刪除');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), LISTS_ROWS, 'one undo');
+  await caretIn(page, 'T', 1); await pressDrawn(page, 'Backspace'); await pressDrawn(page, 'Backspace');
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- b\n- c\n', 'emptied, then Backspace');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  await caretIn(page, 'T', 0); await pressToolbar(page, 'list'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- b\n- T\n- c\n', 'the list button');
+}, { md: LISTS_ROWS });
+check('blank rows: a list marker typed under empty lines below a list joins it', DESKTOP, async (page, boot) => {
+  await rowBlock(page, 2).locator('p').click();
+  await page.keyboard.type('- n'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- n\n\n\nT\n');
+}, { md: '- a\n\n\n\n\nT\n' });
+for (const [button, typed] of [['list', '- One'], ['code', '```\nOne\n```'], ['line', '---\n\nOne'], ['quote', '> One'], ['check', '- [ ] One']]) {
+  check('blank rows: the ' + button + ' button right after Enter takes that empty line, leaving none beside it', DESKTOP, async (page, boot) => {
+    await caretIn(page, 'Alpha.', 6);
+    await page.keyboard.press('Enter'); await renderIdle(page);
+    await pressToolbar(page, button); await renderIdle(page); await quiet(page);
+    await page.keyboard.type('One');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n' + typed + '\n\nOmega.\n');
+  }, { md: BASE_MD });
+}
+for (const [what, name, want] of [
+  ['建立副本', '建立副本', '# D\n\nAlpha.\n\n\nOmega.\n\nOmega.\n'],
+  ['刪除', '刪除', '# D\n\nAlpha.\n\n\n'],
+  ['上移', '上移', '# D\n\nAlpha.\n\nOmega.\n\n\n'],
+]) {
+  check('blank rows: ⠿ ' + what + ' on the next paragraph right after Enter keeps the empty line', DESKTOP, async (page, boot) => {
+    await caretIn(page, 'Alpha.', 6);
+    await page.keyboard.press('Enter'); await renderIdle(page);
+    await rowGrip(page, 3, '.ed-handle'); await renderIdle(page); await quiet(page);
+    await page.locator('.ed-handle-menu-btn:visible', { hasText: name }).first().click(); await renderIdle(page); await quiet(page);
+    assert.deepStrictEqual([await saveAndRead(page, boot), await noticeText(page)], [want, null]);
+  }, { md: BASE_MD });
+}
+check('blank rows: ＋ on the next paragraph right after Enter keeps the empty line', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await rowGrip(page, 3, '.ed-insert'); await renderIdle(page); await quiet(page);
+  await page.keyboard.press('Escape'); await page.keyboard.type('P');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n\nP\n');
+}, { md: BASE_MD });
+check('blank rows: a failed render writes nothing and keeps the caret', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.route('**/api/render', (r) => r.fulfill({ status: 500, body: '{}' }));
+  await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  await page.unroute('**/api/render');
+  await page.keyboard.type('k');
+  assert.strictEqual(await saveAndRead(page, boot), BASE_MD.replace('Alpha.\n', 'Alpha.\n\nk\n'));
+}, { md: BASE_MD });
+check('blank rows: a CRLF file keeps its line ends', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter');
+  await page.keyboard.type('m');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\r\n\r\nAlpha.\r\n\r\n\r\nm\r\n\r\nOmega.\r\n');
+}, { md: BASE_MD.replace(/\n/g, '\r\n') });
+
 // v3.42.0: 「分頁」 on a drawing (approved preview EfZP87M4r3Y42XKexGWVqV).
 const { makeVsdx: sheetVsdx } = require('./tools/make-vsdx.js');
 const SHEET_VSDX = sheetVsdx([{ name: '總覽', text: 'ALPHA' }, { name: 'Clock Tree', text: 'BRAVO' }, { name: 'A', text: 'CHARLIE' }]).toString('base64');
