@@ -127,6 +127,10 @@ assert.deepStrictEqual(rowsOf('```\na\n\n\n'), [], 'below a fence left open');
 assert.deepStrictEqual(rowsOf('<!-- a\n\n\n'), [], 'below a comment left open');
 assert.deepStrictEqual(rowsOf('A\n\n\n[r]: http://u\n\n\nB [r]\n'), [3, 6], 'either side of a link definition');
 assert.deepStrictEqual(rowsOf('A\r\n\r\n\r\nB\r\n'), [3], 'CRLF');
+// A full-width or non-breaking space is text to Markdown: the line below it is
+// that paragraph's separator, not a row (typed text would join the paragraph).
+assert.deepStrictEqual(rowsOf('A\n\n\u3000\n\nB\n'), [], 'below a full-width space');
+assert.deepStrictEqual(rowsOf('A\n\n\u00a0\n\n\nB\n'), [5], 'a row below a non-breaking space');
 // A list item typed in the row right above a list of its kind joins it.
 {
   const lines = 'P\n\n\n- b\n'.split('\n');
@@ -141,5 +145,9 @@ assert.deepStrictEqual(rowsOf('A\r\n\r\n\r\nB\r\n'), [3], 'CRLF');
   const main = reader.slice(reader.indexOf('<main'), reader.indexOf('</main>'));
   assert.strictEqual(main.split('class="md-blank"').length - 1, 4, 'the reader draws the rows above the last text, and only those');
   assert.ok(/<dl class="doc-meta">/.test(main), 'a row under the title leaves the metadata block a metadata block');
+  const tbl = (await renderMarkdown('A\n\n\n<table>\n\n\n<tr><td>1</td></tr>\n\n\n</table>\n\n\nB\n', require('path').join(__dirname, 'blank.md'), {})).html;
+  const cut = tbl.slice(tbl.indexOf('<main'), tbl.indexOf('</main>'));
+  assert.strictEqual(cut.split('class="md-blank"').length - 1, 2, 'none inside a raw HTML table, one on each side');
+  assert.ok(!/md-blank/.test(cut.slice(cut.indexOf('<table>'), cut.indexOf('</table>'))));
   console.log('blank-rows: ' + docs.length + ' documents, ' + checks + ' commits read back OK');
 })().catch((e) => { console.error(e); process.exit(1); });

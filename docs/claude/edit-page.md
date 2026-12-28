@@ -243,4 +243,7 @@ and drawn on the edit page, in HTML and in the PDF.
 - **Writing one**: an Enter's transient (`keepRow`) is written by `resolveTransientBurst()` when it is left or saved, by Enter in
   it, by its own ⠿, and before a ⠿ or ＋ on another block acts (`leavesEnterRow()`). That write redraws the page, so a gesture
   that resolves the open session must find its block again (`refindBlock()`), as the code, formula and diagram editors do.
+- **Converting a selection** leaves its rows as rows; where the result is a list they go (`keepRows` in
+  `convertBlockViaMenuBody()`). A row converted alone converts.
+- A line holding a full-width or non-breaking space is a paragraph, not blank: `isBlankLine()` counts spaces and tabs only.
 - Browser checks: `blank rows: …` in `test/editor-click.test.js`.

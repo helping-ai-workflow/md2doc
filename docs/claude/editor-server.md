@@ -95,7 +95,8 @@ output of that input (`node lib/md2doc.js in.md out.html out.pdf --list-outputs`
 printed in the render's own browser; before v3.23.0 it was once per `(input, format)` pair).
 
 **A picked file that is already in the folder is referenced, not copied (v3.43.0).** The browser never tells the page a
-file's path, so `POST /api/asset` looks for the same bytes under the document's folder (`lib/editor/find-asset.js`, breadth
+file's path, so `POST /api/asset` looks for the same bytes and name under the document's folder (another name only in
+`assets/`, where an earlier copy may be `a-2.png`; `lib/editor/find-asset.js`, breadth
 first, `assets/` first, bounded in entries and time; hidden folders, `node_modules` and links skipped) and answers
 `{ path, reused: true }`. A reused file leaves `writtenAssets`, so `DELETE /api/asset` cannot take it back. The draw.io starter
 sends `fresh: true` (two untouched starters are byte-equal and must stay two files). Tests that upload a picture beside an

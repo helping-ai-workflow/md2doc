@@ -1099,6 +1099,10 @@ function assertNoAutoCloseFor(server, ms) {
     try {
       assert.deepStrictEqual(await post('arch.drawio', X), ['fig/deep/arch.drawio', true], 'below the folder, wherever');
       assert.ok(!fs.existsSync(path.join(dir, 'assets')), 'nothing written, no assets/ made');
+      // The same bytes under another name are another file, except in assets/.
+      put('fig/other.drawio', X + '<!--o-->');
+      assert.deepStrictEqual(await post('mine.drawio', X + '<!--o-->'), ['assets/mine.drawio', false], 'another name elsewhere is not the picked file');
+      assert.deepStrictEqual(await post('again.drawio', X + '<!--o-->'), ['assets/mine.drawio', true], 'an earlier copy in assets/ is');
       put('fig/other.drawio', X);
       assert.deepStrictEqual(await post('arch.drawio', X), ['fig/deep/arch.drawio', true], 'the picked name wins over a nearer copy');
       assert.deepStrictEqual(await post('arch.drawio', X + '\n'), ['assets/arch.drawio', false], 'same name, other bytes: a new file');
