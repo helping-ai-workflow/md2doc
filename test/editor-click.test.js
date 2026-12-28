@@ -10415,7 +10415,7 @@ const PNG_160 = (() => {
 })();
 const IMG_MD = '# D\n\nAlpha.\n\n![chip top](assets/a.png "T")\n\nOmega.\n';
 // The same picture in other bytes: a picked file that already lies in the folder
-// byte for byte is referenced, not uploaded (v3.42.2).
+// byte for byte is referenced, not uploaded (v3.43.0).
 const PNG_160_NEW = Buffer.concat([Buffer.from(PNG_160, 'base64'), Buffer.from([0])]).toString('base64');
 const IMG_OPTS = { md: IMG_MD, assets: { 'assets/a.png': PNG_160 } };
 const IMG_SEL = '.content .ed-block[data-block-type="paragraph"] img';
@@ -17959,7 +17959,7 @@ check('drawing block: ⠿ stands on a draw.io / Visio drawing as on a picture, w
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), DRAWING_MD, 'the file is as it was');
 }, { md: DRAWING_MD, assets: DRAWING_ASSETS });
 
-// v3.42.2: a picture's block is as wide as the picture, and so was its MD
+// v3.43.0: a picture's block is as wide as the picture, and so was its MD
 // 原始碼 box (272px for a small drawing). The box is as wide as a paragraph's.
 check('raw box: a picture, a drawing and a captioned picture open it as wide as a paragraph does', DESKTOP, async (page) => {
   const width = async (n) => {
@@ -17980,7 +17980,7 @@ check('raw box: a picture, a drawing and a captioned picture open it as wide as 
 }, { md: '# D\n\nAlpha.\n\n![](assets/a.png)\n\n![x](assets/a.png "cap")\n\n![](assets/d.drawio)\n\n![x](assets/d.drawio "cap")\n\n![](assets/v.vsdx)\n\nend\n',
   assets: DRAWING_ASSETS });
 
-// v3.42.2: the picked file already lies under the document's folder.
+// v3.43.0: the picked file already lies under the document's folder.
 check('insert: a file that is already in the folder is referenced where it is, not copied', DESKTOP, async (page, boot) => {
   const dir = path.dirname(boot.mdPath);
   const put = async (rel) => {

@@ -221,3 +221,26 @@ toolbar covers it. `bakeDrawio(…, edit)` puts `data-ed-sheets` (base64 UTF-8 J
 mouse the menu takes no focus, so an open edit stays open until a page is picked; opened by Enter on the
 selected drawing it does. Checks: `sheet menu:` in `test/editor-click.test.js`, `pageRefsOf` in
 `test/vsdx.test.js`. Not covered: a drawing inside a list item, a quote, a table or a line of text.
+
+## Blank rows (v3.43.0)
+
+Owner decision, 2026-12-28 (「A，notion like」): a blank line the writer kept is stored as an extra blank line in the `.md`
+and drawn on the edit page, in HTML and in the PDF.
+
+- **What is a row** (`blankRowLines()`, `lib/editor/blockmap.js`): between two top-level blocks n blank lines are one separator
+  and n − 1 rows; at the top of the file all n are rows; after the last block n − 1 (none after an unclosed fence). None inside
+  lists, quotes or fences. A row is a `{ type: 'paragraph', blank: true }` block of one line. The renderer draws the same rows
+  (`blankRowParts()` on the edit page, `withBlankRows()` for the reader and the PDF, which leave out those after the last block).
+  The two must agree, or every block id below is off.
+- **Separators** (pure half of `client.js`): a separator follows a block with text and none follows a row, so typing in a row
+  adds one and removing a row takes none. `commitRangeEdit`, `commitRangeRemoval`, `commitBlockInsertion`, `commitRowInsertion`,
+  `commitBlockToRows` and `planBlockMoveWithRows` each hold their part; `test/blank-rows.test.js` reads every commit back over
+  all documents of up to five units.
+- **Rows and lists**: between two items of one list the blank lines are the list's own spacing, so no row can stand there.
+  Dropping one there is refused; when what stood between two lists of one kind leaves and only rows would remain, the rows go
+  too and the lists join (`listsMetOverRows()`, the `seq` filter in `moveSpanAcrossLists()`). `listJoinOf()` and
+  `widenRangeForListMerge()` look past rows to find the list a new item joins.
+- **Writing one**: an Enter's transient (`keepRow`) is written by `resolveTransientBurst()` when it is left or saved, by Enter in
+  it, by its own ⠿, and before a ⠿ or ＋ on another block acts (`leavesEnterRow()`). That write redraws the page, so a gesture
+  that resolves the open session must find its block again (`refindBlock()`), as the code, formula and diagram editors do.
+- Browser checks: `blank rows: …` in `test/editor-click.test.js`.

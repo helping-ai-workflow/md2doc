@@ -1078,7 +1078,7 @@ function assertNoAutoCloseFor(server, ms) {
     console.log('server: /api/asset accepts drawio .drawio/.xml and Visio .vsdx by content, refuses the rest — OK');
   }
 
-  // v3.42.2: bytes that already lie under the document's folder are answered
+  // v3.43.0: bytes that already lie under the document's folder are answered
   // with that file's own path; nothing is written, and DELETE cannot take it.
   {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-asset-same-'));

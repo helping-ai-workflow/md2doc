@@ -94,7 +94,7 @@ CLI entry point: `bin/md2doc.js`. Shells out to `lib/md2doc.js` once per input, 
 output of that input (`node lib/md2doc.js in.md out.html out.pdf --list-outputs`; one render, the PDF
 printed in the render's own browser; before v3.23.0 it was once per `(input, format)` pair).
 
-**A picked file that is already in the folder is referenced, not copied (v3.42.2).** The browser never tells the page a
+**A picked file that is already in the folder is referenced, not copied (v3.43.0).** The browser never tells the page a
 file's path, so `POST /api/asset` looks for the same bytes under the document's folder (`lib/editor/find-asset.js`, breadth
 first, `assets/` first, bounded in entries and time; hidden folders, `node_modules` and links skipped) and answers
 `{ path, reused: true }`. A reused file leaves `writtenAssets`, so `DELETE /api/asset` cannot take it back. The draw.io starter
