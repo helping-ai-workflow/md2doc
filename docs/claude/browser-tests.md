@@ -127,3 +127,8 @@ known-red above; diagram-load-perf and theme-toggle-perf, run by hand after it, 
 main at 9151188, idle machine, Chromium medians 15–23 ms against 16 ms (2 of 3 runs red) and WebKit
 26–48 ms against 24 ms (every run red). Do not loosen it from here; CI uses its own CI budgets on
 the `perf` runner.
+
+**`page.route()` mid-check is not live at once.** On a busy page the next request can still go straight to the server, and
+Playwright then reports no request for it at all, so `renderIdle` counts nothing and a check that means to fail a render gets a real
+one (CI Chromium, PR #158; 14 of 40 runs at 12x CPU throttling). A check whose very next gesture depends on the route first asks
+through it until it answers (`blank rows: a failed render writes nothing and keeps the caret`) and asserts the hit.

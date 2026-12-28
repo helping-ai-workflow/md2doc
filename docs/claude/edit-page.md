@@ -173,7 +173,7 @@ Helpers outside `lib/md2doc.js` (the first two since v3.10.0, the next two since
 (`planCaptions(` over marked's top-level tokens; unit rows in `test/captions.test.js`), decides for the reader, the PDF and the
 edit page alike which paragraphs ARE captions (a 「表 N：」 / `Table N:` one right above a table → `p.md-caption.md-caption-above`;
 a 「圖 N：」 / `Figure N:` one right below an image-only paragraph or a Mermaid / Graphviz / WaveDrom fence →
-`md-caption-below`; drawn as the image caption, 13px muted centred; print keeps each on its figure's or table's page) and which
+`md-caption-below`; drawn as the image caption, 13px muted; print keeps each on its figure's or table's page) and which
 figures / tables still NEED one (no title or alt; no caption paragraph; no `accTitle` / graph `label` / `head.text`). N counts
 every figure (or table) in document order. `markCaptionTokens(` in `lib/md2doc.js` applies the plan; the edit-mode loop writes
 `data-cap="fig|tab"` `data-cap-n` on a block that needs one. `client.js`'s `drawCaptionSlots(` (after every `rerenderAll` and at
@@ -184,7 +184,9 @@ mouseup / click are owned wherever WebKit lands them) starts an `activeEditor` s
 field); Enter / switch-away writes ONE `commitFencedRangeAndRender` over the block's lines (`capValueOf(`: the image's title, a
 `表 N：…` paragraph above, a `圖 N：…` paragraph after the fence). The toolbar's 「N 項圖表未附說明」 is `.ed-cap-status`, first in
 `.ed-toolbar-status` (so `layoutToolbar` / `fitFileName` make room), and its list `.ed-cap-list`. Both `.ed-cap-slot` and
-`.ed-cap-list` are in `CAPTURE_HIDE_EDITOR`. No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
+`.ed-cap-list` are in `CAPTURE_HIDE_EDITOR`. While one is typed in, its key hint (`::after`) floats below a figure's, above a
+table's, and the block being edited keeps a 15px margin on that side. A figure's caption is centred, a table's starts at the
+table's left edge, and the two back to back are 30px apart, captions and placeholders alike (v3.43.1, owner choice A). No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
 engines), the 14-figure page-break row in cli-pdf.
 
 ## The document as Markdown (v3.42.0)
