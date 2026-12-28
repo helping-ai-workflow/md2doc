@@ -7495,7 +7495,8 @@ async function main() {
     // clicked (it used to be reset to the block's start, which is what the
     // old 'BBravo paragraph.' here pinned). page.click presses the centre of
     // the full-width block, right of the short text, so 'B' lands at the end.
-    assert.strictEqual(disk, '# Doc\n\nAlpha paragraph.A\n\nBravo paragraph.B\n',
+    // MIGRATED by v3.43.0: the Enter's empty line is saved with it.
+    assert.strictEqual(disk, '# Doc\n\nAlpha paragraph.A\n\nBravo paragraph.B\n\n\n',
       '逛過工具列再去第三個地方打字，兩邊的字都必須落到磁碟上，got ' +
       JSON.stringify(disk));
     assert.strictEqual(ctx.errs.length, 0,
@@ -16594,7 +16595,7 @@ async function main() {
     assert.strictEqual(await saveAndRead(ctx), unboxed, 'the callout turned into a paragraph, marker gone');
     await undoKey(ctx.page);
     assert.strictEqual(await saveAndRead(ctx), afterIme, 'one undo brings the callout back');
-    // An emptied box goes on Backspace.
+    // An emptied box goes on Backspace, an empty line in its place (v3.43.0).
     await quoteCaret(ctx.page, 1, 0, false);
     await ctx.page.evaluate(() => {
       const p = document.querySelectorAll('.ed-quote-body')[1].querySelector('p');
@@ -16604,7 +16605,7 @@ async function main() {
     await ctx.page.keyboard.press('Backspace');
     await ctx.page.keyboard.press('Backspace');
     await new Promise((r) => setTimeout(r, 900));
-    assert.strictEqual(await saveAndRead(ctx), afterIme.replace('> plain quote|second.\n\n', ''), 'the emptied quote is removed');
+    assert.strictEqual(await saveAndRead(ctx), afterIme.replace('> plain quote|second.\n\n', '\n'), 'the emptied quote is an empty line');
     assert.strictEqual(ctx.errs.length, 0, 'no pageerror: ' + ctx.errs.join(' | '));
     await ctx.page.close(); ctx.srv.close();
     // CRLF: an edit inside a callout keeps the file's line ends.

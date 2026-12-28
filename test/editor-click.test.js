@@ -4564,8 +4564,10 @@ async function focusSurface(page, text, offset) {
   }, text);
   assert.ok(sel, 'focusSurface: no surface with text ' + JSON.stringify(text));
   await page.click(sel); await wait(150);
-  const placed = await page.evaluate((off) => {
-    const s = document.querySelector('[data-f1-probe="1"]');
+  const placed = await page.evaluate(([off, t]) => {
+    // (v3.43.0: a click that leaves an Enter's empty line redraws the page.)
+    const s = document.querySelector('[data-f1-probe="1"]') ||
+      [...document.querySelectorAll('.ed-wys-armed, .ed-wys-cell')].find((el) => el.textContent === t);
     s.removeAttribute('data-f1-probe');
     const walker = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
     let left = off;
@@ -4574,7 +4576,7 @@ async function focusSurface(page, text, offset) {
       left -= n.data.length;
     }
     return false;
-  }, offset);
+  }, [offset, text]);
   assert.strictEqual(placed, true, 'focusSurface: offset ' + offset + ' is inside ' + JSON.stringify(text));
 }
 // MIGRATED by v3.15.0 T3 (R18): `f1: "## " at a paragraph start saves escaped
@@ -5086,20 +5088,22 @@ check('para-enter: the space at the split point is dropped from both halves', DE
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha para one.\n\nBravo\n\nparagraph text.\n\nOmega.\n');
 }, { md: P3_MD });
-check('para-enter: Enter at the end opens a focused transient below and writes nothing', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: the empty line stays, as a blank row.
+check('para-enter: Enter at the end opens a focused transient below, and a save keeps it as an empty line', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
-  assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
 }, { md: BASE_MD });
-check('para-enter: Enter at the start opens a transient above and the caret stays', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: a row, no longer a transient.
+check('para-enter: Enter at the start writes a blank row above and the caret stays', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:Omega.']);
   assert.deepStrictEqual(await caretNow(page), { text: 'Omega.', offset: 0, transient: false });
   await page.keyboard.type('X');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nXOmega.\n');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n\nXOmega.\n');
 }, { md: BASE_MD });
 check('para-enter: a heading splits into the heading and a paragraph', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Head text', 4);
@@ -5167,11 +5171,12 @@ check('para-enter: Enter in a transient with text commits it and opens the next 
   await page.keyboard.type('def');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nabc\n\ndef\n\nOmega.\n');
 }, { md: BASE_MD });
-check('para-enter: Enter in an empty transient does nothing', DESKTOP, async (page) => {
+// MIGRATED by v3.43.0: it did nothing.
+check('para-enter: Enter in an empty transient adds an empty line', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.press('Enter'); await renderIdle(page);
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:', 'paragraph:Omega.']);
 }, { md: BASE_MD });
 // Review Focus 1
 check('para-enter: typing right after a mid-paragraph Enter on a slow render lands in the new paragraph', DESKTOP, async (page, boot) => {
@@ -5238,11 +5243,14 @@ check('failed-render: Enter after a failed split re-commits it, then splits agai
 // Fix (found by ER 'burst undo: … cascades to the previous commit'): an
 // Enter transient the user has already clicked away from is not the next
 // Ctrl+Z's step in another block — that block's own undo is.
-check('para-enter: Ctrl+Z in another block right after leaving an Enter transient undoes that block', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: leaving wrote the empty line, a step of its own.
+check('para-enter: Ctrl+Z in another block right after leaving an Enter transient takes the empty line, then the edit of that block', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await page.keyboard.type('X'); await page.keyboard.press('Enter'); await renderIdle(page);
   assert.strictEqual(await transientCount(page), 1, 'guard: the Enter transient is on screen');
   await clickChar(page, 'Alpha.X', 2);
+  await page.keyboard.press('Control+z'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\nOmega.\n', 'the empty line first');
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
 }, { md: BASE_MD });
@@ -5432,13 +5440,14 @@ check('merge: Delete at the end of the last block changes nothing', DESKTOP, asy
 }, { md: BASE_MD });
 // R12: nothing after it, so nothing happens. Guard: green before the change
 // too (a native Delete in an empty surface deletes nothing).
+// MIGRATED by v3.43.0: the save keeps the empty line.
 check('merge: Delete in an empty transient with nothing after it does nothing', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 6);
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.press('Delete'); await renderIdle(page);
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:Omega.', '~paragraph:']);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
-  assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
+  assert.strictEqual(await saveAndRead(page, boot), BASE_MD + '\n\n');
 }, { md: BASE_MD });
 check('merge: Delete above a table selects it', DESKTOP, async (page) => {
   await focusSurface(page, 'D', 1);
@@ -5508,28 +5517,31 @@ async function focusSurfaceStarting(page, prefix, offset) {
   }, offset), true, 'focusSurfaceStarting: offset ' + offset);
 }
 // C1
-check('para-enter: Enter in a paragraph emptied by a selection removes it and opens a transient there', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: the emptied paragraph is an empty line, Enter adds another.
+check('para-enter: Enter in a paragraph emptied by a selection makes it an empty line and adds one', DESKTOP, async (page, boot) => {
   await selectInSurface(page, 'Bravo paragraph text.', 0, 21);
   await page.keyboard.press('Enter'); await renderIdle(page);
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha para one.', '~paragraph:', 'paragraph:Omega.']);
-  assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha para one.', 'paragraph:', 'paragraph:', 'paragraph:Omega.']);
+  assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: false });
   await page.keyboard.type('new');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.\n\nnew\n\nOmega.\n');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.\n\n\nnew\n\nOmega.\n');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: P3_MD });
+// MIGRATED by v3.43.0: the emptied paragraph stays, an empty line above.
 check('para-enter: typing right after Enter in an emptied paragraph on a slow render lands there', DESKTOP, async (page, boot) => {
   await delayRender(page, 800);
   await selectInSurface(page, 'Bravo paragraph text.', 0, 21);
   await page.keyboard.press('Enter'); await page.keyboard.type('new');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.\n\nnew\n\nOmega.\n');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha para one.\n\n\nnew\n\nOmega.\n');
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: P3_MD });
+// MIGRATED by v3.43.0: the emptied paragraph stays, an empty line above.
 check('para-enter: a paragraph erased by Backspace, then Enter, never writes a <br> block', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 6);
   for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('Z');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nZ\n');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n\nZ\n');
 }, { md: BASE_MD });
 // C2
 const WRAP_P_MD = '# D\n\nAlpha one\nbravo two.\n\nOmega.\n';
@@ -5656,9 +5668,10 @@ check('empty-doc: opens with one focused transient and its hint', DESKTOP, async
   assert.strictEqual((await hintOf(page)).content, 'none');
   assert.strictEqual(await saveAndRead(page, boot), 'Hello\n');
 }, { md: '' });
-check('empty-doc: a whitespace-only file is an empty document', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: two blank lines are two rows; typing without a click lands in the first.
+check('empty-doc: a file of blank lines opens with the caret in the first', DESKTOP, async (page, boot) => {
   await page.keyboard.type('Hi');
-  assert.strictEqual(await saveAndRead(page, boot), 'Hi\n');
+  assert.strictEqual(await saveAndRead(page, boot), 'Hi\n\n\n');
 }, { md: '\n\n' });
 check('empty-doc: typing and erasing everything writes nothing and keeps the paragraph', DESKTOP, async (page, boot) => {
   await page.keyboard.type('ab'); await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace');
@@ -5707,10 +5720,11 @@ check('click-below: a click between two blocks opens nothing', DESKTOP, async (p
   await page.mouse.click(pt[0], pt[1]); await renderIdle(page);
   assert.strictEqual(await transientCount(page), 0);
 }, { md: BASE_MD });
-check('placeholder: a transient made by Enter at a paragraph start shows its hint unfocused', DESKTOP, async (page) => {
+// MIGRATED by v3.43.0: a blank row, which shows its hint only with the caret in it.
+check('placeholder: the empty line Enter makes above a paragraph shows no hint while the caret is elsewhere', DESKTOP, async (page) => {
   await focusSurface(page, 'Omega.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
-  assert.deepStrictEqual(await hintOf(page), { content: '"輸入文字，或按「/」選擇區塊"', colourIsMuted2: true });
+  assert.deepStrictEqual(await hintOf(page), { content: 'none', colourIsMuted2: false });
 }, { md: BASE_MD });
 // v3.15.0 T2 (D11, R25): migrated from "…are off while it is empty" — on an
 // empty transient the three now insert their skeleton.
@@ -5899,10 +5913,11 @@ check('arrow-transient: ↓ out of a transient with text commits it and lands be
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nNew\n\nOmega.\n');
 }, { md: BASE_MD });
 // guard (green before the change): the arrow already lands in a transient
-check('arrow-transient: ↑ walks into a transient left by Enter at a paragraph start', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: a blank row.
+check('arrow-transient: ↑ walks into the empty line left by Enter at a paragraph start', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 0); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.press('ArrowUp'); await renderIdle(page);
-  assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
+  assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: false });
   assert.strictEqual(await noticeText(page), null);
   await page.keyboard.type('Mid'); await page.keyboard.press('ArrowDown'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nMid\n\nOmega.\n');
@@ -6507,6 +6522,7 @@ check('slash: with text before it, the item goes below and the "/query" is remov
   await tb(page, 'undo');
   assert.strictEqual(await saveAndRead(page, boot), BASE_MD, 'the insertion is one step');
 }, { md: BASE_MD });
+// MIGRATED by v3.43.0: the save keeps the empty line below.
 check('slash: ↑↓ cycle, Esc closes and keeps the text, Enter after Esc splits normally', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/');
@@ -6521,7 +6537,7 @@ check('slash: ↑↓ cycle, Esc closes and keeps the text, Enter after Esc split
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:/', '~paragraph:', 'paragraph:Omega.'], 'Enter split as usual');
   assert.strictEqual((await slashMenu(page)).open, false);
-  assert.strictEqual(await saveAndRead(page, boot), inBase('/'));
+  assert.strictEqual(await saveAndRead(page, boot), inBase('/\n'));
 }, { md: BASE_MD });
 check('slash: no match shows the empty line; a space closes and keeps the text', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -6613,7 +6629,7 @@ for (const [id, kw] of SLASH_EVERY) {
     const list = await blockList(page);
     if (id === 'text') {
       assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true }, '文字 on an empty paragraph leaves it empty');
-      assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
+      assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n', '(v3.43.0) and a save keeps the empty line');
     } else if (id === 'h1' || id === 'h2' || id === 'h3') {
       assert.strictEqual(list[2], 'heading:');
       await page.keyboard.type('T');
@@ -8367,6 +8383,7 @@ check('render-guard: "# " typed where the reconciliation failed again writes not
 }, { md: P3_MD });
 // R86 (2): the "/" menu on a paragraph that holds nothing but the query.
 // Measured before the fix: the pick replaced `paragraph text.`.
+// MIGRATED by v3.43.0: the Enter opened an empty line below `Omega.`, which the save keeps; the dropped keys still write nothing.
 check('render-guard: "/表" on an emptied surface where the reconciliation failed again writes nothing (R86)', DESKTOP, async (page, boot) => {
   const t0 = await staleAfterFailedReconcile(page, [1500, 2000, 300, 300], [false, true, true, true]);
   await focusSurface(page, 'Omega.', 6); await settleR86(page);
@@ -8379,7 +8396,7 @@ check('render-guard: "/表" on an emptied surface where the reconciliation faile
   const r = { menu, paras,
     tables: await page.evaluate(() => document.querySelectorAll('.content .ed-block[data-block-type="table"]').length),
     disk: await saveAndRead(page, boot) };
-  assert.deepStrictEqual(r, { menu: false, paras: R86_SPLIT_PARAS, tables: 0, disk: R86_SPLIT_MD });
+  assert.deepStrictEqual(r, { menu: false, paras: R86_SPLIT_PARAS, tables: 0, disk: R86_SPLIT_MD + '\n\n' });
 }, { md: P3_MD });
 // R86 (2): a plain key typed there is dropped too, not kept for later and
 // never written on another line; a press into the same (focused) surface runs
@@ -8562,6 +8579,7 @@ check('checkbox-settle: a checkbox clicked while a split above the list renders 
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
     { notice: null, disk: ffTasks('Alpha\n\npara one.\n\n', 'x') });
 }, { md: FF_TASK_MD });
+// MIGRATED by v3.43.0: the second Enter's empty line stays.
 check('checkbox-settle: a checkbox clicked while a new paragraph above the list commits toggles the item clicked (R93, P1b)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha para one.', 15); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('new');
@@ -8572,7 +8590,7 @@ check('checkbox-settle: a checkbox clicked while a new paragraph above the list 
   await page.unroute('**/api/render');
   assert.deepStrictEqual(await ffChecks(page), ['one:0', 'two:1', 'three:0'], 'screen');
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-    { notice: null, disk: ffTasks('Alpha para one.\n\nnew\n\n', 'x') });
+    { notice: null, disk: ffTasks('Alpha para one.\n\nnew\n\n\n', 'x') });
 }, { md: FF_TASK_MD });
 check('checkbox-settle: a checkbox clicked after typing into a new paragraph above the list on a slow render toggles the item clicked (R93, P1c)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha para one.', 15); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -8848,6 +8866,7 @@ const ffGutterNth = async (page, type, nth, label) => {
 // v3.28.0: the quotes hold a heading (v3.35.0: a nested quote types in place), so a click still opens their box (a
 // plain quote types in place).
 for (const via of ['click', '⠿ MD 原始碼']) {
+  // MIGRATED by v3.43.0: the emptied paragraph above is an empty line.
   check('raw-box: after emptying the paragraph above, ' + via + ' on the first of two identical quotes is refused and writes nothing (R104, I-R2)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
@@ -8855,8 +8874,9 @@ for (const via of ['click', '⠿ MD 原始碼']) {
     else await ffGutterNth(page, 'blockquote', 0, 'MD 原始碼');
     await settleR86(page);
     assert.deepStrictEqual({ box: await ffRaw(page), notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-      { box: null, notice: '文件已更新，請重試這個操作', disk: '# D\n\n> # Q\n\n> # Q\n\nEnd.\n' });
+      { box: null, notice: '文件已更新，請重試這個操作', disk: '# D\n\n\n> # Q\n\n> # Q\n\nEnd.\n' });
   }, { md: '# D\n\nAlpha.\n\n> # Q\n\n> # Q\n\nEnd.\n' });
+  // MIGRATED by v3.43.0: the emptied paragraph above is an empty line.
   check('raw-box: after emptying the paragraph above, ' + via + ' on a quote that is the only one opens it on the first try (R104, I-R2)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
@@ -8871,7 +8891,7 @@ for (const via of ['click', '⠿ MD 原始碼']) {
     assert.deepStrictEqual({ box: await ffRaw(page), notice: await noticeText(page) }, { box: '> # Q', notice: null }, 'the box opened on the quote');
     await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
     await page.keyboard.press('Control+Enter'); await settleR86(page);
-    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> NEW\n\nEnd.\n');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\n> NEW\n\nEnd.\n');
   }, { md: '# D\n\nAlpha.\n\n> # Q\n\nEnd.\n' });
 }
 // v3.17.0 T9a (M-R5, R35): the ⠿ actions take R104's rule too. Their
@@ -8889,17 +8909,18 @@ const guMark = (page, text) => page.evaluate((t) => {
   p.setAttribute('data-gu', '1'); return '[data-gu="1"]';
 }, text);
 for (const [op, path, oneWant] of [
-  ['刪除', '刪除', '# D\n\nEnd.\n'],
-  ['轉換 標題 1', ['轉換成', '標題 1'], '# D\n\n# Only.\n\nEnd.\n'],
-  ['建立副本', '建立副本', '# D\n\nOnly.\n\nOnly.\n\nEnd.\n'],
+  ['刪除', '刪除', '# D\n\n\nEnd.\n'],
+  ['轉換 標題 1', ['轉換成', '標題 1'], '# D\n\n\n# Only.\n\nEnd.\n'],
+  ['建立副本', '建立副本', '# D\n\n\nOnly.\n\nOnly.\n\nEnd.\n'],
 ]) {
+  // MIGRATED by v3.43.0: the emptied paragraph above is an empty line (oneWant too).
   check('gutter-unique: after emptying the paragraph above, ⠿ ' + op + ' on the first of two identical paragraphs is refused and writes nothing (M-R5)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
     await gutterMenu(page, await guMark(page, 'Twin.'), path);
     await settleR86(page);
     assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-      { notice: '文件已更新，請重試這個操作', disk: '# D\n\nTwin.\n\nTwin.\n\nEnd.\n' });
+      { notice: '文件已更新，請重試這個操作', disk: '# D\n\n\nTwin.\n\nTwin.\n\nEnd.\n' });
   }, { md: '# D\n\nAlpha.\n\nTwin.\n\nTwin.\n\nEnd.\n' });
   check('gutter-unique: after emptying the paragraph above, ⠿ ' + op + ' on a unique paragraph acts on the first try (M-R5)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
@@ -8991,30 +9012,31 @@ check('gutter-unique: ⠿ 刪除 on a paragraph just emptied removes only it, an
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
     { notice: null, disk: '# D\n\nBeta.\n\nEnd.\n' });
 }, { md: GONE_MD });
-for (const [op, path] of [['轉換 標題 1', ['轉換成', '標題 1']], ['建立副本', '建立副本']]) {
-  check('gutter-unique: ⠿ ' + op + ' on a paragraph just emptied is refused with the notice and touches the paragraph below nothing (T9a R64)', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: the emptied paragraph is an empty line with its own ⠿ and ＋, so they
+// act on it (refused with the notice before).
+for (const [op, path, want] of [['轉換 標題 1', ['轉換成', '標題 1'], '# D\n\n#\n\nBeta.\n\nEnd.\n'], ['建立副本', '建立副本', '# D\n\n\n\nBeta.\n\nEnd.\n']]) {
+  check('gutter-unique: ⠿ ' + op + ' on a paragraph just emptied acts on that empty line, never on the paragraph below (T9a R64)', DESKTOP, async (page, boot) => {
     await gutterMenu(page, await r64Empty(page), path); await settleR86(page);
     assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-      { notice: '文件已更新，請重試這個操作', disk: '# D\n\nBeta.\n\nEnd.\n' });
+      { notice: null, disk: want });
   }, { md: GONE_MD });
 }
-check('gutter-unique: ＋ on a paragraph just emptied is refused with the notice and opens nothing below the paragraph below (T9a R64)', DESKTOP, async (page, boot) => {
+check('gutter-unique: ＋ on a paragraph just emptied opens its menu on that empty line, nothing below the paragraph below (T9a R64)', DESKTOP, async (page, boot) => {
   const sel = await r64Empty(page);
   await page.hover(sel); await quiet(page);
   const box = await page.locator(sel + ' > .ed-insert').boundingBox();
   assert.ok(box, 'guard: the emptied paragraph has its ＋');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await settleR86(page);
-  // The one transient is where `Alpha.` was: its emptied paragraph, which R95
-  // keeps as a transient while focus stays in it (the ＋ press keeps focus).
-  // None opened below `Beta.`.
+  // One row, where `Alpha.` was. Nothing opened below `Beta.`.
   assert.deepStrictEqual({ notice: await noticeText(page), blocks: await blockList(page), disk: await saveAndRead(page, boot) },
-    { notice: '文件已更新，請重試這個操作', blocks: ['heading:D', '~paragraph:', 'paragraph:Beta.', 'paragraph:End.'], disk: '# D\n\nBeta.\n\nEnd.\n' });
+    { notice: null, blocks: ['heading:D', 'paragraph:', 'paragraph:Beta.', 'paragraph:End.'], disk: '# D\n\n\nBeta.\n\nEnd.\n' });
 }, { md: GONE_MD });
 // T9a fix round 1 (I1, R35): an image insert whose anchor a render replaced
 // while the picker was open, with an identical twin, is refused with the
 // retry notice (it used to say there was nowhere to insert), and nothing is
 // uploaded or written but what the render itself committed.
 check('gutter-unique: the toolbar 🖼 whose anchor was redrawn while the picker was open, with an identical twin, is refused with the retry notice (M-R5, I1)', DESKTOP, async (page, boot) => {
+  const EMPTIED_MD = '# D\n\n\nTwin.\n\nTwin.\n\nEnd.\n'; // (v3.43.0)
   let uploads = 0;
   page.on('request', (r) => { try { if (new URL(r.url()).pathname === '/api/asset') uploads++; } catch (e) { /* ignore */ } });
   await focusSurface(page, 'Twin.', 5);
@@ -9022,11 +9044,11 @@ check('gutter-unique: the toolbar 🖼 whose anchor was redrawn while the picker
   await focusSurface(page, 'Alpha.', 6);
   for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await settleR86(page);
-  assert.strictEqual(await saveAndRead(page, boot), GU_SELF_MD, 'guard: the emptied paragraph is gone');
+  assert.strictEqual(await saveAndRead(page, boot), EMPTIED_MD, 'guard: the emptied paragraph is an empty line');
   await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1PX, 'base64') });
   await quiet(page); await settleR86(page);
   assert.deepStrictEqual({ notice: await noticeText(page), uploads, disk: await saveAndRead(page, boot) },
-    { notice: '文件已更新，請重試這個操作', uploads: 0, disk: GU_SELF_MD });
+    { notice: '文件已更新，請重試這個操作', uploads: 0, disk: EMPTIED_MD });
 }, { md: '# D\n\nAlpha.\n\nTwin.\n\nTwin.\n\nEnd.\n' });
 // T9a fix round 1 (M2): handCaretOnBelow()'s other two branches. (a) The
 // block below takes no caret (a code block): the caret goes into a new
@@ -9088,23 +9110,25 @@ const ffEmptyOmega = {
   },
 };
 for (const [how, act] of Object.entries(ffEmptyOmega)) {
-  check('emptied-para: a paragraph emptied by ' + how + ' and left is removed, no <br>, one undo step (R95)', DESKTOP, async (page, boot) => {
+  // MIGRATED by v3.43.0: it is an empty line.
+  check('emptied-para: a paragraph emptied by ' + how + ' and left is an empty line, no <br>, one undo step (R95)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Omega.', 6);
     await act(page); await quiet(page);
     assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), '', 'guard: the surface is empty');
     await page.locator('.ed-block[data-block-type="heading"] .ed-wys-armed').click(); await renderIdle(page);
-    assert.deepStrictEqual(await paragraphs(page), ['Alpha.', 'Zulu.'], 'screen = file');
-    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nZulu.\n');
+    assert.deepStrictEqual(await paragraphs(page), ['Alpha.', '', 'Zulu.'], 'screen = file');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nZulu.\n');
     await page.evaluate(() => document.activeElement && document.activeElement.blur()); await renderIdle(page);
     await page.keyboard.press('Control+z'); await renderIdle(page);
     assert.strictEqual(await saveAndRead(page, boot), FF_EMPTY_MD, 'one Ctrl+Z brings it back');
   }, { md: FF_EMPTY_MD });
 }
+// MIGRATED by v3.43.0: it is an empty line.
 check('emptied-para: Ctrl+S in an emptied paragraph writes no <br> and keeps the caret there (R95)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 6);
   for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
   await quiet(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nZulu.\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nZulu.\n');
   await renderIdle(page);
   await page.keyboard.type('Q');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nQ\n\nZulu.\n');
@@ -9113,13 +9137,14 @@ check('emptied-para: Ctrl+S in an emptied paragraph writes no <br> and keeps the
 // place belongs to the removal, so the first Ctrl+Z brings the paragraph back
 // (it used to drop the transient and change nothing; the second Ctrl+Z then
 // restored it).
-check('emptied-para: the first Ctrl+Z after an emptied paragraph is removed brings it back (N4)', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: an empty line, not a transient.
+check('emptied-para: the first Ctrl+Z after an emptied paragraph was saved as an empty line brings it back (N4)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 6);
   for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
   await quiet(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nZulu.\n', 'guard: the removal is saved');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nZulu.\n', 'guard: the empty line is saved');
   await renderIdle(page);
-  assert.strictEqual(await transientCount(page), 1, 'guard: the transient is up');
+  assert.deepStrictEqual(await paragraphs(page), ['Alpha.', '', 'Zulu.'], 'guard: the empty line is up');
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.deepStrictEqual({ paras: await paragraphs(page), transients: await transientCount(page) },
     { paras: ['Alpha.', 'Omega.', 'Zulu.'], transients: 0 });
@@ -9808,6 +9833,7 @@ check('code-chips: the language chip right after typing in a paragraph opens the
 // router's own guards. (1) Its block redrawn by the removal of the emptied
 // paragraph above, with an identical twin: found again by content only when
 // it is the one such block (R104), so it is refused with the notice.
+// MIGRATED by v3.43.0: the emptied paragraph above is an empty line.
 check('code-chips: after emptying the paragraph above, the language chip on the first of two identical code blocks is refused and opens nothing (R54a, R104)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
@@ -9815,7 +9841,7 @@ check('code-chips: after emptying the paragraph above, the language chip on the 
   await page.click('.ed-code-lang'); await settleR86(page);
   assert.deepStrictEqual({ edit: await codeEdit(page), menu: await langMenu(page), notice: await noticeText(page) },
     { edit: null, menu: null, notice: '文件已更新，請重試這個操作' });
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n```\nx\n```\n\n```\nx\n```\n\nEnd.\n', 'nothing written but the removal');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\n```\nx\n```\n\n```\nx\n```\n\nEnd.\n', 'nothing written but the emptied line');
 }, { md: '# D\n\nAlpha.\n\n```\nx\n```\n\n```\nx\n```\n\nEnd.\n' });
 // (2) The R102 (I-R1) shape: a split above, its undo's render fails and so
 // does the redraw, so the flight ends with a reconciliation owed and the
@@ -10414,6 +10440,9 @@ const PNG_160 = (() => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 })();
 const IMG_MD = '# D\n\nAlpha.\n\n![chip top](assets/a.png "T")\n\nOmega.\n';
+// The same picture in other bytes: a picked file that already lies in the folder
+// byte for byte is referenced, not uploaded (v3.43.0).
+const PNG_160_NEW = Buffer.concat([Buffer.from(PNG_160, 'base64'), Buffer.from([0])]).toString('base64');
 const IMG_OPTS = { md: IMG_MD, assets: { 'assets/a.png': PNG_160 } };
 const IMG_SEL = '.content .ed-block[data-block-type="paragraph"] img';
 const imgTbState = (page) => page.evaluate(() => {
@@ -10547,7 +10576,7 @@ check('image-toolbar: 替換 rewrites only the path and keeps alt and title', DE
   await hoverImg(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
   assert.strictEqual(chooser.isMultiple(), false, 'a single-file picker');
-  await pickImage(page, chooser, PNG_160);
+  await pickImage(page, chooser, PNG_160_NEW);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![chip top](assets/dot.png "T")\n\nOmega.\n');
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), IMG_MD, 'one Ctrl+Z restores the path');
@@ -10580,7 +10609,7 @@ check('image-toolbar: 替換 across a render that moved the block ids replaces t
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('New.');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nNew.\n\n![one](assets/a.png)\n\n![two](assets/b.png)\n\nOmega.\n',
     'guard: a paragraph landed above both pictures while the dialog was open');
-  await pickImage(page, chooser, PNG_160);
+  await pickImage(page, chooser, PNG_160_NEW);
   assert.strictEqual(await imgConflictText(page), '', 'no notice, no error');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nNew.\n\n![one](assets/a.png)\n\n![two](assets/dot.png)\n\nOmega.\n');
 }, { md: IMG2_MD, assets: IMG2_ASSETS });
@@ -10594,7 +10623,7 @@ check('image-toolbar: 替換 refuses, uploading nothing, when the picture cannot
   await page.locator(IMG_SEL).nth(1).hover(); await quiet(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
   assert.strictEqual(await page.evaluate(() => window.__edTestForceRerender()), true, 'guard: the forced render ran');
-  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160, 'base64') });
+  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160_NEW, 'base64') });
   await quiet(page); await renderIdle(page);
   const notice = await imgConflictText(page);
   assert.ok(notice.indexOf('文件已更新，請重試這個操作') !== -1, 'the retry notice: ' + JSON.stringify(notice));
@@ -10634,14 +10663,14 @@ const dropPngOn = (page, selector, b64) => page.evaluate(({ sel, b64 }) => {
 }, { sel: selector, b64 });
 check('image-drop: a PNG dropped on an image replaces its path', DESKTOP, async (page, boot) => {
   const before = await blockList(page);
-  await uploadThenRender(page, 'dot', () => dropPngOn(page, IMG_SEL, PNG_160));
+  await uploadThenRender(page, 'dot', () => dropPngOn(page, IMG_SEL, PNG_160_NEW));
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![chip top](assets/dot.png "T")\n\nOmega.\n');
   assert.strictEqual((await blockList(page)).length, before.length, 'block count unchanged');
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), IMG_MD, 'one Ctrl+Z restores the path');
 }, IMG_OPTS);
 check('image-drop: a PNG dropped on a paragraph still inserts below it', DESKTOP, async (page, boot) => {
-  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160));
+  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160_NEW));
   const disk = await saveAndRead(page, boot);
   assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\n!\[chip top\]\(assets\/a\.png "T"\)\n\nOmega\.\n$/.test(disk), 'file: ' + JSON.stringify(disk));
 }, IMG_OPTS);
@@ -10914,6 +10943,7 @@ check('save: two Ctrl+S during a paragraph\'s commit render save one after the o
 // transient opened its burst again after the gesture's resolution, and its
 // focusout when the code host took focus resolved the brand-new edit, closing
 // it in the gesture that opened it (the shape T5 fixed in openDiagramPanel()).
+// MIGRATED by v3.43.0: the new paragraph stays, an empty line.
 check('code-chips: the language chip pressed from an empty new paragraph opens the edit and its menu, and keeps them (R57, T5 M5)', DESKTOP, async (page, boot) => {
   await newParaBelowAlpha(page);
   assert.deepStrictEqual(await focusAfterLeave(page), { tag: 'P', armed: true, transient: true, text: '' }, 'guard: the caret is in a new empty paragraph');
@@ -10924,7 +10954,7 @@ check('code-chips: the language chip pressed from an empty new paragraph opens t
     { menu: true, edit: 'module m;\nendmodule', notice: null });
   await page.click('.ed-code-langitem:has-text("Python")'); await renderIdle(page);
   assert.deepStrictEqual(await codeEdit(page), { text: 'module m;\nendmodule', caret: 0, focused: true }, 'the edit is open again after the pick');
-  assert.strictEqual(await saveAndRead(page, boot), CODE_MD.replace('```verilog', '```python'));
+  assert.strictEqual(await saveAndRead(page, boot), CODE_MD.replace('```verilog', '\n```python'));
 }, { md: CODE_MD });
 
 // ── v3.17.2: the dirty mark, saves, and re-entries ──
@@ -11067,12 +11097,13 @@ check('lists (v3.17.2 A3): emptying the paragraph between two lists of the same 
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), A3_MD, 'one Ctrl+Z brings the paragraph back');
 }, { md: A3_MD });
+// MIGRATED by v3.43.0: between two lists of different markers the emptied paragraph is an empty line.
 check('lists (v3.17.2 A3): ordered lists join tight too; different markers and a loose list keep the blank line (R65)', DESKTOP, async (page, boot) => {
   await emptyAndLeave(page, 'One.');
   await emptyAndLeave(page, 'Two.');
   await emptyAndLeave(page, 'Three.');
   assert.strictEqual(await saveAndRead(page, boot),
-    '# D\n\n1. a\n2. b\n\n- c\n\n* d\n\n- e\n\n- f\n\n- g\n');
+    '# D\n\n1. a\n2. b\n\n- c\n\n\n* d\n\n- e\n\n- f\n\n- g\n');
 }, { md: '# D\n\n1. a\n\nOne.\n\n2. b\n\n- c\n\nTwo.\n\n* d\n\n- e\n\n- f\n\nThree.\n\n- g\n' });
 
 // ── v3.17.3 Task 1: the image toolbar (A1–A6, C8) ──
@@ -11149,7 +11180,7 @@ check('v3173 A4: a replace refused during the upload leaves no file in assets/',
   await hoverImg(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
   const posted = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/asset' && r.request().method() === 'POST');
-  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160, 'base64') });
+  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160_NEW, 'base64') });
   // While the upload is held, the picture's own paragraph changes.
   await wait(300);
   await openAlt(page);
@@ -11378,39 +11409,43 @@ check('v3173 B3: Enter at a paragraph\'s start after a failed first write opens 
   await page.keyboard.type('y');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\ny\n\nXOmega.\n');
 }, { md: BASE_MD });
-check('v3173 B3: a second Enter after the failed one opens one paragraph, not two', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: the second Enter did nothing in the empty paragraph.
+check('v3173 B3: a second Enter after the failed one: two Enters, two empty lines', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await failFirstRender(page);
   await page.keyboard.type('X');
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.press('Enter'); await renderIdle(page);
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
-    { list: ['heading:D', 'paragraph:Alpha.X', '~paragraph:', 'paragraph:Omega.'], caret: { text: '', offset: 0, transient: true } });
+    { list: ['heading:D', 'paragraph:Alpha.X', 'paragraph:', 'paragraph:', 'paragraph:Omega.'], caret: { text: '', offset: 0, transient: false } });
   await page.keyboard.type('x');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.X\n\nx\n\nOmega.\n');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.X\n\n\nx\n\nOmega.\n');
 }, { md: BASE_MD });
 // B10: the commit of the block below an empty transient does not take the
 // transient away (applyFullRender() keeps it, transientKeptThroughRender()).
+// MIGRATED by v3.43.0: the empty paragraph is a blank row.
 check('v3173 B10: the empty paragraph opened by Enter at a paragraph\'s start survives typing below and ArrowUp', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('X');
   await page.keyboard.press('ArrowUp'); await renderIdle(page);
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
-    { list: ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:XOmega.'], caret: { text: '', offset: 0, transient: true } });
+    { list: ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:XOmega.'], caret: { text: '', offset: 0, transient: false } });
   await page.keyboard.type('Q');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nQ\n\nXOmega.\n');
 }, { md: BASE_MD });
+// MIGRATED by v3.43.0: the empty paragraph is a blank row.
 check('v3173 B10: the empty paragraph opened by Enter at a paragraph\'s start survives typing below and a click on it', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('X');
-  await page.locator('[data-ed-transient] .ed-wys-armed').click(); await renderIdle(page);
+  await page.locator('[data-ed-blank] .ed-wys-armed').click(); await renderIdle(page);
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
-    { list: ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:XOmega.'], caret: { text: '', offset: 0, transient: true } });
+    { list: ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:XOmega.'], caret: { text: '', offset: 0, transient: false } });
   await page.keyboard.type('Q');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nQ\n\nXOmega.\n');
 }, { md: BASE_MD });
+// MIGRATED by v3.43.0: the empty paragraph is a blank row.
 check('v3173 B10: keys typed after ArrowUp while the commit below renders land in the empty paragraph', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
@@ -11419,19 +11454,20 @@ check('v3173 B10: keys typed after ArrowUp while the commit below renders land i
   await page.keyboard.press('ArrowUp'); await page.keyboard.type('Q');
   await renderIdle(page);
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
-    { list: ['heading:D', 'paragraph:Alpha.', '~paragraph:Q', 'paragraph:XOmega.'], caret: { text: 'Q', offset: 1, transient: true } });
+    { list: ['heading:D', 'paragraph:Alpha.', 'paragraph:Q', 'paragraph:XOmega.'], caret: { text: 'Q', offset: 1, transient: false } });
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nQ\n\nXOmega.\n');
 }, { md: BASE_MD });
 // R29 (fix round 1): a transient the user has left is not kept through the
 // render of a commit below it.
-check('v3173 B10: the empty paragraph is not kept once the user has left it for a block further below', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.0: it was dropped.
+check('v3173 B10: the empty paragraph stays, once, when the user has left it for a block further below', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
   await clickChar(page, 'Tail.', 1); await page.keyboard.type('Z');
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n\nTZail.\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n\nTZail.\n');
   await renderIdle(page);
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:Omega.', 'paragraph:TZail.'],
-    'the left transient is gone after the render');
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:Omega.', 'paragraph:TZail.'],
+    'one empty line, no transient');
   assert.strictEqual(await transientCount(page), 0);
 }, { md: '# D\n\nAlpha.\n\nOmega.\n\nTail.\n' });
 // B11 (R10): Esc in a new paragraph with text commits it, as leaving does;
@@ -11918,7 +11954,7 @@ check('v3173 B2: a text drop from outside the editor is left to the browser', DE
 check('v3173 B2: after a whole bold word moves, a PNG file dropped on a paragraph is still inserted', DESKTOP, async (page, boot) => {
   await selectInSurface(page, 'Alpha bravo charlie.', 6, 11);
   await dragSelectionTo(page, SURFACE_SEL, 'Omega delta.', 7);
-  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160));
+  await uploadThenRender(page, 'dot', () => dropPngOn(page, '.content .ed-block[data-block-type="paragraph"]', PNG_160_NEW));
   assert.strictEqual(await shownNotice(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), 'Alpha  charlie.\n\n![](assets/dot.png)\n\nOmega d**bravo**elta.\n');
 }, { md: 'Alpha **bravo** charlie.\n\nOmega delta.\n' });
@@ -12800,7 +12836,7 @@ async function d4Fire(page, steps) {
       const el = where === 'img' ? img : para; const B = where === 'img' ? R : P;
       el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true, clientX: B.left + 5, clientY: B.top + 5 }));
     }
-  }, { steps, png: PNG_1PX });
+  }, { steps, png: PNG_160_NEW });
 }
 check('v3174 D4: an in-page image drag carrying Files is refused, not uploaded', DESKTOP, async (page, boot) => {
   const assetsDir = path.join(path.dirname(boot.mdPath), 'assets');
@@ -14212,8 +14248,8 @@ const V31713_K3_ROWS = [
   ['a paragraph, a line break after the caret', 'Prev.\n\nabc\n\nNext.\n', '', 'end', 'Prev.\n\nabc\n\nW\n\nNext.\n'],
   ['a paragraph, a line break and a space after the caret', 'Prev.\n\nabc\n\nNext.\n', ' ', 'end', 'Prev.\n\nabc\n\nW\n\nNext.\n'],
   ['a heading, a line break after the caret', 'Prev.\n\n## abc\n\nNext.\n', '', 'end', 'Prev.\n\n## abc\n\nW\n\nNext.\n'],
-  ['a paragraph, a line break before the caret', 'Prev.\n\nabc\n\nNext.\n', null, 'start', 'Prev.\n\nWabc\n\nNext.\n'],
-  ['a heading, a line break before the caret', 'Prev.\n\n## abc\n\nNext.\n', null, 'start', 'Prev.\n\n## Wabc\n\nNext.\n'],
+  ['a paragraph, a line break before the caret', 'Prev.\n\nabc\n\nNext.\n', null, 'start', 'Prev.\n\n\nWabc\n\nNext.\n'], // (v3.43.0: Enter's empty line stays above)
+  ['a heading, a line break before the caret', 'Prev.\n\n## abc\n\nNext.\n', null, 'start', 'Prev.\n\n\n## Wabc\n\nNext.\n'], // (v3.43.0: Enter's empty line stays above)
   // a guard (green before the fix): text after the line break still splits
   ['a paragraph, a line break and text after the caret', 'Prev.\n\nabc\n\nNext.\n', 'x', 'end', 'Prev.\n\nabc\n\nWx\n\nNext.\n'],
 ];
@@ -16125,14 +16161,15 @@ for (const [what, act] of [
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.X\n\nOmega.\n');
   }, { md: BASE_MD });
 }
+// MIGRATED by v3.43.0: a blank row.
 check('v3182 K14: Enter at the start, X, Escape: Ctrl+Z brings X back before it takes the empty paragraph above away', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 0);
   await page.keyboard.press('Enter'); await renderIdle(page);
-  assert.strictEqual(await transientCount(page), 1, 'guard: the empty paragraph above');
+  assert.strictEqual((await blockList(page))[1], 'paragraph:', 'guard: the empty line above');
   await page.keyboard.type('X'); await page.keyboard.press('Escape'); await quiet(page);
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'XAlpha.');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nXAlpha.\n\nOmega.\n');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\n\nXAlpha.\n\nOmega.\n');
 }, { md: BASE_MD });
 check('v3182 K14: Ctrl+Z after Ctrl+S on an untouched paragraph still undoes the edit before it', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Omega.', 6);
@@ -17955,6 +17992,405 @@ check('drawing block: ⠿ stands on a draw.io / Visio drawing as on a picture, w
   assert.deepStrictEqual(seen.visio, seen.pic);
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), DRAWING_MD, 'the file is as it was');
 }, { md: DRAWING_MD, assets: DRAWING_ASSETS });
+
+// v3.43.0: a picture's block is as wide as the picture, and so was its MD
+// 原始碼 box (272px for a small drawing). The box is as wide as a paragraph's.
+check('raw box: a picture, a drawing and a captioned picture open it as wide as a paragraph does', DESKTOP, async (page) => {
+  const width = async (n) => {
+    const id = await page.evaluate((i) => document.querySelectorAll('.content > .ed-block[data-block-id]')[i].dataset.blockId, n);
+    const box = page.locator('.ed-block[data-block-id="' + id + '"]');
+    await box.scrollIntoViewIfNeeded(); await box.hover(); await quiet(page);
+    await box.locator('.ed-handle').click();
+    await page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent.trim() === 'MD 原始碼').click());
+    await page.waitForSelector('textarea.ed-raw');
+    const w = await page.evaluate(() => Math.round(document.querySelector('textarea.ed-raw').getBoundingClientRect().width));
+    await page.keyboard.press('Escape'); await renderIdle(page); await quiet(page);
+    return w;
+  };
+  const seen = [];
+  for (let i = 1; i <= 6; i++) seen.push(await width(i));
+  assert.ok(seen[0] > 600, 'the paragraph\'s own box ' + seen);
+  assert.deepStrictEqual(seen, seen.map(() => seen[0]), 'paragraph, picture, captioned picture, draw.io, captioned draw.io, Visio');
+}, { md: '# D\n\nAlpha.\n\n![](assets/a.png)\n\n![x](assets/a.png "cap")\n\n![](assets/d.drawio)\n\n![x](assets/d.drawio "cap")\n\n![](assets/v.vsdx)\n\nend\n',
+  assets: DRAWING_ASSETS });
+
+// v3.43.0: the picked file already lies under the document's folder.
+check('insert: a file that is already in the folder is referenced where it is, not copied', DESKTOP, async (page, boot) => {
+  const dir = path.dirname(boot.mdPath);
+  const put = async (rel) => {
+    await focusSurface(page, 'Alpha.', 6);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.ed-toolbar [data-ed-tb="image"]')]);
+    const done = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/render');
+    await chooser.setFiles(path.join(dir, rel));
+    await done; await renderIdle(page); await quiet(page);
+  };
+  await put('assets/v.vsdx');
+  await put('fig/clk tree.png');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![](fig/clk%20tree.png)\n\n![](assets/v.vsdx)\n\nOmega.\n');
+  assert.deepStrictEqual([fs.readdirSync(path.join(dir, 'assets')), fs.readdirSync(path.join(dir, 'fig'))], [['v.vsdx'], ['clk tree.png']]);
+}, { md: BASE_MD, assets: { 'assets/v.vsdx': DRAWING_ASSETS['assets/v.vsdx'], 'fig/clk tree.png': PNG_160 } });
+
+// ── v3.43.0: blank lines are rows (owner decision A, 「A，notion like」) ─────
+// A document is read as its rows: '_' an empty one, the text of any other;
+// `at` is the row the caret is in.
+const rowState = (page) => page.evaluate(() => {
+  const els = [...document.querySelectorAll('.content > .ed-block')];
+  const a = document.activeElement;
+  const text = (e) => { const c = e.cloneNode(true); c.querySelectorAll('button').forEach((b) => b.remove()); return c.textContent.trim() || '_'; };
+  return { rows: els.map(text).join(' '), at: els.findIndex((e) => e.contains(a)),
+    grips: els.every((e) => !!e.querySelector(':scope > .ed-handle') && !!e.querySelector(':scope > .ed-insert')) };
+});
+const rowsAre = async (page, rows, at, msg) => {
+  await renderIdle(page); await quiet(page);
+  const s = await rowState(page);
+  assert.deepStrictEqual([s.rows, s.at, s.grips], [rows, at, true], msg);
+};
+const rowBlock = (page, i) => page.locator('.content > .ed-block').nth(i);
+const rowGrip = async (page, i, sel) => { await page.mouse.move(5, 5); await rowBlock(page, i).hover(); await rowBlock(page, i).locator(':scope > ' + sel).click(); await quiet(page); };
+const pressDrawn = async (page, key) => { await page.keyboard.press(key); await renderIdle(page); await quiet(page); };
+
+// A click, then the offset: leaving an empty line writes it, and that render
+// may replace the element the click landed on.
+const caretIn = async (page, text, offset) => {
+  await page.locator('.content .ed-wys-armed').filter({ hasText: text }).first().click();
+  await renderIdle(page); await quiet(page);
+  assert.ok(await page.evaluate(([t, off]) => {
+    const s = document.activeElement;
+    if (s.textContent !== t) return false;
+    getSelection().setBaseAndExtent(s.firstChild, off, s.firstChild, off);
+    return true;
+  }, [text, offset]), 'the click left the caret in ' + text);
+};
+
+check('blank rows: Enter in an empty line adds one, each has ＋ and ⠿, and they stay in the file', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ Omega.', 2, 'the first Enter opens an empty line');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), BASE_MD, 'nothing is saved by it');
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ _ Omega.', 3, 'the second adds another');
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ _ _ Omega.', 4);
+  await page.keyboard.type('W');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nW\n\nOmega.\n', 'typed in the third, two above it');
+  await page.reload(); await page.waitForSelector('.ed-wys-armed'); await quiet(page);
+  await rowsAre(page, 'D Alpha. _ _ W Omega.', -1, 'still there when the file is opened again');
+}, { md: BASE_MD });
+
+check('blank rows: keys typed right after Enter are not lost', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+  await page.keyboard.type('abc');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nabc\n\nOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: an empty line Enter made stays when it is left, one ＋ made does not', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter');
+  await caretIn(page, 'Omega.', 6);
+  await rowsAre(page, 'D Alpha. _ Omega.', 3);
+  await rowGrip(page, 1, '.ed-insert');
+  await page.keyboard.press('Escape');
+  await caretIn(page, 'Omega.', 6);
+  await rowsAre(page, 'D Alpha. _ Omega.', 3, 'the menu was dismissed: no line');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: Ctrl+S with the caret in a new empty line writes it', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Omega.', 6);
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n\n\n');
+  await rowsAre(page, 'D Alpha. Omega. _', 3, 'the caret stays in it');
+  await page.keyboard.type('Z');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n\nZ\n');
+}, { md: BASE_MD });
+
+check('blank rows: Enter at a paragraph\'s start puts an empty line above it', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Omega.', 0);
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ Omega.', 3);
+  await pressDrawn(page, 'Enter');
+  await page.keyboard.type('X');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nXOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: an emptied paragraph is an empty line, and Enter there adds one', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
+  await caretIn(page, 'Omega.', 6);
+  await rowsAre(page, 'D _ Omega.', 2);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\nOmega.\n');
+  await page.keyboard.press('Control+z');
+  await rowsAre(page, 'D Alpha. Omega.', 2);
+  await caretIn(page, 'Alpha.', 6);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D _ _ Omega.', 2);
+}, { md: BASE_MD });
+
+check('blank rows: Backspace and Delete take one away, from inside and from either side', DESKTOP, async (page, boot) => {
+  await rowsAre(page, 'D Alpha. _ _ _ _ Omega. _', -1);
+  await rowBlock(page, 3).locator('p').click();
+  await pressDrawn(page, 'Backspace');
+  await rowsAre(page, 'D Alpha. _ _ _ Omega. _', 2, 'the caret goes to the line above');
+  await pressDrawn(page, 'Delete');
+  await rowsAre(page, 'D Alpha. _ _ Omega. _', 2, 'Delete: to the line that came up');
+  await caretIn(page, 'Omega.', 0);
+  await pressDrawn(page, 'Backspace');
+  await rowsAre(page, 'D Alpha. _ Omega. _', 3, 'Backspace at a paragraph\'s start eats the line above it');
+  await page.keyboard.type('x');
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.type('y');
+  await pressDrawn(page, 'Delete');
+  await rowsAre(page, 'D Alpha.y xOmega. _', 1);
+  await page.keyboard.type('z');
+  await rowBlock(page, 3).locator('p').click();
+  await pressDrawn(page, 'Backspace');
+  await rowsAre(page, 'D Alpha.yz xOmega.', 2);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.yz\n\nxOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\n\n\nOmega.\n\n\n' });
+
+check('blank rows: the arrows stop on them and Ctrl+Z takes an Enter back', DESKTOP, async (page) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('ArrowDown'); assert.strictEqual((await rowState(page)).at, 2);
+  await page.keyboard.press('ArrowDown'); assert.strictEqual((await rowState(page)).at, 3);
+  await pressDrawn(page, 'Enter');
+  await rowsAre(page, 'D Alpha. _ _ _ Omega.', 4);
+  await page.keyboard.press('Control+z');
+  await renderIdle(page); await quiet(page);
+  assert.strictEqual((await rowState(page)).rows, 'D Alpha. _ _ Omega.');
+  await caretIn(page, 'Omega.', 0);
+  await page.keyboard.press('ArrowUp'); assert.strictEqual((await rowState(page)).at, 3);
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n' });
+
+check('blank rows: ＋, "/", a shortcut and a toolbar button write in the empty line itself', DESKTOP, async (page, boot) => {
+  await rowGrip(page, 2, '.ed-insert');
+  await page.waitForSelector('.ed-slash-menu:not([hidden])');
+  await page.keyboard.type('標題 2'.slice(0, 2)); await page.keyboard.press('Escape');
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Backspace');
+  await rowBlock(page, 2).locator('p').click();
+  await page.keyboard.type('/quote'); await pressDrawn(page, 'Enter');
+  await page.keyboard.type('Q');
+  await caretIn(page, 'Alpha.', 6);
+  await rowsAre(page, 'D Alpha. Q _ _ Omega.', 1);
+  await rowBlock(page, 3).locator('p').click();
+  await page.keyboard.type('## '); await renderIdle(page); await page.keyboard.type('H');
+  await caretIn(page, 'Alpha.', 6);
+  await rowsAre(page, 'D Alpha. Q H _ Omega.', 1);
+  await rowBlock(page, 4).locator('p').click();
+  await pressToolbar(page, 'line'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n> Q\n\n## H\n\n---\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\n\nOmega.\n' });
+
+check('blank rows: ⠿ on an empty line: duplicate, move, delete, turn into a heading', DESKTOP, async (page, boot) => {
+  const pick = async (i, name) => { await rowGrip(page, i, '.ed-handle'); await page.locator('.ed-handle-menu-btn:visible', { hasText: name }).first().click(); await renderIdle(page); await quiet(page); };
+  await pick(2, '建立副本');
+  assert.strictEqual((await rowState(page)).rows, 'D Alpha. _ _ Omega.');
+  await pick(2, '上移');
+  assert.strictEqual((await rowState(page)).rows, 'D _ Alpha. _ Omega.');
+  await pick(3, '刪除');
+  assert.strictEqual((await rowState(page)).rows, 'D _ Alpha. Omega.');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\nAlpha.\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\nOmega.\n' });
+
+check('blank rows: ⠿ right after Enter, before anything is written, opens its menu', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter');
+  await rowGrip(page, 2, '.ed-handle'); await renderIdle(page); await quiet(page);
+  await page.locator('.ed-handle-menu-btn:visible', { hasText: '建立副本' }).first().click();
+  await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nOmega.\n');
+}, { md: BASE_MD });
+
+check('blank rows: drag a paragraph over them, and one of them over a paragraph', DESKTOP, async (page, boot) => {
+  const drag = async (from, to, below) => {
+    await page.mouse.move(5, 5); await rowBlock(page, from).hover();
+    const h = await rowBlock(page, from).locator(':scope > .ed-handle').boundingBox();
+    const t = await rowBlock(page, to).boundingBox();
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2); await page.mouse.down();
+    await page.mouse.move(h.x + 20, h.y + 20, { steps: 4 });
+    await page.mouse.move(t.x + 40, below ? t.y + t.height - 1 : t.y + 1, { steps: 8 });
+    await page.mouse.up(); await renderIdle(page); await quiet(page);
+  };
+  await drag(1, 4, false);
+  assert.strictEqual((await rowState(page)).rows, 'D _ _ Alpha. Omega.');
+  await drag(1, 4, false);
+  assert.strictEqual((await rowState(page)).rows, 'D _ Alpha. _ Omega.');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\nAlpha.\n\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n' });
+
+check('blank rows: a paste and a picture land in the empty line', DESKTOP, async (page, boot) => {
+  await rowBlock(page, 2).locator('p').click();
+  await page.evaluate(() => {
+    const d = new DataTransfer(); d.setData('text/plain', '## one\n\ntwo');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await renderIdle(page); await quiet(page);
+  await rowBlock(page, 4).locator('p').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.ed-toolbar [data-ed-tb="image"]')]);
+  const done = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/render');
+  await chooser.setFiles(path.join(path.dirname(boot.mdPath), 'assets/a.png'));
+  await done; await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n## one\n\ntwo\n\n![](assets/a.png)\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n', assets: { 'assets/a.png': PNG_160 } });
+
+check('blank rows: an empty file takes them, and Enter out of a list leaves one', DESKTOP, async (page, boot) => {
+  await page.locator('.content .ed-wys-armed').first().click();
+  await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter');
+  await rowsAre(page, '_ _ _', 2);
+  await page.keyboard.type('- a'); await renderIdle(page);
+  await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter');
+  await page.keyboard.type('E');
+  assert.strictEqual(await saveAndRead(page, boot), '\n\n- a\n\n\nE\n');
+}, { md: '' });
+
+check('blank rows: as high on the edit page as in the reader', DESKTOP, async (page) => {
+  const ed = await page.evaluate(() => { const y = (t) => [...document.querySelectorAll('.content p')].find((p) => p.textContent === t).getBoundingClientRect().top; return y('Omega.') - y('Alpha.'); });
+  const { html } = await require('../lib/md2doc.js').renderMarkdown('# D\n\nAlpha.\n\n\n\nOmega.\n', '/x/a.md', {});
+  await page.route('**/reader-copy', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+  await page.goto(new URL('/reader-copy', page.url()).href);
+  const rd = await page.evaluate(() => { const y = (t) => [...document.querySelectorAll('.content p')].find((p) => p.textContent === t).getBoundingClientRect().top; return y('Omega.') - y('Alpha.'); });
+  assert.ok(Math.abs(ed - rd) <= 1, 'edit ' + ed + ' vs reader ' + rd);
+}, { md: '# D\n\nAlpha.\n\n\n\nOmega.\n' });
+
+// Two items of one list cannot have an empty line between them in Markdown.
+const LISTS_ROWS = '- a\n- b\n\n\nT\n\n\n- c\n';
+const dragRow = async (page, from, to, below) => {
+  await page.mouse.move(5, 5); await rowBlock(page, from).hover();
+  const h = await rowBlock(page, from).locator('.ed-handle').first().boundingBox();
+  const t = await rowBlock(page, to).boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2); await page.mouse.down();
+  await page.mouse.move(h.x + 20, h.y + 20, { steps: 4 });
+  await page.mouse.move(t.x + 40, below ? t.y + t.height - 1 : t.y + 1, { steps: 8 });
+  await page.mouse.up(); await renderIdle(page); await quiet(page);
+};
+for (const [what, from, to, below, want, notice] of [
+  ['an empty line between two items is refused', 2, 1, false, LISTS_ROWS, true],
+  ['an item below the empty line after its list is refused', 1, 2, true, LISTS_ROWS, true],
+  ['the paragraph between two lists above them: they meet tight', 3, 0, false, 'T\n\n- a\n- b\n- c\n', false],
+  ['the paragraph between two lists into the first', 3, 1, false, '- a\n\nT\n\n- b\n- c\n', false],
+  ['an item over the paragraph: the empty lines stay round it', 5, 2, false, '- a\n- b\n- c\n\n\nT\n\n\n', false],
+]) {
+  check('blank rows: drag beside lists, ' + what, DESKTOP, async (page, boot) => {
+    await dragRow(page, from, to, below);
+    assert.deepStrictEqual([await saveAndRead(page, boot), await noticeText(page)],
+      [want, notice ? '無法把區塊放進清單項目之間' : null]);
+  }, { md: LISTS_ROWS });
+}
+check('blank rows: the paragraph between two lists deleted or made an item leaves one tight list', DESKTOP, async (page, boot) => {
+  await rowGrip(page, 3, '.ed-handle');
+  await page.locator('.ed-handle-menu-btn:visible', { hasText: '刪除' }).first().click(); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- b\n- c\n', '⠿ 刪除');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), LISTS_ROWS, 'one undo');
+  await caretIn(page, 'T', 1); await pressDrawn(page, 'Backspace'); await pressDrawn(page, 'Backspace');
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- b\n- c\n', 'emptied, then Backspace');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  await caretIn(page, 'T', 0); await pressToolbar(page, 'list'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- b\n- T\n- c\n', 'the list button');
+}, { md: LISTS_ROWS });
+check('blank rows: a list marker typed under empty lines below a list joins it', DESKTOP, async (page, boot) => {
+  await rowBlock(page, 2).locator('p').click();
+  await page.keyboard.type('- n'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- n\n\n\nT\n');
+}, { md: '- a\n\n\n\n\nT\n' });
+for (const [button, typed] of [['list', '- One'], ['code', '```\nOne\n```'], ['line', '---\n\nOne'], ['quote', '> One'], ['check', '- [ ] One']]) {
+  check('blank rows: the ' + button + ' button right after Enter takes that empty line, leaving none beside it', DESKTOP, async (page, boot) => {
+    await caretIn(page, 'Alpha.', 6);
+    await page.keyboard.press('Enter'); await renderIdle(page);
+    await pressToolbar(page, button); await renderIdle(page); await quiet(page);
+    await page.keyboard.type('One');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n' + typed + '\n\nOmega.\n');
+  }, { md: BASE_MD });
+}
+for (const [what, name, want] of [
+  ['建立副本', '建立副本', '# D\n\nAlpha.\n\n\nOmega.\n\nOmega.\n'],
+  ['刪除', '刪除', '# D\n\nAlpha.\n\n\n'],
+  ['上移', '上移', '# D\n\nAlpha.\n\nOmega.\n\n\n'],
+]) {
+  check('blank rows: ⠿ ' + what + ' on the next paragraph right after Enter keeps the empty line', DESKTOP, async (page, boot) => {
+    await caretIn(page, 'Alpha.', 6);
+    await page.keyboard.press('Enter'); await renderIdle(page);
+    await rowGrip(page, 3, '.ed-handle'); await renderIdle(page); await quiet(page);
+    await page.locator('.ed-handle-menu-btn:visible', { hasText: name }).first().click(); await renderIdle(page); await quiet(page);
+    assert.deepStrictEqual([await saveAndRead(page, boot), await noticeText(page)], [want, null]);
+  }, { md: BASE_MD });
+}
+check('blank rows: ＋ on the next paragraph right after Enter keeps the empty line', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await rowGrip(page, 3, '.ed-insert'); await renderIdle(page); await quiet(page);
+  await page.keyboard.press('Escape'); await page.keyboard.type('P');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n\nP\n');
+}, { md: BASE_MD });
+check('blank rows: a failed render writes nothing and keeps the caret', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.route('**/api/render', (r) => r.fulfill({ status: 500, body: '{}' }));
+  await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  await page.unroute('**/api/render');
+  await page.keyboard.type('k');
+  assert.strictEqual(await saveAndRead(page, boot), BASE_MD.replace('Alpha.\n', 'Alpha.\n\nk\n'));
+}, { md: BASE_MD });
+check('blank rows: a CRLF file keeps its line ends', DESKTOP, async (page, boot) => {
+  await caretIn(page, 'Alpha.', 6);
+  await pressDrawn(page, 'Enter'); await pressDrawn(page, 'Enter');
+  await page.keyboard.type('m');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\r\n\r\nAlpha.\r\n\r\n\r\nm\r\n\r\nOmega.\r\n');
+}, { md: BASE_MD.replace(/\n/g, '\r\n') });
+
+// Rows inside a selection that is converted: rows stay rows, and a list, which
+// can hold none, leaves them out.
+const convertSpan = async (page, from, to, name) => {
+  await rowBlock(page, from).locator('.ed-wys-armed').first().click(); await page.keyboard.press('Escape'); await quiet(page);
+  await rowBlock(page, to).click({ modifiers: ['Shift'] }); await quiet(page);
+  assert.strictEqual(await page.locator('.ed-block.ed-selected').count(), to - from + 1, 'guard: the blocks are selected');
+  await rowGrip(page, from, '.ed-handle');
+  await page.locator('.ed-handle-menu-btn:visible', { hasText: '轉換成' }).first().hover(); await quiet(page);
+  await page.locator('.ed-handle-menu-btn:visible', { hasText: name }).first().click(); await renderIdle(page); await quiet(page);
+};
+const ROW_SPAN_MD = 'A\n\n\nB\n\n\n\nC\n';
+for (const [name, to, want] of [
+  ['文字', 3, ROW_SPAN_MD],
+  ['標題 2', 3, '## A\n\n\n## B\n\n\n\nC\n'],
+  ['引用', 2, '> A\n\n\n> B\n\n\n\nC\n'],
+  ['程式碼', 5, '```\nA\n```\n\n\n```\nB\n```\n\n\n\n```\nC\n```\n'],
+  ['項目符號', 3, '- A\n- B\n\n\n\nC\n'],
+]) check('blank rows: a selection with rows in it converted to ' + name, DESKTOP, async (page, boot) => {
+  await convertSpan(page, 0, to, name);
+  assert.strictEqual(await saveAndRead(page, boot), want);
+}, { md: ROW_SPAN_MD });
+check('blank rows: a list, a row and text converted to 標題 2', DESKTOP, async (page, boot) => {
+  await convertSpan(page, 0, 3, '標題 2');
+  assert.strictEqual(await saveAndRead(page, boot), '## a\n\n\n## T\n\n\nU\n');
+}, { md: '- a\n\n\nT\n\n\nU\n' });
+check('blank rows: a list, a row and text converted to 項目符號', DESKTOP, async (page, boot) => {
+  await convertSpan(page, 0, 2, '項目符號');
+  assert.strictEqual(await saveAndRead(page, boot), '- a\n- T\n\n\nU\n');
+}, { md: '- a\n\n\nT\n\n\nU\n' });
+check('blank rows: 「/圖片」 typed in a row and the dialog dismissed leaves the row', DESKTOP, async (page, boot) => {
+  // Listening from here: the browser intercepts the dialog only once it is told
+  // to, and an Enter can be faster than that (headless then cancels it itself).
+  page.on('filechooser', () => {});
+  await rowBlock(page, 2).locator('p').click();
+  await page.keyboard.type('/圖片'); await quiet(page);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+  await page.evaluate((el) => el.dispatchEvent(new Event('cancel')), await chooser.element()); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nA\n\n\nB\n');
+  await page.keyboard.type('k');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nA\n\nk\n\nB\n', 'the caret is in it');
+}, { md: '# D\n\nA\n\n\nB\n' });
+check('assets: a picture picked from a folder named with # is drawn', DESKTOP, async (page, boot) => {
+  const dir = path.join(path.dirname(boot.mdPath), 'C# notes');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'dot.png'), Buffer.from(PNG_1PX, 'base64'));
+  await focusSurface(page, 'Alpha.', 6);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-ed-tb="image"]')]);
+  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1PX, 'base64') });
+  await page.waitForSelector('.content img'); await renderIdle(page);
+  assert.ok(await page.evaluate(() => document.querySelector('.content img').src.startsWith('data:')), 'the picture is found and drawn');
+  assert.ok((await saveAndRead(page, boot)).includes('![](C%23%20notes/dot.png)'));
+}, { md: BASE_MD });
 
 // v3.42.0: 「分頁」 on a drawing (approved preview EfZP87M4r3Y42XKexGWVqV).
 const { makeVsdx: sheetVsdx } = require('./tools/make-vsdx.js');

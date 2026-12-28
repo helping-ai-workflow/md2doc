@@ -696,6 +696,11 @@ create a real worktree with `git worktree add`.
 
 ## The Transient Paragraph (v3.14.0)
 
+**Since v3.43.0 an empty line can also be a real block, a blank row**: read `docs/claude/edit-page.md` "Blank rows" first.
+A row has a `data-block-id` and `data-ed-blank`; a transient is only the empty paragraph not written yet. The ones an Enter
+made carry `keepRow` and are written as a row when left empty or saved; those of ＋, "/" and a click below the text are
+dropped when left empty, as described here.
+
 Markdown cannot hold an empty block: a blank line is a separator, so an empty paragraph has no bytes to live in. The editor therefore keeps an empty paragraph as a **transient**: a DOM-only `.ed-block` marked `data-ed-transient` with **no `data-block-id`**, which owns no line until it has text. Every render drops it (`applyFullRender` clears the state), and it is discarded when left empty.
 
 Gestures that create one — every caller of `createTransient(` in `lib/editor/client.js`, which is the list to trust over this sentence: Enter at the end or start of a block, Enter in an emptied paragraph or heading, Enter on an empty list item, Backspace on an empty top-level item or an empty heading, ＋ (Alt+＋ above) and the toolbar's 在上方／在下方插入 — which since v3.15.0 also open the "/" menu on the new transient (`openInsertMenuAt`) —, a "/" item picked in a paragraph that has other text (the paragraph commits and the item goes into a transient below it), 分隔線 on a transient, a divider or a diagram (Mermaid / Graphviz / WaveDrom / math) landed by "/", or a divider by the `---` shortcut (a focused transient below it), a real paragraph emptied and committed while focus stays inside it, e.g. Ctrl+S (`removeEmptiedParagraph`), a click below the last block, and a blank file or the deletion of the last block (`ensureEmptyDocTransient` after every render; the only block there, never removed).

@@ -1845,8 +1845,11 @@ function countInCode(source, needle) {
   // MIGRATED by v3.42.0 (34 -> 35). ONE genuinely new commit-then-render
   // site: commitMdText() — what is typed in the Markdown pane is written by one
   // commitSourceText() and owns its rollback (+1). 1 declaration + 34 = 35.
-  assert.strictEqual(helperCalls, 35,
-    'the helper must be DECLARED once and used on all thirty-four ' +
+  // MIGRATED by v3.43.0 (35 -> 36). ONE genuinely new commit-then-render
+  // site: landRowCommit() — every commit that writes blank rows goes through
+  // it and it owns their rollback (+1). 1 declaration + 35 = 36.
+  assert.strictEqual(helperCalls, 36,
+    'the helper must be DECLARED once and used on all thirty-five ' +
     'commit-then-render call lines; found ' + helperCalls + ' code lines mentioning it');
 }
 
