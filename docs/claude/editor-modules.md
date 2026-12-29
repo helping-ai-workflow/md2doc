@@ -92,3 +92,4 @@ handed to the second.
 | `text-drag.js` | Selected text dragged to another place in the page |
 | `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
 | `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
+| `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
