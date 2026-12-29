@@ -50,4 +50,17 @@ runs:
     - name: Install browser system deps
       if: inputs.system-deps == 'true'
       shell: bash
-      run: npx playwright install-deps ${{ inputs.engines }}
+      env:
+        ENGINES: ${{ inputs.engines }}
+      # About 40 s on a good day. On a bad one the runner's first apt mirror
+      # sends 80 KB/s and the job runs into its 20 min timeout before a test
+      # starts (PR #119, PR #164): after 4 min, start again without that mirror.
+      # apt runs as root under playwright's sudo, so `timeout` alone leaves it.
+      run: |
+        if timeout 240 npx playwright install-deps $ENGINES; then exit 0; fi
+        echo "::warning::install-deps failed or took over 4 minutes; trying again without the azure apt mirror"
+        sudo pkill -x apt-get || true
+        sleep 3
+        sudo dpkg --configure -a
+        if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt; fi
+        npx playwright install-deps $ENGINES
