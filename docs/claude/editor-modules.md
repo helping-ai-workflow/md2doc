@@ -73,7 +73,7 @@ handed to the second.
 | File | Feature |
 |---|---|
 | `as-written.js` | Typed text committed in the author's own spelling (the pure core is `lib/editor/keep-md.js`) |
-| `side-scroll.js` | A table or code block scrolled sideways stays there across a render |
+| `side-scroll.js` | A table or code block scrolled sideways stays there across a render, and the page itself where it was while its pictures and diagrams grow back (WebKit has no scroll anchoring) |
 | `press-keep.js` | The first press after typing: the pressed control found again after the commit's redraw, the caret kept across a render, keys typed before a field is open |
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
