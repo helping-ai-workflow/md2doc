@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全問題（不公開回報）
+    url: https://github.com/helping-ai-workflow/md2doc/security/advisories/new
+    about: 會讓別人受害的漏洞請從這裡回報，只有維護者看得到。

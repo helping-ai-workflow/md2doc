@@ -3421,6 +3421,9 @@ async function main() {
     // v3.28.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
     // 的 notice），4 秒後自己移除；由 reader-click.test.js 的 複製此節 檢查斷言。
     { sel: '.md2doc-toast',            after: 'reader-only' },
+    // 「跳到內容」連結。只在閱讀頁輸出，平常在視窗外，拿到鍵盤焦點才移進左上角；
+    // 由 reader-click.test.js 的 skip link 檢查斷言。
+    { sel: '.skip-link',               after: 'reader-only' },
     // v3.17.0 T3：程式碼區塊的語言／複製 chip 與語言選單。chip 的座標是從
     // 區塊的 getBoundingClientRect() 算出的視窗座標，所以捲動後：沒有開著的
     // 編輯就收掉，開著的編輯則重新定位（由 editor-click 的 code-chips 檢查

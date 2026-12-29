@@ -671,6 +671,44 @@ check('desktop: search — Enter, step, pick a result, clear', DESKTOP, async (p
   const after = await page.evaluate(() => ({ value: document.getElementById('doc-search-input').value, hidden: document.getElementById('search-results').hidden, matches: document.querySelectorAll('.toc a.is-match').length, marks: document.querySelectorAll('mark.search-hit').length }));
   assert.deepStrictEqual(after, { value: '', hidden: true, matches: 0, marks: 0 });
 });
+// The first Tab offers 跳到內容; Enter goes past the whole contents list.
+for (const [name, viewport] of [['desktop', DESKTOP], ['phone', PHONE]]) {
+  check(name + ': the first Tab shows 跳到內容, and Enter puts the next Tab in the text', viewport, async (page) => {
+    const at = () => page.evaluate(() => {
+      const el = document.querySelector('.skip-link');
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { shown: r.top >= 0 && r.left >= 0 && r.right <= innerWidth && hit === el, focused: document.activeElement === el, gone: r.bottom <= 0 };
+    });
+    assert.deepStrictEqual(await at(), { shown: false, focused: false, gone: true }, 'nothing to see at rest');
+    await page.keyboard.press('Tab');
+    await settle(page);
+    assert.deepStrictEqual(await at(), { shown: true, focused: true, gone: false }, 'the first Tab');
+    assert.strictEqual((await focusRing(page)).outline, RING, 'with the ring');
+    await page.keyboard.press('Enter');
+    await settle(page);
+    // The document's title is on screen, below the phone's bar.
+    const title = await page.evaluate(() => {
+      const bar = document.querySelector('.mobile-bar').getBoundingClientRect();
+      const r = document.querySelector('main h1').getBoundingClientRect();
+      return { top: r.top, floor: bar.height ? bar.bottom : 0, inView: r.bottom <= innerHeight };
+    });
+    assert.ok(title.inView && title.top >= title.floor, 'the title is in full view: ' + JSON.stringify(title));
+    await page.keyboard.press('Tab');
+    assert.strictEqual(await page.evaluate(() => !!document.activeElement.closest('main.content')), true, 'the next stop is in the text');
+    await settle(page);
+    assert.strictEqual((await at()).gone, true, 'and the link is gone again');
+  });
+}
+check('desktop: each heading link names its section', DESKTOP, async (page) => {
+  const rows = await page.evaluate(() => [...document.querySelectorAll('main .heading-anchor')].map((a) => {
+    const h = a.parentElement.cloneNode(true);
+    h.querySelectorAll('.heading-anchor, button').forEach((x) => x.remove());
+    return [a.getAttribute('aria-label'), '連到「' + h.textContent.trim() + '」'];
+  }));
+  assert.ok(rows.length > 5, 'guard: the fixture has headings');
+  for (const [got, want] of rows) assert.strictEqual(got, want);
+});
 check('desktop: Tab through the sidebar — every control shows a full blue ring', DESKTOP, async (page) => {
   await page.focus('#doc-search-input');
   let r = await focusRing(page);

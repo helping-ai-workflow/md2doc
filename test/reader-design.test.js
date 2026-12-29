@@ -695,12 +695,14 @@ check('theme: the early script runs before any stylesheet and only sets dark', a
 });
 check('theme: every reader and editor colour literal is either a token or on the keep list', async () => {
   // The theme block (themeCss) is appended inside this <style>; its literals ARE the
-  // token table, so the scan stops at its marker comment and covers only the rewritten CSS.
+  // token table, so the scan stops at its marker comment (the reader page has no comments:
+  // at its :root) and covers only the rewritten CSS.
   // v3.10.0: edit mode is themed too, so the edit page is scanned as well, and in
   // .ed- rules every rgba() must be a var() role or on KEEP_RGBA.
   const scan = (html) => {
     const s = html.indexOf('<style>', html.indexOf('</title>'));
-    const marker = html.indexOf('/* v3.9.0 dark mode', s);
+    const comment = html.indexOf('/* v3.9.0 dark mode', s);
+    const marker = comment > s ? comment : html.indexOf(':root { --md-bg:', s);
     assert.ok(marker > s, 'theme block marker present');
     const css = html.slice(s, marker);
     let sel = ''; const hex = new Set(); const rgba = new Set();
