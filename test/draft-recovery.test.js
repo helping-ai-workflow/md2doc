@@ -281,6 +281,40 @@ check('a formula that is not one yet is kept as it was typed', withPage(undefine
   const now = await page.evaluate(() => window.__md2docDrafts.textNow());
   assert.ok(now.includes('$$\nx + y + \\frac{\n$$'), now);
 }));
+// A formula the file could not read back is held in its field: nothing of it is
+// written, and the page itself still shows the last one that was a formula.
+for (const [where, md, want] of [
+  ['a paragraph', 'Q $x$ and $y$ end.', (f) => 'Q ' + f + ' and $y$ end.'],
+  ['a list item', '- one\n- Q $x$ end\n  - deep', (f) => '- one\n- Q ' + f + ' end\n  - deep'],
+  ['a table cell', '| a | b |\n|---|---|\n| $x$ | $y$ |', (f) => '| a | b |\n|---|---|\n| ' + f + ' | $y$ |'],
+  ['a quote', '> Q $x$ end.', (f) => '> Q ' + f + ' end.'],
+]) for (const typed of ['zq7\\', '$zq7$']) {
+  const doc = (body) => '# D\n\n' + body + '\n\nOmega.\n';
+  check('a formula held in its field (' + typed + ') is kept: ' + where, withPage(doc(md), async (page, t) => {
+    await page.locator('.ed-math').first().click();
+    await page.waitForSelector('.ed-mathpop-input');
+    await page.keyboard.type(typed);
+    const s = await draftSettled(page);
+    assert.strictEqual(s.held, true);
+    const kept = JSON.parse(fs.readFileSync(path.join(t.drafts, draftFiles(t)[0]), 'utf8')).text;
+    assert.strictEqual(kept, doc(want('$x' + typed + '$')));
+    const runs = (await page.evaluate(() => window.__md2docDrafts.status())).cost.runs;
+    await wait(3000);
+    assert.strictEqual((await page.evaluate(() => window.__md2docDrafts.status())).cost.runs, runs, 'read once, not again and again');
+    assert.strictEqual(await page.locator('.ed-mathpop-input').inputValue(), 'x' + typed, 'the field is as it was');
+    assert.strictEqual(read(t), doc(md), 'the file has nothing of it');
+  }));
+}
+check('the draft keeps the spelling a save keeps', withPage('# D\n\nA _word_ and __bold__ <https://a.example/> here.\n\n> A _word_ quoted.\n\n* A _word_ item\n* two\n', async (page, t) => {
+  for (const sel of ['.content p', '.content blockquote p, .content blockquote', '.ed-li-text']) {
+    await clickEnd(sel, 'word')(page);
+    await page.keyboard.type(' zq7');
+    const now = await textNow(page);
+    assert.strictEqual(await save(page), 200);
+    assert.strictEqual(now, read(t), sel);
+  }
+  assert.strictEqual(read(t).match(/_word_/g).length, 3, read(t));
+}));
 check('an Enter whose render failed is in the draft, and typing after it', withPage(undefined, async (page, t) => {
   let hit = 0;
   await page.route('**/api/render', (route) => { hit++; return route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); });

@@ -33,6 +33,11 @@ keeps typing outside `lines`, the draft must follow**: give it a `snapshot()`, o
 the browser test, which compares the draft with what Ctrl+S writes, byte for byte. While a commit's render is out the draft waits
 (up to 2 s, then `lines` alone).
 
+**A formula held in its field** (LaTeX the file could not read back) is written nowhere by the page, so a kill would lose it. A block one
+is read from its field (`mathText`). An inline one is put in its chip while the text is read (`textNow()`), so every serializer writes it
+where it stands; the surface's dirty watcher is emptied after, or each read would ask for the next. Restored, it is the text as typed.
+A paragraph, a heading and a quote go through `typedAsWritten()`, a table gets the link definitions: a draft has the spelling a save keeps.
+
 **Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work. Never applied by itself. The
 restored draft stays on disk until its text is saved (`saved()`) or it is discarded: undone, the page is clean and closes without a
 question, so the draft is on offer again (`followRestore()`), and a redo takes it again. Whether it is in the page's text is asked of
