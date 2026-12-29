@@ -87,3 +87,4 @@ handed to the second.
 | `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
 | `update-banner.js` | 「有新版本」 and 「更新到 X.Y.Z」 on the Windows zip; its pure core is `lib/editor/update-notice.js` |
 | `capture-mode.js` | Screenshot mode on the edit page: the reader's mode, the page not editable meanwhile, the scroll position and the caret back after Esc |
+| `link-card.js` | The card under a link the caret rests in: its address, 開啟, 編輯, 移除 |
