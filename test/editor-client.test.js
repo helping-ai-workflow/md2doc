@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { transientCommitMd, pasteIsAllListLines, LIST_LINE_RE, extractBlockSource, commitEdit, commitListBlockRemoval, commitBlockInsertion, commitInsertionAt, commitSplit, commitShortcut, growOverBlanks, commitTightInsert, planBlockMove, commitBlockMove, reorderSpanRange, spanMoveRange, spanIndentsAreAnchored, blockMoveSeamRefusal, withHeadingDepth, commitRangeEdit, commitRangeRemoval, rollbackFailedRender, shiftBlocksAfterBodyEdit, waveDiscardIsSafe, waveOfferHolds, waveRedoHolds, commitListParaRemoval } = require('../lib/editor/client.js');
+const { transientCommitMd, pasteIsAllListLines, LIST_LINE_RE, extractBlockSource, commitEdit, commitListBlockRemoval, commitBlockInsertion, commitInsertionAt, commitSplit, commitShortcut, growOverBlanks, commitTightInsert, planBlockMove, commitBlockMove, reorderSpanRange, spanMoveRange, blockMoveSeamRefusal, withHeadingDepth, commitRangeEdit, commitRangeRemoval, rollbackFailedRender, shiftBlocksAfterBodyEdit, waveDiscardIsSafe, waveOfferHolds, waveRedoHolds, commitListParaRemoval } = require('../lib/editor/client.js');
 const { UndoStack } = require('../lib/editor/lineops.js');
 const { marked } = require('marked');
 
@@ -1953,9 +1953,9 @@ function countInCode(source, needle) {
   }
 }
 
-// -- S4 Task 4/6: reorderSpanRange() / spanMoveRange() / spanIndentsAreAnchored()
+// -- S4 Task 4/6: reorderSpanRange() / spanMoveRange()
 // The pure half of a LIST ITEM's ⠿ drop. The runtime scenarios drive the
-// gesture and pin the saved bytes; these two answer the questions a gesture
+// gesture and pin the saved bytes; these answer the questions a gesture
 // scenario cannot discriminate.
 //
 // reorderSpanRange() is the arithmetic that turns "the `count` members at `from` go
@@ -1966,16 +1966,6 @@ function countInCode(source, needle) {
 // destination, which on a two-item run is invisible (there is only one other
 // slot) and on a three-item run is a wrong document.
 //
-// spanIndentsAreAnchored() is §4.5's INDENT SEAM, and the reason Task 4 has
-// one at all: `serializeBlocks()` rebuilds its width stack per span, so a span
-// whose first block claims `data-indent="1"` emits it at column 0 — the DOM
-// and the file then disagree about the nesting, which is the "looks right on
-// screen, cannot be saved" class indent-clamp.js exists for. Task 7 replaces
-// the refusal this predicate drives with `applyIndentClamp()`; until then the
-// predicate is what stops the move from writing a document the user did not
-// ask for. Its bound is deliberately the SAME one indent-clamp.js's own
-// `boundAt()` computes (previous li's indent + 1, and 0 when there is no
-// previous li or the previous block is not a li), so the two cannot drift.
 {
   const li = (n) => ({ type: 'li', indent: n });
   const other = () => ({ type: 'paragraph', indent: 0 });
@@ -2092,71 +2082,15 @@ function countInCode(source, needle) {
     assert.strictEqual(spanMoveRange(null), null, 'and neither does a missing one');
   }
 
-  // ── spanIndentsAreAnchored ────────────────────────────────────────────
-  assert.strictEqual(spanIndentsAreAnchored([li(0), li(0), li(0)]), true,
-    'a flat run is anchored');
-  assert.strictEqual(spanIndentsAreAnchored([li(0), li(1), li(0)]), true,
-    'a child directly under its parent is anchored');
-  assert.strictEqual(spanIndentsAreAnchored([li(1), li(0)]), false,
-    'a span that OPENS at indent 1 has nothing to hang that column off — this is the '
-    + 'case a move creates by lifting a parent out from above its own child, and it is '
-    + 'exactly what serializeBlocks() would silently emit at column 0');
-  assert.strictEqual(spanIndentsAreAnchored([li(0), li(2)]), false,
-    'a jump of two columns has no anchor for the second one either');
-  assert.strictEqual(spanIndentsAreAnchored([li(0), li(1), li(2), li(1), li(0)]), true,
-    'coming back UP is always anchored — only going deeper needs a parent');
-  assert.strictEqual(spanIndentsAreAnchored([li(0), other(), li(1)]), false,
-    'a NON-li block breaks the chain: indent-clamp.js\'s anchorBefore() stops at the '
-    + 'first non-li and answers null, so the block after it may sit at 0 and no deeper');
-  assert.strictEqual(spanIndentsAreAnchored([li(0), other(), li(0)]), true,
-    'and the partner — the same shape at a legal indent is anchored, so the assertion '
-    + 'above is about the INDENT and not about the paragraph');
-  assert.strictEqual(spanIndentsAreAnchored([]), true, 'an empty span is vacuously anchored');
-  // v3.18.0 T3: a continuation paragraph ({type:'cont'}) anchors like the item
-  // at k − 1 that owns it, the same answer indent-clamp.js's boundAt() gives.
-  const cont = (indent) => ({ type: 'cont', indent });
-  assert.strictEqual(spanIndentsAreAnchored([li(0), li(0), cont(1), li(1), li(1)]), true,
-    'v3180: B12 after a drag of four above one — P at 1 under one, two at 1 beside P');
-  assert.strictEqual(spanIndentsAreAnchored([li(0), cont(1), li(2)]), false,
-    'v3180: an item one level under a continuation has no parent (a continuation parents nothing)');
-  assert.strictEqual(spanIndentsAreAnchored([cont(1), li(1)]), false,
-    'v3180: a span opening with a continuation at 1 has no item for it');
-  assert.strictEqual(spanIndentsAreAnchored([cont(0), li(0), li(1)]), true,
-    'v3180: an orphan continuation at 0 (a top-level paragraph) and a list after it');
 }
 
-// -- S4 Task 7: THE SWEEP the clamp decision rests on -------------------------
-// Not a feature test — a MEASUREMENT PIN, and it is labelled as one because it
-// was green before Task 7 wrote a line of production code. It re-runs, on every
-// `npm test`, the exhaustive sweep that decided between "extend the clamp" and
-// "keep Task 4's refusal and narrow it", so that a future change to
-// clampIndents() or reorderSpanRange() cannot quietly invalidate the decision
-// without a test saying so.
-//
-// The model is performListItemDrop()'s own gates, re-expressed on indent
-// arrays: `run` is a legal indent array (each entry at most one deeper than the
-// one above); the operand set is `count` CONSECUTIVE slots starting at `from`;
-// the legal destinations are the slots of the FIRST member's §3.8 sibling group
-// plus the slot past the last sibling's whole subtree (§4.5's 2026-09-01
-// ruling); `reorderSpanRange()` answers the span order and `null` for a home
-// position. The clamp under test is the one performListItemDrop() performs:
-// clampIndents(run in DOCUMENT order, the set's indices, the set's SMALLEST old
-// indent, { removed: true }) — the removal half of the move, at the OLD index.
-//
-// Three numbers come out, and all three are load-bearing:
-//   * 0 drops leave the MOVED set's own first member illegal at its
-//     destination, which is why §4.5's 「落點使其非法時夾到合法值」 has no
-//     reachable case while the destination gate stands;
-//   * every remaining unanchored span is a `count > 1` set whose break is the
-//     block immediately AFTER the landed set — the DESTINATION side, which no
-//     removal-clamp reaches. That family is what BLOCK_MOVE_ORPHAN_MESSAGE
-//     still refuses;
-//   * and the refusal it replaced fired on 1425 of the 4067, i.e. the gate was
-//     over-wide by 1411 drops. If that number ever collapses toward zero the
-//     clamp has stopped being called and the sweep has gone vacuous.
+// -- a list item moved inside its own list takes what is under it along -------
+// performListItemDrop()'s own rule on every legal indent array of length 2..6
+// and depth 0..3: the set is `count` consecutive items starting at `from` whose
+// first one is as shallow as any of them, plus the subtree of its last; the
+// destinations are the slots of its sibling group. After the reorder every item,
+// moved or not, must still have the parent it had, so nothing needs re-indenting.
 {
-  const { clampIndents } = require('../lib/editor/indent-clamp.js');
-  const li = (n) => ({ type: 'li', indent: n });
   const legalShapes = (n) => {
     const out = [];
     (function rec(a) {
@@ -2165,189 +2099,50 @@ function countInCode(source, needle) {
     })([0]);
     return out;
   };
-  // The §3.8 sibling group of slot `i`: the same-depth members reachable
-  // without stepping outside the subtree that contains it.
   const sibsOf = (ds, i) => {
     const d = ds[i]; const out = [];
     for (let j = i; j >= 0; j--) { if (ds[j] < d) break; if (ds[j] === d) out.unshift(j); }
     for (let j = i + 1; j < ds.length; j++) { if (ds[j] < d) break; if (ds[j] === d) out.push(j); }
     return out;
   };
-  const subtreeEnd = (ds, j) => {
-    let k = j; while (k + 1 < ds.length && ds[k + 1] > ds[j]) k++; return k;
+  const subtreeEnd = (ds, j, d) => { let k = j; while (k + 1 < ds.length && ds[k + 1] > d) k++; return k; };
+  // The parent of every item, by name; undefined for one with no legal parent.
+  const parents = (order, ds) => {
+    const at = {}; const stack = [];
+    order.forEach((k) => {
+      if (ds[k] > stack.length) { at[k] = undefined; return; }
+      stack.length = ds[k];
+      at[k] = ds[k] ? stack[ds[k] - 1] : null;
+      stack.push(k);
+    });
+    return at;
   };
-  const firstBreak = (arr) => {
-    let prev = null;
-    for (let i = 0; i < arr.length; i++) {
-      if (arr[i] > (prev === null ? 0 : prev + 1)) return i;
-      prev = arr[i];
-    }
-    return -1;
-  };
-  let total = 0, refusedByThePredicate = 0, movedIllegal = 0;
-  const residual = [];
+  let moves = 0;
+  let withoutSubtree = 0;
   for (let n = 2; n <= 6; n++) {
     legalShapes(n).forEach((ds) => {
+      const all = ds.map((_, k) => k);
+      const before = parents(all, ds);
+      const wrong = (order) => { const after = parents(order, ds); return all.some((k) => after[k] !== before[k]); };
       for (let from = 0; from < n; from++) {
         for (let count = 1; from + count <= n; count++) {
+          if (Math.min(...ds.slice(from, from + count)) !== ds[from]) continue;
+          const whole = subtreeEnd(ds, from + count - 1, ds[from]) + 1 - from;
           const sibs = sibsOf(ds, from);
-          const dests = sibs.concat([subtreeEnd(ds, sibs[sibs.length - 1]) + 1]);
-          dests.forEach((insertAt) => {
-            const order = reorderSpanRange(n, from, count, insertAt);
-            if (!order) return; // a home position: no reorder, no bytes
-            total++;
-            if (!spanIndentsAreAnchored(order.map((k) => li(ds[k])))) refusedByThePredicate++;
-            const idxs = [];
-            for (let k = from; k < from + count; k++) idxs.push(k);
-            const opOld = Math.min.apply(null, idxs.map((k) => ds[k]));
-            const after = ds.slice();
-            clampIndents(ds.map((d, k) => ({ id: k, type: 'li', indent: d })),
-              idxs, opOld, { removed: true }).forEach((r) => { after[r.blockId] = r.indent; });
-            const span = order.map((k) => after[k]);
-            const setPos = order.indexOf(from);
-            const bound = setPos === 0 ? 0 : span[setPos - 1] + 1;
-            if (after[from] > bound) movedIllegal++;
-            const br = firstBreak(span);
-            if (br >= 0) residual.push({ ds: ds.join(''), from, count, insertAt, br,
-              afterSet: br === setPos + count });
+          sibs.concat([subtreeEnd(ds, sibs[sibs.length - 1], ds[from]) + 1]).forEach((insertAt) => {
+            const order = reorderSpanRange(n, from, whole, insertAt);
+            if (!order) return; // its own footprint
+            moves++;
+            assert.ok(!wrong(order), JSON.stringify({ ds, from, count, whole, insertAt, order }));
+            const alone = reorderSpanRange(n, from, count, insertAt);
+            if (alone && wrong(alone)) withoutSubtree++;
           });
         }
       }
     });
   }
-  assert.strictEqual(total, 4067,
-    'ANTI-VACUITY: the sweep must be enumerating the whole space it claims to. 4067 '
-    + 'legal drops over every legal indent array of length 2..6 and depth 0..3, every '
-    + 'operand-set size, every legal destination. Got ' + total);
-  assert.ok(refusedByThePredicate > 1000,
-    'ANTI-VACUITY: Task 4\'s predicate must still be firing on a large fraction of the '
-    + 'space — that is what makes "the clamp answers almost all of it" a claim worth '
-    + 'pinning. Got ' + refusedByThePredicate);
-  assert.strictEqual(movedIllegal, 0,
-    'THE MOVED BLOCK IS NEVER ILLEGAL AT ITS DESTINATION. §4.5 says it is clamped when '
-    + 'the destination makes it so, and the 2026-09-01 destination ruling means that '
-    + 'cannot happen: the only legal slots are among its own same-depth siblings, whose '
-    + 'predecessor can always parent it. If this ever fires, the destination gate has '
-    + 'been widened and performListItemDrop() now owes a clamp for the moved block '
-    + 'itself. Got ' + movedIllegal + ' counterexamples');
-  assert.ok(residual.every((r) => r.count > 1),
-    'every span the removal-clamp cannot anchor comes from a MULTI-BLOCK set — a single '
-    + 'item\'s move is fully answered by { removed: true } at its old index. Got '
-    + JSON.stringify(residual.filter((r) => r.count === 1).slice(0, 3)));
-  assert.ok(residual.every((r) => r.afterSet),
-    'and in every one of them the break is the block immediately AFTER the landed set, '
-    + 'i.e. the INSERTION half — which no removal-clamp reaches and for which §3.4 has '
-    + 'no rule. That is exactly the family BLOCK_MOVE_ORPHAN_MESSAGE still refuses. Got '
-    + JSON.stringify(residual.filter((r) => !r.afterSet).slice(0, 3)));
-  assert.strictEqual(residual.length, 14,
-    'and it is 14 of the 4067 — the number the narrowing was decided on. A DIFFERENT '
-    + 'number is not a failing test on its own, but it means clampIndents() or '
-    + 'reorderSpanRange() changed answer and Task 7\'s ruling has to be re-measured '
-    + 'before it is re-pinned. Got ' + residual.length);
-}
-
-// -- S4 review round: WHY writeIndentClamp()'s WRITE needs a BATCH fixture ---
-// The review measured that `writeIndentClamp(clamp);` could be deleted from
-// performListItemDrop() with all 39 S4 scenarios still green — the four T7 ones
-// named after the clamp included — and concluded the write might be inert.
-//
-// It is not. This re-runs the sweep above with the REAL serializeBlocks() on
-// both sides, once with the clamp's answer written back into `data-indent` and
-// once without, and counts the drops whose emitted BYTES differ. Two numbers
-// come out and both are load-bearing:
-//
-//   * `count === 1` never differs, on either list type. serializeBlocks()
-//     rebuilds its width stack as it walks (`widths.length = indent + 1` after
-//     every block), so an over-deep `data-indent` is emitted at its anchor's
-//     own column anyway — which is the column the clamp would have written.
-//     THAT is why every single-item T7 fixture stayed green, and why any test
-//     for the write has to be a BATCH one.
-//   * `count > 1` differs on 53 `ul` drops and 123 `ol` ones. If either falls
-//     to zero the write really has become inert and RV2 has gone vacuous —
-//     re-measure before deleting anything.
-{
-  const { serializeBlocks } = require('../lib/editor/list-md.js');
-  const { clampIndents } = require('../lib/editor/indent-clamp.js');
-  const stub = (name, attrs, kids) => ({
-    nodeType: 1, nodeName: name.toUpperCase(), childNodes: kids || [],
-    getAttribute: (k) => (attrs[k] !== undefined ? attrs[k] : null),
-    classList: { contains: (c) => (attrs.class || '').split(/\s+/).indexOf(c) !== -1 },
-    get textContent() { return this.childNodes.map((c) => c.textContent).join(''); },
-  });
-  const liStub = (id, listType, indent, listStart) => stub('div', {
-    class: 'ed-block', 'data-block-id': String(id), 'data-block-type': 'li',
-    'data-list-type': listType, 'data-task': '0', 'data-indent': String(indent),
-    'data-list-start': listStart ? '1' : null,
-  }, [
-    stub('span', { class: 'ed-li-marker' }, [{ nodeType: 3, textContent: '\u2022' }]),
-    stub('div', { class: 'ed-li-text' }, [{ nodeType: 3, textContent: 'x' + id }]),
-  ]);
-  const legalShapes = (n) => {
-    const out = [];
-    (function rec(a) {
-      if (a.length === n) { out.push(a.slice()); return; }
-      for (let d = 0; d <= Math.min(3, a[a.length - 1] + 1); d++) rec(a.concat(d));
-    })([0]);
-    return out;
-  };
-  const sibsOf = (ds, i) => {
-    const d = ds[i]; const out = [];
-    for (let j = i; j >= 0; j--) { if (ds[j] < d) break; if (ds[j] === d) out.unshift(j); }
-    for (let j = i + 1; j < ds.length; j++) { if (ds[j] < d) break; if (ds[j] === d) out.push(j); }
-    return out;
-  };
-  const subtreeEnd = (ds, j) => { let k = j; while (k + 1 < ds.length && ds[k + 1] > ds[j]) k++; return k; };
-  const counts = {};
-  ['ul', 'ol'].forEach((listType) => {
-    let single = 0, batch = 0, admitted = 0;
-    for (let n = 2; n <= 6; n++) {
-      legalShapes(n).forEach((ds) => {
-        for (let from = 0; from < n; from++) {
-          for (let count = 1; from + count <= n; count++) {
-            const sibs = sibsOf(ds, from);
-            const dests = sibs.concat([subtreeEnd(ds, sibs[sibs.length - 1]) + 1]);
-            dests.forEach((insertAt) => {
-              const order = reorderSpanRange(n, from, count, insertAt);
-              if (!order) return;
-              const idxs = [];
-              for (let k = from; k < from + count; k++) idxs.push(k);
-              const opOld = Math.min.apply(null, idxs.map((k) => ds[k]));
-              const after = ds.slice();
-              clampIndents(ds.map((d, k) => ({ id: k, type: 'li', indent: d })),
-                idxs, opOld, { removed: true }).forEach((r) => { after[r.blockId] = r.indent; });
-              // performListItemDrop() asks its predicate on the CLAMPED span,
-              // so a drop it refuses never reaches the write at all.
-              if (!spanIndentsAreAnchored(order.map((k) => ({ type: 'li', indent: after[k] })))) return;
-              admitted++;
-              // `data-list-start` follows the run's first SIBLING across the
-              // reorder — the transfer performListItemDrop() performs.
-              const head = order.filter((k) => sibs.indexOf(k) !== -1)[0];
-              const emit = (ind) => serializeBlocks(
-                order.map((k) => liStub(k, listType, ind[k], k === head)), {}).md;
-              if (emit(after) === emit(ds)) return;
-              if (count === 1) single++; else batch++;
-            });
-          }
-        }
-      });
-    }
-    counts[listType] = { admitted, single, batch };
-  });
-  assert.strictEqual(counts.ul.admitted, 4053,
-    'ANTI-VACUITY: the same space the sweep above enumerates, minus the 14 the orphan '
-    + 'predicate refuses. Got ' + counts.ul.admitted);
-  assert.strictEqual(counts.ul.single, 0,
-    'a SINGLE-item move never needs the write — serializeBlocks() bounds the emitted '
-    + 'column at the anchor\'s own depth whatever data-indent says. This is why the T7 '
-    + 'fixtures could not see the write, and why RV2 is a batch. Got ' + counts.ul.single);
-  assert.strictEqual(counts.ol.single, 0, 'and the same on an ordered list. Got ' + counts.ol.single);
-  assert.strictEqual(counts.ul.batch, 53,
-    'THE WRITE IS LOAD-BEARING: 53 batch drops on a `ul` emit different bytes without it '
-    + '(the smallest is indents 0,0,1,2,1 moving {1,2} — the orphan that kept its depth '
-    + 'gets ADOPTED by a block the user never touched). If this reaches 0 the write has '
-    + 'become inert and RV2 has gone vacuous. Got ' + counts.ul.batch);
-  assert.strictEqual(counts.ol.batch, 123,
-    'and 123 on an `ol`, where the ordinal moves too. Got ' + counts.ol.batch);
+  assert.ok(moves > 1000, 'the sweep is not empty: ' + moves);
+  assert.ok(withoutSubtree > 300, 'and the subtree is what makes the difference: ' + withoutSubtree);
 }
 
 // -- S4 Task 5: blockMoveSeamRefusal() ---------------------------------------

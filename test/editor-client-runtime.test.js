@@ -22041,35 +22041,23 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         'ONE Ctrl+Z must restore the file byte-for-byte, ordinals included');
     }, 'T4');
 
-    // ── 3. an item WITH CHILDREN — the children stay where they are ───────
-    // §4.5: 「只搬 grip 那一個 block，子項留在原地」. The child is asserted to
-    // BE there first — its index, its data-indent and its own source line —
-    // because "it did not move" is satisfied by a child that was never in the
-    // fixture, and by a gesture that did nothing at all.
-    if (seg.scenario('S4 an item dragged out from above its own child leaves the child where')) await s4Scenario('an item dragged out from above its own child leaves the child where '
-      + 'it stands', T4_KIDS, async (page, mdPath) => {
+    // ── 3. an item WITH CHILDREN takes them along (it left them behind until 2026-12-29)
+    if (seg.scenario('S4 a dragged item takes its child along')) await s4Scenario('a dragged item takes its child along', T4_KIDS, async (page, mdPath) => {
       const g = await t4Fixture(page, ['heading', 'li', 'li', 'li', 'li', 'paragraph'],
         [null, '0', '0', '1', '0', null], 'kids');
       assert.deepStrictEqual(g.map((b) => b.text), ['Doc', 'alpha', 'bravo', 'b1', 'charlie', 'tail'],
         'FIXTURE SANITY: b1 sits at index 3, between bravo and charlie');
-      assert.ok(T4_KIDS.indexOf('- bravo\n  - b1\n') !== -1,
-        'FIXTURE SANITY: and in the FILE the child line follows bravo\'s own line, so '
-        + '"the child stayed" below is a claim about a child that was provably there');
       await s4ArmedOn(page, g[2], 'bravo');
       const ind = await s4DragHandleTo(page, g[2], g[1].mid - 2);
       expectApprox(ind.top, g[1].top,
         'PRECONDITION: the drop target is before-block 1 — the head of the run');
-      assert.deepStrictEqual(await s4BlockTexts(page), ['Doc', 'bravo', 'alpha', 'b1', 'charlie', 'tail'],
-        'bravo moved to the head; b1 did NOT follow it — it is still at index 3, which '
-        + 'is where it stood');
+      assert.deepStrictEqual(await s4BlockTexts(page), ['Doc', 'bravo', 'b1', 'alpha', 'charlie', 'tail'],
+        'bravo moved to the head and b1 followed it');
       const indents = await page.evaluate(() => Array.prototype.slice.call(
         document.querySelectorAll('main.content .ed-block')).map((el) => el.getAttribute('data-indent')));
-      assert.deepStrictEqual(indents, [null, '0', '0', '1', '0', null],
-        'and it kept its own indent — the child is re-anchored under whatever now stands '
-        + 'above it, not promoted. Got ' + JSON.stringify(indents));
+      assert.deepStrictEqual(indents, [null, '0', '1', '0', '0', null], 'Got ' + JSON.stringify(indents));
       const moved = await saveAndRead(page, mdPath);
-      assert.strictEqual(moved, '# Doc\n\n- bravo\n- alpha\n  - b1\n- charlie\n\ntail\n',
-        'ONLY the grip\'s own block moved. Got:\n' + JSON.stringify(moved));
+      assert.strictEqual(moved, '# Doc\n\n- bravo\n  - b1\n- alpha\n- charlie\n\ntail\n', 'Got:\n' + JSON.stringify(moved));
       assert.deepStrictEqual(lexLooseDeep(moved), [false, false],
         'neither the outer run NOR the nested one may go loose — lexLooseDeep(), never '
         + 'lexLoose(): the shallow scan reports only [false] for this file and cannot see '
@@ -22226,28 +22214,14 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         + 'serializeBlocks(), which strips every <p> item it cannot represent');
     }, 'T4');
 
-    // ── 8. THE SEAM TASK 7 OWNS: a destination that needs an indent clamp ─
-    // MIGRATED BY S4 TASK 7, and the reason is in the assertions below rather
-    // than only here. Task 4 shipped this scenario as a REFUSAL, on the
-    // measured ground that `applyIndentClamp()` could not express a move:
-    // `clampIndents()`'s rule-2 scope starts after the operated block's NEW
-    // index while a move's orphans are left behind at its OLD one, so handed
-    // the REORDERED span it clamps nothing.
-    //
-    // Task 7 measured the other half of that sentence and it is the whole
-    // finding: a move IS a removal at the old index plus an insertion at the
-    // new one, and the removal half is `{ removed: true }` — the mode the ⠿
-    // delete has used since S1 — asked of the run in DOCUMENT order, BEFORE
-    // the reorder. No contract change, no new mode, no §3.4 amendment. So
-    // this scenario is now the ACCEPTANCE it was always going to become, and
-    // the exact bytes below are what the clamp answers.
-    if (seg.scenario('S4 a move that leaves a child behind RE-ANCHORS it, at the column')) await s4Scenario('a move that leaves a child behind RE-ANCHORS it, at the column '
-      + 'the clamp computes', T4_ORPHAN, async (page, mdPath) => {
+    // ── 8. an item with its only child, dragged past the item below it ────
+    if (seg.scenario('S4 the first item of a run moves down with its only child')) await s4Scenario('the first item of a run moves down with its only child',
+      T4_ORPHAN, async (page, mdPath) => {
       const g = await t4Fixture(page, ['heading', 'li', 'li', 'li', 'paragraph'],
         [null, '0', '1', '0', null], 'orphan');
       assert.deepStrictEqual(g.map((b) => b.text), ['Doc', 'alpha', 'a1', 'bravo', 'tail'],
-        'FIXTURE SANITY: a1 is alpha\'s ONLY child and stands directly below it — moving '
-        + 'alpha away is what leaves a1 as the span\'s first block, at indent 1');
+        'FIXTURE SANITY: a1 is alpha\'s ONLY child and stands directly below it — left '
+        + 'behind it would open the list with no parent');
       // THE PARTNER FIRST, on a page with no banner standing: the SAME run,
       // an item that orphans nobody, and it is ACCEPTED. Without it "the move
       // was refused" is satisfied by a run nothing can move in at all — and a
@@ -22266,7 +22240,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       assert.strictEqual(await saveAndRead(page, mdPath), T4_ORPHAN,
         'PRECONDITION for the move below: the fixture is back, byte for byte');
 
-      // ── now the one that needs the clamp ────────────────────────────────
+      // ── now the item with the child ────────────────────────────────
       const g2 = await t4Fixture(page, ['heading', 'li', 'li', 'li', 'paragraph'],
         [null, '0', '1', '0', null], 'orphan (after undo)');
       await s4ArmedOn(page, g2[1], 'alpha');
@@ -22274,32 +22248,17 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       expectApprox(ind.top, g2[4].top,
         'PRECONDITION: the drop target is before-block 4 — the end of the run, an '
         + 'otherwise perfectly ordinary destination');
-      assert.strictEqual(await s4Banner(page), null,
-        'MIGRATED FROM A REFUSAL (S4 T7): until this task the gesture raised '
-        + 'BLOCK_MOVE_ORPHAN_MESSAGE here, because nothing re-anchored a1 and committing '
-        + 'the span would have emitted it at column 0 — a different document from the one '
-        + 'on screen. The clamp now answers that, so there is nothing left to refuse. Got '
-        + JSON.stringify(await s4Banner(page)));
+      assert.strictEqual(await s4Banner(page), null, 'no refusal');
       const orphaned = await saveAndRead(page, mdPath);
-      assert.strictEqual(orphaned, '# Doc\n\n- a1\n- bravo\n- alpha\n\ntail\n',
-        'a1 lost its parent and is RE-ANCHORED at column 0 — §3.4 rule 3\'s segment '
-        + 'delta, computed against the block that now stands above it (none). This is '
-        + 'the byte assertion that bites when the clamp is dropped: without it the DOM '
-        + 'says indent 1 and serializeBlocks() emits column 0 anyway. Got:\n'
-        + JSON.stringify(orphaned));
-      assert.deepStrictEqual(lexLooseDeep(orphaned), [false],
-        'and the run stays TIGHT — one list, not a nested pair');
+      assert.strictEqual(orphaned, '# Doc\n\n- bravo\n- alpha\n  - a1\n\ntail\n', 'Got:\n' + JSON.stringify(orphaned));
+      assert.deepStrictEqual(lexLooseDeep(orphaned), [false, false], 'and neither list went loose');
       const indents = await page.evaluate(() => Array.prototype.slice.call(
         document.querySelectorAll('main.content .ed-block'))
         .map((el) => el.getAttribute('data-indent')));
-      assert.deepStrictEqual(indents, [null, '0', '0', '0', null],
-        'and the DOM AGREES with the file — a1 carries data-indent="0", not the 1 it had. '
-        + 'A clamp that writes only the file is the same "looks right on screen, cannot '
-        + 'be saved" bug in the other direction. Got ' + JSON.stringify(indents));
+      assert.deepStrictEqual(indents, [null, '0', '0', '1', null], 'and the DOM agrees with the file. Got ' + JSON.stringify(indents));
       await s4UndoOnce(page);
       assert.strictEqual(await saveAndRead(page, mdPath), T4_ORPHAN,
-        'ONE Ctrl+Z restores the file byte-for-byte — the clamp rides inside the same '
-        + 'single commitRangeEdit, it is not a second op');
+        'ONE Ctrl+Z restores the file byte-for-byte');
     }, 'T4/T7');
 
     // ── 9. a HARD-WRAPPED item is draggable, and nothing is re-escaped ───
@@ -23084,158 +23043,57 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
     // >>>S4T7SECTION  (and <<<S4T7SECTION at the end.)
     //
-    // ── S4 Task 7: the indent clamp on a moved block (§4.5, §3.4) ─────────
-    //
-    // THE FINDING, and it is the opposite of what the plan assumed. The plan
-    // said `applyIndentClamp()` could not express a move and that fixing it
-    // meant extending `indent-clamp.js`'s contract. Task 4's measurement was
-    // right about the symptom — handed the REORDERED span, rule 2's scope
-    // starts after the operated block's NEW index and is empty — and wrong
-    // about the remedy. A move is a REMOVAL at the old index plus an
-    // INSERTION at the new one, and `{ removed: true }` on the run in
-    // DOCUMENT order is exactly the first half. That mode has existed since
-    // S1 and the ⠿ delete uses it. Nothing in `indent-clamp.js` changed.
-    //
-    // MEASURED over the whole shape space before a line was written: every
-    // legal indent array up to length 6 and depth 3, every operand set size,
-    // every legal destination the run gate admits — 4067 drops.
-    //   * 1425 were refused by Task 4's predicate.
-    //   * the removal-clamp answers 1411 of them, leaving 14.
-    //   * all 14 are BATCH sets, and in every one of them the span breaks at
-    //     the block immediately AFTER the landed set — the DESTINATION side,
-    //     which no removal-clamp can reach. Those keep the refusal.
-    //   * 0 drops leave the MOVED block's own indent illegal. §4.5's 「保留
-    //     自己的 indent，落點使其非法時夾到合法值」 has no reachable case,
-    //     because the destination gate (§4.5's 2026-09-01 run ruling) only
-    //     ever admits a slot among the item's own same-depth siblings. That
-    //     is asserted below rather than left as an argument.
-    // test/editor-client.test.js re-runs that sweep as a pure pin.
-    //
-    // ANTI-VACUITY, per shape:
-    //   * "the orphans re-anchored" is asserted as BYTES and as the surviving
-    //     block's own `data-indent` — a clamp that writes only one of the two
-    //     is the "looks right on screen, cannot be saved" bug in whichever
-    //     direction it missed.
-    //   * "nothing shifted" carries a PARTNER on the SAME fixture through the
-    //     SAME drop path that provably DOES shift. Without it the assertion is
-    //     satisfied by a clamp that was never called.
-    //   * the surviving refusal carries an ACCEPTED partner on the same
-    //     fixture and the same DESTINATION, differing only in the operand set.
-    //   * every fixture's indents are read back through `t4Fixture()` before
-    //     the gesture, so a fixture that stopped expressing its shape fails
-    //     as a precondition rather than passing as a green test.
+    // ── a moved item and what is under it ────────────────────────────────
+    // The rule over every shape is the sweep in test/editor-client.test.js.
 
-    // ── 1. TWO SEGMENTS, DIFFERENT DELTAS — the discriminating shape ──────
-    // S3's D1 review established that a single-segment clamp and a correct
-    // one give the same answer on a one-segment fixture, and that
-    // `serializeBlocks()` rebuilds its width stack per span so a span's FIRST
-    // block emits at column 0 whatever it claims. This is the shape that can
-    // tell them apart. Removing `alpha` puts rule 3's scope into two
-    // segments:
-    //   segment 1 = alpha's whole subtree [a1(1), a1a(2), a2(1)], delta 1
-    //               (its bound is 0 — nothing survives above it)
-    //   segment 2 = the sibling bravo plus ITS subtree [bravo(0), b1(1)],
-    //               delta 0 (its bound is a2's settled 0, plus one)
-    // ONE delta for the whole scope drags b1 to column 0 too; a PER-ITEM
-    // clamp leaves a2 at 1, i.e. adopted by a1a, which is a restructure of
-    // content the user never touched (rule 3's own worked failure).
+    // ── 1. a subtree of three levels past one of two ──────────────────────
     const T7_TWOSEG = '# Doc\n\n- alpha\n  - a1\n    - a1a\n  - a2\n- bravo\n  - b1\n\ntail\n';
-    if (seg.scenario('S4 a move whose scope holds TWO segments shifts each by its own delta')) await s4Scenario('a move whose scope holds TWO segments shifts each by its own delta',
+    if (seg.scenario('S4 an item with two levels under it moves whole past one with its own')) await s4Scenario('an item with two levels under it moves whole past one with its own',
       T7_TWOSEG, async (page, mdPath) => {
       const g = await t4Fixture(page,
         ['heading', 'li', 'li', 'li', 'li', 'li', 'li', 'paragraph'],
         [null, '0', '1', '2', '1', '0', '1', null], 'two-segment');
-      assert.deepStrictEqual(g.map((b) => b.text),
-        ['Doc', 'alpha', 'a1', 'a1a', 'a2', 'bravo', 'b1', 'tail'],
-        'FIXTURE SANITY: alpha owns a1/a1a/a2; bravo owns b1. TWO top-level items, so '
-        + 'the scope after alpha leaves really does split into two segments — a fixture '
-        + 'with one top-level item cannot express this at all');
       await s4ArmedOn(page, g[1], 'alpha');
       const ind = await s4DragHandleTo(page, g[1], g[7].top + 1);
       expectApprox(ind.top, g[7].top,
         'PRECONDITION: the drop lands on `tail`\'s top edge — the ONE way to name "past '
         + 'the last sibling\'s whole subtree", which is where the run ends');
-      assert.strictEqual(await s4Banner(page), null,
-        'no refusal: the orphans are re-anchored, not declined. Got '
-        + JSON.stringify(await s4Banner(page)));
+      assert.strictEqual(await s4Banner(page), null, 'no refusal');
       const moved = await saveAndRead(page, mdPath);
       assert.strictEqual(moved,
-        '# Doc\n\n- a1\n  - a1a\n- a2\n- bravo\n  - b1\n- alpha\n\ntail\n',
-        'segment 1 shifts by 1 (a1 1->0, a1a 2->1, a2 1->0) and segment 2 by 0 (bravo '
-        + 'and b1 keep 0/1). BOTH mutants were run: one global delta for the whole scope '
-        + 'writes `- b1` at column 0, and dropping rule 3 for rule 4 alone writes '
-        + '"- a1 /   - a1a /   - a2" — a2 ADOPTED by a1, standing beside the nephew it '
-        + 'never had a relationship with. The single-segment fixture (T4 #8) is green '
-        + 'under that second mutant, which is why this fixture exists. Got:\n'
-        + JSON.stringify(moved));
-      assert.deepStrictEqual(lexLooseDeep(moved), [false, false, false],
-        'and nothing went loose — THREE answers, because a1 and bravo each keep a nested '
-        + 'list and lexLooseDeep() walks into both');
+        '# Doc\n\n- bravo\n  - b1\n- alpha\n  - a1\n    - a1a\n  - a2\n\ntail\n',
+        'every item keeps the parent it had. Got:\n' + JSON.stringify(moved));
+      assert.deepStrictEqual(lexLooseDeep(moved), [false, false, false, false], 'and nothing went loose');
       const indents = await page.evaluate(() => Array.prototype.slice.call(
         document.querySelectorAll('main.content .ed-block'))
         .map((el) => el.getAttribute('data-indent')));
-      assert.deepStrictEqual(indents, [null, '0', '1', '0', '0', '1', '0', null],
-        'and the DOM carries the same depths the file does, in the new order '
-        + '(a1, a1a, a2, bravo, b1, alpha). Got ' + JSON.stringify(indents));
+      assert.deepStrictEqual(indents, [null, '0', '1', '0', '1', '2', '1', null],
+        'and the DOM carries the same depths the file does. Got ' + JSON.stringify(indents));
       await s4UndoOnce(page);
       assert.strictEqual(await saveAndRead(page, mdPath), T7_TWOSEG,
-        'ONE Ctrl+Z restores every one of those columns — the clamp is part of the same '
-        + 'commitRangeEdit, not a second op behind it');
+        'ONE Ctrl+Z restores the file byte-for-byte');
     }, 'T7');
 
-    // ── 2. an indent that is ALREADY legal is left alone — with a partner ──
-    // Both halves are on ONE fixture and go through ONE drop path; the only
-    // difference is which item is dragged. `alpha`'s child cannot stay where
-    // it is (nothing survives above it), `bravo`'s can (zulu does). A clamp
-    // that shifts unconditionally fails the second; a clamp that never runs
-    // fails the first.
-    const T7_LEGAL = '# Doc\n\n- alpha\n  - a1\n- zulu\n- bravo\n  - b1\n\ntail\n';
-    if (seg.scenario('S4 an orphan whose indent is still legal is NOT shifted, and the same')) await s4Scenario('an orphan whose indent is still legal is NOT shifted, and the same '
-      + 'gesture on the same run DOES shift one that is not', T7_LEGAL,
+    // ── 2. an item's second paragraph goes with it, and stays in its item ─
+    const T7_LEGAL = '# Doc\n\n- alpha\n\n  second\n- zulu\n- bravo\n  - b1\n\ntail\n';
+    if (seg.scenario('S4 a dragged item takes its second paragraph along, and leaves the')) await s4Scenario('a dragged item takes its second paragraph along, and leaves the '
+      + 'one of the item it lands beside', T7_LEGAL,
       async (page, mdPath) => {
-      const g = await t4Fixture(page,
-        ['heading', 'li', 'li', 'li', 'li', 'li', 'paragraph'],
-        [null, '0', '1', '0', '0', '1', null], 'already-legal');
-      assert.deepStrictEqual(g.map((b) => b.text),
-        ['Doc', 'alpha', 'a1', 'zulu', 'bravo', 'b1', 'tail'],
-        'FIXTURE SANITY: a1 is alpha\'s child and alpha is FIRST; b1 is bravo\'s child '
-        + 'and `zulu` stands above bravo. That asymmetry is the whole scenario');
-
-      // ── the PARTNER: this one SHIFTS ─────────────────────────────────────
-      await s4ArmedOn(page, g[1], 'alpha (the partner — this one shifts)');
-      const ind1 = await s4DragHandleTo(page, g[1], g[6].top + 1);
-      expectApprox(ind1.top, g[6].top, 'PRECONDITION: aimed past the last sibling\'s subtree');
-      const shifted = await saveAndRead(page, mdPath);
-      assert.strictEqual(shifted, '# Doc\n\n- a1\n- zulu\n- bravo\n  - b1\n- alpha\n\ntail\n',
-        'THE PARTNER: a1 had nothing left above it, so the clamp pulls it to column 0. '
-        + 'Without this half, "nothing shifted" below is satisfied by a clamp that is '
-        + 'never called at all. Got:\n' + JSON.stringify(shifted));
+      const g = await s4Geometry(page);
+      assert.deepStrictEqual(g.map((b) => b.text), ['Doc', 'alpha', 'second', 'zulu', 'bravo', 'b1', 'tail'], 'FIXTURE SANITY');
+      await s4ArmedOn(page, g[1], 'alpha');
+      await s4DragHandleTo(page, g[1], g[6].top + 1);
+      const moved = await saveAndRead(page, mdPath);
+      assert.strictEqual(moved, '# Doc\n\n- zulu\n- bravo\n  - b1\n- alpha\n\n  second\n\ntail\n',
+        'Got:\n' + JSON.stringify(moved));
       await s4UndoOnce(page);
-      assert.strictEqual(await saveAndRead(page, mdPath), T7_LEGAL,
-        'PRECONDITION for the half below: the fixture is back, byte for byte');
-
-      // ── the assertion: this one does NOT ─────────────────────────────────
-      const g2 = await t4Fixture(page,
-        ['heading', 'li', 'li', 'li', 'li', 'li', 'paragraph'],
-        [null, '0', '1', '0', '0', '1', null], 'already-legal (after undo)');
-      await s4ArmedOn(page, g2[4], 'bravo');
-      const ind2 = await s4DragHandleTo(page, g2[4], g2[6].top + 1);
-      expectApprox(ind2.top, g2[6].top, 'PRECONDITION: the SAME drop target as the partner');
-      assert.strictEqual(await s4Banner(page), null, 'nothing to refuse');
-      const same = await saveAndRead(page, mdPath);
-      assert.strictEqual(same, '# Doc\n\n- alpha\n  - a1\n- zulu\n  - b1\n- bravo\n\ntail\n',
-        'b1 keeps column 2: `zulu` is still standing above it and can parent it, so '
-        + 'rule 3\'s delta is 0. A clamp that shifts every orphan writes `- b1` at column '
-        + '0 and silently re-parents content nobody dragged. Got:\n' + JSON.stringify(same));
-      const indents = await page.evaluate(() => Array.prototype.slice.call(
-        document.querySelectorAll('main.content .ed-block'))
-        .map((el) => el.getAttribute('data-indent')));
-      assert.deepStrictEqual(indents, [null, '0', '1', '0', '1', '0', null],
-        'and NOT ONE data-indent changed value — alpha 0 / a1 1 / zulu 0 / b1 1 / bravo '
-        + '0, the same five numbers the fixture had, in the new order. Got '
-        + JSON.stringify(indents));
-      assert.deepStrictEqual(lexLooseDeep(same), [false, false, false],
-        'and nothing went loose');
+      assert.strictEqual(await saveAndRead(page, mdPath), T7_LEGAL, 'one undo step');
+      const g2 = await s4Geometry(page);
+      await s4ArmedOn(page, g2[3], 'zulu');
+      await s4DragHandleTo(page, g2[3], g2[1].mid - 2);
+      const above = await saveAndRead(page, mdPath);
+      assert.strictEqual(above, '# Doc\n\n- zulu\n- alpha\n\n  second\n- bravo\n  - b1\n\ntail\n',
+        'Got:\n' + JSON.stringify(above));
     }, 'T7');
 
     // ── 3. a DEPTH-2 item aimed where only depth 0 is legal ───────────────
@@ -23504,71 +23362,25 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         'and the edit travels with the block it was made in');
     }, 'RV');
 
-    // ── RV2: writeIndentClamp() — the write, not the computation ──────────
-    //
-    // The review measured that `writeIndentClamp(clamp);` can be DELETED from
-    // performListItemDrop() and all 39 S4 scenarios stay green, the four T7
-    // ones named after the clamp included. That was true, and the reason is
-    // that every T7 fixture moves a SINGLE item: re-run over the whole
-    // 4067-drop space with the real serializeBlocks(), `count === 1` never
-    // produces a byte difference at all — serializeBlocks() rebuilds its width
-    // stack per span (`widths.length = indent + 1` after every block), so an
-    // over-deep `data-indent` is emitted at its anchor's column anyway, which
-    // is the same column the clamp would have written.
-    //
-    // It is NOT true for a BATCH set. 53 of the 4053 admitted drops differ in
-    // bytes on a `ul` and 123 on an `ol`, every one of them `count > 1`. This
-    // is the smallest `ul` shape that does (measured, not reasoned):
-    //
-    //   - x0            move {x1, x2} past the end of the run
-    //   - x1              with the write:  - x0 / ␣␣- x3 / - x4 / - x1 / ␣␣- x2
-    //     - x2            without it:      - x0 / ␣␣- x3 / ␣␣- x4 / - x1 / ␣␣- x2
-    //       - x3
-    //     - x4          x4's parent left the run, so it belongs at depth 0 —
-    //                   without the write it is ADOPTED BY x0, an item the
-    //                   user never touched. That is rule 3's own worked
-    //                   failure, produced by dropping the write.
-    if (seg.scenario('S4 a BATCH li move writes the clamped indents of the orphans it leaves')) await s4Scenario('a BATCH li move writes the clamped indents of the orphans it leaves '
-      + 'behind — the shape that discriminates the WRITE from the computation',
-      '# Doc\n\n- x0\n- x1\n  - x2\n    - x3\n  - x4\n', async (page, mdPath) => {
-      const original = '# Doc\n\n- x0\n- x1\n  - x2\n    - x3\n  - x4\n';
+    // ── RV2: a set of list items takes the rest of its subtree along ──────
+    if (seg.scenario('S4 a BATCH li move takes what is under its last item along')) await s4Scenario('a BATCH li move takes what is under its last item along',
+      '# Doc\n\n- x0\n- x1\n  - x2\n    - x3\n  - x4\n- x5\n', async (page, mdPath) => {
+      const original = '# Doc\n\n- x0\n- x1\n  - x2\n    - x3\n  - x4\n- x5\n';
       const g = await s4Geometry(page);
-      assert.deepStrictEqual(g.map((b) => b.text), ['Doc', 'x0', 'x1', 'x2', 'x3', 'x4'],
-        'FIXTURE SANITY: six blocks in this order. Got ' + JSON.stringify(g.map((b) => b.text)));
-      assert.deepStrictEqual(await rvIndents(page), [null, 0, 0, 1, 2, 1],
-        'FIXTURE PRECONDITION: the indent array is 0,0,1,2,1 — the shape the sweep named. '
-        + 'A fixture that stopped expressing it would pass this scenario while testing '
-        + 'nothing. Got ' + JSON.stringify(await rvIndents(page)));
+      assert.deepStrictEqual(await rvIndents(page), [null, 0, 0, 1, 2, 1, 0], 'FIXTURE PRECONDITION');
       await page.evaluate(() => window.__edTestSetSelection(4, 5));
       assert.deepStrictEqual(await rvSel(page), [[4, 4], [5, 5]],
-        'PRECONDITION: the standing set is {x1, x2} — TWO members, which is what makes '
-        + 'this a batch. Got ' + JSON.stringify(await rvSel(page)));
+        'PRECONDITION: the standing set is {x1, x2}; x3 and x4 are under it and not in it');
       await s4ArmedOn(page, g[2], 'x1');
-      const ind = await s4DragHandleTo(page, g[2], g[5].bottom + 200);
-      expectApprox(ind.top, g[5].bottom,
-        'PRECONDITION: the drop target is the {mode:\'append\'} one — the indicator sits '
-        + 'on the LAST block\'s bottom edge, which is how the end of this run is named');
-      assert.strictEqual(await s4Banner(page), null,
-        'the drop is admitted — spanIndentsAreAnchored() answers true on the CLAMPED '
-        + 'span, so this is not one of the 14 residual refusals. Got '
-        + JSON.stringify(await s4Banner(page)));
+      const ind = await s4DragHandleTo(page, g[2], g[6].bottom + 200);
+      expectApprox(ind.top, g[6].bottom, 'PRECONDITION: the drop target is the {mode:\'append\'} one');
+      assert.strictEqual(await s4Banner(page), null, 'the drop is admitted');
       const moved = await saveAndRead(page, mdPath);
-      assert.strictEqual(moved, '# Doc\n\n- x0\n  - x3\n- x4\n- x1\n  - x2\n',
-        'THE MUTATION THIS KILLS: with `writeIndentClamp(clamp);` removed the file comes '
-        + 'back \'# Doc\\n\\n- x0\\n  - x3\\n  - x4\\n- x1\\n  - x2\\n\' — x4 keeps the '
-        + 'depth its departed parent gave it and is adopted by x0. Got:\n'
-        + JSON.stringify(moved));
-      assert.deepStrictEqual(await rvIndents(page), [null, 0, 1, 0, 0, 1],
-        'and the SCREEN agrees with the bytes: x3 settled at 1 and x4 at 0. A clamp that '
-        + 'writes only one of the two is the "looks right, cannot be saved" bug in '
-        + 'whichever direction it missed. Got ' + JSON.stringify(await rvIndents(page)));
-      assert.deepStrictEqual(lexLooseDeep(moved), [false, false, false],
-        'and nothing went loose — the outer run and its two sublists. Stated for '
-        + 'completeness and NOT as the discriminator: the mutant emits three tight '
-        + 'lists too. The bytes and the data-indent readback above are what bite');
+      assert.strictEqual(moved, '# Doc\n\n- x0\n- x5\n- x1\n  - x2\n    - x3\n  - x4\n',
+        'x3 and x4 keep their parents: left behind, x0 would adopt them. Got:\n' + JSON.stringify(moved));
+      assert.deepStrictEqual(await rvIndents(page), [null, 0, 0, 0, 1, 2, 1], 'and the screen agrees with the bytes');
       await s4UndoOnce(page);
-      assert.strictEqual(await saveAndRead(page, mdPath), original,
-        'ONE Ctrl+Z restores the file byte-for-byte');
+      assert.strictEqual(await saveAndRead(page, mdPath), original, 'ONE Ctrl+Z restores the file byte-for-byte');
     }, 'RV');
 
     // ── RV3: declareCollapse() must NOT invent a selection ────────────────

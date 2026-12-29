@@ -21283,3 +21283,39 @@ for (const [what, md, item, want] of [
     await structUndone(page, boot, md);
   }, { md });
 }
+// An item moves with everything under it, past the whole of what is next to it.
+const STRUCT_ITEMS = '# D\n\n- one\n\n  second\n  - k1\n- two\n  - k2\n    - deep\n  - k3\n- three\n\nOmega.\n';
+for (const [text, item, want] of [
+  ['two', '上移', '- two\n  - k2\n    - deep\n  - k3\n- one\n\n  second\n  - k1\n- three\n\nOmega.\n'],
+  ['one', '下移', '- two\n  - k2\n    - deep\n  - k3\n- one\n\n  second\n  - k1\n- three\n\nOmega.\n'],
+  ['two', '下移', '- one\n\n  second\n  - k1\n- three\n- two\n  - k2\n    - deep\n  - k3\n\nOmega.\n'],
+  ['k3', '上移', '- one\n\n  second\n  - k1\n- two\n  - k3\n  - k2\n    - deep\n- three\n\nOmega.\n'],
+  ['k2', '上移', '- one\n\n  second\n  - k1\n- k2\n  - deep\n- two\n  - k3\n- three\n\nOmega.\n'],
+  ['k3', '下移', '- one\n\n  second\n  - k1\n- two\n  - k2\n    - deep\n- three\n- k3\n\nOmega.\n'],
+  ['Omega.', '上移', '- one\n\n  second\n  - k1\n- two\n  - k2\n    - deep\n  - k3\n\nOmega.\n\n- three\n'],
+]) {
+  check('structure: ⠿ ' + item + ' on “' + text + '” of a list with children and second paragraphs', DESKTOP, async (page, boot) => {
+    await gutterMenu(page, await blockByText(page, text), [item]);
+    assert.strictEqual(await noticeText(page), null);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want);
+    await structUndone(page, boot, STRUCT_ITEMS);
+  }, { md: STRUCT_ITEMS });
+}
+check('structure: Ctrl+Shift+↓ and ↑ on an item with children go there and back, with the caret in it', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'two', 1);
+  await page.keyboard.press('Control+Shift+ArrowDown'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- one\n\n  second\n  - k1\n- three\n- two\n  - k2\n    - deep\n  - k3\n\nOmega.\n');
+  await page.keyboard.press('Control+Shift+ArrowUp'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), STRUCT_ITEMS);
+  await page.keyboard.type('X');
+  assert.strictEqual(await commitAndRead(page, boot), STRUCT_ITEMS.replace('two', 'tXwo'));
+}, { md: STRUCT_ITEMS });
+check('structure: the last item of a list goes past the blank rows below it', DESKTOP, async (page, boot) => {
+  await gutterMenu(page, await blockByText(page, 'b'), ['下移']);
+  assert.strictEqual(await noticeText(page), null);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- a\n\n\n\nOmega.\n\n- b\n');
+}, { md: '# D\n\n- a\n- b\n\n\n\nOmega.\n' });
+check('drag: a block dropped between an item and its children leaves them side by side', DESKTOP, async (page, boot) => {
+  await dragBlock(page, 'Omega.', 'k2');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- two\n\nOmega.\n\n- k2\n  - deep\n- k3\n- three\n');
+}, { md: '# D\n\n- two\n  - k2\n    - deep\n  - k3\n- three\n\nOmega.\n' });

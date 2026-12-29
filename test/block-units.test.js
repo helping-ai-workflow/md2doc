@@ -8,7 +8,7 @@ const h = (text) => ({ type: 'html', text });
 const p = (text) => ({ type: 'paragraph', text: text || 'p' });
 const li = (indent) => ({ type: 'li', indent });
 const para = (indent) => ({ type: 'paragraph', para: true, indent, text: 'c' });
-const row = { type: 'paragraph', text: '' };
+const row = { type: 'paragraph', blank: true, text: '' };
 const FM = { type: 'frontMatter' };
 
 // ── htmlPairs: which blocks are the two ends of one html element ─────────
@@ -50,6 +50,11 @@ const LIST = [p(), li(0), li(1), li(1), li(0), para(1), li(0), p()];
   ['nothing above the first', [p(), p()], 0, 0, -1, null],
   ['nothing below the last', [p(), p()], 1, 1, 1, null],
   ['a blank row is one step', [p(), row, p()], 0, 0, 1, [2, 0, 1]],
+  ['a row beside a row goes past the block behind it', [p(), row, row, p()], 1, 1, 1, [4, 0, 3]],
+  ['up too', [p(), row, row], 2, 2, -1, [0, 0, 0]],
+  ['the last item of a list passes the rows below it', [li(0), li(0), row, row, p(), p()], 1, 1, 1, [5, 0, 4]],
+  ['and stays when nothing is behind them', [li(0), li(0), row], 1, 1, 1, null],
+  ['a list of one item stops between rows', [li(0), row, row, p()], 0, 0, 1, [2, 0, 1]],
   ['nothing goes above the front matter', [FM, p()], 1, 1, -1, null],
   ['the front matter stays', [FM, p()], 0, 0, 1, null],
   ['an item with children goes past an item with a second paragraph', LIST, 1, 1, 1, [6, 0, 3]],
