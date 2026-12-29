@@ -4733,6 +4733,98 @@ for (const from of Object.keys(OFFICE_HTML)) {
   }, { md: BASE_MD });
 }
 
+// Plain text of several paragraphs: the words up to the empty line go in at the
+// caret and each paragraph after it gets a block of its own, as Enter would make.
+const PARAS = 'First 一.\r\n\r\nSecond\r\nline.\r\n';
+for (const [what, body, text, at, want] of [
+  ['the end of a paragraph', 'Alpha beta.', 'Alpha beta.', 11, 'Alpha beta.First 一.\n\nSecond<br>line.X'],
+  ['the middle of a paragraph', 'Alpha beta.', 'Alpha beta.', 5, 'AlphaFirst 一.\n\nSecond<br>line.X beta.'],
+  ['a word in bold', 'A **bold** z', 'A bold z', 4, 'A **boFirst 一.**\n\n**Second<br>line.Xld** z'],
+  ['a heading', '## Alpha beta.', 'Alpha beta.', 5, '## AlphaFirst 一.\n\nSecond<br>line.X beta.'],
+  ['a nested item with an item under it', '- a\n  1. Alpha beta.\n     - kid\n- b', 'Alpha beta.', 5, '- a\n  1. AlphaFirst 一.\n  2. Second<br>line.X beta.\n     - kid\n- b'],
+  ['a task', '- [x] Alpha beta.', 'Alpha beta.', 11, '- [x] Alpha beta.First 一.\n- [ ] Second<br>line.X'],
+  ['a second paragraph of an item', '- a\n\n  Alpha beta.\n- b', 'Alpha beta.', 5, '- a\n\n  AlphaFirst 一.\n\n  Second<br>line.X beta.\n- b'],
+  ['a quote', '> Alpha beta.\n>\n> more', 'Alpha beta.', 5, '> AlphaFirst 一.\n>\n> Second<br>line.X beta.\n>\n> more'],
+  ['an item in a quote', '> - Alpha beta.\n>   - kid', 'Alpha beta.', 5, '> - AlphaFirst 一.\n> - Second<br>line.X beta.\n>   - kid'],
+  ['a cell, which holds one text', '| Alpha beta. | b |\n|---|---|\n| 1 | 2 |', 'Alpha beta.', 5, '| AlphaFirst 一.<br><br>Second<br>line.X beta. | b |\n|---|---|\n| 1 | 2 |'],
+]) {
+  const md = '# D\n\n' + body + '\n\nOmega.\n';
+  check('paste text: two paragraphs into ' + what, DESKTOP, async (page, boot) => {
+    const place = async () => {
+      await page.locator('.content .ed-wys-armed, .content .ed-wys-cell').filter({ hasText: text }).last().click(); await quiet(page);
+      await page.evaluate(([t, n]) => {
+        const p = [...document.querySelectorAll('.content .ed-quote-body p, .content .ed-quote-body li, .content .ed-wys-armed, .content .ed-wys-cell')].filter((x) => x.textContent.startsWith(t)).pop();
+        const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        let left = n;
+        for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.data.length) { getSelection().collapse(x, left); return; } left -= x.data.length; }
+      }, [text, at]);
+    };
+    await place();
+    await clipboardEvent(page, 'paste', PARAS); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want.replace('X', '') + '\n\nOmega.\n');
+    await page.keyboard.type('X'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n', 'typing goes on after the pasted words');
+    await page.keyboard.press('Control+z'); await quiet(page);
+    await page.keyboard.press('Control+z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
+check('paste text: three paragraphs over a selection in typed text, one step to undo, one to redo', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type(' beta gamma');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft');
+  await clipboardEvent(page, 'paste', 'one\n\n- [\n\n\nthree'); await page.keyboard.type('X'); await quiet(page);
+  const all = '# D\n\nAlpha. beta one\n\n- [\n\nthreeX\n\nOmega.\n';
+  const typed = await saveAndRead(page, boot);
+  assert.strictEqual(typed.replace(/\\/g, ''), all);
+  await page.keyboard.press('Control+z'); await quiet(page);
+  await page.keyboard.press('Control+z'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha. beta gamma\n\nOmega.\n', 'the paste alone is taken back');
+  await page.keyboard.press('Control+y'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), typed.replace('X', ''));
+}, { md: BASE_MD });
+check('paste text: two paragraphs into the empty line Enter opened, and into one with words', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await clipboardEvent(page, 'paste', 'one\n\ntwo'); await page.keyboard.type('X'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\none\n\ntwoX\n\nOmega.\n');
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('ab'); await page.keyboard.press('ArrowLeft');
+  await clipboardEvent(page, 'paste', '1\n\n2\n3\n\n4'); await page.keyboard.type('Y'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\none\n\ntwoX\n\na1\n\n2<br>3\n\n4Yb\n\nOmega.\n');
+}, { md: BASE_MD });
+for (const [what, md, text, want] of [
+  ['a paragraph', BASE_MD, 'Alpha.', '# D\n\nAlpha.one\n\ntwo\n\nthreeX\n\nOmega.\n'],
+  ['an item', '# D\n\n- a\n- Alpha.\n- b\n', 'Alpha.', '# D\n\n- a\n- Alpha.one\n- two\n- threeX\n- b\n'],
+]) {
+  check('paste text: paragraphs into ' + what + ' whose drawing failed are written by the next save', DESKTOP, async (page, boot) => {
+    let left = 1;
+    await page.route('**/api/render', async (route) => {
+      if (left-- > 0) { await wait(300); await route.fulfill({ status: 500, body: '{}' }); } else await route.continue();
+    });
+    await routeLive(page, 'paste paragraphs');
+    await focusSurface(page, text, 6);
+    await clipboardEvent(page, 'paste', 'one\n\ntwo\n\nthree'); await quiet(page);
+    await page.keyboard.type('X'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+  }, { md });
+}
+// A triple click in a quote ends at the start of its next paragraph.
+for (const [what, md, want] of [
+  ['paragraph', '# D\n\n> Alpha.\n>\n> more\n', '# D\n\n> oneX\n>\n> more\n'],
+  ['item', '# D\n\n> - Alpha.\n>   - kid\n> - more\n', '# D\n\n> - oneX\n>   - kid\n> - more\n'],
+]) {
+  check('paste text: over a quote\'s ' + what + ' taken by a triple click', DESKTOP, async (page, boot) => {
+    await page.locator('.ed-quote-body ' + (what === 'item' ? 'li' : 'p')).first().click({ clickCount: 3, position: { x: 12, y: 8 } }); await quiet(page);
+    assert.strictEqual((await page.evaluate(() => getSelection().toString())).trim(), 'Alpha.', 'guard');
+    await clipboardEvent(page, 'paste', 'one\r\n'); await page.keyboard.type('X'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    await page.keyboard.press('Control+z'); await quiet(page);
+    await page.keyboard.press('Control+z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
+
 const MERGED_HTML = '<table><tr><td>Reg</td><td>Field</td></tr><tr><td rowspan=2>CTRL</td><td>EN</td></tr><tr><td>MODE</td></tr></table>';
 check('paste html: values beside a cell merged over two rows stay in their own column', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
