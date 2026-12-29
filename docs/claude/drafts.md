@@ -1,0 +1,44 @@
+# Unsaved work that survives a crash (drafts)
+
+What is typed on the edit page and not saved is kept by the local server, so a browser crash, a killed md2doc, a power cut or a
+tab closed by mistake does not lose it. **Nothing is drawn yet**: the notice that offers a draft waits for the owner's preview
+(CLAUDE.md "UI Changes Are Previewed First"). The plumbing is complete; the page's API is `window.__md2docDrafts`.
+
+| Where | What |
+|---|---|
+| `lib/editor/draft-store.js` | The files, the leases, the clean-up, and `handleDraftRequest()` for `POST /api/draft/write`, `list`, `read`, `discard` |
+| `lib/editor/draft-client.js` | `textNow(d)`, what the file would hold if everything were committed now; `createSession(d)`, when it is written |
+| `lib/editor/client.js` | The hooks: `draftSession` in `setDirty()` and `sendSave()`, and the last block of the file, which lends the functions |
+| `lib/editor/server.js` | The routes, and `drafts.hold` / `release` in `registerAliveConnection()` |
+| `test/draft-store.test.js` (`npm test`), `test/draft-recovery.test.js` (`npm run test:browser`) | The store and the routes; SIGKILL and everything else in real browsers |
+
+**The files.** `<configDir>/drafts/<hash of the document's path>.<draft id>.json`, folder 0700, file 0600; `configDir` is
+`settings.defaultConfigDir()`. A server without it (most tests) has no drafts: the routes answer 404 and the page gets no client.
+Not beside the document (it would show in people's Git trees), not in localStorage (the origin changes with the port). A draft holds
+the whole text, the path, the mtime and SHA-256 it began from, and the time. Written to a temporary file, fsynced, renamed. The
+folder is made by the first draft, never by opening a file. Drafts older than 30 days go, at the first write of a session.
+
+**One draft per page load** (its id is the page's `drawioClientId`), so two tabs or two processes never write the same file. A page
+that is still open holds a lease (`….open`, renewed every 15 s while its `/api/alive` is open); `list` marks such a draft `inUse`
+and the page does not offer it. A lease 45 s old, or of a process that is gone, counts for nothing.
+
+**When it is written.** 0.8 s after the last change, and every 3 s while typing goes on; also when the page is hidden or left
+(`keepalive` only takes about 60 KB, so a longer document relies on `beforeunload` and the last timed write). Removed when the
+page's text is the saved text again: a save, an undo, typing deleted. A failed write is retried after 5, 15, 60 s and says nothing.
+
+**`textNow()` is a pure read** and mirrors what the commits do: `resolveBurst()`, `removeEmptiedParagraph()`,
+`resolveTransientBurst()`, `commitTransientAsListPara()` (its planning half, `planTransientAsListPara()`, is shared),
+`retryPendingStructure()`, and every `activeEditor` through its `snapshot()`. **When you change one of those, or add an editor that
+keeps typing outside `lines`, the draft must follow**: give it a `snapshot()`, or a line in `state()`, and a row in `SURFACES` of
+the browser test, which compares the draft with what Ctrl+S writes, byte for byte. While a commit's render is out the draft waits
+(up to 2 s, then `lines` alone).
+
+**Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work, and the old draft goes only
+when this page's own is on disk. If the file changed since the draft began (`changedOnDisk`, by content hash), the page takes the
+draft's old mtime as its base, so the next save is refused with a 409 and the conflict card asks. Never applied by itself.
+
+**Not kept.** A waveform gesture the source cannot express (`waveUnwrittenEdit`); typing in a block holding markup the page cannot
+write back (a save drops it too); an empty line an Enter opened; a picture still uploading; a file renamed or moved since. The last
+0.8 to 3 s of typing before a kill.
+
+**Measured** (typing cost): see `test/draft-recovery.test.js`'s numbers in the commit that added this file.

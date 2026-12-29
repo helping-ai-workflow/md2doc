@@ -1,0 +1,472 @@
+#!/usr/bin/env node
+'use strict';
+
+// Unsaved work that survives a crash, in real browsers (Chromium and WebKit):
+// lib/editor/draft-client.js on the edit page against lib/editor/draft-store.js.
+//
+//   crash:   type, SIGKILL the browser and the md2doc process, open the file
+//            again and get the text back. The server is the real CLI, in a
+//            process of its own.
+//   same:    what the draft holds while a block is being typed in is, byte for
+//            byte, what Ctrl+S then writes, for every kind of block.
+//   the rest: when a draft goes, two tabs, a file changed meanwhile, a folder
+//            that cannot be written, and a document nobody edits.
+//
+// Run:   npm run test:browser (part of it), or
+//        MD2DOC_ENGINES=chromium node test/draft-recovery.test.js [part of a name]
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { spawn } = require('child_process');
+const playwright = require('playwright');
+const { createEditorServer } = require('../lib/editor/server.js');
+
+const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+const BIN = path.join(__dirname, '..', 'bin', 'md2doc.js');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const only = process.argv[2] || '';
+const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
+
+const F = '\x60\x60\x60';
+// One black dot on a 160 x 100 canvas: large enough for the picture toolbar.
+const GIF = Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64');
+GIF.writeUInt16LE(160, 6); GIF.writeUInt16LE(100, 8);
+const DOC = [
+  '---', 'status: draft', 'owner: MAC', '---', '',
+  '# Title', '', 'First paragraph with **bold** text.', '',
+  '- one', '- two', '  - deep', '', '  Under two.', '', '- three', '',
+  '1. first', '2. second', '',
+  '| Signal | Width |', '|---|---|', '| clk | 1 |', '| rst | 2 |', '',
+  F + 'js', 'let a = 1;', F, '',
+  '> quoted line', '',
+  '$$', 'x + y', '$$', '',
+  'Refers[^1] here.', '', '[^1]: The note.', '',
+  '![old](data:image/gif;base64,' + GIF.toString('base64') + ')', '',
+  'Last paragraph.', '',
+].join('\n');
+
+const temps = [];
+function temp(md) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-recovery-'));
+  temps.push(dir);
+  const file = path.join(dir, 'doc.md');
+  fs.writeFileSync(file, md === undefined ? DOC : md, 'utf8');
+  return { file, cfg: path.join(dir, 'cfg'), drafts: path.join(dir, 'cfg', 'drafts') };
+}
+const read = (t) => fs.readFileSync(t.file, 'utf8');
+const draftFiles = (t) => { try { return fs.readdirSync(t.drafts).filter((n) => n.endsWith('.json')); } catch (e) { return []; } };
+
+// Reads until `ok` holds or the time is up, and returns the last value read:
+// the caller asserts on it, so a wrong guess fails with the real value.
+async function until(get, ok, ms) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await get();
+    if (ok(v) || Date.now() - t0 > (ms || 15000)) return v;
+    await wait(25); // the poll interval
+  }
+}
+const status = (page) => page.evaluate(() => window.__md2docDrafts.status());
+// The newest text has reached the disk (or there was nothing to write).
+async function draftSettled(page) {
+  const s = await until(() => status(page), (v) => !v.pending);
+  assert.strictEqual(s.pending, false, 'the draft was written: ' + JSON.stringify(s));
+  assert.strictEqual(s.readError, null, 'the page could be read');
+  return s;
+}
+const offers = (page) => page.evaluate(() => window.__md2docDrafts.offers());
+const offered = (page, n) => until(() => offers(page), (o) => o.length >= n, 6000);
+async function open(browser, url) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  page.errs = [];
+  page.on('pageerror', (e) => page.errs.push(String(e)));
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForSelector('.ed-toolbar');
+  await page.waitForFunction(() => !!window.__md2docDrafts);
+  return page;
+}
+async function save(page) {
+  const isSave = (r) => new URL(r.url()).pathname === '/api/save';
+  const [res] = await Promise.all([page.waitForResponse(isSave, { timeout: 20000 }), page.keyboard.press('Control+s')]);
+  return res.status();
+}
+
+// ── how each kind of block is opened for typing ──
+const clickEnd = (sel, text) => async (page) => {
+  await page.locator(sel).filter({ hasText: text }).last().click();
+  await page.keyboard.press('End');
+};
+async function rawBox(page, text) {
+  const block = page.locator('.content > .ed-block').filter({ hasText: text }).last();
+  await block.hover();
+  await block.locator(':scope > .ed-handle').click();
+  await page.waitForSelector('.ed-handle-menu-btn', { state: 'visible' });
+  await page.evaluate(() => [...document.querySelectorAll('.ed-handle-menu-btn')].find((b) => b.textContent.trim() === 'MD 原始碼').click());
+  await page.waitForSelector('textarea.ed-raw');
+  await page.keyboard.press('Control+End');
+}
+const SURFACES = {
+  'a paragraph': { open: clickEnd('.content p', 'First paragraph') },
+  'a table cell': { open: clickEnd('.content td', 'clk') },
+  'a code block': { open: async (page) => {
+    await page.locator('.content pre').filter({ hasText: 'let a' }).click();
+    await page.waitForSelector('pre[data-ed-code-edit]');
+    await page.keyboard.press('Control+End');
+  } },
+  'a raw box': { open: (page) => rawBox(page, 'Last paragraph.') },
+  'a heading': { open: clickEnd('.content h1', 'Title') },
+  'a list item': { open: clickEnd('.ed-li-text', 'two') },
+  'a nested item': { open: clickEnd('.ed-li-text', 'deep') },
+  'a numbered item': { open: clickEnd('.ed-li-text', 'second') },
+  'a paragraph under an item': { open: clickEnd('.content p', 'Under two.') },
+  'a quote': { open: clickEnd('.content blockquote p, .content blockquote', 'quoted line') },
+  'a footnote': { open: clickEnd('.ed-block[data-block-type="footnoteDef"] .ed-wys-armed', 'The note.') },
+  'a formula': { typed: ' + zq7', open: async (page) => {
+    await page.locator('.ed-block .katex-display').first().click();
+    await page.waitForSelector('textarea.ed-mathblock-src');
+    await page.keyboard.press('Control+End');
+  } },
+  'a 文件資訊 field': { open: async (page) => {
+    await page.locator('.ed-fm-field[data-fm-key="owner"]').click();
+    await page.keyboard.press('End');
+  } },
+  'a new 文件資訊 row': { typed: 'zq7', open: async (page) => {
+    await page.locator('.ed-fm-add').click();
+    await page.waitForSelector('.ed-fm-new .ed-fm-name');
+    await page.keyboard.type('reviewer');
+    await page.keyboard.press('Tab');
+  } },
+  'a new paragraph under an item': { open: async (page) => {
+    await clickEnd('.content p', 'Under two.')(page);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-ed-transient][data-list-para]');
+  } },
+  'a new list item': { open: async (page) => { await clickEnd('.ed-li-text', 'three')(page); await page.keyboard.press('Enter'); } },
+  'the alternative text of a picture': { typed: 'zq7', open: async (page) => {
+    // The toolbar hides on a scroll, so the scroll comes first.
+    await page.evaluate(() => new Promise((r) => {
+      document.querySelector('.content img').scrollIntoView({ block: 'center' });
+      requestAnimationFrame(() => requestAnimationFrame(r));
+    }));
+    await page.locator('.content img').hover();
+    await page.locator('.ed-imgtb-btn', { hasText: '替代文字' }).click();
+    await page.waitForSelector('.ed-imgtb-input');
+  }, commit: 'Enter' },
+  'the caption of a table': { typed: 'zq7', open: async (page) => {
+    await page.locator('.content table').hover();
+    await page.locator('[data-cap="tab"] .ed-cap-text').first().click();
+  } },
+  'a new paragraph': { open: async (page) => { await clickEnd('.content p', 'Last paragraph.')(page); await page.keyboard.press('Enter'); } },
+  'the Markdown pane': { open: async (page) => {
+    await page.keyboard.press('Control+Alt+m');
+    await page.waitForSelector('textarea.ed-md-ta');
+    await page.click('textarea.ed-md-ta');
+    await page.keyboard.press('Control+End');
+  } },
+};
+const TYPED = 'zq7 & <b> * done';
+
+const checks = [];
+const check = (name, fn) => checks.push([name, fn]);
+
+// ── crash ──
+// The real thing: the CLI in its own process, the browser in its own.
+function startCli(t) {
+  const child = spawn(process.execPath, [BIN, '--edit', '--no-open', t.file], {
+    env: Object.assign({}, process.env, { MD2DOC_CONFIG_DIR: t.cfg, MD2DOC_LAUNCHER_NO_OPEN: '1' }), stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const url = new Promise((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', (b) => { out += b; const m = /http:\/\/127\.0\.0\.1:\d+\/\S+/.exec(out); if (m) resolve(m[0]); });
+    child.on('exit', (code) => reject(new Error('md2doc exited ' + code + ': ' + out)));
+  });
+  url.catch(() => {});
+  return { child, url };
+}
+function killed(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  const gone = new Promise((r) => child.once('exit', r));
+  child.kill('SIGKILL');
+  return gone;
+}
+for (const name of ['a paragraph', 'a table cell', 'a code block', 'a raw box']) {
+  check('crash: mid-typing in ' + name + ', the browser and md2doc are killed, the text comes back', async (engine) => {
+    const t = temp();
+    const cli = startCli(t);
+    const host = await playwright[engine].launchServer();
+    let expected;
+    try {
+      const page = await open(await playwright[engine].connect(host.wsEndpoint()), await cli.url);
+      await SURFACES[name].open(page);
+      await page.keyboard.type(TYPED);
+      // No blur, no commit, no save: only the pause a draft waits for.
+      const s = await draftSettled(page);
+      assert.strictEqual(s.held, true, 'a draft is held');
+      expected = await page.evaluate(() => window.__md2docDrafts.textNow());
+      assert.strictEqual(await page.evaluate(() => document.title.startsWith('● ')), true, 'still unsaved');
+    } finally {
+      await Promise.all([host.kill(), killed(cli.child)]);
+    }
+    assert.strictEqual(read(t), DOC, 'the file never changed');
+    assert.ok(expected.includes('zq7'), expected);
+    const again = startCli(t);
+    const browser = await playwright[engine].launch();
+    try {
+      const page = await open(browser, await again.url);
+      const found = await offered(page, 1);
+      assert.deepStrictEqual(found.map((o) => [o.inUse, o.changedOnDisk]), [[false, false]]);
+      assert.ok(Math.abs(Date.now() - found[0].savedAt) < 120000, 'the time it was written');
+      assert.strictEqual(await page.evaluate(() => document.body.textContent.includes('zq7') && !!document.querySelector('.content') &&
+        document.querySelector('.content').textContent.includes('zq7')), false, 'offered, not applied');
+      assert.strictEqual(await page.evaluate((id) => window.__md2docDrafts.restore(id), found[0].id), true);
+      assert.ok((await page.locator('.content').textContent()).includes('zq7'), 'on the page');
+      assert.strictEqual(read(t), DOC, 'restoring wrote nothing to the file');
+      await draftSettled(page);
+      assert.strictEqual(draftFiles(t).length, 1, 'one draft: this page took the old one over');
+      assert.strictEqual(await save(page), 200);
+      assert.strictEqual(read(t), expected);
+      const left = await until(() => draftFiles(t), (n) => n.length === 0);
+      assert.deepStrictEqual(left, [], 'saved: no draft is left');
+      assert.deepStrictEqual(page.errs, []);
+    } finally {
+      await browser.close();
+      await killed(again.child);
+    }
+  });
+}
+
+// ── in-process server, one browser ──
+async function boot(t, opts) {
+  return createEditorServer(Object.assign({ files: [t.file], clientJs: CLIENT_SRC, configDir: t.cfg }, opts || {}));
+}
+const withPage = (md, fn, opts) => async (engine, browser) => {
+  const t = temp(md);
+  const srv = await boot(t, opts);
+  const page = await open(browser, srv.urlFor(t.file));
+  try {
+    await fn(page, t, srv, browser);
+    assert.deepStrictEqual(page.errs, [], 'page errors');
+  } finally {
+    await page.context().close();
+    srv.close();
+  }
+};
+
+for (const name of Object.keys(SURFACES)) {
+  check('same: the draft of ' + name + ' is what Ctrl+S writes', withPage(undefined, async (page, t) => {
+    await SURFACES[name].open(page);
+    await page.keyboard.type(SURFACES[name].typed || TYPED);
+    // Keys pressed while the Enter's render is out are held until it lands.
+    await until(() => page.evaluate(() => window.__md2docDrafts.textNow()), (x) => x.includes('zq7'), 5000);
+    // One read of the page, with nothing committed in between.
+    const [now, html] = await page.evaluate(() => {
+      const before = document.querySelector('.content').innerHTML;
+      const text = window.__md2docDrafts.textNow();
+      return [text, before === document.querySelector('.content').innerHTML];
+    });
+    assert.strictEqual(html, true, 'reading the page changed nothing on it');
+    assert.ok(now.includes('zq7'), now);
+    assert.strictEqual(read(t), DOC);
+    if (SURFACES[name].commit) await page.keyboard.press(SURFACES[name].commit);
+    assert.strictEqual(await save(page), 200);
+    assert.strictEqual(now, read(t));
+  }));
+}
+check('a formula that is not one yet is kept as it was typed', withPage(undefined, async (page) => {
+  await SURFACES['a formula'].open(page);
+  await page.keyboard.type(' + \\frac{');
+  const now = await page.evaluate(() => window.__md2docDrafts.textNow());
+  assert.ok(now.includes('$$\nx + y + \\frac{\n$$'), now);
+}));
+check('an Enter whose render failed is in the draft, and typing after it', withPage(undefined, async (page, t) => {
+  let hit = 0;
+  await page.route('**/api/render', (route) => { hit++; return route.fulfill({ status: 500, contentType: 'text/plain', body: 'boom' }); });
+  await page.route('**/__live', (route) => route.fulfill({ status: 204, body: '' }));
+  await until(() => page.evaluate(() => fetch('/__live').then((r) => r.status, () => 0)), (s) => s === 204);
+  await page.locator('.content h1').click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await until(() => hit, (n) => n > 0);
+  await page.waitForSelector('.ed-conflict[data-level="error"]');
+  const s = await draftSettled(page);
+  assert.strictEqual(s.held, true);
+  const kept = JSON.parse(fs.readFileSync(path.join(t.drafts, draftFiles(t)[0]), 'utf8')).text;
+  assert.ok(/# Ti\n\n(?:# )?tle\n/.test(kept), kept.slice(0, 120));
+}));
+check('same: an emptied paragraph, and a Windows file keeps its line ends', withPage(DOC.replace(/\n/g, '\r\n'), async (page, t) => {
+  await clickEnd('.content p', 'Last paragraph.')(page);
+  for (let i = 0; i < 'Last paragraph.'.length; i++) await page.keyboard.press('Backspace');
+  const emptied = await page.evaluate(() => window.__md2docDrafts.textNow());
+  assert.strictEqual(emptied.includes('Last'), false);
+  await page.keyboard.type('Other');
+  const now = await page.evaluate(() => window.__md2docDrafts.textNow());
+  assert.strictEqual(await save(page), 200);
+  assert.strictEqual(now, read(t));
+  assert.strictEqual(/[^\r]\n/.test(now), false, 'every line ends as the file\'s do');
+}));
+
+check('a document nobody edits writes nothing', withPage(undefined, async (page, t) => {
+  await SURFACES['a paragraph'].open(page);
+  await SURFACES['a table cell'].open(page);
+  await SURFACES['a raw box'].open(page);
+  await page.click('.ed-cancel');
+  await draftSettled(page);
+  const s = await status(page);
+  assert.deepStrictEqual([s.held, s.cost.writes], [false, 0]);
+  assert.strictEqual(fs.existsSync(t.cfg), false, 'not even the folder');
+}));
+
+check('undo back to the saved text removes the draft; so does deleting what was typed', withPage(undefined, async (page, t) => {
+  await SURFACES['a paragraph'].open(page);
+  await page.keyboard.type('abc');
+  await draftSettled(page);
+  assert.strictEqual(draftFiles(t).length, 1);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+  await until(() => draftFiles(t), (n) => n.length === 0);
+  assert.deepStrictEqual(draftFiles(t), [], 'typed and deleted again');
+  await page.keyboard.type('def');
+  await page.locator('.content h1').click(); // commits the paragraph
+  await draftSettled(page);
+  assert.strictEqual(draftFiles(t).length, 1);
+  await page.keyboard.press('Control+z');
+  await until(() => draftFiles(t), (n) => n.length === 0);
+  assert.deepStrictEqual(draftFiles(t), [], 'undone');
+  await page.keyboard.press('Control+y');
+  await until(() => draftFiles(t), (n) => n.length === 1);
+  assert.strictEqual(draftFiles(t).length, 1, 'and redone');
+}));
+
+check('steady typing is written every few seconds, not only after a pause', withPage(undefined, async (page, t) => {
+  await SURFACES['a paragraph'].open(page);
+  // Time is the subject here: a key every 100 ms never leaves an 800 ms pause.
+  const t0 = Date.now();
+  let at = null;
+  while (at === null && Date.now() - t0 < 15000) {
+    await page.keyboard.type('k');
+    await wait(100);
+    if (draftFiles(t).length) at = Date.now() - t0;
+  }
+  assert.ok(at !== null && at < 8000, 'first draft after ' + at + ' ms of steady typing');
+}));
+
+check('two tabs on one file: two drafts, neither offered while its tab is open, both kept', withPage(undefined, async (page, t, srv, browser) => {
+  const second = await open(browser, srv.urlFor(t.file));
+  await SURFACES['a paragraph'].open(page);
+  await page.keyboard.type('from one');
+  await SURFACES['a heading'].open(second);
+  await second.keyboard.type('from two');
+  await draftSettled(page); await draftSettled(second);
+  assert.strictEqual(draftFiles(t).length, 2);
+  const third = await open(browser, srv.urlFor(t.file));
+  await until(() => third.evaluate(async () => window.__md2docDrafts.status().pending), (p) => !p);
+  assert.deepStrictEqual(await offers(third), [], 'both are being typed into');
+  await second.context().close();
+  const free = await offered(third, 1);
+  assert.strictEqual(free.length, 1, 'the closed tab\'s draft is offered');
+  const texts = draftFiles(t).map((n) => JSON.parse(fs.readFileSync(path.join(t.drafts, n), 'utf8')).text);
+  assert.deepStrictEqual([texts.filter((x) => x.includes('from one')).length, texts.filter((x) => x.includes('from two')).length], [1, 1]);
+  await third.context().close();
+}));
+
+// A page that closed with unsaved work, then `change` to the file, then opened again.
+const reopened = (change, fn) => async (engine, browser) => {
+  const t = temp();
+  const srv = await boot(t);
+  try {
+    const page = await open(browser, srv.urlFor(t.file));
+    await SURFACES['a paragraph'].open(page);
+    await page.keyboard.type('mine');
+    await draftSettled(page);
+    const text = await page.evaluate(() => window.__md2docDrafts.textNow());
+    await page.context().close();
+    change(t);
+    const next = await open(browser, srv.urlFor(t.file));
+    const found = await offered(next, 1);
+    assert.strictEqual(found.length, 1);
+    await fn(next, t, found[0], text);
+    assert.deepStrictEqual(next.errs, []);
+    await next.context().close();
+  } finally { srv.close(); }
+};
+check('a restored draft is unsaved work, one undo from the file', reopened(() => {}, async (page, t, offer, text) => {
+  assert.strictEqual(offer.changedOnDisk, false);
+  await page.evaluate((id) => window.__md2docDrafts.restore(id), offer.id);
+  assert.strictEqual(await page.evaluate(() => window.__md2docDrafts.textNow()), text);
+  assert.strictEqual(await page.evaluate(() => document.title.startsWith('● ')), true);
+  await page.keyboard.press('Control+z');
+  const back = await until(() => page.evaluate(() => window.__md2docDrafts.textNow()), (x) => x === DOC);
+  assert.strictEqual(back, DOC);
+  assert.strictEqual(await page.evaluate(() => document.title.startsWith('● ')), false);
+}));
+check('discarding removes the draft and leaves the file', reopened(() => {}, async (page, t, offer) => {
+  await page.evaluate((id) => window.__md2docDrafts.discard(id), offer.id);
+  assert.deepStrictEqual([draftFiles(t), await offers(page), read(t)], [[], [], DOC]);
+}));
+const THEIRS = DOC.replace('Last paragraph.', 'Changed elsewhere.');
+for (const [how, change] of [
+  ['', (t) => fs.writeFileSync(t.file, THEIRS)],
+  [' and its old time put back', (t) => { const st = fs.statSync(t.file); fs.writeFileSync(t.file, THEIRS); fs.utimesSync(t.file, st.atime, st.mtime); }],
+]) {
+  check('the file changed meanwhile' + how + ': the offer says so, and saving the draft is a conflict', reopened(change, async (page, t, offer, text) => {
+    assert.strictEqual(offer.changedOnDisk, true);
+    assert.ok((await page.locator('.content').textContent()).includes('Changed elsewhere.'), 'the page shows the file');
+    await page.evaluate((id) => window.__md2docDrafts.restore(id), offer.id);
+    assert.strictEqual(await page.evaluate(() => window.__md2docDrafts.textNow()), text);
+    assert.strictEqual(await save(page), 409);
+    assert.strictEqual(read(t), THEIRS, 'the newer file is untouched');
+    await page.waitForSelector('.ed-conflict[data-conflict="unsaved"]');
+    await draftSettled(page);
+    assert.strictEqual(draftFiles(t).length, 1, 'and the draft is still kept');
+  }));
+}
+check('a draft that is not answered stays, beside the new one', reopened(() => {}, async (page, t, offer) => {
+  await SURFACES['a heading'].open(page);
+  await page.keyboard.type(' new');
+  await draftSettled(page);
+  assert.strictEqual(draftFiles(t).length, 2);
+  assert.strictEqual(await save(page), 200);
+  await until(() => draftFiles(t), (n) => n.length === 1);
+  assert.deepStrictEqual(draftFiles(t).map((n) => n.split('.')[1]), [offer.id], 'a save removes this page\'s own only');
+}));
+
+check('a folder that cannot be written disturbs nothing', withPage(undefined, async (page, t) => {
+  fs.writeFileSync(t.cfg, 'a file where the folder should be');
+  await SURFACES['a paragraph'].open(page);
+  await page.keyboard.type('still typing');
+  const s = await until(() => status(page), (v) => v.failures > 0);
+  assert.ok(s.failures > 0 && s.lastError, JSON.stringify(s));
+  assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-conflict')), false, 'no notice');
+  await page.keyboard.type(' on');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent.includes('still typing on')), true, 'the caret stayed');
+  assert.strictEqual(await save(page), 200);
+  assert.ok(read(t).includes('still typing on'));
+}));
+
+(async () => {
+  let failed = 0; let ran = 0;
+  for (const engine of engines) {
+    const browser = await playwright[engine].launch();
+    // Each check has its own file, server and browser context.
+    const todo = checks.filter(([name]) => name.includes(only));
+    ran += todo.length;
+    await Promise.all(Array.from({ length: Math.min(4, os.cpus().length) }, async () => {
+      while (todo.length) {
+        const [name, fn] = todo.shift();
+        try { await fn(engine, browser); console.log('ok   [' + engine + '] ' + name); } catch (e) {
+          failed++;
+          console.log('FAIL [' + engine + '] ' + name + '\n     ' + (e && e.stack));
+        }
+      }
+    }));
+    await browser.close();
+  }
+  for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
+  if (!ran) { console.error('no check matched ' + JSON.stringify(only)); process.exit(1); }
+  if (failed) { console.error(failed + ' of ' + ran + ' draft-recovery check(s) failed'); process.exit(1); }
+  console.log('draft-recovery: ' + ran + ' checks passed');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

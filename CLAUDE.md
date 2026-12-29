@@ -9,6 +9,7 @@ Per-feature implementation notes live in `docs/claude/`, one file per topic. **W
 - [Edit page features](docs/claude/edit-page.md): Screenshot mode, the outline and keys, TOC chevrons, the document as Markdown (three views), in-place editing (formulas, footnotes, 文件資訊, lists and code in quotes, nested quotes) and the edit-mode list renderer.
 - [Windows app, updates and Node floor](docs/claude/windows.md): The Windows portable app, in-place update, code signing (not done), the Node.js 22.12 floor and the zip user journey rule.
 - [Edit server and export](docs/claude/editor-server.md): The edit server's session token and CSP, the 匯出 button, and how `/api/preview` differs from `/api/render`.
+- [Unsaved work that survives a crash](docs/claude/drafts.md): The drafts the server keeps while the page is edited, how they are read off the page, and what a new kind of editor owes them.
 - [Browser click checks and sharding](docs/claude/browser-tests.md): The reader and editor click-through checks and how test runs are sharded and run in parallel.
 
 ## CI Minutes Are Paid (2026-12-16)

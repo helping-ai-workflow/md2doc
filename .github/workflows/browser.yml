@@ -126,6 +126,12 @@ jobs:
           # workers: editor-click=4
           MD2DOC_WORKERS: 4
         run: node test/editor-click.test.js
+      # About half a minute, not sharded: once per engine.
+      - name: Draft recovery
+        if: (success() || failure()) && steps.browsers.outcome == 'success' && matrix.shard == 1
+        env:
+          MD2DOC_ENGINES: ${{ matrix.engine }}
+        run: node test/draft-recovery.test.js
 
   perf:
     needs: scope
