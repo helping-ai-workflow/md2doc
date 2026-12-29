@@ -423,4 +423,28 @@ MERGED.forEach(([what, html, want]) => {
 });
 eq(pm.htmlTableGrid('<p>x</p>', String), null, 'no table, no grid');
 
+// --- weight and style as the CSS says (D13) --------------------------------
+const GDOC = '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1">';
+eq(pm.htmlToMarkdown(GDOC + '<h1 dir="ltr"><span style="font-weight:700">Head</span></h1><p dir="ltr"><span style="font-weight:700;font-style:normal;text-decoration:none">bold</span>' +
+  '<span style="font-weight:400"> text </span><span style="font-weight:400;font-style:italic">it</span><span style="font-weight:700;font-style:italic">both</span> ' +
+  '<span style="text-decoration:line-through">old</span></p></b><br class="Apple-interchange-newline">'),
+'# Head\n\n**bold** text *it**both*** ~~old~~', 'Google Docs: the wrapping <b> is not bold, the spans are what they say');
+eq(items(pm.htmlToMarkdown(GDOC + '<p><span>x</span></p><br><ul><li dir="ltr"><p><span>a</span></p></li><ul><li><p><span style="font-weight:700">a1</span></p></li></ul><li><p>b</p></li></ul></b>')),
+  ['x', '-   a', '    -   **a1**', '-   b'], 'Google Docs: a nested list stays nested, an empty line between blocks adds nothing');
+[
+  ['a word taken out of bold', '<p><strong>a <span style="font-weight:normal">plain</span> b</strong></p>', '**a** plain **b**'],
+  ['bold given twice', '<p><strong><span style="font-weight:700">x</span></strong></p>', '**x**'],
+  ['two bold runs side by side', '<p><b>x</b><b>y</b></p>', '**xy**'],
+  ['bold around blocks', '<b><p>one</p><p>two <i>t</i></p></b>', '**one**\n\n**two *t***'],
+  ['bold inside code', '<p>k <code><b>x</b>y</code></p>', 'k `xy`'],
+  ['code inside CSS bold', '<p><span style="font-weight:bold">see <code>x</code></span> y</p>', '**see `x`** y'],
+  ['a link inside CSS bold', '<p><span style="font-weight:bold">see <a href="https://e.x/">it</a></span></p>', '**see [it](https://e.x/)**'],
+  ['a bold paragraph by CSS (Outlook)', '<p style="font-weight:bold">From:</p>', '**From:**'],
+  ['Word\'s mso-bidi-font-weight is not a weight', '<p><b style=\'mso-bidi-font-weight:normal\'>x</b> y</p>', '**x** y'],
+  ['what Chrome writes on a plain copy', '<meta charset=\'utf-8\'><span style="font-weight: 400; font-style: normal; text-decoration-style: initial; display: inline !important;">hello</span>', 'hello'],
+  ['medium weight is not bold', '<p style="font-weight:500">x</p>', 'x'],
+  ['CJK bold beside punctuation', '<p>前面<span style="font-weight:700">「引號」</span>後面</p>', '前面<!-- -->**「引號」**<!-- -->後面'],
+  ['header cells are bold already (Sheets)', '<table><tr><td style="font-weight:bold">N</td></tr><tr><td style="font-weight:bold">v</td></tr></table>', '| N |\n| --- |\n| **v** |'],
+].forEach(([what, html, want]) => eq(pm.htmlToMarkdown(html), want, 'marks: ' + what));
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');

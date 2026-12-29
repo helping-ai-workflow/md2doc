@@ -4744,6 +4744,13 @@ check('paste html: the same into a table\'s cells, with no tab-separated text be
   assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), [['A', 'B'], ['Reg', 'Field'], ['CTRL', 'EN'], ['', 'MODE']]);
 }, { md: '# D\n\n| A | B |\n|---|---|\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |\n' });
 
+check('paste html: a copy from Google Docs is bold where its CSS says, with no ** around the whole', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await clipboardEvent(page, 'paste', 'bold text\na\na1', '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:700">bold</span><span> text</span></p><ul><li dir="ltr"><p dir="ltr"><span>a</span></p></li><ul><li dir="ltr"><p dir="ltr"><span>a1</span></p></li></ul></ul></b>');
+  assert.deepStrictEqual((await commitAndRead(page, boot)).split('\n').filter((l) => l.trim()), ['# D', 'Alpha.', '**bold** text', '-   a', '    -   a1', 'Omega.']);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.includes('**')), false);
+}, { md: BASE_MD });
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
