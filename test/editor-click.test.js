@@ -21476,3 +21476,16 @@ check('side scroll: typing in another block, and a block added above, leave tabl
   await page.waitForTimeout(500);
   assert.deepStrictEqual(await sideOf(page), [300, 200]);
 }, { md: D21_MD });
+
+// D26: a task's box stands at the middle of its first line.
+check('task box: level with the middle of its text, in a tight, a loose and a numbered list', DESKTOP, async (page) => {
+  const off = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-li-check')).map((c) => {
+    const b = c.getBoundingClientRect();
+    const r = document.createRange();
+    r.selectNodeContents(c.parentElement.querySelector('.ed-li-text'));
+    const t = r.getClientRects()[0].height > 30 ? r.getClientRects()[1] : r.getClientRects()[0];
+    return Math.round((b.top + b.height / 2 - t.top - t.height / 2) * 10) / 10;
+  }));
+  assert.strictEqual(off.length, 5, 'guard: five boxes');
+  assert.ok(off.every((d) => Math.abs(d) <= 1.5), off.join(', '));
+}, { md: '# D\n\n- [ ] one\n- [x] two\n\n1. [ ] num\n\nText.\n\n- [ ] loose\n\n- [ ] loose two\n' });
