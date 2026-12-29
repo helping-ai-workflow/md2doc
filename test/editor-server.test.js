@@ -127,6 +127,11 @@ function assertNoAutoCloseFor(server, ms) {
     assert.ok(page.body.includes('root.md2docBlockCatalog = factory()'), 'block-catalog runtime inlined');
     assert.ok(page.body.indexOf('root.md2docBlockCatalog = factory()') < page.body.indexOf('/*client*/'),
       'block-catalog must be injected before the client runtime (client reads window.md2docBlockCatalog)');
+    // lib/editor/page/: client.js's own features, each ahead of the client.
+    for (const part of require('../lib/editor/page/index.js').PAGE_PARTS) {
+      const at = page.body.indexOf(part.src);
+      assert.ok(at !== -1 && at < page.body.indexOf('/*client*/'), 'page/' + part.name + ' must be injected before the client runtime');
+    }
     assert.strictEqual(page.headers['cache-control'], 'no-store',
       'edit page must never be cached — it embeds a code+mtime snapshot');
 

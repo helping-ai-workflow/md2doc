@@ -366,7 +366,10 @@ for (const line of ['###', '####']) {
 }
 
 // -- page wiring presence ---------------------------------------------------
-const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+// client.js and the feature files moved out of it (lib/editor/page/): every check
+// below follows a feature to its own file.
+const { CLIENT_ONLY, PAGE_PARTS, clientSource } = require('./tools/client-source.js');
+const src = clientSource();
 for (const needle of ['__ED__', 'Ctrl', 'beforeunload', '/api/save',
                       '/api/render', '/api/ping', '409',
                       '__md2docInitDiagrams', 'ed-raw',
@@ -1439,11 +1442,11 @@ function duplicateFunctionDeclarations(source, onlyIndent) {
     'KNOWN LIMIT: same-named nested helpers under different parents are reported. ' +
     'Indentation is a proxy for scope, not a scope analysis.');
 
-  // (c) The real sources. `src` (client.js) is already read above; the rest
+  // (c) The real sources, one file at a time. client.js is already read above; the rest
   //     are the other files server.js inlines into the same page, plus the
   //     renderer, because the hazard is the language's, not this file's.
   const scanned = {
-    'client.js': src,
+    'client.js': CLIENT_ONLY,
     'lineops.js': lineopsSrc,
     'inline-md.js': inlineMdSrc,
     'table-md.js': tableMdSrc,
@@ -1454,6 +1457,7 @@ function duplicateFunctionDeclarations(source, onlyIndent) {
     'convert-md.js': fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'convert-md.js'), 'utf8'),
     'server.js': fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'server.js'), 'utf8'),
   };
+  PAGE_PARTS.forEach((p) => { scanned['page/' + p.name] = p.src; });
   Object.keys(scanned).forEach((name) => {
     const found = duplicateFunctionDeclarations(scanned[name]);
     assert.deepStrictEqual(found, [],
@@ -2444,7 +2448,7 @@ function countInCode(source, needle) {
 // silent. Adding one and not listing it fails the test; changing a listed one
 // into a banner fails it too and the entry is simply deleted.
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+  const src = clientSource();
   const lines = src.split('\n');
   const from = lines.findIndex((l) => l.indexOf('async function performBlockDrop(st)') !== -1);
   const to = lines.findIndex((l) => l.indexOf('function movedLiRangeAfterReorder(') !== -1);
@@ -2613,7 +2617,7 @@ function countInCode(source, needle) {
 // is exactly the direction that lets a guard rot unnoticed. See CLAUDE.md.
 // ============================================================================
 {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+  const src = clientSource();
   const count = (needle) => {
     let n = 0, i = 0;
     while ((i = src.indexOf(needle, i)) !== -1) { n += 1; i += 1; }
@@ -3022,7 +3026,7 @@ function countInCode(source, needle) {
   assert.strictEqual(out(commitRangeEdit(mk('# D\n\nA.\n\n# H\n[r]: http://u\n\nP.\n'), 3, 8, 'P.\n\nA.\nx\n[r]: http://u')),
     '# D\n\nP.\n\nA.\nx\n[r]: http://u\n\n[r]: http://u\n', 'v3173 N2b: unflagged text has the definition appended');
   // The census: every `carriesGap:` in client.js, by enclosing function.
-  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+  const src = clientSource();
   // Final review I3: every site counts — `carriesGap:` with any spacing and a
   // shorthand `carriesGap,` / `carriesGap }` — and the count is pinned per
   // function, so a second site in an allowed function needs its row too.
@@ -3153,7 +3157,7 @@ function countInCode(source, needle) {
   // The census: a paragraph burst's text goes through burstCommitText(), the
   // one place that writes a continuation's column; no other call hands
   // surfaceCommitText() the burst's own block type.
-  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+  const src = clientSource();
   const sites = {};
   for (const hit of src.matchAll(/surfaceCommitText\([^)\n]*burst\.blockType/g)) {
     const head = src.slice(0, hit.index);
