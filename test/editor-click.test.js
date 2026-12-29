@@ -15495,21 +15495,22 @@ check('v31716 I2: the panel\'s Ctrl+S render fails after a press below, the pane
 }, { md: DIAG_MD });
 
 // ── v3.17.16 K9: the toolbar's 分隔線 and 表格 during a Ctrl+S re-entry. Each
-// focuses its new block (分隔線 the rule's own raw box, 表格 its first cell),
-// so the keys typed after the press are that block's, as with no render out
+// focuses its new block (分隔線 the rule itself, selected; 表格 its first cell).
+// A table takes the keys typed after the press, as with no render out; a rule
+// holds no text, so they are written nowhere (with the notice, if held)
 // (the guard rows). Measured on 668d80e (quote box): 分隔線 → `> AlphaxW` and
 // the rule, 表格 → `> AlphaxW` and no table, no notice.
 const V31716_TABLE = '| A | B | C |\n|---|---|---|\n| W |  |  |\n|  |  |  |';
 function wantV31716K9(open, tb) {
   const first = open === 'quote' ? '> # Alphax' : '```\nAlphax\n```';
-  return '# Doc\n\nPrev.\n\n' + first + '\n\n' + (tb === 'line' ? '---W' : V31716_TABLE) + '\n\nNext.\n';
+  return '# Doc\n\nPrev.\n\n' + first + '\n\n' + (tb === 'line' ? '---' : V31716_TABLE) + '\n\nNext.\n';
 }
 const V31716_K9_ROWS = [];
 for (const open of ['quote', 'code']) for (const tb of ['line', 'table']) V31716_K9_ROWS.push([open, tb, false]);
 V31716_K9_ROWS.push(['quote', 'table', true]);
 for (const [open, tb, early] of V31716_K9_ROWS) {
   check('v31716 K9: Ctrl+S in the ' + (open === 'quote' ? 'quote box' : 'code edit') + ', ' + (tb === 'line' ? '分隔線' : '表格') +
-      ' during the render' + (early ? ' (a key typed before it)' : '') + ', W goes into the new block', DESKTOP, async (page, boot) => {
+      ' during the render' + (early ? ' (a key typed before it)' : '') + (tb === 'line' ? ', W is written nowhere' : ', W goes into the new block'), DESKTOP, async (page, boot) => {
     await openForV31715(page, open);
     await page.keyboard.type('x'); await wait(100);
     const c = saveCounterV31715(page);
@@ -15525,7 +15526,7 @@ for (const [open, tb, early] of V31716_K9_ROWS) {
     const notice = await noticeText(page);
     const { disk, box } = await settleAndReadV31715(page, boot, c);
     assert.strictEqual(disk, wantV31716K9(open, tb), 'the bytes on disk (box left open: ' + JSON.stringify(box) + ')');
-    assert.strictEqual(notice, early ? '重新整理期間打的字沒有地方放，已略過' : null, 'the notice');
+    assert.strictEqual(notice, early || tb === 'line' ? '重新整理期間打的字沒有地方放，已略過' : null, 'the notice');
   }, { md: open === 'quote' ? V31714_Q : V31715_CODE });
 }
 // The Ctrl+S render fails after 分隔線: no rule is inserted (the claim has no
@@ -15552,7 +15553,7 @@ check('v31716 K9: the Ctrl+S render fails after 分隔線, the box keeps its tex
   assert.strictEqual(disk, '# Doc\n\nPrev.\n\n> # Alphax\n\nNext.\n', 'the bytes on disk');
 }, { md: V31714_Q });
 for (const tb of ['line', 'table']) {
-  check('v31716 K9 guard: in a quote box, ' + (tb === 'line' ? '分隔線' : '表格') + ' with no render out, W goes into the new block', DESKTOP, async (page, boot) => {
+  check('v31716 K9 guard: in a quote box, ' + (tb === 'line' ? '分隔線' : '表格') + ' with no render out, ' + (tb === 'line' ? 'W is written nowhere' : 'W goes into the new block'), DESKTOP, async (page, boot) => {
     await openQuoteBoxV31714(page, 'end');
     await page.keyboard.type('x'); await quiet(page);
     const c = saveCounterV31715(page);
@@ -22077,6 +22078,25 @@ check('structure: Enter beside an item whose lines are set in by tabs is refused
   assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
   assert.strictEqual(await saveAndRead(page, boot), TABBED);
 }, { md: TABBED });
+// 分隔線 on the toolbar leaves the new rule selected, as a press on a rule does:
+// no source box, and Delete takes it away again.
+for (const [after, want] of [['Alpha.', '# D\n\nAlpha.\n\n---\n\n- one\n- two\n\nOmega.\n'], ['one', '# D\n\nAlpha.\n\n- one\n\n---\n\n- two\n\nOmega.\n'], ['Omega.', '# D\n\nAlpha.\n\n- one\n- two\n\nOmega.\n\n---\n']]) {
+  const md = '# D\n\nAlpha.\n\n- one\n- two\n\nOmega.\n';
+  check('divider: the toolbar puts one below ' + after + ' and selects it', DESKTOP, async (page, boot) => {
+    await focusSurface(page, after, 2);
+    await tb(page, 'line'); await quiet(page);
+    assert.deepStrictEqual(await page.evaluate(() => [document.querySelectorAll('textarea.ed-raw').length,
+      [...document.querySelectorAll('.ed-selected')].map((b) => b.getAttribute('data-block-type')), document.activeElement.classList.contains('ed-selected')]), [0, ['hr'], true]);
+    await page.keyboard.type('W');
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    await structUndone(page, boot, md);
+    if (after === 'Alpha.') {
+      await focusSurface(page, after, 2); await tb(page, 'line'); await quiet(page);
+      await page.keyboard.press('Delete'); await quiet(page);
+      assert.strictEqual(await saveAndRead(page, boot), md);
+    }
+  }, { md });
+}
 // A fold with no <summary> of its own: ⠿ stands at the label the browser draws,
 // and a press there reaches it (it stood ~39 px lower, under the next block).
 for (const [what, fold] of [['closed', '<details>\nbody one\n</details>'], ['open', '<details open>\nbody one\n</details>'],

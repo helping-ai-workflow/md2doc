@@ -2418,8 +2418,7 @@ async function main() {
             ? '新段落必須落在游標那個 block 【後面】，got ' + a.text
             : (a.transient === '2' ? null : '新段落必須是暫存段落（transient），got ' + JSON.stringify(a.transient))) },
       // Task 9 review M4: bar-only → caret. insertBlockBelow()'s own
-      // `kind === 'line'` branch now opens the new hr's raw editor — same
-      // MEASURED shape as quote/code above.
+      // `kind === 'line'` branch leaves the new hr selected, with the focus on it.
       { id: 'line',         state: 'sel',  answer: 'caret',
         effect: (b, a) => a.types === 'heading,paragraph,hr,paragraph' ? null
           : '必須在游標那個 block 後面長出一條分隔線，got ' + a.types },
@@ -9247,8 +9246,8 @@ async function main() {
       const tag = await c.page.evaluate(() => document.activeElement.tagName);
       assert.notStrictEqual(tag, 'BODY',
         'T9-6 (' + id + ')：按完不得把 caret 留在 BODY，got ' + JSON.stringify({ tag }));
-      // The raw editor is quote/code/line's real (only) editing surface —
-      // prove it actually took the caret, not merely SOME element.
+      // Prove the new block's own editing surface took the caret, not merely
+      // SOME element.
       // v3.17.0 T2 (found by the T3 batch-end EJ run): a fenced code block's
       // editing surface is the in-place edit now, the pre itself, not a box.
       if (id === 'code') {
@@ -9263,8 +9262,11 @@ async function main() {
         assert.strictEqual(inPlace, true,
           'T9-6 (quote)：caret 必須落在該引用自己的內文（.ed-quote-body）裡，got ' + JSON.stringify({ tag }));
       } else {
-        assert.strictEqual(tag, 'TEXTAREA',
-          'T9-6 (' + id + ')：caret 必須落在該 block 自己的 raw editor 裡，got ' + JSON.stringify({ tag }));
+        // A divider holds no text: it is selected, as a press on one leaves it.
+        const selected = await c.page.evaluate(() => document.activeElement.matches('.ed-block.ed-selected[data-block-type="hr"]') &&
+          document.querySelectorAll('textarea.ed-raw').length === 0);
+        assert.strictEqual(selected, true,
+          'T9-6 (line)：新的分隔線必須被選取，不得打開 raw editor，got ' + JSON.stringify({ tag }));
       }
       assert.strictEqual(c.errs.length, 0, 'T9-6 (' + id + ')：不得有 pageerror: ' + c.errs.join(' | '));
       await c.page.close(); c.srv.close();
