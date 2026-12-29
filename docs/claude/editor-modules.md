@@ -104,3 +104,4 @@ handed it. It passes every parameter on, the optional ones too, and must not be 
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
+| `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
