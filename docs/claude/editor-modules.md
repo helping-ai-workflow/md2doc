@@ -77,3 +77,4 @@ handed to the second.
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
 | `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
 | `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
+| `update-banner.js` | 「有新版本」 and 「更新到 X.Y.Z」 on the Windows zip; its pure core is `lib/editor/update-notice.js` |
