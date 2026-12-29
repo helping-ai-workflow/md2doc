@@ -22,8 +22,13 @@ assert.strictEqual(defs, '[r]: http://r.r', 'link definitions only');
   ['a _b_ c', 'a b c', 'a b c'],
   ['16*1024 x', '16\\*1024\\*8 x', '16*1024\\*8 x'],
   ['a * b', 'a \\*b\\*', 'a *b\\*'],
+  ['\\## x', '##x', '##x'],                                     // the line start's own escape goes
+  ['##  foo _a_', '## foo *a* b', '## foo _a_ b'],
+  ['a <!-- c --> _b_ d', 'a *b* dx', 'a <!-- c --> _b_ dx'],     // a comment is never lost
+  ['a <!-- c --> d', 'a d <!-- c -->x', 'a d <!-- c -->x'],      // nor written twice
   ['&copy; 2024', '\\&copy; 2024', '\\&copy; 2024'],
   ['word', 'word ', 'word '],
+  ['## Sub', '## \u00a0Sub', '## \u00a0Sub'],
   ['x^2^ y', 'x\\^2\\^ y', 'x\\^2\\^ y'],                      // a superscript taken off
   ['see [[doc]] y', 'see \\[\\[doc\\]\\] y', 'see [\\[doc]] y'], // a citation made text
 ].forEach(([source, text, want]) => {

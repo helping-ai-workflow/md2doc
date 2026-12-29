@@ -5876,13 +5876,22 @@ check('toolbar-transient: 清單 on an empty one right below a list continues th
   await page.keyboard.type('Two');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n- One\n- Two\n\nOmega.\n');
 }, { md: BASE_MD });
+// The picture took the empty paragraph's place; the caret waits in a new one
+// below it, which is not written while it is empty.
+async function caretBelowThePicture(page) {
+  assert.deepStrictEqual(await page.evaluate(() => {
+    const t = Array.from(document.querySelectorAll('.ed-block[data-ed-transient]'));
+    const above = t[0] && t[0].previousElementSibling;
+    return [t.length, !!above && !!above.querySelector('img'), !!t[0] && t[0].contains(document.activeElement)];
+  }), [1, true, true]);
+}
 check('toolbar-transient: 圖片 on an empty one replaces it with the picked image', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-ed-tb="image"]')]);
   // MIGRATED by v3.15.0 T10 (R41): setFiles + renderIdle -> pickImage(), which
   // also waits for the /api/asset upload renderIdle does not count.
   await pickImage(page, chooser);
-  assert.strictEqual(await transientCount(page), 0);
+  await caretBelowThePicture(page);
   const disk = await saveAndRead(page, boot);
   assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(disk), 'file: ' + JSON.stringify(disk));
 }, { md: BASE_MD });
@@ -6829,7 +6838,7 @@ check('plus: 圖片 from the menu replaces the empty paragraph with the picked i
   await page.keyboard.press('Enter');
   const chooser = await chooserP;
   await pickImage(page, chooser);
-  assert.strictEqual(await transientCount(page), 0);
+  await caretBelowThePicture(page);
   assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(await saveAndRead(page, boot)));
 }, { md: BASE_MD });
 check('plus: on an empty paragraph 引用 / 編號 / 核取 are enabled and insert their block', DESKTOP, async (page, boot) => {
@@ -15971,7 +15980,7 @@ for (const [cell, kind] of [['A', 'the first header cell'], ['a1', 'a body cell'
     ['the ＋ row bar', async (p) => { await hoverFirstBodyCell(p); await clickAddBar(p, 'row'); }, (t) => [['A', 'B'], ['a1', 'b1'], ['a2', 'b2'], ['T', '']]],
     ['the ＋ column bar', async (p) => { await hoverFirstBodyCell(p); await clickAddBar(p, 'col'); }, (t) => [['A', 'B', 'T'], ['a1', 'b1', ''], ['a2', 'b2', '']]],
     ['下方插入列', (p) => tableMenu(p, 'row', p.locator('.ed-block[data-block-type="table"] tbody tr').first(), '下方插入列'),
-      (t) => [['A', 'B'], ['a1', 'b1'], ['', ''], ['a2', 'b2']].map((r) => r.map((c) => (c === t ? t + 'T' : c)))],
+      () => [['A', 'B'], ['a1', 'b1'], ['T', ''], ['a2', 'b2']]],
   ]) {
     check('v3181 K13: ' + what + ' with ' + kind + ' focused after Ctrl+S works, and typing goes on where it does in an open edit', DESKTOP, async (page, boot) => {
       await v3181Focus(page, cell, 'Ctrl+S');
@@ -17169,7 +17178,7 @@ check('v3186 K29 guard: a paragraph made of one typed space keeps it as U+00A0',
 // 8e7353b, both engines.
 for (const [what, src, to] of [
   ['a double-quoted title', 'a [t](u "ti") b', 'a [t](u "ti") bx'],
-  ['a single-quoted title (written in double quotes)', "a [t](u 'ti') b", 'a [t](u "ti") bx'],
+  ['a single-quoted title', "a [t](u 'ti') b", "a [t](u 'ti') bx"],
   ['a title holding a double quote', 'a [t](u "say \\"hi\\"") b', 'a [t](u "say \\"hi\\"") bx'],
   ['a title on an empty destination', 'a [t](<> "ti") b', 'a [t](<> "ti") bx'],
 ]) {
@@ -17559,18 +17568,18 @@ for (const [what, text, at] of [['in a paragraph', 'ab cd', 5], ['in a list item
 // Typing or deleting a character right beside a U+00A0 of the source (written
 // `&nbsp;` or as the character) made the engines turn it into a space, and the
 // file lost it: `Alpha&nbsp;one`, X typed after Alpha, saved `AlphaX one`.
-// Measured on 8224b5d, both engines, every row below. The block's own
-// serialization writes the character for the entity, which renders the same.
+// Measured on 8224b5d, both engines, every row below. It is
+// written back the way the source spells it.
 const NB = '\u00a0';
 for (const [what, md, text, at, keys, to] of [
-  ['typing right before it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX' + NB + 'one.'],
-  ['typing right after it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 6, ['X'], 'Alpha' + NB + 'Xone.'],
+  ['typing right before it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX&nbsp;one.'],
+  ['typing right after it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 6, ['X'], 'Alpha&nbsp;Xone.'],
   ['typing a character and deleting it again', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X', 'Backspace'], 'Alpha&nbsp;one.'],
-  ['Backspace right before it', 'AlphaZ&nbsp;one.', 'AlphaZ' + NB + 'one.', 6, ['Backspace'], 'Alpha' + NB + 'one.'],
-  ['Delete right after it', 'Alpha&nbsp;Zone.', 'Alpha' + NB + 'Zone.', 6, ['Delete'], 'Alpha' + NB + 'one.'],
+  ['Backspace right before it', 'AlphaZ&nbsp;one.', 'AlphaZ' + NB + 'one.', 6, ['Backspace'], 'Alpha&nbsp;one.'],
+  ['Delete right after it', 'Alpha&nbsp;Zone.', 'Alpha' + NB + 'Zone.', 6, ['Delete'], 'Alpha&nbsp;one.'],
   ['typing beside the character itself', 'Alpha' + NB + 'one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX' + NB + 'one.'],
-  ['typing beside it in a list item', '- x&nbsp;y more', 'x' + NB + 'y more', 1, ['Q'], '- xQ' + NB + 'y more'],
-  ['typing beside it in a table cell', '| a | b |\n|---|---|\n| x&nbsp;y | z |', 'x' + NB + 'y', 1, ['Q'], '| a | b |\n|---|---|\n| xQ' + NB + 'y | z |'],
+  ['typing beside it in a list item', '- x&nbsp;y more', 'x' + NB + 'y more', 1, ['Q'], '- xQ&nbsp;y more'],
+  ['typing beside it in a table cell', '| a | b |\n|---|---|\n| x&nbsp;y | z |', 'x' + NB + 'y', 1, ['Q'], '| a | b |\n|---|---|\n| xQ&nbsp;y | z |'],
   // A space the user types is still written as a space (K19 / K32 / K35).
   ['and a typed space before a typed character stays a space', 'Alpha one.', 'Alpha one.', 10, ['Space', 'x', 'Backspace', 'y'], 'Alpha one. y'],
 ]) {
@@ -17612,7 +17621,7 @@ for (const [what, md, text, at, keys, to] of [
 }
 // The same through an IME composition, which reaches the text at
 // compositionend (Chromium only: the composition is driven through CDP).
-for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after', 6, 'Alpha' + NB + '你one.']]) {
+for (const [what, at, to] of [['before', 5, 'Alpha你&nbsp;one.'], ['after', 6, 'Alpha&nbsp;你one.']]) {
   check('v31813 K40: a source non-breaking space is kept by an IME character composed right ' + what + ' it', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha' + NB + 'one.', at);
     const cdp = await page.context().newCDPSession(page);
