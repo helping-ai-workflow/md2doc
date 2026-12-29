@@ -19763,16 +19763,26 @@ check('v3290 inline math: a press on the formula opens its LaTeX under it; typin
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W_{bus}$ Z 為寬度。\n\nOmega.\n', 'the caret was right after the formula; a space keeps it a formula');
 }, { md: V3280_MATH });
-check('v3290 inline math: LaTeX that does not parse says so in red and keeps the last good drawing', DESKTOP, async (page, boot) => {
+check('v3290 inline math: LaTeX that does not parse says so in red and is written as typed', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await wait(300);
   await page.keyboard.type('^{2}}'); await quiet(page);
   const pop = await v3290Pop(page);
   assert.ok(/^LaTeX 有誤：/.test(pop.err), pop.err);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-math-err')).color), 'rgb(207, 34, 46)');
-  assert.strictEqual((await v3290ChipState(page)).raw, '$W^{2}$', 'the last good source');
+  assert.strictEqual((await v3290ChipState(page)).raw, '$W^{2}}$', 'the source is what was typed');
+  assert.ok(await page.evaluate(() => !document.querySelector('.ed-math .katex-error')), 'the last good drawing while the field is open');
   await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await v3290Pop(page), null);
-  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W^{2}$ 為寬度。\n\nOmega.\n');
+  const red = () => page.evaluate(() => (document.querySelector('.ed-math .katex-error') || {}).textContent);
+  assert.strictEqual(await red(), 'W^{2}}', 'left wrong, it has the look of a wrong formula');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W^{2}}$ 為寬度。\n\nOmega.\n');
+  assert.strictEqual(await red(), 'W^{2}}', 'and keeps it after the save');
+  await v3290Chip(page).click(); await quiet(page);
+  await page.keyboard.press('End'); await page.keyboard.press('Backspace'); await page.keyboard.press('Enter');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W^{2}$ 為寬度。\n\nOmega.\n', 'pressed again, it is put right in place');
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_MATH, 'each edit is one undo step');
 }, { md: V3280_MATH });
 check('v3290 inline math: a press elsewhere closes the field and writes it; one Ctrl+Z takes it back', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await wait(300);
@@ -19871,7 +19881,7 @@ check('v3290 block math: a press opens the LaTeX under the formula, which redraw
   assert.strictEqual((await v3290Block(page)).open, false);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + c\n$$\n\nOmega.\n');
 }, { md: V3280_BLOCK });
-check('v3290 block math: LaTeX that does not parse keeps the last good formula, red, and that is what is written', DESKTOP, async (page, boot) => {
+check('v3290 block math: LaTeX that does not parse keeps the last good drawing, red, and is written as typed', DESKTOP, async (page, boot) => {
   await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
   await page.keyboard.type(' + \\frac{'); await quiet(page);
   const st = await v3290Block(page);
@@ -19879,7 +19889,13 @@ check('v3290 block math: LaTeX that does not parse keeps the last good formula, 
   // ' + \\' to ' + \\frac{' never parse: ' + ' is the last good LaTeX.
   assert.strictEqual(st.tex, 'R = \\frac{a}{b} + ', 'the last good drawing');
   await page.keyboard.press('Control+Enter'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \n$$\n\nOmega.\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \\frac{\n$$\n\nOmega.\n');
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-error').click(); await v3290Opened(page);
+  await page.keyboard.type('c}{d}'); await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \\frac{c}{d}\n$$\n\nOmega.\n', 'put right in place');
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_BLOCK, 'each edit is one undo step');
 }, { md: V3280_BLOCK });
 check('v3290 block math: a press elsewhere writes it; one Ctrl+Z takes it back; a press inside keeps it open', DESKTOP, async (page, boot) => {
   await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
