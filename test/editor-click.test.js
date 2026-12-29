@@ -22053,6 +22053,32 @@ check('structure: Enter beside an item whose lines are set in by tabs is refused
   assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
   assert.strictEqual(await saveAndRead(page, boot), TABBED);
 }, { md: TABBED });
+// Picture files dropped on the page: typing goes on below the last of them, as
+// after a paste, wherever the focus was.
+const DROP_MD = '# D\n\nalpha\n\n- one\n- two\n\nOmega.\n';
+const dropFiles = (page, on, n) => page.evaluate(([b64, t, count]) => {
+  const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const dt = new DataTransfer();
+  for (let i = 0; i < count; i++) dt.items.add(new File([u, new Uint8Array(i)], 'p' + i + '.png', { type: 'image/png' }));
+  [...document.querySelectorAll('.content .ed-block [contenteditable="true"]')].find((x) => x.textContent.includes(t))
+    .dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+}, [PNG_1PX, on, n]);
+for (const [where, focus, on, n, want] of [
+  ['with the caret nowhere', null, 'alpha', 1, DROP_MD.replace('alpha\n', 'alpha\n\n![](assets/p0.png)\n\nX\n')],
+  ['two files, the caret in another block', 'Omega.', 'alpha', 2, DROP_MD.replace('alpha\n', 'alpha\n\n![](assets/p0.png)\n\n![](assets/p1.png)\n\nX\n')],
+  ['on a list item', 'alpha', 'one', 1, DROP_MD.replace('one\n', 'one\n\n![](assets/p0.png)\n\nX\n\n')],
+]) {
+  check('drop a picture: ' + where + ', and type on below it', DESKTOP, async (page, boot) => {
+    if (focus) await focusSurface(page, focus, 2);
+    await dropFiles(page, on, n);
+    await until(() => page.evaluate(() => document.querySelectorAll('.content img').length), (v) => v === n);
+    await quiet(page);
+    await page.keyboard.type('X');
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    await page.keyboard.press('Control+z'); await quiet(page); // the typed X
+    await structUndone(page, boot, DROP_MD);
+  }, { md: DROP_MD });
+}
 // A table with a picture in a cell is typed in like any other: the picture's
 // own source stays as it was written, whatever the page shows of the file.
 const PIC_ROW = '| t1 ![x\\|y](a.png "ti") t2 | b1 |\n| **![z](a.png)** [![q](a.png)](http://q.r) | <img src="a.png" width="20"> 中文 |';
