@@ -19,6 +19,7 @@ All notable changes to this project will be documented here. This project adhere
 - 改段落裡的一個字，其他部分照原檔的寫法留著：裸網址不再變成 `[網址](網址)`，`<網址>`、電子郵件、`[文字][代號]`、`_斜體_`、`&copy;`、行尾兩個空格與反斜線也一樣（標題、清單、表格、引用與按 Enter 分段都適用）。
 - 寬表格捲到右邊後，按 Ctrl+S 或改別的段落不再跳回最左邊；捲動過的程式碼區塊也一樣。
 - 待辦清單的核取方塊對齊文字中線（之前偏高約 3 px）。
+- 圖說到圖的距離統一是 6 px：「請輸入說明」的提示與寫好的「圖 N：」都一樣，Mermaid、Graphviz、WaveDrom、圖片與 draw.io 不再各自不同，閱讀頁同步。
 
 ## v3.44.0 — 2026-12-29
 

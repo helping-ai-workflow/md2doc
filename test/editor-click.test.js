@@ -21489,3 +21489,16 @@ check('task box: level with the middle of its text, in a tight, a loose and a nu
   assert.strictEqual(off.length, 5, 'guard: five boxes');
   assert.ok(off.every((d) => Math.abs(d) <= 1.5), off.join(', '));
 }, { md: '# D\n\n- [ ] one\n- [x] two\n\n1. [ ] num\n\nText.\n\n- [ ] loose\n\n- [ ] loose two\n' });
+
+// D30: every figure's caption, written or still a hint, 6px below the drawing.
+check('captions: 6px below a Mermaid, a Graphviz, a wave and a picture, as a hint and as written', DESKTOP, async (page) => {
+  await page.waitForFunction(() => document.querySelectorAll('.content .mermaid svg').length === 2);
+  const gaps = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-cap-slot[data-kind=fig], .content p.md-caption-below')).map((c) => {
+    const own = c.closest('.ed-block');
+    const host = c.matches('.ed-cap-slot') ? own : own.previousElementSibling;
+    const pic = Array.from(host.querySelectorAll('svg, img')).filter((e) => !e.closest('button') && !e.parentElement.closest('svg') && e.getBoundingClientRect().height > 15).pop();
+    return Math.round(c.getBoundingClientRect().top - pic.getBoundingClientRect().bottom);
+  }));
+  assert.deepStrictEqual(gaps, [6, 6, 6, 6, 6, 6, 6, 6]);
+}, { md: ['hint', 'written'].map((kind) => ['```mermaid\ngraph LR; A-->B\n```', '```dot\ndigraph { a -> b }\n```',
+  '```wavedrom\n{signal:[{name:"a",wave:"01"}]}\n```', '![](assets/a.png)'].map((f, i) => f + (kind === 'hint' ? '' : '\n\n圖 ' + (i + 5) + '：cap')).join('\n\n')).join('\n\nText.\n\n') + '\n\nOmega.\n', assets: { 'assets/a.png': PNG_160 } });
