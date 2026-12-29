@@ -263,6 +263,16 @@ and drawn on the edit page, in HTML and in the PDF.
 - **Dragging** a line not written yet, or any block beside one: `performBlockDrop()` writes the line first (v3.43.2).
 - Browser checks: `blank rows: …` in `test/editor-click.test.js`.
 
+## An edit keeps the author's spelling (`lib/editor/keep-md.js`)
+
+The serializers write one spelling (`*em*`, `[address](address)`). `keepSpelling(source, text, defs)` puts back the source's
+wherever the text then still reads the same (parsed by marked, HTML compared); an edit never reads the same, so it stays.
+The number of lines never changes. Who asks: `asWritten()` in every commit of typed text (`resolveBurst()`,
+`typedInBurst()`, `commitTypingThenStructure()`, `splitBlock()`), `listAsWritten()` in `serializeListEls()`, and
+`reuseRow()` for an edited table cell. A source box (MD 原始碼) never does: what is typed there is the spelling.
+`~`, `^`, `$` go back only when the text holds one of them, since a pair may be a sub / sup / formula marked does not know.
+Tests: `test/keep-md.test.js`, `spelling kept:` in `editor-click.test.js`.
+
 ## The first press after typing (`lib/editor/page/press-keep.js`)
 
 Leaving a text commits it, and the commit redraws the page: every block at the first commit after opening (or whenever the

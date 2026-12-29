@@ -21411,3 +21411,40 @@ check('table extra cells: a row made the header gives them columns', DESKTOP, as
     assert.ok(reader.includes('<p>' + text + ' ok</p>'), 'in the reader: ' + reader);
   }, { md: '# D\n\nAlpha.\n\nOmega.\n' });
 });
+
+// D23: editing one word writes that word; everything else keeps the author's spelling.
+const D23_TEXT = 'See https://a.b/c?x=1, <https://d.e>, j@a.com, [t][r], _em_ &copy; 2 * 3 [x] c\\# now';
+const D23_REF = '\n\n[r]: http://r.r\n';
+[
+  ['a paragraph', D23_TEXT, 'Q', D23_TEXT + 'Q'],
+  ['a heading', '## ' + D23_TEXT, 'Q', '## ' + D23_TEXT + 'Q'],
+  ['a list item', '- ' + D23_TEXT + '\n  - b _c_', 'Q', '- ' + D23_TEXT + 'Q\n  - b _c_'],
+  ['a table cell', '| ' + D23_TEXT + ' | _b_ |\n|---|---|\n| c | d |', 'Q', '| ' + D23_TEXT + 'Q | _b_ |\n|---|---|\n| c | d |'],
+  ['a quote', '> ' + D23_TEXT, 'Q', '> ' + D23_TEXT + 'Q'],
+  ['two source lines', 'x _y_  \nz ' + D23_TEXT, 'Q', 'x _y_  \nz ' + D23_TEXT + 'Q'],
+  ['a paragraph, then Enter', D23_TEXT, 'Q{Enter}w', D23_TEXT + 'Q\n\nw'],
+  ['a list item, then Enter', '- ' + D23_TEXT, 'Q{Enter}w', '- ' + D23_TEXT + 'Q\n- w'],
+  ['a paragraph split in two', D23_TEXT, '{Left}{Left}{Left}{Enter}', D23_TEXT.replace(' now', '') + '\n\nnow'],
+  ['a list item split in two', '- ' + D23_TEXT, '{Left}{Left}{Left}{Enter}', '- ' + D23_TEXT.replace(' now', '') + '\n- now'],
+  ['two paragraphs joined', D23_TEXT + '\n\nx _y_ z', '{Delete}', D23_TEXT + 'x _y_ z'],
+].forEach(([name, src, keys, want]) => {
+  check('spelling kept: ' + name, DESKTOP, async (page, boot) => {
+    const at = await page.evaluate(() => {
+      const w = document.createTreeWalker(document.querySelector('.content'), NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) if (/ now$/.test(w.currentNode.data)) {
+        const r = document.createRange(); r.selectNodeContents(w.currentNode);
+        const b = Array.from(r.getClientRects()).pop(); return { x: b.right - 2, y: (b.top + b.bottom) / 2 };
+      }
+      return null;
+    });
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.press('End');
+    for (const k of keys.match(/\{\w+\}|[^{]+/g)) {
+      if (k === '{Enter}') { await page.keyboard.press('Enter'); await page.waitForTimeout(500); }
+      else if (k[0] === '{') await page.keyboard.press(k.slice(1, -1).replace('Left', 'ArrowLeft'));
+      else await page.keyboard.type(k);
+    }
+    await page.waitForTimeout(400);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + D23_REF);
+  }, { md: '# D\n\n' + src + D23_REF });
+});

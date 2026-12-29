@@ -1455,6 +1455,7 @@ function duplicateFunctionDeclarations(source, onlyIndent) {
     'lineops.js': lineopsSrc,
     'inline-md.js': inlineMdSrc,
     'table-md.js': tableMdSrc,
+    'keep-md.js': fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'keep-md.js'), 'utf8'),
     'list-md.js': listMdSrc,
     'history.js': historySrc,
     'blockmap.js': fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'blockmap.js'), 'utf8'),

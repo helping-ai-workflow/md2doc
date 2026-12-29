@@ -405,10 +405,10 @@ const F1_FIXTURES = [
     // Regression guard, green before the fix too: the edited cell itself is
     // never reused (its original reads differently), so it takes the
     // canonical spelling; its neighbour in the same row keeps its bytes.
-    name: 'F1-3 the edited cell gets the canonical spelling',
+    name: 'F1-3 the edited cell keeps the spelling of what was not edited (keep-md.js)',
     orig: L('| a | b |', '|---|---|', '| [q] | y_ |'),
     head: ['a', 'b'], rows: [['[q]_w*', 'y_']],
-    expect: L('| a | b |', '|---|---|', '| \\[q\\]\\_w\\* | y_ |'),
+    expect: L('| a | b |', '|---|---|', '| [q]\\_w\\* | y_ |'),
     base: L('| a | b |', '|---|---|', '| \\[q\\]\\_w\\* | y\\_ |'),
   },
   {
@@ -454,10 +454,10 @@ const F1_FIXTURES = [
     base: L('| b |', '|---|', '| y \\[2\\] |'),
   },
   {
-    name: 'R5 an unescaped ~ is reused only byte-equal; its neighbour is reused',
+    name: 'R5 one unescaped ~ alone is text and stays; its neighbour is reused',
     orig: L('| a | b |', '|---|---|', '| p~q | [k] |', '| $5 | m |', '| r | s |'),
     head: ['a', 'b'], rows: [['p~q', '[k]'], ['$5', 'm'], ['R', 's']],
-    expect: L('| a | b |', '|---|---|', '| p\\~q | [k] |', '| $5 | m |', '| R | s |'),
+    expect: L('| a | b |', '|---|---|', '| p~q | [k] |', '| $5 | m |', '| R | s |'),
     base: L('| a | b |', '|---|---|', '| p\\~q | \\[k\\] |', '| $5 | m |', '| R | s |'),
   },  {
     // v3.18.3 K28 (R2): inline-md escapes `^` / `$` when a cell holds two of the
