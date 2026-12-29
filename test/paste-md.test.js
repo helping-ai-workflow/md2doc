@@ -400,4 +400,27 @@ eq(pm.htmlToMarkdown('<p>a<script>var x = "<b>";</script><template>t</template><
   'ab', 'web page: script, template, svg title and hidden nodes are dropped');
 eq(pm.htmlToMarkdown('<style>p{}</style><!-- only -->'), '', 'nothing but a style sheet is nothing');
 
+// --- merged cells (D03) ----------------------------------------------------
+// Ruling: every value stays in its own column; what a merge covers is empty.
+const rowsOf = (html) => pm.htmlToMarkdown(html).split('\n').filter((l, i) => i !== 1).map((l) => l.replace(/^\| | \|$/g, '').split('|').map((c) => c.trim()));
+const MERGED = [
+  ['two rows, first column', '<tr><td>Reg</td><td>Field</td></tr><tr><td rowspan=2>CTRL</td><td>EN</td></tr><tr><td>MODE</td></tr><tr><td>S</td><td>T</td></tr>',
+    [['Reg', 'Field'], ['CTRL', 'EN'], ['', 'MODE'], ['S', 'T']]],
+  ['two rows, last column', '<tr><td>a</td><td rowspan=2>b</td></tr><tr><td>c</td></tr>', [['a', 'b'], ['c', '']]],
+  ['two merges side by side', '<tr><td rowspan=2>a</td><td rowspan=3>b</td><td>c</td></tr><tr><td>d</td></tr><tr><td>e</td><td>f</td></tr>',
+    [['a', 'b', 'c'], ['', '', 'd'], ['e', '', 'f']]],
+  ['a 2 x 2 block', '<tr><td>1</td><td colspan=2 rowspan=2>B</td><td>2</td></tr><tr><td>3</td><td>4</td></tr><tr><td>5</td><td>6</td><td>7</td><td>8</td></tr>',
+    [['1', 'B', '', '2'], ['3', '', '', '4'], ['5', '6', '7', '8']]],
+  ['a two-line header', '<thead><tr><th rowspan=2>Sig</th><th colspan=2>Bits</th></tr><tr><th>hi</th><th>lo</th></tr></thead><tbody><tr><td>x</td><td>1</td><td>0</td></tr></tbody>',
+    [['Sig', 'Bits', ''], ['', 'hi', 'lo'], ['x', '1', '0']]],
+  ['rowspan ends with its group', '<thead><tr><th rowspan=5>A</th><th>B</th></tr></thead><tbody><tr><td rowspan=0>c</td><td>d</td></tr><tr><td>e</td></tr></tbody>',
+    [['A', 'B'], ['c', 'd'], ['', 'e']]],
+  ['a hidden row under the merge', '<tr><td rowspan=3>a</td><td>b</td></tr><tr style="display:none"><td>gone</td></tr><tr><td>c</td></tr>', [['a', 'b'], ['', 'c']]],
+];
+MERGED.forEach(([what, html, want]) => {
+  eq(rowsOf('<table>' + html + '</table>'), want, 'merged cells: ' + what);
+  eq(pm.htmlTableGrid('<style>td{}</style><table>' + html + '</table>', (c) => c.textContent), want, 'the same into cells: ' + what);
+});
+eq(pm.htmlTableGrid('<p>x</p>', String), null, 'no table, no grid');
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');

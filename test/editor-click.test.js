@@ -4732,6 +4732,18 @@ for (const from of Object.keys(OFFICE_HTML)) {
   }, { md: BASE_MD });
 }
 
+const MERGED_HTML = '<table><tr><td>Reg</td><td>Field</td></tr><tr><td rowspan=2>CTRL</td><td>EN</td></tr><tr><td>MODE</td></tr></table>';
+check('paste html: values beside a cell merged over two rows stay in their own column', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await clipboardEvent(page, 'paste', 'Reg\tField\r\nCTRL\tEN\r\n\tMODE\r\n', MERGED_HTML);
+  assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), [['Reg', 'Field'], ['CTRL', 'EN'], ['', 'MODE']]);
+}, { md: BASE_MD });
+check('paste html: the same into a table\'s cells, with no tab-separated text beside it', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'a1', 0);
+  await clipboardEvent(page, 'paste', 'Reg Field CTRL EN MODE', MERGED_HTML);
+  assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), [['A', 'B'], ['Reg', 'Field'], ['CTRL', 'EN'], ['', 'MODE']]);
+}, { md: '# D\n\n| A | B |\n|---|---|\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |\n' });
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
