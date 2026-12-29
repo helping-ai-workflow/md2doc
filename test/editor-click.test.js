@@ -21397,3 +21397,17 @@ check('table extra cells: a row made the header gives them columns', DESKTOP, as
   const md = await commitAndRead(page, boot);
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-table tr')].map((r) => [...r.cells].map((c) => c.textContent).join())), ['d1,d2,extra,x|y', 'e1,e2,,'], md);
 }, { md: EXTRA_MD });
+
+// A `*` pair with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
+['16*1024*8', '2**3**4', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
+  check('inline: ' + text + ' typed stays as typed, on the page and in the reader', DESKTOP, async (page, boot) => {
+    await page.click('text=Alpha.'); await page.keyboard.press('End'); await page.keyboard.press('Enter');
+    await page.keyboard.type(text + ' ok');
+    const shown = () => page.evaluate(() => { const p = document.querySelectorAll('.content p')[1]; return p.textContent + p.querySelectorAll('em, strong').length; });
+    assert.strictEqual(await shown(), text + ' ok0', 'while typing');
+    const md = await commitAndRead(page, boot);
+    assert.strictEqual(await shown(), text + ' ok0', 'saved: ' + md);
+    const reader = marked.parse(md);
+    assert.ok(reader.includes('<p>' + text + ' ok</p>'), 'in the reader: ' + reader);
+  }, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+});

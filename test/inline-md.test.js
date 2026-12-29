@@ -1074,7 +1074,12 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   eq('see [the site](https://e.com/a?b=1)', { start: 4, tag: 'A', text: 'the site', href: 'https://e.com/a?b=1' }, 'link');
   eq('中文**粗體**', { start: 2, tag: 'STRONG', text: '粗體' }, 'CJK with no space before');
   eq('a **「重要」**', { start: 2, tag: 'STRONG', text: '「重要」' }, 'CJK punctuation inside');
-  eq('2*3*', { start: 1, tag: 'EM', text: '3' }, 'between digits, as CommonMark reads it');
+  eq('中文*斜*', { start: 2, tag: 'EM', text: '斜' }, 'CJK with no space before, italic');
+  for (const [before, after, why] of [['16*1024*', '', 'a digit before'], ['a**b**', '', 'a letter before'], ['é*b*', '', 'an accented letter before'],
+    ['*b*', 'c', 'a letter after'], ['**b**', '8', 'a digit after'], ['α*b*', '', 'a Greek letter before']]) {
+    assert.strictEqual(t(before, after), null, 'v3240 typed: ' + why);
+  }
+  assert.ok(t('*b*', ' c') && t('*b*', '中') && t('(*b*', ')'), 'v3240 typed: a space, CJK or punctuation around it is no letter');
   for (const [before, why] of [
     ['**b*', 'the first closing star of a bold'],
     ['***b**', 'a third star'],
