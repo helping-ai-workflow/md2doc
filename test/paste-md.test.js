@@ -1,5 +1,8 @@
 'use strict';
 const assert = require('assert');
+// The page has the browser's DOMParser; here it is turndown's own.
+const domino = require(require.resolve('@mixmark-io/domino', { paths: [require.resolve('turndown')] }));
+global.DOMParser = class { parseFromString(html) { return domino.createDocument(html); } };
 const pm = require('../lib/editor/paste-md.js');
 
 let checks = 0;
