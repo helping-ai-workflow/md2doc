@@ -25,7 +25,7 @@ changes, `windows/wsl-smoke.js`'s "tokened edit URL reaches the default browser"
 tries it for real; `test/open-viewer.test.js` only pins the command.
 
 **匯出 (v3.26.0).** The toolbar's `export` button (right after `save`, before the first separator;
-`toggleToolbarExportMenu(` in `client.js`, the H▾ menu's own `toolbarMenuEl` machinery) posts the
+`toggleToolbarExportMenu(` in `lib/editor/page/export-menu.js`, the H▾ menu's own `toolbarMenuEl` machinery) posts the
 page's text, as `/api/render` does, to `POST /api/export` `{ fileId, format: 'pdf'|'html', text, temp? }`.
 An open edit commits first and nothing is saved. `lib/editor/export.js` (`function runExport(`) renders
 it in a CHILD process, `node lib/md2doc.js <doc.md> <tmp out> --stdin` (the CLI's own render and

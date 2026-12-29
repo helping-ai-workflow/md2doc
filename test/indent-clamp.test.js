@@ -275,10 +275,7 @@ const cont = (indent) => ({ type: 'cont', indent });
 // commit' scenario in test/editor-client-runtime.test.js; what is asserted
 // here is that the wiring still exists, so removing it cannot go unnoticed.
 {
-  const fs = require('fs');
-  const path = require('path');
-  const clientSrc = fs.readFileSync(
-    path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+  const clientSrc = require('./tools/client-source.js').clientSource();
   // T8 review LOW-1: comment lines are dropped BEFORE counting, and the line
   // that is checked for the options object is the matched CALL line — not
   // `indexOf`'s first textual hit, which a mention in a comment would win.
