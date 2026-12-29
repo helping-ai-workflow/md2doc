@@ -753,4 +753,29 @@ assert.deepStrictEqual(
   console.log('v3180 continuation: ' + rows.length + ' split rows, ' + unchanged.length + ' unchanged rows, ' + tight + ' tight items OK');
 }
 
+// A closing tag right below a list is a block of its own, not the last item's
+// (lib/task-items.js); every other place a tag can stand in stays as it was.
+{
+  const shape = (md) => buildBlockMap(md).blocks.map((b) => b.type + b.startLine + '-' + b.endLine).join(' ');
+  const F = '\x60\x60\x60';
+  for (const [md, want] of [
+    ['<details>\n\n- one\n- two\n</details>\n\nP\n', 'html1-1 li3-3 li4-4 html5-5 paragraph7-7'],
+    ['<details>\n\n1. one\n   - two\n</details>', 'html1-1 li3-3 li4-4 html5-5'],
+    ['<div>\n<div>\n\n- [ ] one\n  more\n</div>\n</div>\n', 'html1-2 li4-5 html6-7'],
+    ['<details>\n\n- one\n  </details>\n', 'html1-1 li3-3 html4-4'],
+    ['<details>\r\n\r\n- one\r\n</details>\r\n', 'html1-1 li3-3 html4-4'],
+    ['<details>\n\n- one\n</details>\ntext\n', 'html1-1 li3-3 html4-5'],
+    // not the list's end, or the list's own element
+    ['- one\n</details>\n- two\n', 'li1-2 li3-3'],
+    ['- <details><summary>s</summary>\n  t\n  </details>\n', 'li1-3'],
+    ['- one\n  <div>\n\n  - two\n  </div>\n', 'li1-3 li4-5'],
+    ['- one </details>\n', 'li1-1'],
+    ['- one\n  ' + F + '\n  </details>\n  ' + F + '\n', 'li1-4'],
+    ['- one\n  </b>\n', 'li1-2'],
+    ['> - one\n> </details>\n', 'blockquote1-2'],
+    ['- use \x60<details>\x60\n- one\n</details>\n', 'li1-1 li2-2 html3-3'],
+  ]) assert.strictEqual(shape(md), want, 'a closing tag below a list: ' + JSON.stringify(md));
+  console.log('a closing tag right below a list OK');
+}
+
 console.log('blockmap.test.js OK');

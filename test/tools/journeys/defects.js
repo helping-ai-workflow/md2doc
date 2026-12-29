@@ -332,6 +332,16 @@ check('D30 r4 the caption line sits equally far below every kind of figure', DES
   assert.ok(Math.max(...gaps) - Math.min(...gaps) <= 6, 'mermaid, dot, wavedrom, picture: ' + gaps.join(', ') + 'px');
 }, { md: '# D\n\n' + FENCE + 'mermaid\ngraph LR; A-->B\n' + FENCE + '\n\n' + FENCE + 'dot\ndigraph { a -> b }\n' + FENCE + '\n\n' + WAVE + '\n![](a.png)\n\nOmega.\n' });
 
+// ── Third round ─────────────────────────────────────────────────────────────
+const TIGHT = '# D\n\n<details>\n<summary>More</summary>\n\n- one\n- two\n</details>\n\nOmega.\n';
+for (const [item, want] of [['刪除', TIGHT.replace('- two\n', '')], ['建立副本', TIGHT.replace('- two\n', '- two\n- two\n')],
+  ['下移', TIGHT.replace('- two\n</details>\n', '\n</details>\n\n- two\n')]]) {
+  check('D31 r1 ⠿ ' + item + ' on the last item of a list leaves the </details> right below it alone', DESKTOP, async (page, d) => {
+    await d.menu('two', item);
+    assert.strictEqual(await d.save(), want);
+  }, { md: TIGHT });
+}
+
 (async () => {
   const only = process.argv.slice(2).find((a) => !a.startsWith('-'));
   const engines = (process.env.MD2DOC_ENGINES || 'chromium').split(',');

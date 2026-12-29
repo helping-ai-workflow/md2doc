@@ -3,6 +3,12 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- 折疊區塊裡的清單後面緊接 `</details>`（中間沒有空行）時，刪除、建立副本、移動或編輯最後一個項目，只會動到那個項目。之前 `</details>` 會跟著被刪掉、多出一個，或被帶到別的地方。`</div>` 這類結尾標籤也一樣。
+
 ## v3.45.0 — 2026-12-30
 
 ### Added

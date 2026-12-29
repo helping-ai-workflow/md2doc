@@ -21861,8 +21861,39 @@ check('convert items: a quote holding a list next to a list joins it', DESKTOP, 
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
     { notice: null, disk: '# D\n\n1) one\n2) q\n   1. k\n3) r\n4) two\n' });
 }, { md: '# D\n\n1) one\n\n> - q\n>   - k\n> - r\n\n1) two\n' });
-// A closing tag right below a list is in its last item for marked; the element
-// around it is one thing to act on all the same, and an outer one is not hit.
+// The last item of a list with `</details>` right below it: what is done to the
+// item moves, copies or removes its own lines only.
+const CLOSED_LIST = (list, after) => '# D\n\nAlpha.\n\n<details>\n<summary>M</summary>\n\n' + list + '</details>\n\n' + (after || '') + 'Omega.\n';
+for (const [what, list, rows] of [
+  ['項目符號', '- one\n- two\n', [
+    ['刪除', CLOSED_LIST('- one\n')], ['建立副本', CLOSED_LIST('- one\n- two\n- two\n')],
+    ['下移', CLOSED_LIST('- one\n\n', '- two\n\n')], ['上移', CLOSED_LIST('- two\n- one\n')],
+    ['轉換成 文字', CLOSED_LIST('- one\n\ntwo\n\n')], ['Enter', CLOSED_LIST('- one\n- two\n- new\n')]]],
+  ['巢狀編號，中文兩行', '1. 一\n   - two\n     續行\n', [
+    ['刪除', CLOSED_LIST('1. 一\n')], ['建立副本', CLOSED_LIST('1. 一\n   - two\n     續行\n   - two\n     續行\n')],
+    ['下移', CLOSED_LIST('1. 一\n\n', '- two\n  續行\n\n')], ['上移', CLOSED_LIST('- two\n  續行\n1. 一\n\n')]]],
+  ['唯一的待辦', '- [x] two\n', [
+    ['刪除', '# D\n\nAlpha.\n\n<details>\n<summary>M</summary>\n</details>\n\nOmega.\n'],
+    ['建立副本', CLOSED_LIST('- [x] two\n- [x] two\n')], ['Enter', CLOSED_LIST('- [x] two\n- [ ] new\n')]]],
+]) {
+  for (const [item, want] of rows) {
+    check('structure: ' + item + ' on the last item (' + what + ') right above </details> leaves the tag where it is', DESKTOP, async (page, boot) => {
+      const sel = await blockByText(page, 'two');
+      if (item === 'Enter') {
+        await page.locator(sel + ' .ed-li-text').click(); await quiet(page);
+        await page.keyboard.press('End');
+        await page.keyboard.press('Enter'); await quiet(page);
+        await page.keyboard.type('new'); await quiet(page);
+      } else await gutterMenu(page, sel, item.split(' '));
+      assert.strictEqual(await noticeText(page), null);
+      assert.strictEqual(await saveAndRead(page, boot), want);
+      if (item === 'Enter') { await page.keyboard.press('Control+z'); await quiet(page); }
+      await structUndone(page, boot, CLOSED_LIST(list));
+    }, { md: CLOSED_LIST(list) });
+  }
+}
+// The element around a list closed right below it is one thing to act on, and
+// an outer one is not hit.
 for (const [tag, list] of [['details', '- x'], ['div', '- x\n  - y'], ['details', '1. x\n2. y']]) {
   const head = tag === 'details' ? 'summary' : 'p';
   const inner = '<' + tag + '>\n<' + head + '>I</' + head + '>\n\n' + list + '\n</' + tag + '>';

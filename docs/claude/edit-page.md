@@ -271,8 +271,9 @@ What one ⠿ action takes along and how far one step goes is decided by the pure
 - **An html element with blank lines in it** (`<details>`, `<div align="center">`) is several blocks. `htmlPairs(` matches its
   tags across blocks; `resolveGutterOperands(…, { whole: true })` (move, drag, 刪除, 建立副本, MD 原始碼; Ctrl+X's text through
   `blockSelectionSource()`) grows the set to both ends and marks it `verbatim`: one range of lines, whatever is inside. A tag that
-  never closes makes no pair. Only container tags opened in an html block count, and marked leaves a closing tag right below a list in
-  the last item, so items are read for closers too. Pressing that item alone still acts on the item, its closing tag included. The blocks inside stay blocks of their own; 轉換成 and Tab do not grow the set.
+  never closes makes no pair. Only container tags opened in an html block count; items are read for closers too (`- two</details>`). A
+  closing tag on the line right below a list is a block of its own: `closerBelowList(` in `lib/task-items.js` ends the list there, as
+  CommonMark does (marked reads it into the last item), for the reader and the edit page alike. The blocks inside stay blocks of their own; 轉換成 and Tab do not grow the set.
 - **A list item moves with everything under it**, children and second paragraphs, in every gesture (⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓,
   drag, a selection). Until 2026-12-29 a drag inside the item's own list left them behind for the next item to adopt.
   ⠿ 刪除 still leaves them, re-anchored.
