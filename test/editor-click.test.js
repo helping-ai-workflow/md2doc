@@ -4717,6 +4717,21 @@ check('baseline paste: an armed plain paste ignores the html flavour', DESKTOP, 
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.PASTED&lt;b>RICH&lt;/b>TEXT\n\nOmega.\n');
 }, { md: BASE_MD });
 
+// What the programs below put in text/html, written from knowledge (not captured).
+const OFFICE_HTML = {
+  Excel: ['Name\tBits\r\nEN\t1\r\n', '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta name=Generator content="Microsoft Excel 15"><style>\r\n<!--table\r\n\t{mso-displayed-decimal-separator:"\\.";}\r\n-->\r\n</style></head><body><table><!--StartFragment--><tr><td>Name</td><td>Bits</td></tr><tr><td>EN</td><td>1</td></tr><!--EndFragment--></table></body></html>', '| Name | Bits |\n| --- | --- |\n| EN | 1 |'],
+  'Google Sheets': ['Name\tBits\nEN\t1', '<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #ccc;}--></style><table><tbody><tr><td>Name</td><td>Bits</td></tr><tr><td>EN</td><td>1</td></tr></tbody></table>', '| Name | Bits |\n| --- | --- |\n| EN | 1 |'],
+  Word: ['Text\r\n\r\nMore', '<html xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta name=Generator content="Microsoft Word 15"><style>\r\n<!--\r\n p.MsoNormal {margin:0cm;}\r\n-->\r\n</style></head><body><!--StartFragment--><p class=MsoNormal>Text<o:p></o:p></p><p class=MsoNormal>More<o:p></o:p></p><!--EndFragment--></body></html>', 'Text\n\nMore'],
+};
+for (const from of Object.keys(OFFICE_HTML)) {
+  check('paste html: a copy from ' + from + ' writes its content and no style sheet', DESKTOP, async (page, boot) => {
+    const [text, html, want] = OFFICE_HTML[from];
+    await focusSurface(page, 'Alpha.', 6);
+    await clipboardEvent(page, 'paste', text, html);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n' + want + '\n\nOmega.\n');
+  }, { md: BASE_MD });
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {

@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- 從 Excel、Google 試算表、Word、Outlook 複製後貼上，文件裡不再多出一段 `<!--table {mso-…}-->` 之類的樣式文字，隱藏的列和文字也不會跟著貼進來；
+  Word 的清單貼成真正的清單，不再是開頭帶著怪字元的段落。
+
 ## v3.44.0 — 2026-12-29
 
 ### Changed

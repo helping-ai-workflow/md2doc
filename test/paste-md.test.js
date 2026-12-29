@@ -376,4 +376,28 @@ eq(
   ok(html.includes('<th>a|x</th>') && html.includes('<th>b\\|y</th>'), 'v3240 paste: escaped TSV cells read back: ' + html);
 }
 
+// --- the clipboard's HTML holds more than its content (D02) ----------------
+// Payloads written from knowledge of what each program puts in text/html, not
+// captured; each keeps the parts that used to land in the document.
+const OFFICE_STYLE = '<style>\r\n<!--table\r\n\t{mso-displayed-decimal-separator:"\\.";}\r\n.xl65\r\n\t{text-align:left;}\r\n-->\r\n</style>';
+eq(pm.htmlToMarkdown('<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta name=Generator content="Microsoft Excel 15"><title>Book1</title>' +
+  '<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:Name>Sheet1</x:Name></x:ExcelWorkbook></xml><![endif]-->' + OFFICE_STYLE + '</head><body><table><!--StartFragment-->' +
+  '<col width=64><tr><td>Name</td><td>Bits</td></tr><tr><td>EN</td><td>1</td></tr><tr height=0 style=\'display:none\'><td>gone</td><td></td></tr><!--EndFragment-->' +
+  '<![if supportMisalignedColumns]><tr height=0 style=\'display:none\'><td width=64></td></tr><![endif]></table></body></html>'),
+'| Name | Bits |\n| --- | --- |\n| EN | 1 |', 'Excel: no style sheet, comment, XML, title or hidden row');
+eq(pm.htmlToMarkdown('<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #ccc;}--></style><table><colgroup><col width="100"/></colgroup><tbody><tr><td>A</td><td>B</td></tr></tbody></table>'),
+  '| A | B |\n| --- | --- |', 'Google Sheets: the style sheet in the body is dropped');
+eq(pm.htmlToMarkdown('<html xmlns:w="urn:schemas-microsoft-com:office:word"><head><!--[if gte mso 9]><xml><w:View>Normal</w:View></xml><![endif]-->' + OFFICE_STYLE +
+  '</head><body lang=ZH-TW><!--StartFragment--><h1>Title<o:p></o:p></h1><p class=MsoNormal><b style=\'mso-bidi-font-weight:normal\'>Bold</b> text' +
+  '<span style=\'display:none;mso-hide:all\'>secret</span><o:p></o:p></p><p class=MsoNormal><o:p>&nbsp;</o:p></p><!--EndFragment--></body></html>'),
+'# Title\n\n**Bold** text', 'Word, Outlook: style sheet, hidden text and empty paragraphs are dropped, bold stays');
+const wordItem = (level, mark, text) => '<p class=MsoListParagraph style=\'margin-left:24.0pt;mso-list:l0 level' + level + ' lfo1\'><![if !supportLists]>' +
+  '<span style=\'font-family:Wingdings;mso-list:Ignore\'>' + mark + '<span style=\'font:7.0pt "Times New Roman"\'>&nbsp;&nbsp; </span></span><![endif]>' + text + '<o:p></o:p></p>\r\n';
+const items = (md) => md.split('\n').filter((l) => l.trim());
+eq(items(pm.htmlToMarkdown(wordItem(1, 'l', 'a') + wordItem(2, 'n', 'a1') + wordItem(1, 'l', 'b') + '<p>x</p>' + wordItem(1, '3.', 'c') + wordItem(2, '3.1.', 'c1') + wordItem(1, '4.', 'd'))),
+  ['-   a', '    -   a1', '-   b', 'x', '3.  c', '    1.  c1', '4.  d'], 'Word lists: the drawn bullet is not text, levels and numbers are kept');
+eq(pm.htmlToMarkdown('<p>a<script>var x = "<b>";</script><template>t</template><svg><title>icon</title><style>.a{}</style></svg>b<span hidden>h</span></p><style>p{color:red}</style>'),
+  'ab', 'web page: script, template, svg title and hidden nodes are dropped');
+eq(pm.htmlToMarkdown('<style>p{}</style><!-- only -->'), '', 'nothing but a style sheet is nothing');
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');
