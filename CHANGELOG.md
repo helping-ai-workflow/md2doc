@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- Windows 免安裝版的檔案數上限從 130 調到 160（`windows/package.js` 的 `ZIP_LIMITS`）。編輯頁的程式正在拆成多個檔，
+  檔案數會增加，目前量到 132 個；160 仍遠低於 v3.21.4 的 3,503 個，最長路徑 72 字元不變。
+
 ## v3.44.0 — 2026-12-29
 
 ### Changed

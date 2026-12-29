@@ -34,7 +34,7 @@ const { LANGS } = require('../lib/highlight.js');
 
 // The budget: package.js's ZIP_LIMITS for the whole folder, less the three
 // files outside app/ (md2doc.exe, runtime/node.exe, runtime/LICENSE). 3.21.3's
-// app/ was ~14,900 files; bundled it is ~100. node_modules on its own: 48 when
+// app/ was ~14,900 files; bundled it is ~130. node_modules on its own: 48 when
 // measured, so crossing 80 means the bundling stopped applying to something.
 const APP_FILE_BUDGET = ZIP_LIMITS.maxFiles - 3;
 const NODE_MODULES_FILE_BUDGET = 80;
