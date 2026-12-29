@@ -3,6 +3,12 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- 把一段文字和下面的清單項目一起選取，用 ⠿「轉換成」編號列表、待辦清單或項目符號列表時，那個項目的第二段不再消失；它底下的子項目也仍在它底下（之前會跑到最外層）。
+
 ## v3.44.0 — 2026-12-29
 
 ### Changed

@@ -21200,3 +21200,28 @@ check('v3340 quote task: an IME composition in a task item is not taken as Enter
   await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), V3340_MD.replace('> - [ ] three', '> - [ ] three三'));
 }, { md: V3340_MD, engines: ['chromium'] });
+
+// ── moving, converting and finding blocks again (QA defects, 2026-12-29) ────
+// A selection ending at a list item, converted to a list: what hangs under that
+// item (its second paragraph, its children) stays its own.
+const STRUCT_CONT = '# D\n\nAlpha.\n\n- one\n\n  second paragraph\n- two\n\nOmega.\n';
+for (const [kind, want] of [
+  ['編號列表', '1. Alpha.\n2. one\n\n   second paragraph\n- two'],
+  ['待辦清單', '- [ ] Alpha.\n- [ ] one\n\n  second paragraph\n- two'],
+  ['項目符號列表', '- Alpha.\n- one\n\n  second paragraph\n- two'],
+  ['文字', 'Alpha.\n\none\n\nsecond paragraph\n\n- two'],
+]) {
+  check('structure: a selection ending at an item converts to ' + kind + ' and keeps the item\'s second paragraph', DESKTOP, async (page, boot) => {
+    assert.strictEqual(await selectBlocks(page, 'Alpha.', 'one'), 2, 'guard: two blocks selected');
+    await gutterMenu(page, await blockByText(page, 'Alpha.'), ['轉換成', kind]);
+    assert.strictEqual(await noticeText(page), null);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+    await page.keyboard.press('Control+z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), STRUCT_CONT, 'one undo step');
+  }, { md: STRUCT_CONT });
+}
+check('structure: a selection ending at an item converts to 編號列表 and keeps the item\'s children under it', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await selectBlocks(page, 'Alpha.', 'one'), 2, 'guard: two blocks selected');
+  await gutterMenu(page, await blockByText(page, 'Alpha.'), ['轉換成', '編號列表']);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n1. Alpha.\n2. one\n   - kid\n     - deep\n   - kid2\n3. two\n4. three\n');
+}, { md: '# D\n\nAlpha.\n\n1. one\n   - kid\n     - deep\n   - kid2\n2. two\n3. three\n' });

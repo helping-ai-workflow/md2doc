@@ -73,3 +73,4 @@ handed to the second.
 | File | Feature |
 |---|---|
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
+| `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
