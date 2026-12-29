@@ -49,18 +49,19 @@ function pdfStable(buf) {
 // (since v3.26.0 those include the contents page printPdf() inserts and the
 // footer, so the comparison is still about the wait alone).
 async function printOld(browser, htmlPath, pdfPath, waitMs) {
-  const { PRINT_EXTRAS_FN, pdfFooterTemplate } = require('../lib/md2doc.js');
+  const { PRINT_EXTRAS_FN, pdfFooterTemplate, withPdfAuthor } = require('../lib/md2doc.js');
   const page = await browser.newPage();
   try {
     await page.goto('file://' + htmlPath, { waitUntil: 'load' });
     const extras = await page.evaluate(PRINT_EXTRAS_FN);
     await new Promise((r) => setTimeout(r, waitMs));
-    await page.pdf({
-      path: pdfPath, format: 'A4', printBackground: true, outline: true, tagged: true,
+    const pdf = await page.pdf({
+      format: 'A4', printBackground: true, outline: true, tagged: true,
       margin: { top: '20mm', bottom: '20mm', left: '15mm', right: '15mm' },
       displayHeaderFooter: true, headerTemplate: '<span></span>',
       footerTemplate: pdfFooterTemplate(extras.title, extras.version),
     });
+    fs.writeFileSync(pdfPath, withPdfAuthor(pdf, extras.author));
   } finally {
     await page.close();
   }
@@ -200,11 +201,24 @@ async function pdfLayoutChecks(tmp) {
   assert.ok(at('FM Author') > at('FM Spec') && at('Bold Row') > at('FM Author') && at('Alpha') > at('Bold Row'),
     'title, front matter grid, bold-key grid, then the contents: ' + JSON.stringify(fp[0].slice(0, 12)));
   assert.ok(!fp[0].some((l) => /version: 4\.2|^---$/.test(l)), 'no raw front matter on the page');
+  assert.strictEqual(pdfInfo(fmPdf).Author, 'FM Author', 'the Author property is the front matter\'s');
   const fmNoH1 = path.join(tmp, 'fm-no-h1.md');
   fs.writeFileSync(fmNoH1, '---\ntitle: FM Named\nversion: 1\n---\nText.\n', 'utf8');
   const fmNoH1Pdf = path.join(tmp, 'fm-no-h1.pdf');
   run([fmNoH1, '--out', fmNoH1Pdf]);
   assert.strictEqual(pdfInfo(fmNoH1Pdf).Title, 'FM Named', 'no H1: the front matter title names the PDF');
+  assert.ok(!('Author' in pdfInfo(fmNoH1Pdf)), 'no author in the document: no Author property');
+  // Chinese and two names; the --new template's placeholder is nobody's name.
+  for (const [name, head, want] of [
+    ['au-list', '---\nversion: 1\nauthor:\n  - 王小明\n  - Lee (RTL)\n---\n# T\n', '王小明, Lee (RTL)'],
+    ['au-bold', '# T\n\n**版本:** 1\n**作者:** 陳\\\n**狀態:** 草稿\n', '陳'],
+    ['au-tpl', '# T\n\n**版本:** 1\n**作者:** <姓名>\n', undefined],
+  ]) {
+    fs.writeFileSync(path.join(tmp, name + '.md'), head + '\nText.\n', 'utf8');
+    run([path.join(tmp, name + '.md'), '--out', path.join(tmp, name + '.pdf')]);
+    const got = pdfInfo(path.join(tmp, name + '.pdf'));
+    assert.deepStrictEqual([got.Title, got.Author, got.Pages, got.Tagged], ['T', want, '1', 'yes'], name);
+  }
   console.log('cli-pdf: front matter version in the footer, contents after both info grids, front matter title — OK');
 }
 
