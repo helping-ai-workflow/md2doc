@@ -12,6 +12,7 @@ All notable changes to this project will be documented here. This project adhere
 - PDF 不再帶出作者電腦的資料夾與帳號名稱：連到旁邊檔案的連結（`[檔案](./other.md)`）在 PDF 裡是一般文字，
   以前會變成 `file:///…` 的完整路徑。網址、信箱和文件內的連結照常可以點。
 - 畫不出 draw.io 或 Visio 圖時，頁面上的錯誤方框不再寫出電腦上的路徑；轉檔訊息照舊寫清楚。
+- `md2doc --new` 的範本：版本、作者、狀態、日期在編輯頁一行一項，以前四項連成一行。
 
 ## v3.44.1 — 2026-12-30
 

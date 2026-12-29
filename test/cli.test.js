@@ -485,7 +485,7 @@ console.log('Task 9 — inference guardrails OK');
     const tpl = specTemplate('2026-12-16');
     // The approved content: the bold-key metadata (not front matter), the
     // nine sections in order, the two diagrams as real fences.
-    assert.ok(tpl.startsWith('# <模組名稱>設計規格書\n\n**版本:** 0.1\n**作者:** <姓名>\n**狀態:** 草稿\n**日期:** 2026-12-16\n'),
+    assert.ok(tpl.startsWith('# <模組名稱>設計規格書\n\n**版本:** 0.1\\\n**作者:** <姓名>\\\n**狀態:** 草稿\\\n**日期:** 2026-12-16\n'),
         'template head');
     assert.ok(!tpl.startsWith('---'), 'metadata are bold-key lines, not front matter');
     const heads = tpl.split('\n').filter((l) => /^#{2,3} /.test(l));
@@ -518,7 +518,8 @@ console.log('Task 9 — inference guardrails OK');
     assert.ok(/class="wavedrom[^"]*"[^>]*>\s*<svg|<svg[^>]*id="svgcontent_0/.test(html) || /WaveDrom_Display_0/.test(html), 'wavedrom drawn');
     assert.ok(!/data-md2doc-diagram-engine="wavedrom"/.test(html), 'no wavedrom engine left to draw it in the browser');
     assert.ok(!/data-md2doc-diagram-engine="mermaid"/.test(html), 'mermaid drawn at render time (no engine shipped)');
-    assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd>/, 'the metadata grid');
+    assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd><dt>作者<\/dt><dd>&lt;姓名&gt;<\/dd><dt>狀態<\/dt><dd>草稿<\/dd><dt>日期<\/dt><dd>[\d-]+<\/dd><\/dl>/,
+        'the metadata grid, one row per line');
     console.log('v3.28.0 --new: template content, refusals and render OK');
 
     // --new writes the file and serves it in the editor like --edit.
@@ -546,6 +547,9 @@ console.log('Task 9 — inference guardrails OK');
             });
             assert.ok(body.includes('window.__ED__'), 'the edit page is served');
             assert.ok(body.includes('設計規格書'), 'for the new file');
+            const meta = /<p[^>]*>(<strong>版本:[\s\S]*?)<\/p>/.exec(body);
+            assert.deepStrictEqual(meta && meta[1].split(/<br[^>]*>/).map((l) => l.replace(/<[^>]+>/g, '').trim().replace(/ .*/, '')),
+                ['版本:', '作者:', '狀態:', '日期:'], 'the edit page shows one metadata line per line');
             console.log('v3.28.0 --new: opens the editor on the new file OK');
         } finally {
             child.kill('SIGTERM');
