@@ -3661,6 +3661,21 @@ check('desktop: v3240 a11y: task checkboxes are named and axe finds no serious o
   assert.deepStrictEqual(bad, []);
 });
 
+// The parent of a formula in bold or in a link has no box of its own: it was
+// taken for a column 0 px wide, and the formula printed at half size.
+check('desktop: printing leaves a formula that fits at its size, inside bold and a link too', DESKTOP, async (page) => {
+  const f = '$$x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7 + x_8 = y$$';
+  await page.goto(fixtureUrl('print-formula', ['# P', '', f, '', '**bold: ' + f + '**', '', '- [link ' + f + '](https://example.com)']), { waitUntil: 'load' });
+  await loaded(page);
+  const zooms = await page.evaluate(() => {
+    window.dispatchEvent(new Event('beforeprint'));
+    const z = Array.from(document.querySelectorAll('main.content .katex-display')).map((e) => e.style.zoom);
+    window.dispatchEvent(new Event('afterprint'));
+    return z;
+  });
+  assert.deepStrictEqual(zooms, ['', '', '']);
+});
+
 // A printout has no scrollbar: a wide table is fitted for the time of the print
 // (test/cli-pdf.test.js reads the PDF itself; page.pdf() is Chromium only).
 for (const [label, view] of [['desktop', DESKTOP], ['phone', { width: 390, height: 844 }]]) {
