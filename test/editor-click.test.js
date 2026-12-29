@@ -22077,6 +22077,23 @@ check('structure: Enter beside an item whose lines are set in by tabs is refused
   assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
   assert.strictEqual(await saveAndRead(page, boot), TABBED);
 }, { md: TABBED });
+// A fold with no <summary> of its own: ⠿ stands at the label the browser draws,
+// and a press there reaches it (it stood ~39 px lower, under the next block).
+for (const [what, fold] of [['closed', '<details>\nbody one\n</details>'], ['open', '<details open>\nbody one\n</details>'],
+  ['holding one that has', '<details>\n<details>\n<summary>in</summary>\nx\n</details>\n</details>']]) {
+  const md = '# D\n\nAlpha.\n\n' + fold + '\n\nOmega.\n';
+  check('gutter: ⠿ of a fold without a summary is on its first line and opens the menu: ' + what, DESKTOP, async (page, boot) => {
+    const block = page.locator('.ed-block[data-block-type="html"]');
+    const b = await block.boundingBox();
+    await page.mouse.move(b.x + 40, b.y + 10); await quiet(page);
+    const h = await block.locator(':scope > .ed-handle').boundingBox();
+    assert.ok(Math.abs(h.y + h.height / 2 - (b.y + 12.5)) <= 4, 'on the label line: ' + (h.y - b.y));
+    await page.mouse.click(h.x + h.width / 2, h.y + h.height / 2); await quiet(page);
+    await page.locator('.ed-handle-menu-btn:visible', { hasText: '刪除' }).first().click(); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n');
+    await structUndone(page, boot, md);
+  }, { md });
+}
 // Picture files dropped on the page: typing goes on below the last of them, as
 // after a paste, wherever the focus was.
 const DROP_MD = '# D\n\nalpha\n\n- one\n- two\n\nOmega.\n';
