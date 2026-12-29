@@ -353,9 +353,12 @@ async function pdfNothingCutOff(tmp, browser) {
   run([md, '--html', '--pdf', '--out', out]);
   const r = spawnSync('pdftotext', ['-bbox', path.join(out, 'cut.pdf'), '-'], { encoding: 'utf8' });
   assert.strictEqual(r.status, 0, r.stderr);
-  const words = [...r.stdout.matchAll(/<word xMin="([\d.]+)" yMin="[\d.]+" xMax="([\d.]+)"[^>]*>([^<]*)</g)]
-    .map((m) => ({ right: Number(m[2]), text: m[3] }));
-  const right = 595 - 15 * 72 / 25.4 + 1;   // A4's right margin, in points
+  const words = [...r.stdout.matchAll(/<word xMin="[\d.]+" yMin="([\d.]+)" xMax="([\d.]+)"[^>]*>([^<]*)</g)]
+    .map((m) => ({ top: Number(m[1]), right: Number(m[2]), text: m[3] }))
+    // The footer is not the document: its page number is flush with the margin,
+    // and rounds past it by a hair in some fonts (CI's, 0.005 pt).
+    .filter((w) => w.top < 841.89 - 15 * 72 / 25.4);
+  const right = 595.28 - 15 * 72 / 25.4 + 1;   // A4's right margin, in points
   const all = words.map((w) => w.text).join('');
   for (const mark of ['CODEEND', 'CELLA', 'CELLB', 'CELLC', 'NESTA', 'NESTB', 'NESTC', 'ZEND', ...cols.map((i) => 'W' + i + 'E')]) {
     assert.ok(all.includes(mark), mark + ' is in the PDF');
