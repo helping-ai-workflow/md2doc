@@ -271,7 +271,8 @@ What one ⠿ action takes along and how far one step goes is decided by the pure
 - **An html element with blank lines in it** (`<details>`, `<div align="center">`) is several blocks. `htmlPairs(` matches its
   tags across blocks; `resolveGutterOperands(…, { whole: true })` (move, drag, 刪除, 建立副本, MD 原始碼; Ctrl+X's text through
   `blockSelectionSource()`) grows the set to both ends and marks it `verbatim`: one range of lines, whatever is inside. A tag that
-  never closes makes no pair. The blocks inside stay blocks of their own; 轉換成 and Tab do not grow the set.
+  never closes makes no pair. Only container tags opened in an html block count, and marked leaves a closing tag right below a list in
+  the last item, so items are read for closers too. Pressing that item alone still acts on the item, its closing tag included. The blocks inside stay blocks of their own; 轉換成 and Tab do not grow the set.
 - **A list item moves with everything under it**, children and second paragraphs, in every gesture (⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓,
   drag, a selection). Until 2026-12-29 a drag inside the item's own list left them behind for the next item to adopt.
   ⠿ 刪除 still leaves them, re-anchored.
@@ -292,6 +293,7 @@ reconciliation, neither holds and the gesture is refused with 「文件已更新
 
 `listItemsOf(` / `emitItems(` in `lib/editor/convert-md.js`: a quote or callout that holds items, headings or an inner quote becomes
 several items, each at its depth; every other paragraph is an item of its own, one below an item's children goes last among them, and
-code or a table is the content of an item. A quote of plain paragraphs stays one item. Both list paths use it (`convertBlocksIntoList()`
+code or a table is the content of an item. A quote of plain paragraphs stays one item, and so does one holding `$$` or html
+(`holdsForeign(`), whose lines are not Markdown. Both list paths use it (`convertBlocksIntoList()`
 and `convertSpanAcrossLists()`). A heading's text is escaped when it leaves its `#` line (`stripMarker(`'s `target`). Checks:
 `convert items:` and `test/convert-md.test.js`.

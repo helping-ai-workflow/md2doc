@@ -6,7 +6,7 @@ const U = require('../lib/editor/block-units.js');
 
 const h = (text) => ({ type: 'html', text });
 const p = (text) => ({ type: 'paragraph', text: text || 'p' });
-const li = (indent) => ({ type: 'li', indent });
+const li = (indent, text) => ({ type: 'li', indent, text: text || '- i' });
 const para = (indent) => ({ type: 'paragraph', para: true, indent, text: 'c' });
 const row = { type: 'paragraph', blank: true, text: '' };
 const FM = { type: 'frontMatter' };
@@ -27,8 +27,57 @@ const D = '<details>\n<summary>s</summary>';
   ['a tag in a script', [h('<script>"<div>"</script>'), p(), h('</div>')], []],
   ['a closer at the end of a paragraph', [h('<div align="center">'), p('text</div>')], [[0, 1]]],
   ['a tag in code, or escaped', [p('write `<details>` or \\<details>'), p(), h('</details>')], []],
+  ['a closer right below an item, which marked leaves in it', [h(D), li(0), li(0, '- x\n</details>'), p()], [[0, 2]]],
+  ['an inner one closed so: the outer closer is not taken for it', [h(D), h(D), li(0, '- x\n</details>'), p(), h('</details>')], [[1, 2], [0, 4]]],
+  ['a closer in the code of an item', [h(D), li(0, '- x\n  ```\n  </details>\n  ```'), li(0, '- `</details>`'), li(0, '- y\n\n      </details>'), h('</details>')], [[0, 4]]],
+  ['one opened and closed in an item', [h(D), li(0, '- <details>\n  t\n  </details>'), h('</details>')], [[0, 2]]],
+  ['one opened in an item ends with it', [h(D), li(0, '- <details> t'), li(0), p(), h('</details>')], [[0, 4]]],
+  ['one around an item\'s second paragraph is the list\'s own', [h(D), li(0, '- <details>'), para(1), { type: 'html', para: true, indent: 1, text: '  </details>' }, h('</details>')], [[0, 4]]],
+  ['an inline tag left open', [p('Use the <b> tag.'), p(), p('Then close with </b>.')], []],
+  ['an anchor left open', [h('<a id="top">'), p(), p('x</a>')], []],
+  ['a container tag named in a sentence', [p('Use the <div> tag.'), p(), p('Then </div> closes it.'), h('</div>')], []],
+  ['nor inside a real one', [h('<div>'), p('Use the <div> tag.'), p('Then </div> closes it.'), h('</div>')], [[0, 3]]],
   ['a tag in a fenced block', [{ type: 'code', text: '<details>' }, p(), h('</details>')], []],
 ].forEach(([what, recs, want]) => assert.deepStrictEqual(U.htmlPairs(recs), want, what));
+
+// Elements laid out around every kind of block, their closing tags with and
+// without a blank line above: each opener takes exactly its own element.
+{
+  const { buildBlockMap } = require('../lib/editor/blockmap.js');
+  const LEAVES = ['para', '- x', '- x\n- y', '1. x\n   - k', '- a\n\n  second', '- a\n  - b', '> q', '| a |\n|---|\n| b |',
+    '```\n<details>\n```', 'Use the <div> tag.', 'close with </div> ok', '- `</details>` code', '- a\n\n  ```\n  </details>\n  ```',
+    'a <b>', '</b> z', '- <details><summary>s</summary>t</details>', '# h', '- use <details> x\n- y', '~~~\n</div>\n~~~', 'text\\</div>'];
+  let seed = 5;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return Math.floor(seed / 65536) % n; };
+  let tight = 0;
+  for (let k = 0; k < 2000; k++) {
+    const L = [];
+    const els = [];
+    const fill = (d) => {
+      for (let i = rnd(3); i >= 0; i--) {
+        if (d > 2 || rnd(3)) { L.push(...LEAVES[rnd(LEAVES.length)].split('\n'), ''); continue; }
+        const tag = ['details', 'div', 'section'][rnd(3)];
+        const from = L.length + 1;
+        L.push('<' + tag + '>', '');
+        fill(d + 1);
+        if (!/^<\//.test(L[L.length - 2]) && rnd(2)) { L.pop(); tight++; }
+        L.push('</' + tag + '>');
+        els.push([from, L.length]);
+        L.push('');
+      }
+    };
+    fill(0);
+    const map = buildBlockMap(L.join('\n'));
+    const recs = map.map((r) => ({ type: r.type, para: r.listPara, indent: r.indent, blank: r.blank, text: L.slice(r.startLine - 1, r.endLine).join('\n') }));
+    const pairs = U.htmlPairs(recs);
+    els.forEach(([from, to]) => {
+      const i = map.findIndex((r) => r.startLine === from);
+      const [a, b] = U.wholeRange(pairs, i, i);
+      assert.deepStrictEqual([map[a].startLine, map[b].endLine], [from, to], L.join('\n'));
+    });
+  }
+  assert.ok(tight > 300, 'guard: closing tags right below a block');
+}
 
 // ── wholeRange ───────────────────────────────────────────────────────────
 {

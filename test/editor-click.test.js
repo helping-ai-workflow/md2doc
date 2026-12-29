@@ -21451,3 +21451,39 @@ check('convert items: a quote holding a list next to a list joins it', DESKTOP, 
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
     { notice: null, disk: '# D\n\n1) one\n2) q\n   1. k\n3) r\n4) two\n' });
 }, { md: '# D\n\n1) one\n\n> - q\n>   - k\n> - r\n\n1) two\n' });
+// A closing tag right below a list is in its last item for marked; the element
+// around it is one thing to act on all the same, and an outer one is not hit.
+for (const [tag, list] of [['details', '- x'], ['div', '- x\n  - y'], ['details', '1. x\n2. y']]) {
+  const head = tag === 'details' ? 'summary' : 'p';
+  const inner = '<' + tag + '>\n<' + head + '>I</' + head + '>\n\n' + list + '\n</' + tag + '>';
+  const doc = (body) => '# D\n\n<' + tag + '>\n<' + head + '>O</' + head + '>\n\n' + body + '\n\n</' + tag + '>\n\nend\n';
+  for (const [item, want] of [
+    ['刪除', doc('keep me')], ['下移', doc('keep me\n\n' + inner)], ['建立副本', doc(inner + '\n\n' + inner + '\n\nkeep me')],
+  ]) {
+    check('structure: ⠿ ' + item + ' on an inner <' + tag + '> closed right below ' + JSON.stringify(list) + ' takes that one only', DESKTOP, async (page, boot) => {
+      const sel = await page.evaluate(() => {
+        const el = [...document.querySelectorAll('.content .ed-block[data-block-type="html"]')][1];
+        el.setAttribute('data-fold', '1'); return '[data-fold="1"]';
+      });
+      await gutterMenu(page, sel, [item]); await quiet(page);
+      assert.strictEqual(await noticeText(page), null);
+      assert.strictEqual(await saveAndRead(page, boot), want);
+      await structUndone(page, boot, doc(inner + '\n\nkeep me'));
+    }, { md: doc(inner + '\n\nkeep me') });
+  }
+}
+for (const open of ['Use the <b>b tag.', 'Top <a id="top">here.', 'Use the <div>div tag.']) {
+  const close = open.includes('<b>') ? 'Then </b>.' : open.includes('<a') ? 'Then </a>.' : 'Then </div>.';
+  check('structure: ⠿ 刪除 on a paragraph with an unclosed tag takes that paragraph only: ' + open, DESKTOP, async (page, boot) => {
+    await gutterMenu(page, await blockByText(page, open.slice(0, 3)), ['刪除']); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nkeep\n\n' + close + '\n');
+  }, { md: '# D\n\n' + open + '\n\nkeep\n\n' + close + '\n' });
+}
+for (const [what, body] of [['a formula', '$$\na\n=\nb\n$$'], ['html', '<pre>\n- a\n# b\n</pre>']]) {
+  const md = '# D\n\n> ' + body.replace(/\n/g, '\n> ') + '\n\nOmega.\n';
+  check('convert items: a quote holding ' + what + ' → 項目符號 keeps every line of it', DESKTOP, async (page, boot) => {
+    await gutterMenu(page, '.ed-block[data-block-type="blockquote"]', ['轉換成', '項目符號列表']); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- ' + body.replace(/\n/g, '\n  ') + '\n\nOmega.\n');
+    await structUndone(page, boot, md);
+  }, { md });
+}
