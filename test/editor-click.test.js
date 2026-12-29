@@ -4805,6 +4805,44 @@ for (const [what, text, md, want] of [
   }, { md });
 }
 
+// The keys after an undo or a redo of the document land where it changed the
+// text, never nowhere: [what, markdown, the text pressed in, offset there, the
+// keys before the undo, the document after typing X following the undo, and
+// after typing X following an undo and a redo (null: only that X is there)].
+// The space an Enter between two words took is given back in front of the caret.
+const ENTER_KEY = async (page) => { await page.keyboard.press('Enter'); await renderIdle(page); };
+const HISTORY_CARETS = [
+  ['Enter at the end of a list item', '# D\n\n- one\n- two\n\nOmega.\n', 'two', 3, ENTER_KEY, '- twoX\n', null],
+  ['Enter in the middle of a list item', '# D\n\n- one\n- two\n\nOmega.\n', 'two', 1, ENTER_KEY, '- tXwo\n', '- t\n- Xwo\n'],
+  ['Enter at the start of a list item', '# D\n\n- one\n- two\n\nOmega.\n', 'two', 0, ENTER_KEY, null, null],
+  ['Enter in a nested list item', '# D\n\n- one\n  - two\n\nOmega.\n', 'two', 1, ENTER_KEY, 'tXwo\n', null],
+  ['Enter in the middle of a paragraph', '# D\n\nAlpha beta.\n\nOmega.\n', 'Alpha beta.', 5, ENTER_KEY, '\nAlpha Xbeta.\n', null],
+  ['Enter in the middle of a heading', '# D\n\n## Alpha beta\n\nOmega.\n', 'Alpha beta', 5, ENTER_KEY, '## Alpha Xbeta\n', null],
+  ['Backspace that joins two paragraphs', '# D\n\nAlpha.\n\nOmega.\n', 'Omega.', 0, async (page) => { await page.keyboard.press('Backspace'); await renderIdle(page); }, null, null],
+  ['Backspace that joins two list items', '# D\n\n- one\n- two\n', 'two', 0, async (page) => { await page.keyboard.press('Backspace'); await renderIdle(page); }, null, null],
+  ['Tab on a list item', '# D\n\n- one\n- two\n', 'two', 2, async (page) => { await page.keyboard.press('Tab'); await renderIdle(page); }, null, null],
+  ['the # shortcut', '# D\n\nAlpha.\n\nOmega.\n', 'Alpha.', 0, async (page) => { await page.keyboard.type('## '); await renderIdle(page); }, null, null],
+  ['typing, saved, in a list item', '# D\n\n- one\n- two\n', 'one', 3, async (page, boot) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, '# D\n\n- oneX\n- two\n', '# D\n\n- oneZX\n- two\n'],
+  ['typing, saved, in a table cell', '# D\n\n| A | B |\n|---|---|\n| a1 | b1 |\n| a2 | b2 |\n', 'b1', 1, async (page) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, 'bX1', 'bZX1'],
+  ['typing, saved, in a quote', '# D\n\n> Quoted **text** here\n', 'Quoted text here', 9, async (page) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, '**teXxt**', null],
+  ['typing, saved, after bold text', '# D\n\nAlpha **beta** gamma.\n', 'Alpha beta gamma.', 13, async (page) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, '# D\n\nAlpha **beta** gaXmma.\n', '# D\n\nAlpha **beta** gaZXmma.\n'],
+];
+for (const [what, md, text, offset, gesture, undone, redone] of HISTORY_CARETS) {
+  for (const redo of [false, true]) {
+    check('caret after ' + (redo ? 'redo' : 'undo') + ': ' + what, DESKTOP, async (page, boot) => {
+      await focusSurface(page, text, offset);
+      await gesture(page, boot);
+      await page.keyboard.press('Control+z'); await renderIdle(page);
+      if (redo) { await page.keyboard.press('Control+y'); await renderIdle(page); }
+      await page.keyboard.type('X'); await settle(page);
+      const got = await commitAndRead(page, boot);
+      const want = redo ? redone : undone;
+      assert.strictEqual(got.split('X').length, 2, 'the key after it was typed once: ' + JSON.stringify(got));
+      if (want) assert.ok(got.includes(want), 'want ' + JSON.stringify(want) + ', got ' + JSON.stringify(got));
+    }, { md });
+  }
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
