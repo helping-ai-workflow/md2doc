@@ -75,3 +75,4 @@ handed to the second.
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
+| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. |

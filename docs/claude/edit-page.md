@@ -278,3 +278,12 @@ What one ⠿ action takes along and how far one step goes is decided by the pure
 - **One step** passes a whole neighbour (`stepOf(`): an item with its subtree, an html element with its content. At the edge of what
   the block stands in (its parent item, the `<details>` around it) it leaves that. `null` is "nowhere to go", which is also what
   disables 上移 / 下移 in the menu.
+
+## Finding a pressed block again (2026-12-29)
+
+A gesture often commits something else first, and every render gives all blocks new ids. `lib/editor/page/find-block.js` finds the
+block again by its **place**: the lines it was drawn from, followed through each op pushed on the undo stack since (`markOf(` /
+`since(` / `followSpan(` in `lib/editor/lineops.js`). So one of two identical blocks is acted on at the first try, also when it was
+pressed while a write was rendering. Failing that, by its **content**, when it is the only block of its type that has it. When an
+edit wrote into the block's own lines and a twin exists, when an undo or redo was rendering at the press, or across a
+reconciliation, neither holds and the gesture is refused with 「文件已更新，請重試這個操作」. Checks: `twins:` and `gutter-unique:`.

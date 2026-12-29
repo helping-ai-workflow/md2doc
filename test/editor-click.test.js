@@ -8677,19 +8677,16 @@ check('gutter-settle: ⠿ MD 原始碼 picked while a split above renders waits 
   await page.keyboard.press('Control+Enter'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), FF_SPLIT + '\nOmega.X\n');
 }, { md: FF_GUTTER_MD });
-check('gutter-settle: ⠿ 刪除 picked while a split above renders, on the first of two identical paragraphs, is refused with the notice and deletes nothing; the next 刪除 deletes it (R94, R17, R35)', DESKTOP, async (page, boot) => {
-  const SPLIT_TWINS = '# D\n\nAlpha\n\npara one.\n\nTwin.\n\nTwin.\n';
+check('gutter-settle: ⠿ 轉換成 picked while a split above renders, on the first of two identical paragraphs, converts that one once the split landed (R94, R17)', DESKTOP, async (page, boot) => {
   await delayRender(page, 2500);
   const t0 = renderTotal(page);
   await focusSurface(page, 'Alpha para one.', 5); await page.keyboard.press('Enter'); await renderSent(page, t0, 1);
-  await gutterMenu(page, await guMark(page, 'Twin.'), '刪除');
-  assert.ok(rendersOut(page) > 0, 'guard: 刪除 was picked while the split was out');
+  await gutterMenu(page, await guMark(page, 'Twin.'), ['轉換成', '標題 1'], { keepFlight: true });
+  assert.ok(rendersOut(page) > 0, 'guard: it was picked while the split was out');
   await quiet(page);
   await page.unroute('**/api/render');
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-    { notice: '文件已更新，請重試這個操作', disk: SPLIT_TWINS }, 'refused, nothing deleted');
-  await gutterMenu(page, await guMark(page, 'Twin.'), '刪除'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha\n\npara one.\n\nTwin.\n', 'the next 刪除 deletes one of them');
+    { notice: null, disk: '# D\n\nAlpha\n\npara one.\n\n# Twin.\n\nTwin.\n' });
 }, { md: '# D\n\nAlpha para one.\n\nTwin.\n\nTwin.\n' });
 
 // R100 (final re-review, named risk (a)): a degraded block (blockquote,
@@ -8875,14 +8872,16 @@ const ffGutterNth = async (page, type, nth, label) => {
 // plain quote types in place).
 for (const via of ['click', '⠿ MD 原始碼']) {
   // MIGRATED by v3.43.0: the emptied paragraph above is an empty line.
-  check('raw-box: after emptying the paragraph above, ' + via + ' on the first of two identical quotes is refused and writes nothing (R104, I-R2)', DESKTOP, async (page, boot) => {
+  check('raw-box: after emptying the paragraph above, ' + via + ' on the first of two identical quotes opens the box on that one', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
     if (via === 'click') { const b = await ffNthBox(page, 'blockquote', 0); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); }
     else await ffGutterNth(page, 'blockquote', 0, 'MD 原始碼');
     await settleR86(page);
-    assert.deepStrictEqual({ box: await ffRaw(page), notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-      { box: null, notice: '文件已更新，請重試這個操作', disk: '# D\n\n\n> # Q\n\n> # Q\n\nEnd.\n' });
+    assert.deepStrictEqual({ box: await ffRaw(page), notice: await noticeText(page) }, { box: '> # Q', notice: null });
+    await page.focus('textarea.ed-raw'); await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
+    await page.keyboard.press('Control+Enter'); await settleR86(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\n> NEW\n\n> # Q\n\nEnd.\n');
   }, { md: '# D\n\nAlpha.\n\n> # Q\n\n> # Q\n\nEnd.\n' });
   // MIGRATED by v3.43.0: the emptied paragraph above is an empty line.
   check('raw-box: after emptying the paragraph above, ' + via + ' on a quote that is the only one opens it on the first try (R104, I-R2)', DESKTOP, async (page, boot) => {
@@ -8902,33 +8901,27 @@ for (const via of ['click', '⠿ MD 原始碼']) {
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\n> NEW\n\nEnd.\n');
   }, { md: '# D\n\nAlpha.\n\n> # Q\n\nEnd.\n' });
 }
-// v3.17.0 T9a (M-R5, R35): the ⠿ actions take R104's rule too. Their
-// re-find matched start line + type + source, so after R95's unlogged
-// removal of the emptied paragraph above, the SECOND `Twin.` sat on the
-// first one's start line and was the one deleted, converted or copied; and
-// a paragraph that is the only one with its text was refused, its start line
-// having moved. Now a block whose node was redrawn is found again only when
-// it is the one block of its type with that source: two identical paragraphs
-// → refused with the notice, nothing written but the emptied paragraph's own
-// removal; one → acted on the first try. (R35 states the cost: a gesture on
-// a block with an identical twin needs a second try.)
+// v3.17.0 T9a (M-R5): the ⠿ actions find their block again after the removal of
+// the emptied paragraph above redrew it. A start line is no proof (the removal
+// shifts lines), so with an identical twin they used to be refused; since
+// 2026-12-29 the block's place is followed through that edit.
 const guMark = (page, text) => page.evaluate((t) => {
   const p = [...document.querySelectorAll('.content .ed-block[data-block-type="paragraph"]')].find((b) => b.textContent.trim() === t);
   p.setAttribute('data-gu', '1'); return '[data-gu="1"]';
 }, text);
-for (const [op, path, oneWant] of [
-  ['刪除', '刪除', '# D\n\n\nEnd.\n'],
-  ['轉換 標題 1', ['轉換成', '標題 1'], '# D\n\n\n# Only.\n\nEnd.\n'],
-  ['建立副本', '建立副本', '# D\n\n\nOnly.\n\nOnly.\n\nEnd.\n'],
+for (const [op, path, oneWant, twinWant] of [
+  ['刪除', '刪除', '# D\n\n\nEnd.\n', '# D\n\n\nTwin.\n\nEnd.\n'],
+  ['轉換 標題 1', ['轉換成', '標題 1'], '# D\n\n\n# Only.\n\nEnd.\n', '# D\n\n\n# Twin.\n\nTwin.\n\nEnd.\n'],
+  ['建立副本', '建立副本', '# D\n\n\nOnly.\n\nOnly.\n\nEnd.\n', '# D\n\n\nTwin.\n\nTwin.\n\nTwin.\n\nEnd.\n'],
 ]) {
   // MIGRATED by v3.43.0: the emptied paragraph above is an empty line (oneWant too).
-  check('gutter-unique: after emptying the paragraph above, ⠿ ' + op + ' on the first of two identical paragraphs is refused and writes nothing (M-R5)', DESKTOP, async (page, boot) => {
+  check('gutter-unique: after emptying the paragraph above, ⠿ ' + op + ' on the first of two identical paragraphs acts on that one (M-R5)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
     for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
     await gutterMenu(page, await guMark(page, 'Twin.'), path);
     await settleR86(page);
     assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
-      { notice: '文件已更新，請重試這個操作', disk: '# D\n\n\nTwin.\n\nTwin.\n\nEnd.\n' });
+      { notice: null, disk: twinWant });
   }, { md: '# D\n\nAlpha.\n\nTwin.\n\nTwin.\n\nEnd.\n' });
   check('gutter-unique: after emptying the paragraph above, ⠿ ' + op + ' on a unique paragraph acts on the first try (M-R5)', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha.', 6);
@@ -9039,11 +9032,9 @@ check('gutter-unique: ＋ on a paragraph just emptied opens its menu on that emp
   assert.deepStrictEqual({ notice: await noticeText(page), blocks: await blockList(page), disk: await saveAndRead(page, boot) },
     { notice: null, blocks: ['heading:D', 'paragraph:', 'paragraph:Beta.', 'paragraph:End.'], disk: '# D\n\n\nBeta.\n\nEnd.\n' });
 }, { md: GONE_MD });
-// T9a fix round 1 (I1, R35): an image insert whose anchor a render replaced
-// while the picker was open, with an identical twin, is refused with the
-// retry notice (it used to say there was nowhere to insert), and nothing is
-// uploaded or written but what the render itself committed.
-check('gutter-unique: the toolbar 🖼 whose anchor was redrawn while the picker was open, with an identical twin, is refused with the retry notice (M-R5, I1)', DESKTOP, async (page, boot) => {
+// T9a fix round 1 (I1): an image insert whose anchor a render replaced while
+// the picker was open, with an identical twin, goes below that anchor.
+check('gutter-unique: the toolbar 🖼 whose anchor was redrawn while the picker was open, with an identical twin, goes below that anchor (M-R5, I1)', DESKTOP, async (page, boot) => {
   const EMPTIED_MD = '# D\n\n\nTwin.\n\nTwin.\n\nEnd.\n'; // (v3.43.0)
   let uploads = 0;
   page.on('request', (r) => { try { if (new URL(r.url()).pathname === '/api/asset') uploads++; } catch (e) { /* ignore */ } });
@@ -9056,7 +9047,7 @@ check('gutter-unique: the toolbar 🖼 whose anchor was redrawn while the picker
   await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1PX, 'base64') });
   await quiet(page); await settleR86(page);
   assert.deepStrictEqual({ notice: await noticeText(page), uploads, disk: await saveAndRead(page, boot) },
-    { notice: '文件已更新，請重試這個操作', uploads: 0, disk: EMPTIED_MD });
+    { notice: null, uploads: 1, disk: EMPTIED_MD.replace('Twin.', 'Twin.\n\n![](assets/dot.png)') });
 }, { md: '# D\n\nAlpha.\n\nTwin.\n\nTwin.\n\nEnd.\n' });
 // T9a fix round 1 (M2): handCaretOnBelow()'s other two branches. (a) The
 // block below takes no caret (a code block): the caret goes into a new
@@ -9839,17 +9830,16 @@ check('code-chips: the language chip right after typing in a paragraph opens the
 }, { md: CODE_MD });
 // v3.17.0 T9a (R54a): the language chip opens the edit through the click
 // router's own guards. (1) Its block redrawn by the removal of the emptied
-// paragraph above, with an identical twin: found again by content only when
-// it is the one such block (R104), so it is refused with the notice.
+// paragraph above, with an identical twin: the one pressed is found again.
 // MIGRATED by v3.43.0: the emptied paragraph above is an empty line.
-check('code-chips: after emptying the paragraph above, the language chip on the first of two identical code blocks is refused and opens nothing (R54a, R104)', DESKTOP, async (page, boot) => {
+check('code-chips: after emptying the paragraph above, the language chip on the first of two identical code blocks opens that one (R54a)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
   await hoverCodeBlock(page);
   await page.click('.ed-code-lang'); await settleR86(page);
-  assert.deepStrictEqual({ edit: await codeEdit(page), menu: await langMenu(page), notice: await noticeText(page) },
-    { edit: null, menu: null, notice: '文件已更新，請重試這個操作' });
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\n```\nx\n```\n\n```\nx\n```\n\nEnd.\n', 'nothing written but the emptied line');
+  assert.strictEqual(await noticeText(page), null);
+  await page.click('.ed-code-langitem:has-text("Python")'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n\n```python\nx\n```\n\n```\nx\n```\n\nEnd.\n');
 }, { md: '# D\n\nAlpha.\n\n```\nx\n```\n\n```\nx\n```\n\nEnd.\n' });
 // (2) The R102 (I-R1) shape: a split above, its undo's render fails and so
 // does the redraw, so the flight ends with a reconciliation owed and the
@@ -10621,23 +10611,26 @@ check('image-toolbar: 替換 across a render that moved the block ids replaces t
   assert.strictEqual(await imgConflictText(page), '', 'no notice, no error');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nNew.\n\n![one](assets/a.png)\n\n![two](assets/dot.png)\n\nOmega.\n');
 }, { md: IMG2_MD, assets: IMG2_ASSETS });
-// The same window, with a picture that has an identical twin: after the
-// render it cannot be told apart, so the pick is refused with the retry
-// notice, BEFORE anything is uploaded (no orphan file in assets/).
+// The same window, with a picture that has an identical twin: the one the
+// button was pressed on is replaced. A picture that is gone is refused with the
+// retry notice, BEFORE anything is uploaded (no orphan file in assets/).
 const IMG_TWIN_MD = '# D\n\nAlpha.\n\n![x](assets/a.png)\n\n![x](assets/a.png)\n\nOmega.\n';
-check('image-toolbar: 替換 refuses, uploading nothing, when the picture cannot be found again after a render (final I1)', DESKTOP, async (page, boot) => {
-  let uploads = 0;
-  page.on('request', (r) => { try { if (new URL(r.url()).pathname === '/api/asset') uploads++; } catch (e) { /* ignore */ } });
-  await page.locator(IMG_SEL).nth(1).hover(); await quiet(page);
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
-  assert.strictEqual(await page.evaluate(() => window.__edTestForceRerender()), true, 'guard: the forced render ran');
-  await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160_NEW, 'base64') });
-  await quiet(page); await renderIdle(page);
-  const notice = await imgConflictText(page);
-  assert.ok(notice.indexOf('文件已更新，請重試這個操作') !== -1, 'the retry notice: ' + JSON.stringify(notice));
-  assert.strictEqual(uploads, 0, 'nothing uploaded');
-  assert.strictEqual(await saveAndRead(page, boot), IMG_TWIN_MD, 'nothing written');
-}, { md: IMG_TWIN_MD, assets: { 'assets/a.png': PNG_160 } });
+for (const gone of [false, true]) {
+  check('image-toolbar: 替換 on the second of two identical pictures, ' + (gone ? 'gone after a render, is refused and uploads nothing' : 'redrawn by a render, replaces that one') + ' (final I1)', DESKTOP, async (page, boot) => {
+    let uploads = 0;
+    page.on('request', (r) => { try { if (new URL(r.url()).pathname === '/api/asset') uploads++; } catch (e) { /* ignore */ } });
+    await page.locator(IMG_SEL).nth(1).hover(); await quiet(page);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), imgTbBtn(page, '替換').click()]);
+    if (gone) await page.evaluate(() => window.__edTestTruncateTo(3));
+    assert.strictEqual(await page.evaluate(() => window.__edTestForceRerender()), true, 'guard: the forced render ran');
+    await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG_160_NEW, 'base64') });
+    await quiet(page); await renderIdle(page);
+    const notice = await imgConflictText(page);
+    assert.strictEqual(notice.indexOf('文件已更新，請重試這個操作') !== -1, gone, 'the retry notice: ' + JSON.stringify(notice));
+    assert.strictEqual(uploads, gone ? 0 : 1);
+    if (!gone) assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![x](assets/a.png)\n\n![x](assets/dot.png)\n\nOmega.\n');
+  }, { md: IMG_TWIN_MD, assets: { 'assets/a.png': PNG_160 } });
+}
 check('image-toolbar: 刪除 removes the paragraph, one undo step', DESKTOP, async (page, boot) => {
   await hoverImg(page);
   await imgTbBtn(page, '刪除').click(); await renderIdle(page);
@@ -10750,15 +10743,14 @@ check('degraded-press: a click on a quote straight after typing in a paragraph o
   await page.keyboard.press('Control+Enter'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n> NEW\n\nOmega.\n');
 }, { md: '# D\n\nAlpha.\n\n> # Quote line.\n\nOmega.\n' }); // v3.28.0: a quote holding a heading (v3.35.0; a quote holding a quote types in place) still opens its box
-// The re-find is R104's: with an identical twin the press cannot tell which
-// one it was on, so it opens neither and says so (it used to say nothing).
-check('degraded-press: a lost click on the first of two identical code blocks opens neither and shows the retry notice (R50, R104)', DESKTOP, async (page, boot) => {
+// With an identical twin too: the block pressed is followed to its new place.
+check('degraded-press: a lost click on the first of two identical code blocks opens that one (R50)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
   assert.strictEqual(await pressTextAcrossRender(page, 'twin'), true, 'guard: the paragraph\'s commit render replaced the pressed block before the release');
   await quiet(page);
-  assert.deepStrictEqual({ edit: await codeEdit(page), raw: await page.evaluate(() => document.querySelectorAll('textarea.ed-raw').length), notice: await noticeText(page) },
-    { edit: null, raw: 0, notice: '文件已更新，請重試這個操作' });
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n```\ntwin\n```\n\n```\ntwin\n```\n', 'only the paragraph\'s commit is written');
+  assert.strictEqual(await noticeText(page), null);
+  await page.keyboard.type('X'); await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n```\nXtwin\n```\n\n```\ntwin\n```\n');
 }, { md: '# D\n\nAlpha.\n\n```\ntwin\n```\n\n```\ntwin\n```\n' });
 
 // v3.17.0 T10 (ER 'Esc out of a raw editor is recoverable', surfaced by T9a's
@@ -12223,10 +12215,9 @@ check('v3173 B4: ⠿ 刪除 on the first of two identical paragraphs while an un
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n');
 }, { md: BASE_MD });
 // (b) Two identical paragraphs at the press, a write that is not an undo in
-// flight (the second one converted to a heading), so after it lands the
-// first is the only paragraph reading `Twin.`: refused all the same — the
-// press could not tell which one it named.
-check('v3173 B4: ⠿ 刪除 on one of two identical paragraphs while another write renders is refused and deletes nothing', DESKTOP, async (page, boot) => {
+// flight (the second one converted to a heading): the first, which was
+// pressed, is where it was, so it is the one deleted.
+check('v3173 B4: ⠿ 刪除 on one of two identical paragraphs while another write renders deletes that one', DESKTOP, async (page, boot) => {
   // 3000 ms: the two-step ⠿ menu takes about 1.3 s before the press.
   await delayRender(page, 3000);
   const second = await page.evaluate(() => {
@@ -12242,8 +12233,8 @@ check('v3173 B4: ⠿ 刪除 on one of two identical paragraphs while another wri
   await rendersQuiet(page);
   await page.unroute('**/api/render');
   assert.deepStrictEqual({ list: await blockList(page), notice: await noticeText(page) },
-    { list: ['heading:D', 'paragraph:Twin.', 'heading:Twin.', 'paragraph:End.'], notice: '文件已更新，請重試這個操作' });
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nTwin.\n\n# Twin.\n\nEnd.\n');
+    { list: ['heading:D', 'heading:Twin.', 'paragraph:End.'], notice: null });
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n# Twin.\n\nEnd.\n');
 }, { md: '# D\n\nTwin.\n\nTwin.\n\nEnd.\n' });
 
 // A12: the toolbar 復原 pressed while the raw box's commit renders undoes that
@@ -13099,11 +13090,12 @@ check('v3174 E4: the same with a fenced code block opens the in-place code edit'
   { edit: 1, active: true });
   assert.strictEqual(await noticeText(page), null, 'no notice');
 }, { md: '# D\n\nAlpha bravo.\n\n```\ncode line\n```\n\nOmega.\n' });
-check('v3174 E4: two identical quotes — refused with the notice', DESKTOP, async (page, boot) => {
+check('v3174 E4: two identical quotes — the box opens on the one pressed', DESKTOP, async (page, boot) => {
   await splitThenClick(page, '.ed-block[data-block-type="blockquote"]');
-  assert.deepStrictEqual(await page.evaluate(() => ({ raw: document.querySelectorAll('textarea.ed-raw').length })), { raw: 0 });
-  assert.strictEqual(await noticeText(page), '文件已更新，請重試這個操作');
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha\n\nbravo.\n\n> # Twin.\n\n> # Twin.\n\nOmega.\n');
+  assert.strictEqual(await noticeText(page), null);
+  await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
+  await page.keyboard.press('Control+Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha\n\nbravo.\n\n> NEW\n\n> # Twin.\n\nOmega.\n');
 }, { md: '# D\n\nAlpha bravo.\n\n> # Twin.\n\n> # Twin.\n\nOmega.\n' }); // v3.28.0: quotes holding a heading still open a box (v3.35.0)
 // Final review I3: the press comes during the write and the write lands while
 // the button is still down. The render replaces the pressed node, no click
@@ -13155,11 +13147,12 @@ check('v3174 E4: a code block pressed during a split\'s render and released afte
       notice: (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || null };
   }), { edit: 1, text: 'code line', active: true, notice: null });
 }, { md: '# D\n\n```\ncode line\n```\n\nAlpha bravo.\n\nOmega.\n' });
-check('v3174 E4: two identical quotes pressed during a split\'s render and released after it — refused with the notice', DESKTOP, async (page, boot) => {
+check('v3174 E4: two identical quotes pressed during a split\'s render and released after it — the box opens on the one pressed', DESKTOP, async (page, boot) => {
   await splitThenHold(page, '.ed-block[data-block-type="blockquote"]');
-  assert.deepStrictEqual(await page.evaluate(() => ({ raw: document.querySelectorAll('textarea.ed-raw').length })), { raw: 0 });
-  assert.strictEqual(await noticeText(page), '文件已更新，請重試這個操作');
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> # Twin.\n\n> # Twin.\n\nAlpha\n\nbravo.\n\nOmega.\n');
+  assert.strictEqual(await noticeText(page), null);
+  await page.keyboard.press('Control+a'); await page.keyboard.type('> NEW');
+  await page.keyboard.press('Control+Enter'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n> NEW\n\n> # Twin.\n\nAlpha\n\nbravo.\n\nOmega.\n');
 }, { md: '# D\n\n> # Twin.\n\n> # Twin.\n\nAlpha bravo.\n\nOmega.\n' });
 
 // ── v3.17.5 M1 + R1 + R2: marks whose edges CommonMark would not take ──
@@ -21338,3 +21331,45 @@ for (const [from, to, on, item, want] of [
     await structUndone(page, boot, STRUCT_SET);
   }, { md: STRUCT_SET });
 }
+// Two blocks that read the same, and typing in another one right before: the
+// gesture is on the one that was pressed.
+for (const [what, twin] of [['dividers', '---'], ['blank rows', ''], ['pictures', '![a](assets/a.png)'], ['empty tables', '| a | b |\n| --- | --- |\n|  |  |'], ['paragraphs', 'Twin.'], ['list items', '- one\n- two']]) {
+  const md = (a, b, alpha) => '# D\n\n' + (alpha || 'Alpha.') + '\n\n' + a + (a && '\n\n') + 'Mid.\n\n' + b + (b && '\n\n') + 'Omega.\n';
+  const start = twin ? md(twin, twin) : '# D\n\nAlpha.\n\n\nMid.\n\n\nOmega.\n';
+  const gone = twin === '- one\n- two' ? md(twin, '- two', 'Alpha.x') : twin ? md(twin, '', 'Alpha.x') : '# D\n\nAlpha.x\n\n\nMid.\n\nOmega.\n';
+  const second = (page) => page.evaluate(() => {
+    const all = [...document.querySelectorAll('.content .ed-block[data-block-id]')];
+    const el = all[all.findIndex((b) => b.textContent.trim() === 'Mid.') + 1];
+    el.setAttribute('data-tw', '1'); return '[data-tw="1"]';
+  });
+  check('twins: ⠿ 刪除 on the second of two ' + what + ' right after typing elsewhere deletes that one', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('x');
+    await gutterMenu(page, await second(page), ['刪除']); await quiet(page);
+    assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) }, { notice: null, disk: gone });
+    await tb(page, 'undo'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), start.replace('Alpha.', 'Alpha.x'), 'one step, and the typing is another');
+  }, { md: start, assets: { 'assets/a.png': PNG_160 } });
+}
+const TWIN_HR = '# D\n\nAlpha.\n\n---\n\nMid.\n\n---\n\nOmega.\n';
+const twinHr = (page, nth) => page.evaluate((n) => {
+  const el = [...document.querySelectorAll('.content .ed-block[data-block-type="hr"]')][n];
+  el.setAttribute('data-tw', '1'); return '[data-tw="1"]';
+}, nth);
+for (const [item, want] of [
+  ['上移', '# D\n\nAlpha.\n\nnew\n\n---\n\n---\n\nMid.\n\nOmega.\n'],
+  ['下移', '# D\n\nAlpha.\n\nnew\n\n---\n\nMid.\n\nOmega.\n\n---\n'],
+  ['建立副本', '# D\n\nAlpha.\n\nnew\n\n---\n\nMid.\n\n---\n\n---\n\nOmega.\n'],
+]) {
+  check('twins: ⠿ ' + item + ' on the second of two dividers, a new paragraph typed above both', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('new');
+    await gutterMenu(page, await twinHr(page, 1), [item]); await quiet(page);
+    assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) }, { notice: null, disk: want });
+  }, { md: TWIN_HR });
+}
+check('twins: ＋ on the first of two dividers right after typing elsewhere opens the line below that one', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Omega.', 6); await page.keyboard.type('x');
+  const sel = await twinHr(page, 0);
+  await page.hover(sel); await page.locator(sel + ' .ed-insert').first().click(); await quiet(page);
+  await page.keyboard.press('Escape'); await page.keyboard.type('new');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n---\n\nnew\n\nMid.\n\n---\n\nOmega.x\n');
+}, { md: TWIN_HR });
