@@ -3,6 +3,17 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- 剛打完字就按別的東西，第一下不再沒反應：編輯波形、圖說欄、文件資訊的新增欄位與巢狀欄位、按圖片或圖表放大、＋ 開的選單。
+- 剛打完字就點「表 N：請輸入說明」「圖 N：請輸入說明」，打的說明不再不見；連續填兩個說明也一樣。
+- 剛打完字就點目錄或「N 項圖表未附說明」，游標留在原處，接著打的字不會不見。
+- 說明打完按 Enter、用「/」插入 draw.io 圖或圖片之後，游標還在，可以接著打字。
+- 表格插入列或欄後，游標在新的那一格；刪除列或欄後，在最近的一格（之前跑到第一格標題）。
+- 剛打完字就按很下面的公式等控制項，畫面不再捲回剛才打字的地方。
+
 ## v3.44.0 — 2026-12-29
 
 ### Changed

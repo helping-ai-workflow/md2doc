@@ -21200,3 +21200,156 @@ check('v3340 quote task: an IME composition in a task item is not taken as Enter
   await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), V3340_MD.replace('> - [ ] three', '> - [ ] three三'));
 }, { md: V3340_MD, engines: ['chromium'] });
+
+// ── The first press after typing (lib/editor/page/press-keep.js) ──────────────
+// Leaving a paragraph commits it and the commit redraws the page: every block
+// the first time (`first`), the changed one later (`later`). A press on any
+// control right after typing does what it does on a page nothing was typed in,
+// and what was typed is in the file. A new control gets a row here.
+const FP_MD = '---\ntitle: Spec\nrev:\n  a: 1\n---\n\n# T\n\nTop.\n\n## Sec two\n\n- [ ] task\n\n| A | B |\n|---|---|\n| c1 | c2 |\n| d1 | d2 |\n\n' +
+  '\x60\x60\x60c\nint a;\n\x60\x60\x60\n\n\x60\x60\x60wavedrom\n{signal:[{name:"clk",wave:"p..."}]}\n\x60\x60\x60\n\n\x60\x60\x60mermaid\ngraph LR; A-->B\n\x60\x60\x60\n\n' +
+  '![](assets/a.png)\n\n<details><summary>sum</summary>body</details>\n\n$$\nx^2\n$$\n\nLinky [lnk](http://a.b) and $q$ end[^1].\n\n> quo\n\n> [!NOTE]\n> nn\n\nLast.\n\n[^1]: note\n';
+const FP_CONTROLS = [ // name, pressed selector, what is hovered first
+  ['表 N caption', '.ed-block[data-block-type="table"] .ed-cap-slot'],
+  ['圖 N caption', '.ed-cap-slot[data-kind="fig"]'],
+  ['N 項圖表未附說明', '.ed-cap-status'],
+  ['編輯波形', '.ed-wave-edit-btn', '.wavedrom-diagram'],
+  ['編輯圖表', '.ed-diagram-edit-btn', '.mermaid svg'],
+  ['code language', '.ed-code-lang', 'pre code'],
+  ['code copy', '.code-copy, .ed-code-copy', 'pre code'],
+  ['image 替代文字', '.ed-imgtb-btn >> text=替代文字', 'img'],
+  ['image 圖說', '.ed-imgtb-btn >> text=圖說', 'img'],
+  ['image 刪除', '.ed-imgtb-btn >> text=刪除', 'img'],
+  ['task box', '.ed-li-check'],
+  ['formula block', '.katex-display .katex-html'],
+  ['formula in the text', 'p .katex'],
+  ['文件資訊 field', '.ed-fm-field'],
+  ['文件資訊 add', '[class*="ed-fm-add"]'],
+  ['文件資訊 nested value', '.ed-fm-lock'],
+  ['文件資訊 delete', '.ed-fm-del', '.ed-fm-field'],
+  ['⠿', '.ed-block:has(> p:text("Last.")) .ed-handle', 'text=Last.'],
+  ['＋', '.ed-block:has(> p:text("Last.")) .ed-insert', 'text=Last.'],
+  ['details', 'summary'],
+  ['link', 'a[href="http://a.b"]'],
+  ['目錄', '#toc a[href*="sec"], nav a[href*="sec"], aside a[href*="sec"]'],
+  ['column grip', '.ed-te-grip-col', 'td >> text=c1'],
+  ['row grip', '.ed-te-grip-row', 'td >> text=c1'],
+  ['quote', 'blockquote >> text=quo'],
+  ['callout', 'text=nn'],
+  ['footnote', '.content >> text=note'],
+  ['picture', '.content img'],
+  ['diagram', '.mermaid svg'],
+  ['search box', '#doc-search-input'],
+  ['全部收合', '#toc-collapse-all'],
+  ['收合側欄', '#toc-collapse-toggle'],
+  ['截圖模式', '#capture-mode-toggle'],
+  ['theme', '#md2doc-theme-toggle'],
+  ['匯出', '.ed-toolbar-btn[title^="匯出"], .ed-toolbar-btn[aria-label^="匯出"]'],
+  ['標題 menu', '.ed-toolbar-btn[title^="標題"], .ed-toolbar-btn[aria-label^="標題"]'],
+  ['尋找與取代', '.ed-toolbar-btn[title^="尋找"], .ed-toolbar-btn[aria-label^="尋找"]'],
+  ['大綱', '.ed-toolbar-btn[title^="大綱"], .ed-toolbar-btn[aria-label^="大綱"]'],
+];
+async function fpPress(page, sel, hover) {
+  if (hover) {
+    const h = page.locator(hover).first();
+    await h.scrollIntoViewIfNeeded();
+    const b = await h.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+    await settle(page);
+  }
+  const all = page.locator(sel);
+  let l = null;
+  for (let i = 0; i < await all.count() && !l; i++) if (await all.nth(i).isVisible()) l = all.nth(i);
+  assert.ok(l, 'guard: the control is on the page: ' + sel);
+  if (!hover) await l.scrollIntoViewIfNeeded();
+  const b = await l.boundingBox();
+  await page.mouse.move(b.x + Math.min(b.width / 2, 30), b.y + b.height / 2, { steps: 3 });
+  // Held as long as a finger holds it: a commit the press started lands before the release.
+  await page.mouse.down(); await wait(120); await page.mouse.up();
+}
+const fpState = (page) => page.evaluate(() => {
+  const seen = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  const a = document.activeElement;
+  return {
+    focus: a.tagName + '.' + String(a.className).split(' ').slice(0, 2).join('.') + ':' + (a.isContentEditable ? a.textContent.replace('Topx.', 'Top.').slice(0, 30) : ''),
+    open: [...new Set([...document.querySelectorAll('[role=menu],[role=dialog],[role=listbox],textarea,input,[class*=panel],[class*=pop],[class*=menu]')]
+      .filter(seen).map((e) => e.tagName + '.' + String(e.className).split(' ')[0]))].join(),
+    notice: (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || '',
+    selected: document.querySelectorAll('.ed-selected,[class*=cell-sel]').length,
+    page: [document.documentElement.className, document.body.className, document.documentElement.getAttribute('data-md2doc-theme'),
+      [...document.querySelectorAll('.lightbox')].filter(seen).length, Math.round(document.querySelector('.content').getBoundingClientRect().left),
+      [...document.querySelectorAll('.reader-sidebar li')].filter(seen).length].join('|'),
+    details: !!document.querySelector('details[open]'),
+    blocks: document.querySelectorAll('.ed-block').length,
+    checked: document.querySelectorAll('.ed-li-check[aria-checked=true]').length,
+    top: Math.round(document.querySelector('h2').getBoundingClientRect().top),
+  };
+});
+FP_CONTROLS.forEach(([name, sel, hover]) => {
+  check('first press after typing: ' + name, DESKTOP, async (page) => {
+    const got = {};
+    for (const how of ['nothing typed', 'first', 'later']) {
+      const boot = await bootEditor(FP_MD, undefined, { 'assets/a.png': PNG_160 });
+      const p = await page.context().newPage();
+      trackRenders(p);
+      await p.goto(boot.url, { waitUntil: 'load' });
+      await p.waitForSelector('.ed-toolbar'); await quiet(p);
+      if (how === 'later') {
+        await p.click('text=Last.'); await p.keyboard.press('End'); await p.keyboard.type('y');
+        await p.click('text=Top.'); await quiet(p);
+      }
+      await p.click('text=Top.'); await quiet(p);
+      if (how !== 'nothing typed') { await p.keyboard.press('Home'); for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight'); await p.keyboard.type('x'); }
+      const before = await fpState(p);
+      await fpPress(p, sel, hover); await quiet(p);
+      got[how] = await fpState(p);
+      if (how === 'nothing typed' && name !== 'code copy') assert.notDeepStrictEqual(got[how], before, 'guard: the press does something this check can see');
+      if (how !== 'nothing typed') {
+        // (The page stands where it stood, give or take a line.)
+        if (Math.abs(got[how].top - got['nothing typed'].top) <= 60) got[how].top = got['nothing typed'].top;
+        assert.deepStrictEqual(got[how], got['nothing typed'], 'typed first (' + how + ' commit)');
+        // Whatever opened is closed; Escape in the paragraph itself would take the typing back.
+        if (!got[how].focus.startsWith('P.') || /MENU|panel|menu/i.test(got[how].open)) { await p.keyboard.press('Escape'); await quiet(p); }
+        if (!(await fpState(p)).focus.startsWith('P.')) { await p.keyboard.press('Escape'); await quiet(p); }
+        assert.ok((await saveAndRead(p, boot)).includes('\nTopx.\n'), how + ': what was typed is in the file');
+      }
+      await p.close();
+    }
+  });
+});
+
+check('first press after typing: a caption pressed and typed in at once, over a slow render', DESKTOP, async (page, boot) => {
+  await delayRender(page, 800);
+  await page.click('text=Alpha.'); await page.keyboard.press('End'); await page.keyboard.type(' more');
+  for (const [i, text] of ['Registers', 'Blocks'].entries()) {
+    await fpPress(page, '.ed-cap-slot[data-kind="' + ['tab', 'fig'][i] + '"]');
+    await page.keyboard.type(text);
+  }
+  await page.keyboard.press('Enter'); await quiet(page);
+  const disk = await saveAndRead(page, boot);
+  assert.ok(disk.includes('Alpha. more') && disk.includes('表 1：Registers') && disk.includes('圖 1：Blocks'), 'all three typed texts are in the file: ' + JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\n| A | B |\n|---|---|\n| c1 | c2 |\n\n![](assets/a.png)\n\nOmega.\n', assets: { 'assets/a.png': PNG_160 } });
+const FP_TABLE = '# D\n\nAlpha.\n\n| A | B |\n|---|---|\n| c1 | c2 |\n| d1 | d2 |\n\nOmega.\n';
+// [menu item, the cell its menu is opened from, the table after typing `new`]
+[['下方插入列', 'c1', '| A | B |\n|---|---|\n| c1 | c2 |\n| new |  |\n| d1 | d2 |'],
+  ['上方插入列', 'd1', '| A | B |\n|---|---|\n| c1 | c2 |\n| new |  |\n| d1 | d2 |'],
+  ['刪除列', 'c1', '| A | B |\n|---|---|\n| d1new | d2 |'],
+  ['刪除列', 'd1', '| A | B |\n|---|---|\n| c1new | c2 |'],
+  ['右側插入欄', 'c1', '| A | new | B |\n|---|---|---|\n| c1 |  | c2 |\n| d1 |  | d2 |'],
+  ['左側插入欄', 'c2', '| A | new | B |\n|---|---|---|\n| c1 |  | c2 |\n| d1 |  | d2 |'],
+  ['刪除欄', 'c1', '| Bnew |\n|---|\n| c2 |\n| d2 |'],
+  ['刪除欄', 'c2', '| Anew |\n|---|\n| c1 |\n| d1 |'],
+].forEach(([item, cell, want]) => {
+  ['', ' more'].forEach((typed) => {
+    check('table: after ' + item + ' on ' + cell + (typed ? ', pressed right after typing,' : '') + ' what is typed goes where the menu was used', DESKTOP, async (page, boot) => {
+      await page.click('text=Alpha.'); await page.keyboard.press('End');
+      if (typed) await page.keyboard.type(typed); else { await page.click('text=Omega.'); await quiet(page); }
+      await fpPress(page, item.endsWith('欄') ? '.ed-te-grip-col' : '.ed-te-grip-row', 'td >> text=' + cell);
+      await quiet(page);
+      await page.locator('.ed-te-menu-btn', { hasText: item }).click(); await quiet(page);
+      await page.keyboard.press('End'); await page.keyboard.type('new');
+      const norm = (t) => t.replace(/ +/g, ' ').replace(/-{3,}/g, '---').replace(/\| ?(---) ?(?=\|)/g, '|$1');
+      assert.strictEqual(norm(await commitAndRead(page, boot)), norm(FP_TABLE.replace('Alpha.', 'Alpha.' + typed).replace(/\| A[^]*d2 \|/, want)));
+    }, { md: FP_TABLE });
+  });
+});

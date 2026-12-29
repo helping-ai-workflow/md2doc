@@ -262,3 +262,23 @@ and drawn on the edit page, in HTML and in the PDF.
   a row on commit, and `dropLineSpaces()` clears them before ＋ or a toolbar item acts.
 - **Dragging** a line not written yet, or any block beside one: `performBlockDrop()` writes the line first (v3.43.2).
 - Browser checks: `blank rows: …` in `test/editor-click.test.js`.
+
+## The first press after typing (`lib/editor/page/press-keep.js`)
+
+Leaving a text commits it, and the commit redraws the page: every block at the first commit after opening (or whenever the
+patch path declines), the changed one later. A press on any control runs in that moment, so its element, or the block
+with the caret, can be gone when the gesture goes on. Rules for a control that opens something or changes a block:
+
+- **The control keeps the focus where it is**: `preventDefault()` on `mousedown` for every button drawn outside a text. Otherwise
+  the press itself commits, the redraw lands before the button comes up, and the browser sends no click. A picture or a
+  diagram is not a button (its press leaves the text on purpose): the release gives it the lost click.
+- **`liveForPress(blockEl)`** instead of `switchAwayFrom()` + `if (!blockEl.isConnected) return`: it finds the block again, says so
+  when it cannot, and leaves the text first, so that text's own `focusout` does not close the editor being opened.
+- **A render does not take the caret** (`caretTake()` / `caretSettle()` around `rerenderAll()`): put back in the same text unless the caller
+  placed it somewhere, an editor is open, blocks are selected or 截圖模式 is on. It never scrolls the page.
+- **A gesture that ends in the text leaves a caret**: the new cell after a table insert, the nearest one after a delete, the caption
+  after Enter, an empty line below an inserted picture.
+- **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it.
+
+A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing
+was typed in, after a first and after a later commit, with the button held 120 ms, and all three have to end the same.

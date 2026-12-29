@@ -556,8 +556,13 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   const openFn = src.slice(src.indexOf('async function openWaveEditor'),
                            src.indexOf('function writeWaveGestureBack'));
   assert.ok(openFn.length > 0, 'openWaveEditor() must exist');
-  assert.ok(openFn.includes('if (!(await switchAwayFrom())) return;'),
+  // (Through liveForPress(), lib/editor/page/press-keep.js: null
+  // when the switch answered false.)
+  assert.ok(/await liveForPress\([^;]*;\s*if \(!blockEl\b[^\n]*\) return;/.test(openFn),
     'openWaveEditor() must not open over an editor it could not resolve');
+  const pressKeep = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'page', 'press-keep.js'), 'utf8');
+  assert.strictEqual(pressKeep.split('await switchAwayFrom()').length - 1,
+    pressKeep.split('(await switchAwayFrom())) return null;').length - 1, 'and liveForPress() answers null every time the switch did not');
   assert.ok(!/^\s*await switchAwayFrom\(\);\s*$/m.test(openFn),
     'and must not call it for its side effect alone');
 
