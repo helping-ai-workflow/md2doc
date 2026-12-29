@@ -21851,6 +21851,22 @@ check('spelling kept: a list item split before its comment has the comment once'
   const disk = await commitAndRead(page, boot);
   assert.strictEqual(disk.split('<!-- c -->').length, 2, disk);
 }, { md: '# D\n\n- a <!-- c -->b and more\n\nOmega.\n' });
+// The render is slow and the writer has gone on to another field: the keys are that field's.
+const SLOW_MD = '# D\n\n## One\n\nalpha\n\n| a | b |\n|---|---|\n| c | d |\n\n<div>raw</div>\n\n$$\nx\n$$\n\n## Two\n\nOmega.\n';
+[['a table caption', '.ed-cap-slot'], ['a source box', '[data-block-type="html"]'], ['a formula block', '.katex-display']].forEach(([name, sel]) => {
+  [['the search box', (p) => p.click('#doc-search-input'), '#doc-search-input'], ['the find bar', (p) => p.keyboard.press('Control+f'), '.ed-find-input']].forEach(([to, go, field]) => {
+    check('press left behind: ' + name + ' pressed on a slow render, then ' + to + ': the keys go there', DESKTOP, async (page, boot) => {
+      await focusSurface(page, 'alpha', 5); await page.keyboard.type('X');
+      await delayRender(page, 1200);
+      await page.locator(sel).first().click(); await wait(100);
+      await go(page); await page.keyboard.type('two');
+      await renderIdle(page); await wait(300); await quiet(page);
+      assert.deepStrictEqual(await page.evaluate((f) => [document.querySelector(f).value, document.activeElement === document.querySelector(f),
+        document.querySelectorAll('.ed-raw, .ed-mathblock-edit, .ed-cap-slot[data-editing]').length], field), ['two', true, 0]);
+      assert.strictEqual(await saveAndRead(page, boot), SLOW_MD.replace('alpha', 'alphaX'));
+    }, { md: SLOW_MD });
+  });
+});
 // A `*` pair with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
 ['16*1024*8', '2**3**4', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
   check('inline: ' + text + ' typed stays as typed, on the page and in the reader', DESKTOP, async (page, boot) => {

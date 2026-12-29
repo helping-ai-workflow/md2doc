@@ -296,7 +296,9 @@ with the caret, can be gone when the gesture goes on. Rules for a control that o
   placed it somewhere, an editor is open, blocks are selected or 截圖模式 is on. It never scrolls the page.
 - **A gesture that ends in the text leaves a caret**: the new cell after a table insert, the nearest one after a delete, the caption
   after Enter, an empty line below an inserted picture.
-- **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it.
+- **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it. A press or a focus elsewhere ends that: the
+  field is not opened or focused any more (`still()`), unless keys were kept and the press is on something else in the page that is not a
+  text (the next caption): those are written first. Keys whose target is an input, a textarea or a dialog are never held.
 
 A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing
 was typed in, after a first and after a later commit, with the button held 120 ms, and all three have to end the same.
