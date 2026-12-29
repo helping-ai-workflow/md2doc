@@ -12,7 +12,7 @@
 // Names: D<number> r<rank>: 1 loses or corrupts text, 2 blocks the action,
 // 3 confusing, 4 cosmetic.
 const assert = require('assert');
-const { open, closeAll, DESKTOP } = require('./lib.js');
+const { open, closeAll, wait, DESKTOP } = require('./lib.js');
 
 const FENCE = '\x60\x60\x60';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAGQAAAAyCAIAAAAlV+npAAAAUklEQVR42u3QMQ0AAAgDsPk3jQZ+niZVkCZwUwqykIUsZCELWchCFrKQhSxkIQtZyEIWspCFLGQhC1nIQhaykIUsZCELWchCFrKQhSxkIQvZWgZ5AAFkGK3nAAAAAElFTkSuQmCC', 'base64');
@@ -149,6 +149,187 @@ check('D15 r3 a quote holding a list converts to a list without an error and wit
   assert.strictEqual(await d.notice(), null);
   assert.strictEqual(await d.save(), '# D\n\n- q\n- r\n\nOmega.\n');
 }, { md: '# D\n\n> - q\n> - r\n\nOmega.\n' });
+
+// ── Second round ────────────────────────────────────────────────────────────
+// A press that lands while the block being typed in is not saved yet: the
+// commit redraws the page and the press is dropped with the old element.
+const at = async (d, sel, i) => {
+  const l = d.page.locator(sel).nth(i || 0);
+  await l.scrollIntoViewIfNeeded();
+  const b = await l.boundingBox();
+  return [b.x + Math.min(30, b.width / 2), b.y + b.height / 2];
+};
+const press = async (d, sel, i) => { await d.press(...await at(d, sel, i)); await d.quiet(); };
+const TABLE = '| A | B |\n|---|---|\n| c1 | c2 |\n';
+check('D16 r1 caption: 「表 1：請輸入說明」 takes the text when another block was just typed in', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.type(' more');
+  await press(d, '.ed-cap-slot');
+  await d.type('Registers');
+  await d.key('Enter');
+  const disk = await d.save();
+  assert.ok(disk.includes('Registers'), 'the caption typed is gone: ' + JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\n' + TABLE + '\nOmega.\n' });
+check('D16 r1 caption: a second caption pressed right after typing the first takes its text', DESKTOP, async (page, d) => {
+  await press(d, '.ed-cap-slot', 0);
+  await d.type('Registers');
+  await press(d, '.ed-cap-slot[data-kind=fig]');
+  await d.type('Blocks');
+  await d.key('Enter');
+  const disk = await d.save();
+  assert.ok(disk.includes('Registers') && disk.includes('Blocks'), 'a caption typed is gone: ' + JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\n' + TABLE + '\n![](a.png)\n\nOmega.\n' });
+const WAVE = FENCE + 'wavedrom\n{signal:[{name:"clk",wave:"p..."}]}\n' + FENCE + '\n';
+check('D17 r2 編輯波形 opens at the first press when another block was just typed in', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.type(' more');
+  const w = await at(d, '.wavedrom-diagram');
+  await page.mouse.move(w[0] + 60, w[1], { steps: 4 });
+  await wait(300);
+  await press(d, '.ed-wave-edit-btn');
+  await wait(600);
+  assert.strictEqual(await page.locator('.ed-wave-panel').count(), 1, 'the press did nothing, notice: ' + await d.notice());
+}, { md: '# D\n\nAlpha.\n\n' + WAVE + '\nOmega.\n' });
+const LOST = async (d) => {
+  await d.type('XYZ');
+  const disk = await d.save();
+  assert.ok(disk.includes('XYZ'), 'the typing went nowhere: ' + JSON.stringify(disk));
+};
+check('D18 r2 目錄: a jump keeps the caret when text was just typed', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.type(' more');
+  await press(d, 'aside a[href="#two"], nav a[href="#two"]');
+  await LOST(d);
+}, { md: '# D\n\nAlpha.\n\n## Two\n\nOmega.\n' });
+check('D19 r2 caption: Enter leaves a caret to go on typing at', DESKTOP, async (page, d) => {
+  await press(d, '.ed-cap-slot');
+  await d.type('Registers');
+  await d.key('Enter');
+  await LOST(d);
+}, { md: '# D\n\nAlpha.\n\n' + TABLE + '\nOmega.\n' });
+check('D19 r2 「/」 draw.io 圖 leaves a caret to go on typing at', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.key('Enter');
+  await d.slash('draw.io');
+  await d.key('Enter');
+  await wait(1200);
+  await LOST(d);
+}, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+check('D20 r1 formula: LaTeX with a mistake in it is not thrown away in silence when left (inline)', DESKTOP, async (page, d) => {
+  await press(d, 'p .katex');
+  await d.key('End');
+  await d.type(' + \\frac{c}{d + long_typed_part');
+  await d.click('Omega.');
+  const disk = await d.save();
+  assert.ok(disk.includes('long') || await d.notice(), 'typed LaTeX gone, no word about it: ' + JSON.stringify(disk));
+}, { md: '# D\n\nLet $a+b$ be.\n\nBravo.\n\nCharlie.\n\nDelta.\n\nEcho.\n\nOmega.\n' });
+check('D20 r1 formula: LaTeX with a mistake in it is not thrown away in silence when left ($$ block)', DESKTOP, async (page, d) => {
+  await press(d, '.katex-display .katex-html');
+  await d.key('Control+End');
+  await d.type(' + \\frac{c}{d + long_typed_part');
+  await d.click('Alpha.');
+  const disk = await d.save();
+  assert.ok(disk.includes('long') || await d.notice(), 'typed LaTeX gone, no word about it: ' + JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\n$$\na+b\n$$\n\nOmega.\n' });
+const cols = Array.from({ length: 15 }, (_, i) => i);
+const WIDE = '| ' + cols.map((i) => 'Column_' + i).join(' | ') + ' |\n|' + '---|'.repeat(15) + '\n| ' + cols.map((i) => 'value_' + i + '_abcdef').join(' | ') + ' |\n';
+check('D21 r3 a wide table scrolled sideways stays where it is on Ctrl+S', DESKTOP, async (page, d) => {
+  await d.click('value_0_');
+  await d.key(...cols.slice(1).map(() => 'Tab'));
+  await d.type('Q');
+  const left = () => page.evaluate(() => Math.round(document.querySelector('.ed-wys-table').scrollLeft));
+  const before = await left();
+  assert.ok(before > 200, 'guard: scrolled sideways, ' + before);
+  await d.key('Control+s');
+  await wait(500);
+  assert.strictEqual(await left(), before);
+}, { md: '# D\n\nAlpha.\n\n' + WIDE + '\nOmega.\n' });
+check('D21 r3 a wide table scrolled sideways stays where it is when another block is typed in', DESKTOP, async (page, d) => {
+  const left = () => page.evaluate(() => Math.round(document.querySelector('.ed-wys-table').scrollLeft));
+  await page.evaluate(() => { document.querySelector('.ed-wys-table').scrollLeft = 500; });
+  const before = await left();
+  await d.click('Alpha.');
+  await d.type('Q');
+  await d.click('Omega.');
+  await wait(500);
+  assert.strictEqual(await left(), before);
+}, { md: '# D\n\nAlpha.\n\n' + WIDE + '\nOmega.\n' });
+check('D22 r3 typing 16*1024*8 shows the multiplication signs', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.type(' size 16*1024*8 bits');
+  assert.strictEqual((await d.caret()).text, 'Alpha. size 16*1024*8 bits');
+}, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+check('D23 r3 typing in a paragraph leaves a bare web address in it as written', DESKTOP, async (page, d) => {
+  await d.click('see');
+  await d.key('End');
+  await d.type('Q');
+  assert.strictEqual(await d.save(), '# D\n\nsee http://a.b/c for moreQ\n\nOmega.\n');
+}, { md: '# D\n\nsee http://a.b/c for more\n\nOmega.\n' });
+check('D24 r3 paste: plain text with Windows line ends leaves no empty line at the end of the paragraph', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.key('End');
+  await d.paste('one\r\ntwo\r\n');
+  const disk = await d.save();
+  assert.ok(!/<br>\s*\n\nOmega/.test(disk), JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+check('D24 r3 paste: two plain-text paragraphs become two paragraphs', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.key('End', 'Enter');
+  await d.paste('First one.\n\nSecond one.');
+  const disk = await d.save();
+  assert.ok(disk.includes('First one.\n\nSecond one.'), JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+check('D25 r3 paste: one Excel cell into a sentence is text, not a table', DESKTOP, async (page, d) => {
+  await d.click('Alpha.');
+  await d.key('End');
+  await d.paste('EN\r\n', '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table><tr><td>EN</td></tr></table></body></html>');
+  const disk = await d.save();
+  assert.ok(!disk.includes('|'), JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+check('D26 r4 a task\'s box is level with its text', DESKTOP, async (page, d) => {
+  const off = await page.evaluate(() => {
+    const box = document.querySelector('.ed-li-check').getBoundingClientRect();
+    const r = document.createRange();
+    r.selectNodeContents(document.querySelector('.ed-li-text'));
+    const text = r.getBoundingClientRect();
+    return box.top + box.height / 2 - (text.top + text.height / 2);
+  });
+  assert.ok(Math.abs(off) <= 1.5, 'the box is ' + off.toFixed(1) + 'px off the middle of the line');
+}, { md: '# D\n\n- [ ] one\n- [ ] two\n\nOmega.\n' });
+check('D27 r1 editing one cell keeps a cell another row has too many', DESKTOP, async (page, d) => {
+  await d.click('c1');
+  await d.key('End');
+  await d.type('Q');
+  const disk = await d.save();
+  assert.ok(disk.includes('extra'), JSON.stringify(disk));
+}, { md: '# D\n\n| A | B |\n|---|---|\n| c1 | c2 |\n| d1 | d2 | extra |\n\nOmega.\n' });
+check('D28 r3 convert: a selection ending at an item keeps the item under it one level down', DESKTOP, async (page, d) => {
+  assert.strictEqual(await d.select('Alpha.', 'one'), 2, 'guard: two blocks selected');
+  await d.menu('Alpha.', '轉換成', '編號列表');
+  const disk = await d.save();
+  assert.ok(/\n {2,}\S+ kid/.test(disk), JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\n- one\n  - kid\n- two\n\nOmega.\n' });
+
+check('D29 r3 table: after 下方插入列 what is typed goes into the new row, not the header', DESKTOP, async (page, d) => {
+  const b = await page.locator('td', { hasText: 'c1' }).boundingBox();
+  await page.mouse.move(b.x + 20, b.y + 10, { steps: 4 });
+  await wait(250);
+  await press(d, '.ed-te-grip-row:visible');
+  await page.locator('.ed-te-menu-btn', { hasText: '下方插入列' }).click();
+  await d.quiet();
+  await d.type('new');
+  const disk = await d.save();
+  assert.ok(disk.includes('| A | B |'), 'typed into the header: ' + JSON.stringify(disk));
+}, { md: '# D\n\n' + TABLE + '\nOmega.\n' });
+check('D30 r4 the caption line sits equally far below every kind of figure', DESKTOP, async (page, d) => {
+  await wait(1000);
+  const gaps = await page.evaluate(() => [...document.querySelectorAll('.ed-cap-slot[data-kind=fig]')].map((slot) => {
+    const pic = [...slot.parentElement.querySelectorAll('svg, img')].filter((e) => !e.closest('button') && !e.parentElement.closest('svg') && e.getBoundingClientRect().height > 20).pop();
+    return Math.round(slot.getBoundingClientRect().top - pic.getBoundingClientRect().bottom);
+  }));
+  assert.strictEqual(gaps.length, 4, 'guard: four figures');
+  assert.ok(Math.max(...gaps) - Math.min(...gaps) <= 6, 'mermaid, dot, wavedrom, picture: ' + gaps.join(', ') + 'px');
+}, { md: '# D\n\n' + FENCE + 'mermaid\ngraph LR; A-->B\n' + FENCE + '\n\n' + FENCE + 'dot\ndigraph { a -> b }\n' + FENCE + '\n\n' + WAVE + '\n![](a.png)\n\nOmega.\n' });
 
 (async () => {
   const only = process.argv.slice(2).find((a) => !a.startsWith('-'));
