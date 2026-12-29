@@ -100,3 +100,4 @@ handed it. It passes every parameter on, the optional ones too, and must not be 
 | `find-bar.js` | 尋找與取代: the bar, its marks on the page, the replacing; the pure core is `lib/editor/find-md.js` |
 | `shortcut-sheet.js` | The keyboard shortcut sheet, and the page-wide chords (Ctrl+F / Ctrl+H, Ctrl+Alt+M, 「?」) |
 | `heading-tools.js` | 重新編號標題 in a heading's ⠿ menu, and the 複製此節 button beside a heading; the pure cores are `lib/editor/renumber.js` and `lib/section-copy.js` |
+| `outline.js` | The sidebar's outline: a row scrolls to its heading without taking the caret, and the list follows each render |
