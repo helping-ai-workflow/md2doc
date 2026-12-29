@@ -85,3 +85,13 @@ and the parity with the live drawing.
   `v3300 mermaid` checks in `editor-click`, `test/editor-render-perf.test.js` (`test:browser` and
   `test:browser:perf`: the spec commit's delta size, patch and key-to-drawn budget, and the 10-diagram full
   redraw drawing nothing in the page).
+
+**The reader page carries nothing it does not use** (`lib/reader-slim.js`, `slimReaderPage(` right after
+`applyReaderTheme(` in `renderMarkdown`; never for `opts.editMode`). The reader and the edit page share one
+stylesheet in the template, so the finished reader page loses the rules whose selector needs an `.ed-` class or a
+`data-ed-` attribute, the `ed-*` / `wave-*` colours no kept rule reads, the CSS comments and the whole-line `//`
+comments of its scripts. Measured on an empty document: 328,691 bytes before, 174,479 after; `docs/readme/demo.md`
+830,450 to 673,107. So a comment in the template or in `lib/theme/runtime.js` costs a reader nothing, a rule for the
+edit page must name an `.ed-` class or a `data-ed-` attribute, and a test that looks for an edit-page rule or a comment
+renders with `editMode: true`. `test/reader-slim.test.js`: the scripts minify to the same programs, every other rule
+is kept in order, and light, dark, phone and print are the same pixels.
