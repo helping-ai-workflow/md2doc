@@ -21319,3 +21319,22 @@ check('drag: a block dropped between an item and its children leaves them side b
   await dragBlock(page, 'Omega.', 'k2');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- two\n\nOmega.\n\n- k2\n  - deep\n- k3\n- three\n');
 }, { md: '# D\n\n- two\n  - k2\n    - deep\n  - k3\n- three\n\nOmega.\n' });
+// ⠿ 上移 / 下移 on one block of a selection moves the selection, whichever it is.
+const STRUCT_SET = '# D\n\nAlpha.\n\nBravo.\n\n- one\n  - kid\n\n  second\n- two\n\nOmega.\n';
+for (const [from, to, on, item, want] of [
+  ['Alpha.', 'Bravo.', 'Alpha.', '下移', '# D\n\n- one\n  - kid\n\n  second\n\nAlpha.\n\nBravo.\n\n- two\n\nOmega.\n'],
+  ['Alpha.', 'Bravo.', 'Bravo.', '下移', '# D\n\n- one\n  - kid\n\n  second\n\nAlpha.\n\nBravo.\n\n- two\n\nOmega.\n'],
+  ['Alpha.', 'Bravo.', 'Bravo.', '上移', 'Alpha.\n\nBravo.\n\n# D\n\n- one\n  - kid\n\n  second\n- two\n\nOmega.\n'],
+  ['one', 'two', 'two', '上移', '# D\n\nAlpha.\n\n- one\n  - kid\n\n  second\n- two\n\nBravo.\n\nOmega.\n'],
+  ['one', 'second', 'one', '下移', '# D\n\nAlpha.\n\nBravo.\n\n- two\n- one\n  - kid\n\n  second\n\nOmega.\n'],
+  ['Bravo.', 'one', 'Bravo.', '上移', '# D\n\nBravo.\n\n- one\n  - kid\n\n  second\n\nAlpha.\n\n- two\n\nOmega.\n'],
+]) {
+  check('structure: “' + from + '” to “' + to + '” selected, ⠿ ' + item + ' on “' + on + '”', DESKTOP, async (page, boot) => {
+    const n = await selectBlocks(page, from, to);
+    await gutterMenu(page, await blockByText(page, on), [item]);
+    assert.strictEqual(await noticeText(page), null);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    assert.ok(await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length) >= n, 'what moved stays selected');
+    await structUndone(page, boot, STRUCT_SET);
+  }, { md: STRUCT_SET });
+}
