@@ -450,4 +450,24 @@ eq(items(pm.htmlToMarkdown(GDOC + '<p><span>x</span></p><br><ul><li dir="ltr"><p
   ['header cells are bold already (Sheets)', '<table><tr><td style="font-weight:bold">N</td></tr><tr><td style="font-weight:bold">v</td></tr></table>', '| N |\n| --- |\n| **v** |'],
 ].forEach(([what, html, want]) => eq(pm.htmlToMarkdown(html), want, 'marks: ' + what));
 
+// --- what a cell shows, and what is only a number -----------------------------
+// Excel hides the part of a text that its column is too narrow for (from
+// knowledge, not captured); mso-hide is what a hidden text has.
+const CUT = '<table><tr><td>N</td></tr><tr><td>Quarterly rev<span style=\'display:none\'>enue total</span></td></tr></table>';
+eq(rowsOf(CUT), [['N'], ['Quarterly revenue total']], 'Excel: a text cut by a narrow column is whole');
+eq(pm.htmlTableGrid(CUT, (c) => c.textContent), [['N'], ['Quarterly revenue total']], 'the same into cells');
+eq(rowsOf('<table><tr><td>N</td></tr><tr><td>a<span style=\'display:none;mso-hide:all\'>secret</span></td></tr></table>'), [['N'], ['a']], 'hidden text in a cell stays out');
+eq(pm.htmlToMarkdown('<p>a<span style="display:none">secret</span></p>'), 'a', 'outside a table display:none is hidden');
+const wordCells = (cells) => '<table>' + cells.map((c) => '<tr><td>' + c + '</td><td><p class=MsoNormal>v</p></td></tr>').join('') + '</table>';
+eq(rowsOf(wordCells(['<p>No.</p>', wordItem(1, '1.', ''), wordItem(1, '2.', '')])), [['No.', 'v'], ['1\\.', 'v'], ['2\\.', 'v']].map((r) => [r[0].replace('\\', ''), r[1]]), 'Word: a numbered column keeps its numbers');
+eq(rowsOf(wordCells(['<p>x</p>', wordItem(1, '1.', 'one') + wordItem(1, '2.', 'two'), wordItem(1, 'l', 'dot')])).map((r) => r[0].replace(/\s+/g, ' ')), ['x', '1\\. one 2\\. two', '• dot'], 'Word: a list in a cell is text, its bullet a bullet');
+eq(items(pm.htmlToMarkdown(wordItem(1, '1.', 'a') + wordItem(1, '2.', '') + wordItem(1, '3.', 'c'))), ['1.  a', '2.', '3.  c'], 'Word: a paragraph that is only a number keeps it');
+{
+  let deep = 'x'; for (let i = 0; i < 1000; i++) deep = '<span style="font-weight:700">' + deep + '</span>';
+  const t = process.hrtime.bigint();
+  eq(pm.htmlToMarkdown('<p>' + deep + '</p>'), '**x**', '1000 spans deep');
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  ok(ms < 2000, '1000 spans deep took ' + ms + ' ms (it grew with the cube of the depth)');
+}
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');
