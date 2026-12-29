@@ -56,7 +56,7 @@
   "S2 T8: the conversion matrix is swept,": 158.3,
   "wysiwyg: Enter at the end of an edited paragraph commits it and opens an empty paragrap...": 1.6,
   "wysiwyg: bold shows <strong> while editing, Esc reverts exactly": 1.3,
-  "degrade block click->textarea: image paragraph opens raw-edit immediately on click": 1.2,
+  "degrade block: a click beside a picture selects it, MD 原始碼 opens the raw box": 1.2,
   "⠿ menu 轉換成: offered on heading and paragraph, Esc/outside-click close it,": 1.8,
   "wysiwyg: Shift+Enter inserts <br>, later Enter commits it": 1.6,
   "wysiwyg: a rich paste converts to markdown source, no live markup enters the DOM": 1.2,

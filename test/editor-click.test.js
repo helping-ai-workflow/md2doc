@@ -4718,6 +4718,372 @@ check('baseline paste: an armed plain paste ignores the html flavour', DESKTOP, 
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.PASTED&lt;b>RICH&lt;/b>TEXT\n\nOmega.\n');
 }, { md: BASE_MD });
 
+// What the programs below put in text/html, written from knowledge (not captured).
+const OFFICE_HTML = {
+  Excel: ['Name\tBits\r\nEN\t1\r\n', '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta name=Generator content="Microsoft Excel 15"><style>\r\n<!--table\r\n\t{mso-displayed-decimal-separator:"\\.";}\r\n-->\r\n</style></head><body><table><!--StartFragment--><tr><td>Name</td><td>Bits</td></tr><tr><td>EN</td><td>1</td></tr><!--EndFragment--></table></body></html>', '| Name | Bits |\n| --- | --- |\n| EN | 1 |'],
+  'Google Sheets': ['Name\tBits\nEN\t1', '<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #ccc;}--></style><table><tbody><tr><td>Name</td><td>Bits</td></tr><tr><td>EN</td><td>1</td></tr></tbody></table>', '| Name | Bits |\n| --- | --- |\n| EN | 1 |'],
+  Word: ['Text\r\n\r\nMore', '<html xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta name=Generator content="Microsoft Word 15"><style>\r\n<!--\r\n p.MsoNormal {margin:0cm;}\r\n-->\r\n</style></head><body><!--StartFragment--><p class=MsoNormal>Text<o:p></o:p></p><p class=MsoNormal>More<o:p></o:p></p><!--EndFragment--></body></html>', 'Text\n\nMore'],
+};
+for (const from of Object.keys(OFFICE_HTML)) {
+  check('paste html: a copy from ' + from + ' writes its content and no style sheet', DESKTOP, async (page, boot) => {
+    const [text, html, want] = OFFICE_HTML[from];
+    await focusSurface(page, 'Alpha.', 6);
+    await clipboardEvent(page, 'paste', text, html);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n' + want + '\n\nOmega.\n');
+  }, { md: BASE_MD });
+}
+
+const MERGED_HTML = '<table><tr><td>Reg</td><td>Field</td></tr><tr><td rowspan=2>CTRL</td><td>EN</td></tr><tr><td>MODE</td></tr></table>';
+check('paste html: values beside a cell merged over two rows stay in their own column', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await clipboardEvent(page, 'paste', 'Reg\tField\r\nCTRL\tEN\r\n\tMODE\r\n', MERGED_HTML);
+  assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), [['Reg', 'Field'], ['CTRL', 'EN'], ['', 'MODE']]);
+}, { md: BASE_MD });
+check('paste html: the same into a table\'s cells, with no tab-separated text beside it', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'a1', 0);
+  await clipboardEvent(page, 'paste', 'Reg Field CTRL EN MODE', MERGED_HTML);
+  assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), [['A', 'B'], ['Reg', 'Field'], ['CTRL', 'EN'], ['', 'MODE']]);
+}, { md: '# D\n\n| A | B |\n|---|---|\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |\n' });
+
+check('paste html: a copy from Google Docs is bold where its CSS says, with no ** around the whole', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6);
+  await clipboardEvent(page, 'paste', 'bold text\na\na1', '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:700">bold</span><span> text</span></p><ul><li dir="ltr"><p dir="ltr"><span>a</span></p></li><ul><li dir="ltr"><p dir="ltr"><span>a1</span></p></li></ul></ul></b>');
+  assert.deepStrictEqual((await commitAndRead(page, boot)).split('\n').filter((l) => l.trim()), ['# D', 'Alpha.', '**bold** text', '-   a', '    -   a1', 'Omega.']);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.includes('**')), false);
+}, { md: BASE_MD });
+
+// The keys after a paste of cells add to the last pasted cell; the paste is
+// one undo step.
+const CELLS_MD = '# D\n\n| A | B |\n|---|---|\n| a1 | b1 |\n| a2 | b2 |\n';
+const cellTexts = (page) => page.evaluate(() => [...document.querySelectorAll('.content table tr')].map((tr) => [...tr.cells].map((c) => c.textContent)));
+for (const [how, cell, before, text, html, want] of [
+  ['at the caret', 'a1', null, 'p\tq\nr\ts', null, [['A', 'B'], ['p', 'q'], ['r', 'sX']]],
+  ['from the heading row', 'A', null, 'p\tq\nr\ts', null, [['p', 'q'], ['r', 'sX'], ['a2', 'b2']]],
+  ['over a range of cells', 'a1', (page) => shiftClickCell(page, 'b2'), 'p\tq', null, [['A', 'B'], ['p', 'qX'], ['a2', 'b2']]],
+  ['that makes the table larger', 'b2', null, 'p\tq\nr\ts', null, [['A', 'B', ''], ['a1', 'b1', ''], ['a2', 'p', 'q'], ['', 'r', 'sX']]],
+  ['from a web page', 'a1', null, 'p q', '<table><tr><td>p</td><td><b>q</b></td></tr></table>', [['A', 'B'], ['p', 'qX'], ['a2', 'b2']]],
+]) {
+  check('paste cells: typing goes on after the last cell of a paste ' + how, DESKTOP, async (page, boot) => {
+    await focusSurface(page, cell, 1);
+    if (before) await before(page);
+    const was = await cellTexts(page);
+    await clipboardEvent(page, 'paste', text, html);
+    await page.keyboard.press('Control+z'); await settle(page);
+    assert.deepStrictEqual(await cellTexts(page), was, 'one Ctrl+Z takes the whole paste back');
+    await page.keyboard.press('Control+y'); await settle(page);
+    await page.keyboard.type('X');
+    assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), want);
+  }, { md: CELLS_MD });
+  check('paste cells: the same with no undo between, ' + how, DESKTOP, async (page, boot) => {
+    await focusSurface(page, cell, 1);
+    if (before) await before(page);
+    await clipboardEvent(page, 'paste', text, html);
+    await page.keyboard.type('X');
+    assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), want);
+  }, { md: CELLS_MD });
+}
+
+// A step of undo or redo inside a table puts the caret in the cell it changed.
+check('paste cells: Ctrl+Z in a table leaves the caret at what they changed', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'a1', 1);
+  await clipboardEvent(page, 'paste', 'XY');
+  await focusSurface(page, 'b1', 2);
+  await page.keyboard.press('Control+z'); await settle(page);
+  await page.keyboard.type('!');
+  assert.deepStrictEqual(mdTable(await commitAndRead(page, boot))[1], ['a!1', 'b1']);
+}, { md: CELLS_MD });
+for (const [what, text, md, want] of [
+  ['paragraph', 'Alpha beta.', '# D\n\nAlpha beta.\n', '# D\n\nAlphaX beta.\n'],
+  ['heading', 'Alpha beta.', '# D\n\n## Alpha beta.\n', '# D\n\n## AlphaX beta.\n'],
+  ['list item', 'Alpha beta.', '# D\n\n- Alpha beta.\n', '# D\n\n- AlphaX beta.\n'],
+]) {
+  check('caret after undo: Ctrl+Z of a paste in the middle of a ' + what + ' leaves it there', DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, 5);
+    await clipboardEvent(page, 'paste', 'PASTED');
+    await page.keyboard.press('Control+z'); await settle(page);
+    await page.keyboard.type('X');
+    assert.strictEqual(await commitAndRead(page, boot), want);
+  }, { md });
+}
+
+// The keys after an undo or a redo of the document land where it changed the
+// text, never nowhere: [what, markdown, the text pressed in, offset there, the
+// keys before the undo, the document after typing X following the undo, and
+// after typing X following an undo and a redo (null: only that X is there)].
+// The space an Enter between two words took is given back in front of the caret.
+const ENTER_KEY = async (page) => { await page.keyboard.press('Enter'); await renderIdle(page); };
+const HISTORY_CARETS = [
+  ['Enter at the end of a list item', '# D\n\n- one\n- two\n\nOmega.\n', 'two', 3, ENTER_KEY, '- twoX\n', null],
+  ['Enter in the middle of a list item', '# D\n\n- one\n- two\n\nOmega.\n', 'two', 1, ENTER_KEY, '- tXwo\n', '- t\n- Xwo\n'],
+  ['Enter at the start of a list item', '# D\n\n- one\n- two\n\nOmega.\n', 'two', 0, ENTER_KEY, null, null],
+  ['Enter in a nested list item', '# D\n\n- one\n  - two\n\nOmega.\n', 'two', 1, ENTER_KEY, 'tXwo\n', null],
+  ['Enter in the middle of a paragraph', '# D\n\nAlpha beta.\n\nOmega.\n', 'Alpha beta.', 5, ENTER_KEY, '\nAlpha Xbeta.\n', null],
+  ['Enter in the middle of a heading', '# D\n\n## Alpha beta\n\nOmega.\n', 'Alpha beta', 5, ENTER_KEY, '## Alpha Xbeta\n', null],
+  ['Backspace that joins two paragraphs', '# D\n\nAlpha.\n\nOmega.\n', 'Omega.', 0, async (page) => { await page.keyboard.press('Backspace'); await renderIdle(page); }, null, null],
+  ['Backspace that joins two list items', '# D\n\n- one\n- two\n', 'two', 0, async (page) => { await page.keyboard.press('Backspace'); await renderIdle(page); }, null, null],
+  ['Tab on a list item', '# D\n\n- one\n- two\n', 'two', 2, async (page) => { await page.keyboard.press('Tab'); await renderIdle(page); }, null, null],
+  ['the # shortcut', '# D\n\nAlpha.\n\nOmega.\n', 'Alpha.', 0, async (page) => { await page.keyboard.type('## '); await renderIdle(page); }, null, null],
+  ['typing, saved, in a list item', '# D\n\n- one\n- two\n', 'one', 3, async (page, boot) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, '# D\n\n- oneX\n- two\n', '# D\n\n- oneZX\n- two\n'],
+  ['typing, saved, in a table cell', '# D\n\n| A | B |\n|---|---|\n| a1 | b1 |\n| a2 | b2 |\n', 'b1', 1, async (page) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, 'bX1', 'bZX1'],
+  ['typing, saved, in a quote', '# D\n\n> Quoted **text** here\n', 'Quoted text here', 9, async (page) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, '**teXxt**', null],
+  ['typing, saved, after bold text', '# D\n\nAlpha **beta** gamma.\n', 'Alpha beta gamma.', 13, async (page) => { await page.keyboard.type('Z'); await page.keyboard.press('Control+s'); await renderIdle(page); }, '# D\n\nAlpha **beta** gaXmma.\n', '# D\n\nAlpha **beta** gaZXmma.\n'],
+];
+for (const [what, md, text, offset, gesture, undone, redone] of HISTORY_CARETS) {
+  for (const redo of [false, true]) {
+    check('caret after ' + (redo ? 'redo' : 'undo') + ': ' + what, DESKTOP, async (page, boot) => {
+      await focusSurface(page, text, offset);
+      await gesture(page, boot);
+      await page.keyboard.press('Control+z'); await renderIdle(page);
+      if (redo) { await page.keyboard.press('Control+y'); await renderIdle(page); }
+      await page.keyboard.type('X'); await settle(page);
+      const got = await commitAndRead(page, boot);
+      const want = redo ? redone : undone;
+      assert.strictEqual(got.split('X').length, 2, 'the key after it was typed once: ' + JSON.stringify(got));
+      if (want) assert.ok(got.includes(want), 'want ' + JSON.stringify(want) + ', got ' + JSON.stringify(got));
+    }, { md });
+  }
+}
+
+// The keys after a paste of blocks go on after the last of them; an undo takes
+// the paste back in one step: [what, markdown, the text pressed in, plain text,
+// html, the document with X typed after the paste].
+const TWO_P = ['one\n\ntwo', '<p>one</p><p>two</p>'];
+const PASTE_CARETS = [
+  ['two paragraphs in a paragraph', BASE_MD, 'Alpha.', ...TWO_P, 'Alpha.\n\none\n\ntwoX\n\nOmega.\n'],
+  ['two paragraphs in a heading', BASE_MD, 'D', ...TWO_P, '# D\n\none\n\ntwoX\n\nAlpha.\n'],
+  ['two paragraphs in a list item', '# D\n\n- one item\n- last item\n\nOmega.\n', 'last item', ...TWO_P, 'one\n\ntwoX\n\nOmega.\n'],
+  ['two paragraphs in the last block', BASE_MD, 'Omega.', ...TWO_P, 'Omega.\n\none\n\ntwoX\n'],
+  ['blocks of Markdown text', BASE_MD, 'Alpha.', '# one\n\n- a\n\n**two**', null, ['a\n\n**two**X\n\nOmega.\n', 'a\n\n**twoX**\n\nOmega.\n']],
+  ['a list', BASE_MD, 'Alpha.', 'a\nb', '<ul><li>a</li><li>b</li></ul>', 'bX\n\nOmega.\n'],
+  ['a list in a list', '# D\n\n- one item\n- last item\n\nOmega.\n', 'one item', 'a\nb', '<ul><li>a</li><li>b</li></ul>', 'bX\n- last item\n'],
+  ['a heading', BASE_MD, 'Alpha.', 'h', '<h2>h</h2>', '## hX\n\nOmega.\n'],
+  ['a quote', BASE_MD, 'Alpha.', 'q\n\nr', '<blockquote><p>q</p><p>r</p></blockquote>', '> rX\n\nOmega.\n'],
+  ['a table', BASE_MD, 'Alpha.', 'a b', '<table><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>', '| c | dX |'],
+  ['a code block', BASE_MD, 'Alpha.', 'x = 1', '<pre><code>x = 1\ny = 2</code></pre>', 'x = 1\ny = 2X\n```\n\nOmega.\n'],
+  ['a divider', BASE_MD, 'Alpha.', 'one', '<p>one</p><hr>', ['* * *\n\nX\n\nOmega.\n', '---\n\nX\n\nOmega.\n']],
+  ['a picture', BASE_MD, 'Alpha.', 'one', '<p>one</p><p><img src="https://example.invalid/a.png"></p>', '![](https://example.invalid/a.png)\n\nX\n\nOmega.\n'],
+];
+for (const [what, md, text, plain, html, want] of PASTE_CARETS) {
+  for (const typedBefore of [false, true]) {
+    check('caret after a paste: ' + what + (typedBefore ? ', with typing just before it' : ''), DESKTOP, async (page, boot) => {
+      await focusSurface(page, text, text.length);
+      if (typedBefore) await page.keyboard.type('z');
+      await clipboardEvent(page, 'paste', plain, html); await renderIdle(page);
+      await page.keyboard.type('X'); await settle(page);
+      const got = await commitAndRead(page, boot);
+      assert.ok([].concat(want).some((w) => got.replace('z', '').includes(w)), 'want ' + JSON.stringify(want) + ', got ' + JSON.stringify(got));
+    }, { md });
+  }
+  check('caret after a paste: one Ctrl+Z takes it back and typing goes on, ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, text.length);
+    await clipboardEvent(page, 'paste', plain, html); await renderIdle(page);
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    assert.strictEqual(await commitAndRead(page, boot), md);
+    await focusSurface(page, text, text.length);
+    await clipboardEvent(page, 'paste', plain, html); await renderIdle(page);
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    await page.keyboard.type('X'); await settle(page);
+    assert.strictEqual((await commitAndRead(page, boot)).replace('X', ''), md);
+    assert.strictEqual((await commitAndRead(page, boot)).split('X').length, 2, 'the key was typed');
+  }, { md });
+}
+
+// Ctrl+Z in a code block a gesture has just made goes on past the code's own
+// history to the gesture itself; in one opened by a click it never does (the
+// code-edit checks above).
+async function menuConvert(page, text) {
+  await gutterMenu(page, await blockByText(page, text), ['轉換成', '程式碼']); await renderIdle(page);
+}
+const MADE_CODE = [
+  ['three backquotes', BASE_MD, async (page) => { await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('```'); await page.keyboard.press('Enter'); await renderIdle(page); }],
+  ['"/" 程式碼', BASE_MD, async (page) => { await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('/code'); await settle(page); await page.keyboard.press('Enter'); await renderIdle(page); }],
+  ['轉換成 程式碼 on a paragraph', BASE_MD, (page) => menuConvert(page, 'Alpha.')],
+  ['轉換成 程式碼 on a heading', '# D\n\n## Alpha.\n\nOmega.\n', (page) => menuConvert(page, 'Alpha.')],
+  ['a paste of code', BASE_MD, async (page) => { await focusSurface(page, 'Alpha.', 6); await clipboardEvent(page, 'paste', 'x = 1', '<pre><code>x = 1\ny = 2</code></pre>'); await renderIdle(page); }],
+];
+const pressTimes = async (page, key, n) => { for (let i = 0; i < n; i++) { await page.keyboard.press(key); await renderIdle(page); } };
+const hasCode = (page) => page.evaluate(() => !!document.querySelector('.content .ed-block[data-block-type="code"]'));
+for (const [what, md, make] of MADE_CODE) {
+  check('undo a new code block: ' + what + ', at once', DESKTOP, async (page, boot) => {
+    await make(page);
+    assert.strictEqual(await hasCode(page), true, 'precondition: the block is there');
+    await pressTimes(page, 'Control+z', 3);
+    assert.strictEqual(await commitAndRead(page, boot), md);
+  }, { md });
+  for (const saved of [false, true]) {
+    check('undo a new code block: ' + what + ', after typing in it' + (saved ? ' and Ctrl+S' : ''), DESKTOP, async (page, boot) => {
+      await make(page);
+      await page.keyboard.type('zq'); await settle(page);
+      if (saved) { await page.keyboard.press('Control+s'); await renderIdle(page); }
+      await page.keyboard.press('Control+z'); await settle(page);
+      assert.strictEqual(await hasCode(page), true, 'the first one takes the typing back');
+      await pressTimes(page, 'Control+z', 3);
+      assert.strictEqual(await commitAndRead(page, boot), md);
+    }, { md });
+  }
+}
+check('undo a new code block: one Ctrl+Z after a conversion gives the paragraph back with the caret in it, Ctrl+Y the code', DESKTOP, async (page, boot) => {
+  await menuConvert(page, 'Alpha.');
+  await pressTimes(page, 'Control+z', 1);
+  assert.strictEqual(await hasCode(page), false);
+  await pressTimes(page, 'Control+y', 1);
+  assert.strictEqual(await hasCode(page), true);
+  await pressTimes(page, 'Control+z', 1);
+  await page.keyboard.type('X'); await settle(page);
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.X\n\nOmega.\n');
+}, { md: BASE_MD });
+check('undo a new code block: the toolbar\'s 復原 does the same', DESKTOP, async (page, boot) => {
+  await menuConvert(page, 'Alpha.');
+  await page.click('.ed-toolbar [data-tb="undo"], .ed-toolbar [aria-label^="復原"]'); await renderIdle(page);
+  assert.strictEqual(await commitAndRead(page, boot), BASE_MD);
+}, { md: BASE_MD });
+
+// The general rule: after any gesture made with the caret in the text, the
+// caret is somewhere in the text and the next key is typed there, once, with
+// nothing else lost. Every row of GESTURES is made in every place it applies to.
+const PLACES = {
+  paragraph: ['# D\n\nAlpha.\n\nwork here\n\nOmega.\n', 'work here'],
+  heading: ['# D\n\nAlpha.\n\n## work here\n\nOmega.\n', 'work here'],
+  'list item': ['# D\n\n- Alpha.\n- work here\n- Omega.\n', 'work here'],
+  'nested item': ['# D\n\n- Alpha.\n  - inner\n  - work here\n- Omega.\n', 'work here'],
+  'to-do item': ['# D\n\n- [ ] Alpha.\n- [ ] work here\n- [ ] Omega.\n', 'work here'],
+  quote: ['# D\n\nAlpha.\n\n> work here\n\nOmega.\n', 'work here'],
+  cell: ['# D\n\nAlpha.\n\n| A | B |\n|---|---|\n| work here | b1 |\n| a2 | b2 |\n\nOmega.\n', 'work here'],
+};
+const press = (...keys) => async (page) => { for (const k of keys) { await page.keyboard.press(k); await renderIdle(page); } };
+const GESTURES = {
+  'Enter at the end': [9, press('Enter')],
+  'Enter in the middle': [4, press('Enter')],
+  'Enter at the start': [0, press('Enter')],
+  'Enter twice': [9, press('Enter', 'Enter')],
+  'Shift+Enter': [4, press('Shift+Enter')],
+  'Backspace at the start': [0, press('Backspace')],
+  'Delete at the end': [9, press('Delete')],
+  Tab: [4, press('Tab')],
+  'Shift+Tab': [4, press('Shift+Tab')],
+  'Ctrl+S': [4, press('Control+s')],
+  'Ctrl+B on a word': [4, press('Shift+Control+ArrowLeft', 'Control+b', 'ArrowRight')],
+  'a paste of a word': [4, async (page) => { await clipboardEvent(page, 'paste', 'w', '<b>w</b>'); await renderIdle(page); }],
+  'a paste of two paragraphs': [9, async (page) => { await clipboardEvent(page, 'paste', 'p\n\nq', '<p>p</p><p>q</p>'); await renderIdle(page); }],
+  'a paste of cells': [9, async (page) => { await clipboardEvent(page, 'paste', 'p\tq', null); await renderIdle(page); }],
+  'Ctrl+Alt+1': [4, press('Control+Alt+1')],
+  'Ctrl+D': [4, press('Control+d')],
+  'Alt+Shift+ArrowUp': [4, press('Alt+Shift+ArrowUp')],
+};
+for (const place of Object.keys(PLACES)) {
+  for (const gesture of Object.keys(GESTURES)) {
+    check('caret after every gesture: ' + gesture + ' in a ' + place, DESKTOP, async (page, boot) => {
+      await focusSurface(page, PLACES[place][1], GESTURES[gesture][0]);
+      await GESTURES[gesture][1](page);
+      await page.keyboard.type('@'); await settle(page);
+      const shown = await page.evaluate(() => document.querySelector('.content').textContent);
+      assert.strictEqual(shown.split('@').length, 2, 'the next key is typed: ' + shown.replace(/\s+/g, ' '));
+      await press('Control+z', 'Control+z')(page);
+      await page.keyboard.type('#'); await settle(page);
+      const got = await saveAndRead(page, boot);
+      assert.strictEqual(got.replace(/^#+ /gm, '').split('#').length, 2, 'the key after two undos is typed: ' + JSON.stringify(got));
+      const words = got.replace(/<br>|[^A-Za-z]/g, '');
+      for (const w of ['Alpha', 'work', 'here', 'Omega']) assert.ok(words.includes(w), w + ' is still there: ' + JSON.stringify(got));
+    }, { md: PLACES[place][0] });
+  }
+}
+
+// A press beside a picture, or on a divider, selects the block; its source is
+// on ⠿ → MD 原始碼 only.
+const PRESS_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const PRESS_DRAWIO = Buffer.from('<mxfile><diagram id="a" name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Hi" vertex="1" parent="1"><mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>').toString('base64');
+for (const [what, src] of [['a picture', '![](a.png)'], ['a picture with a caption', '![](a.png "Cap")'], ['a draw.io drawing', '![](d.drawio)'], ['a divider', '---']]) {
+  check('press beside: the empty space at either side of ' + what + ' selects the block', DESKTOP, async (page, boot) => {
+    const state = () => page.evaluate(() => ({ raw: document.querySelectorAll('textarea.ed-raw').length,
+      selected: [...document.querySelectorAll('.content .ed-block')].map((b, i) => (b.classList.contains('ed-selected') ? i : -1)).filter((i) => i >= 0) }));
+    for (const side of ['left', 'right']) {
+      await focusSurface(page, 'Alpha.', 6);
+      if (side === 'left') await page.keyboard.type('x'); // what is being typed is kept, and the press still counts
+      const b = await (await page.$$('.content .ed-block'))[2].boundingBox();
+      await page.mouse.click(side === 'left' ? b.x + 12 : b.x + b.width - 12, b.y + b.height / 2); await renderIdle(page);
+      assert.deepStrictEqual(await until(state, (s) => s.raw || s.selected.length), { raw: 0, selected: [2] }, side);
+      if (side === 'left') { await focusSurface(page, 'Alpha.x', 7); await page.keyboard.press('Backspace'); }
+    }
+    await page.keyboard.press('Delete'); await renderIdle(page);
+    assert.strictEqual(await commitAndRead(page, boot), BASE_MD);
+  }, { md: '# D\n\nAlpha.\n\n' + src + '\n\nOmega.\n', assets: { 'a.png': PRESS_PNG, 'd.drawio': PRESS_DRAWIO } });
+}
+
+// A file that starts with a UTF-8 byte order mark reads as one without it, and a
+// save keeps the mark and the line ends.
+for (const [what, text, first] of [
+  ['a heading', '# D\n\nAlpha.\n', ['heading', 'D']],
+  ['a heading, CRLF', '# D\r\n\r\nAlpha.\r\n', ['heading', 'D']],
+  ['front matter', '---\ntitle: T\n---\n\n# D\n\nAlpha.\n', null],
+  ['a list', '- D\n\nAlpha.\n', ['li', 'D']],
+]) {
+  check('byte order mark: a file that starts with ' + what, DESKTOP, async (page, boot) => {
+    const plain = await page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].map((b) => [b.getAttribute('data-block-type'), b.textContent.trim()]));
+    if (first) assert.deepStrictEqual(plain[0], first);
+    else assert.ok(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-fm]')), 'the front matter is drawn as one');
+    assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.includes('\uFEFF')), false);
+    await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
+    for (const again of ['', 'Y']) { // the second save goes against the first one's bytes
+      if (again) await page.keyboard.type(again);
+      await page.keyboard.press('Control+s'); await renderIdle(page);
+      assert.strictEqual(await saveStateUntil(page, 'clean'), 'clean');
+      assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '\uFEFF' + text.replace('Alpha.', 'Alpha.X' + again));
+    }
+  }, { md: '\uFEFF' + text });
+}
+
+// A paste that is still being written (a picture's upload, the render) does not
+// take the caret back from where the writer has gone meanwhile.
+const HOLD_MD = '# D\n\nalpha\n\nbravo\n\ngamma\n';
+const pastePicture = (page) => page.evaluate((b64) => {
+  const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const dt = new DataTransfer(); dt.items.add(new File([u], 'dot.png', { type: 'image/png' }));
+  document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+}, PNG_1PX);
+const HOLD_WAITS = {
+  'a picture': ['**/api/asset', pastePicture, '![]'],
+  'two paragraphs': ['**/api/render', (page) => page.evaluate(() => {
+    const dt = new DataTransfer(); dt.setData('text/plain', 'one\n\ntwo'); dt.setData('text/html', '<p>one</p><p>two</p>');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }), 'two'],
+};
+const HOLD_GOES = {
+  'the find bar': [async (page) => { await page.keyboard.press('Control+f'); await page.keyboard.type('be'); }, 'ta',
+    async (page, disk) => { assert.strictEqual(await page.inputValue('.ed-find-input'), 'beta'); assert.ok(!/ta/.test(disk), disk); }],
+  'another paragraph by a click': [async (page) => { await page.click('.content .ed-block:last-child > *'); await page.keyboard.press('End'); await page.keyboard.type('X'); }, 'YZ',
+    async (page, disk) => assert.ok(/\ngammaXYZ\n$/.test(disk) && !/^YZ|(two|\))YZ/m.test(disk), disk)],
+  'another paragraph by the arrow keys': [async (page) => { await press('ArrowDown', 'ArrowDown', 'End')(page); await page.keyboard.type('X'); }, 'YZ',
+    async (page, disk) => assert.ok(/\ngammaXYZ\n$/.test(disk) && !/^YZ|(two|\))YZ/m.test(disk), disk)],
+  'nowhere': [async () => {}, 'YZ', async (page, disk) => assert.ok(/(\.png\)\n\nYZ|\ntwoYZ)\n\nbravo\n/.test(disk), disk)],
+  'nowhere, typing on': [async (page) => { await page.keyboard.type('X'); }, 'YZ', async (page, disk) => assert.ok(/YZ/.test(disk), disk)],
+};
+for (const what of Object.keys(HOLD_WAITS)) {
+  for (const inEmpty of [false, true]) {
+    for (const goes of Object.keys(HOLD_GOES)) {
+      check('paste under way: ' + what + (inEmpty ? ' into an empty line' : '') + ', the writer goes to ' + goes, DESKTOP, async (page, boot) => {
+        const [url, paste, shows] = HOLD_WAITS[what];
+        await focusSurface(page, 'alpha', 5);
+        if (inEmpty) await press('Enter')(page);
+        let release; const held = new Promise((r) => { release = r; }); let asked;
+        const reached = new Promise((r) => { asked = r; });
+        await page.route(url, async (route) => { asked(); await held; await route.continue(); });
+        await routeLive(page, 'paste under way');
+        await paste(page); await reached;
+        // The arrow keys wait for no render here: it is the one held back.
+        if (goes.includes('arrow') && url.includes('render')) { await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('End'); await page.keyboard.type('X'); } else await HOLD_GOES[goes][0](page);
+        release();
+        await until(() => page.evaluate((t) => (t === '![]' ? !!document.querySelector('.content img') : document.querySelector('.content').textContent.includes(t)), shows), (v) => v);
+        await settle(page);
+        await page.keyboard.type(HOLD_GOES[goes][1]);
+        const typed = await page.evaluate(() => (document.querySelector('.ed-find-input') || {}).value);
+        const disk = await saveAndRead(page, boot);
+        assert.ok(disk.includes(shows), disk);
+        await HOLD_GOES[goes][2](page, disk, typed);
+      }, { md: HOLD_MD });
+    }
+  }
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
@@ -5877,15 +6243,23 @@ check('toolbar-transient: 清單 on an empty one right below a list continues th
   await page.keyboard.type('Two');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n- One\n- Two\n\nOmega.\n');
 }, { md: BASE_MD });
+// The picture took the empty paragraph's place; typing goes on in a new empty one
+// below it, which is not written until it has text.
+const pictureThenTyping = async (page, boot) => {
+  const drawn = () => page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].slice(1).map((b) => (b.querySelector('img') ? 'img' : b.textContent.trim())));
+  assert.deepStrictEqual(await until(drawn, (d) => d.length === 4), ['Alpha.', 'img', '', 'Omega.']);
+  const disk = await saveAndRead(page, boot);
+  assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(disk), 'file: ' + JSON.stringify(disk));
+  await page.keyboard.type('X');
+  assert.ok(/\.png\)\n\nX\n\nOmega\.\n$/.test(await commitAndRead(page, boot)), 'the next key is typed below the picture');
+};
 check('toolbar-transient: 圖片 on an empty one replaces it with the picked image', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-ed-tb="image"]')]);
   // MIGRATED by v3.15.0 T10 (R41): setFiles + renderIdle -> pickImage(), which
   // also waits for the /api/asset upload renderIdle does not count.
   await pickImage(page, chooser);
-  assert.strictEqual(await transientCount(page), 0);
-  const disk = await saveAndRead(page, boot);
-  assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(disk), 'file: ' + JSON.stringify(disk));
+  await pictureThenTyping(page, boot);
 }, { md: BASE_MD });
 check('empty-doc: the code button inserts a fenced block at the top', DESKTOP, async (page, boot) => {
   await tb(page, 'code');
@@ -6830,8 +7204,7 @@ check('plus: 圖片 from the menu replaces the empty paragraph with the picked i
   await page.keyboard.press('Enter');
   const chooser = await chooserP;
   await pickImage(page, chooser);
-  assert.strictEqual(await transientCount(page), 0);
-  assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(await saveAndRead(page, boot)));
+  await pictureThenTyping(page, boot);
 }, { md: BASE_MD });
 check('plus: on an empty paragraph 引用 / 編號 / 核取 are enabled and insert their block', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -6882,6 +7255,15 @@ check('slash: a real paragraph emptied to "/圖片" becomes the picked image', D
   assert.ok(/^# D\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(await saveAndRead(page, boot)), 'the paragraph became the image');
   await tb(page, 'undo');
   assert.strictEqual(await saveAndRead(page, boot), BASE_MD, 'one undo step back to the original paragraph');
+}, { md: BASE_MD });
+check('slash: after "/圖片" in a real paragraph the next key is typed below the picture', DESKTOP, async (page, boot) => {
+  const chooserP = page.waitForEvent('filechooser');
+  await emptyAlphaTo(page, '/圖片'); await slashMenu(page);
+  await page.keyboard.press('Enter');
+  await pickImage(page, await chooserP);
+  await until(() => transientCount(page), (n) => n === 1);
+  await page.keyboard.type('X');
+  assert.ok(/^# D\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nX\n\nOmega\.\n$/.test(await commitAndRead(page, boot)));
 }, { md: BASE_MD });
 check('slash: a mouse pick of 文字 in a real paragraph does what Enter does', DESKTOP, async (page) => {
   await emptyAlphaTo(page, '/');
@@ -11417,6 +11799,7 @@ check('v3173 B3: a second Enter after the failed one: two Enters, two empty line
   await page.keyboard.type('X');
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.waitForFunction(() => !document.querySelector('[data-ed-transient]'), null, { timeout: 5000 }).catch(() => {});
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
     { list: ['heading:D', 'paragraph:Alpha.X', 'paragraph:', 'paragraph:', 'paragraph:Omega.'], caret: { text: '', offset: 0, transient: false } });
   await page.keyboard.type('x');
@@ -15976,7 +16359,7 @@ for (const [cell, kind] of [['A', 'the first header cell'], ['a1', 'a body cell'
     ['the ＋ row bar', async (p) => { await hoverFirstBodyCell(p); await clickAddBar(p, 'row'); }, (t) => [['A', 'B'], ['a1', 'b1'], ['a2', 'b2'], ['T', '']]],
     ['the ＋ column bar', async (p) => { await hoverFirstBodyCell(p); await clickAddBar(p, 'col'); }, (t) => [['A', 'B', 'T'], ['a1', 'b1', ''], ['a2', 'b2', '']]],
     ['下方插入列', (p) => tableMenu(p, 'row', p.locator('.ed-block[data-block-type="table"] tbody tr').first(), '下方插入列'),
-      (t) => [['A', 'B'], ['a1', 'b1'], ['', ''], ['a2', 'b2']].map((r) => r.map((c) => (c === t ? t + 'T' : c)))],
+      () => [['A', 'B'], ['a1', 'b1'], ['T', ''], ['a2', 'b2']]],
   ]) {
     check('v3181 K13: ' + what + ' with ' + kind + ' focused after Ctrl+S works, and typing goes on where it does in an open edit', DESKTOP, async (page, boot) => {
       await v3181Focus(page, cell, 'Ctrl+S');
@@ -17174,7 +17557,7 @@ check('v3186 K29 guard: a paragraph made of one typed space keeps it as U+00A0',
 // 8e7353b, both engines.
 for (const [what, src, to] of [
   ['a double-quoted title', 'a [t](u "ti") b', 'a [t](u "ti") bx'],
-  ['a single-quoted title (written in double quotes)', "a [t](u 'ti') b", 'a [t](u "ti") bx'],
+  ['a single-quoted title', "a [t](u 'ti') b", "a [t](u 'ti') bx"],
   ['a title holding a double quote', 'a [t](u "say \\"hi\\"") b', 'a [t](u "say \\"hi\\"") bx'],
   ['a title on an empty destination', 'a [t](<> "ti") b', 'a [t](<> "ti") bx'],
 ]) {
@@ -17564,18 +17947,18 @@ for (const [what, text, at] of [['in a paragraph', 'ab cd', 5], ['in a list item
 // Typing or deleting a character right beside a U+00A0 of the source (written
 // `&nbsp;` or as the character) made the engines turn it into a space, and the
 // file lost it: `Alpha&nbsp;one`, X typed after Alpha, saved `AlphaX one`.
-// Measured on 8224b5d, both engines, every row below. The block's own
-// serialization writes the character for the entity, which renders the same.
+// Measured on 8224b5d, both engines, every row below. It is
+// written back the way the source spells it.
 const NB = '\u00a0';
 for (const [what, md, text, at, keys, to] of [
-  ['typing right before it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX' + NB + 'one.'],
-  ['typing right after it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 6, ['X'], 'Alpha' + NB + 'Xone.'],
+  ['typing right before it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX&nbsp;one.'],
+  ['typing right after it', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 6, ['X'], 'Alpha&nbsp;Xone.'],
   ['typing a character and deleting it again', 'Alpha&nbsp;one.', 'Alpha' + NB + 'one.', 5, ['X', 'Backspace'], 'Alpha&nbsp;one.'],
-  ['Backspace right before it', 'AlphaZ&nbsp;one.', 'AlphaZ' + NB + 'one.', 6, ['Backspace'], 'Alpha' + NB + 'one.'],
-  ['Delete right after it', 'Alpha&nbsp;Zone.', 'Alpha' + NB + 'Zone.', 6, ['Delete'], 'Alpha' + NB + 'one.'],
+  ['Backspace right before it', 'AlphaZ&nbsp;one.', 'AlphaZ' + NB + 'one.', 6, ['Backspace'], 'Alpha&nbsp;one.'],
+  ['Delete right after it', 'Alpha&nbsp;Zone.', 'Alpha' + NB + 'Zone.', 6, ['Delete'], 'Alpha&nbsp;one.'],
   ['typing beside the character itself', 'Alpha' + NB + 'one.', 'Alpha' + NB + 'one.', 5, ['X'], 'AlphaX' + NB + 'one.'],
-  ['typing beside it in a list item', '- x&nbsp;y more', 'x' + NB + 'y more', 1, ['Q'], '- xQ' + NB + 'y more'],
-  ['typing beside it in a table cell', '| a | b |\n|---|---|\n| x&nbsp;y | z |', 'x' + NB + 'y', 1, ['Q'], '| a | b |\n|---|---|\n| xQ' + NB + 'y | z |'],
+  ['typing beside it in a list item', '- x&nbsp;y more', 'x' + NB + 'y more', 1, ['Q'], '- xQ&nbsp;y more'],
+  ['typing beside it in a table cell', '| a | b |\n|---|---|\n| x&nbsp;y | z |', 'x' + NB + 'y', 1, ['Q'], '| a | b |\n|---|---|\n| xQ&nbsp;y | z |'],
   // A space the user types is still written as a space (K19 / K32 / K35).
   ['and a typed space before a typed character stays a space', 'Alpha one.', 'Alpha one.', 10, ['Space', 'x', 'Backspace', 'y'], 'Alpha one. y'],
 ]) {
@@ -17617,7 +18000,7 @@ for (const [what, md, text, at, keys, to] of [
 }
 // The same through an IME composition, which reaches the text at
 // compositionend (Chromium only: the composition is driven through CDP).
-for (const [what, at, to] of [['before', 5, 'Alpha你' + NB + 'one.'], ['after', 6, 'Alpha' + NB + '你one.']]) {
+for (const [what, at, to] of [['before', 5, 'Alpha你&nbsp;one.'], ['after', 6, 'Alpha&nbsp;你one.']]) {
   check('v31813 K40: a source non-breaking space is kept by an IME character composed right ' + what + ' it', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'Alpha' + NB + 'one.', at);
     const cdp = await page.context().newCDPSession(page);
@@ -19768,16 +20151,26 @@ check('v3290 inline math: a press on the formula opens its LaTeX under it; typin
   await page.keyboard.type('Z');
   assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W_{bus}$ Z 為寬度。\n\nOmega.\n', 'the caret was right after the formula; a space keeps it a formula');
 }, { md: V3280_MATH });
-check('v3290 inline math: LaTeX that does not parse says so in red and keeps the last good drawing', DESKTOP, async (page, boot) => {
+check('v3290 inline math: LaTeX that does not parse says so in red and is written as typed', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await wait(300);
   await page.keyboard.type('^{2}}'); await quiet(page);
   const pop = await v3290Pop(page);
   assert.ok(/^LaTeX 有誤：/.test(pop.err), pop.err);
   assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-math-err')).color), 'rgb(207, 34, 46)');
-  assert.strictEqual((await v3290ChipState(page)).raw, '$W^{2}$', 'the last good source');
+  assert.strictEqual((await v3290ChipState(page)).raw, '$W^{2}}$', 'the source is what was typed');
+  assert.ok(await page.evaluate(() => !document.querySelector('.ed-math .katex-error')), 'the last good drawing while the field is open');
   await page.keyboard.press('Escape'); await quiet(page);
   assert.strictEqual(await v3290Pop(page), null);
-  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W^{2}$ 為寬度。\n\nOmega.\n');
+  const red = () => page.evaluate(() => (document.querySelector('.ed-math .katex-error') || {}).textContent);
+  assert.strictEqual(await red(), 'W^{2}}', 'left wrong, it has the look of a wrong formula');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W^{2}}$ 為寬度。\n\nOmega.\n');
+  assert.strictEqual(await red(), 'W^{2}}', 'and keeps it after the save');
+  await v3290Chip(page).click(); await quiet(page);
+  await page.keyboard.press('End'); await page.keyboard.press('Backspace'); await page.keyboard.press('Enter');
+  assert.strictEqual(await commitAndRead(page, boot), '# Doc\n\n其中 $W^{2}$ 為寬度。\n\nOmega.\n', 'pressed again, it is put right in place');
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_MATH, 'each edit is one undo step');
 }, { md: V3280_MATH });
 check('v3290 inline math: a press elsewhere closes the field and writes it; one Ctrl+Z takes it back', DESKTOP, async (page, boot) => {
   await v3290Chip(page).click(); await wait(300);
@@ -19876,7 +20269,7 @@ check('v3290 block math: a press opens the LaTeX under the formula, which redraw
   assert.strictEqual((await v3290Block(page)).open, false);
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + c\n$$\n\nOmega.\n');
 }, { md: V3280_BLOCK });
-check('v3290 block math: LaTeX that does not parse keeps the last good formula, red, and that is what is written', DESKTOP, async (page, boot) => {
+check('v3290 block math: LaTeX that does not parse keeps the last good drawing, red, and is written as typed', DESKTOP, async (page, boot) => {
   await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
   await page.keyboard.type(' + \\frac{'); await quiet(page);
   const st = await v3290Block(page);
@@ -19884,7 +20277,13 @@ check('v3290 block math: LaTeX that does not parse keeps the last good formula, 
   // ' + \\' to ' + \\frac{' never parse: ' + ' is the last good LaTeX.
   assert.strictEqual(st.tex, 'R = \\frac{a}{b} + ', 'the last good drawing');
   await page.keyboard.press('Control+Enter'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \n$$\n\nOmega.\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \\frac{\n$$\n\nOmega.\n');
+  await page.locator('.ed-block[data-block-type="blockKatex"] .katex-error').click(); await v3290Opened(page);
+  await page.keyboard.type('c}{d}'); await page.keyboard.press('Escape'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n$$\nR = \\frac{a}{b} + \\frac{c}{d}\n$$\n\nOmega.\n', 'put right in place');
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3280_BLOCK, 'each edit is one undo step');
 }, { md: V3280_BLOCK });
 check('v3290 block math: a press elsewhere writes it; one Ctrl+Z takes it back; a press inside keeps it open', DESKTOP, async (page, boot) => {
   await page.locator('.ed-block[data-block-type="blockKatex"] .katex-display').click(); await v3290Opened(page);
@@ -21498,3 +21897,289 @@ for (const [what, body] of [['a formula', '$$\na\n=\nb\n$$'], ['html', '<pre>\n-
     await structUndone(page, boot, md);
   }, { md });
 }
+
+// ── The first press after typing (lib/editor/page/press-keep.js) ──────────────
+// Leaving a paragraph commits it and the commit redraws the page: every block
+// the first time (`first`), the changed one later (`later`). A press on any
+// control right after typing does what it does on a page nothing was typed in,
+// and what was typed is in the file. A new control gets a row here.
+const FP_MD = '---\ntitle: Spec\nrev:\n  a: 1\n---\n\n# T\n\nTop.\n\n## Sec two\n\n- [ ] task\n\n| A | B |\n|---|---|\n| c1 | c2 |\n| d1 | d2 |\n\n' +
+  '\x60\x60\x60c\nint a;\n\x60\x60\x60\n\n\x60\x60\x60wavedrom\n{signal:[{name:"clk",wave:"p..."}]}\n\x60\x60\x60\n\n\x60\x60\x60mermaid\ngraph LR; A-->B\n\x60\x60\x60\n\n' +
+  '![](assets/a.png)\n\n<details><summary>sum</summary>body</details>\n\n$$\nx^2\n$$\n\nLinky [lnk](http://a.b) and $q$ end[^1].\n\n> quo\n\n> [!NOTE]\n> nn\n\nLast.\n\n[^1]: note\n';
+const FP_CONTROLS = [ // name, pressed selector, what is hovered first
+  ['表 N caption', '.ed-block[data-block-type="table"] .ed-cap-slot'],
+  ['圖 N caption', '.ed-cap-slot[data-kind="fig"]'],
+  ['N 項圖表未附說明', '.ed-cap-status'],
+  ['編輯波形', '.ed-wave-edit-btn', '.wavedrom-diagram'],
+  ['編輯圖表', '.ed-diagram-edit-btn', '.mermaid svg'],
+  ['code language', '.ed-code-lang', 'pre code'],
+  ['code copy', '.code-copy, .ed-code-copy', 'pre code'],
+  ['image 替代文字', '.ed-imgtb-btn >> text=替代文字', 'img'],
+  ['image 圖說', '.ed-imgtb-btn >> text=圖說', 'img'],
+  ['image 刪除', '.ed-imgtb-btn >> text=刪除', 'img'],
+  ['task box', '.ed-li-check'],
+  ['formula block', '.katex-display .katex-html'],
+  ['formula in the text', 'p .katex'],
+  ['文件資訊 field', '.ed-fm-field'],
+  ['文件資訊 add', '[class*="ed-fm-add"]'],
+  ['文件資訊 nested value', '.ed-fm-lock'],
+  ['文件資訊 delete', '.ed-fm-del', '.ed-fm-field'],
+  ['⠿', '.ed-block:has(> p:text("Last.")) .ed-handle', 'text=Last.'],
+  ['＋', '.ed-block:has(> p:text("Last.")) .ed-insert', 'text=Last.'],
+  ['details', 'summary'],
+  ['link', 'a[href="http://a.b"]'],
+  ['目錄', '#toc a[href*="sec"], nav a[href*="sec"], aside a[href*="sec"]'],
+  ['column grip', '.ed-te-grip-col', 'td >> text=c1'],
+  ['row grip', '.ed-te-grip-row', 'td >> text=c1'],
+  ['quote', 'blockquote >> text=quo'],
+  ['callout', 'text=nn'],
+  ['footnote', '.content >> text=note'],
+  ['picture', '.content img'],
+  ['diagram', '.mermaid svg'],
+  ['search box', '#doc-search-input'],
+  ['全部收合', '#toc-collapse-all'],
+  ['收合側欄', '#toc-collapse-toggle'],
+  ['截圖模式', '#capture-mode-toggle'],
+  ['theme', '#md2doc-theme-toggle'],
+  ['匯出', '.ed-toolbar-btn[title^="匯出"], .ed-toolbar-btn[aria-label^="匯出"]'],
+  ['標題 menu', '.ed-toolbar-btn[title^="標題"], .ed-toolbar-btn[aria-label^="標題"]'],
+  ['尋找與取代', '.ed-toolbar-btn[title^="尋找"], .ed-toolbar-btn[aria-label^="尋找"]'],
+  ['大綱', '.ed-toolbar-btn[title^="大綱"], .ed-toolbar-btn[aria-label^="大綱"]'],
+];
+async function fpPress(page, sel, hover) {
+  if (hover) {
+    const h = page.locator(hover).first();
+    await h.scrollIntoViewIfNeeded();
+    const b = await h.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+    await settle(page);
+  }
+  const all = page.locator(sel);
+  let l = null;
+  for (let i = 0; i < await all.count() && !l; i++) if (await all.nth(i).isVisible()) l = all.nth(i);
+  assert.ok(l, 'guard: the control is on the page: ' + sel);
+  if (!hover) await l.scrollIntoViewIfNeeded();
+  const b = await l.boundingBox();
+  await page.mouse.move(b.x + Math.min(b.width / 2, 30), b.y + b.height / 2, { steps: 3 });
+  // Held as long as a finger holds it: a commit the press started lands before the release.
+  await page.mouse.down(); await wait(120); await page.mouse.up();
+}
+const fpState = (page) => page.evaluate(() => {
+  const seen = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  const a = document.activeElement;
+  return {
+    focus: a.tagName + '.' + String(a.className).split(' ').slice(0, 2).join('.') + ':' + (a.isContentEditable ? a.textContent.replace('Topx.', 'Top.').slice(0, 30) : ''),
+    open: [...new Set([...document.querySelectorAll('[role=menu],[role=dialog],[role=listbox],textarea,input,[class*=panel],[class*=pop],[class*=menu]')]
+      .filter(seen).map((e) => e.tagName + '.' + String(e.className).split(' ')[0]))].join(),
+    notice: (document.querySelector('.ed-conflict .ed-msg-text') || {}).textContent || '',
+    selected: document.querySelectorAll('.ed-selected,[class*=cell-sel]').length,
+    page: [document.documentElement.className, document.body.className, document.documentElement.getAttribute('data-md2doc-theme'),
+      [...document.querySelectorAll('.lightbox')].filter(seen).length, Math.round(document.querySelector('.content').getBoundingClientRect().left),
+      [...document.querySelectorAll('.reader-sidebar li')].filter(seen).length].join('|'),
+    details: !!document.querySelector('details[open]'),
+    blocks: document.querySelectorAll('.ed-block').length,
+    checked: document.querySelectorAll('.ed-li-check[aria-checked=true]').length,
+    top: Math.round(document.querySelector('h2').getBoundingClientRect().top),
+  };
+});
+FP_CONTROLS.forEach(([name, sel, hover]) => {
+  check('first press after typing: ' + name, DESKTOP, async (page) => {
+    const got = {};
+    for (const how of ['nothing typed', 'first', 'later']) {
+      const boot = await bootEditor(FP_MD, undefined, { 'assets/a.png': PNG_160 });
+      const p = await page.context().newPage();
+      trackRenders(p);
+      await p.goto(boot.url, { waitUntil: 'load' });
+      await p.waitForSelector('.ed-toolbar'); await quiet(p);
+      if (how === 'later') {
+        await p.click('text=Last.'); await p.keyboard.press('End'); await p.keyboard.type('y');
+        await p.click('text=Top.'); await quiet(p);
+      }
+      await p.click('text=Top.'); await quiet(p);
+      if (how !== 'nothing typed') { await p.keyboard.press('Home'); for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight'); await p.keyboard.type('x'); }
+      const before = await fpState(p);
+      await fpPress(p, sel, hover); await quiet(p);
+      got[how] = await fpState(p);
+      if (how === 'nothing typed' && name !== 'code copy') assert.notDeepStrictEqual(got[how], before, 'guard: the press does something this check can see');
+      if (how !== 'nothing typed') {
+        // (The page stands where it stood, give or take a line.)
+        if (Math.abs(got[how].top - got['nothing typed'].top) <= 60) got[how].top = got['nothing typed'].top;
+        assert.deepStrictEqual(got[how], got['nothing typed'], 'typed first (' + how + ' commit)');
+        // Whatever opened is closed; Escape in the paragraph itself would take the typing back.
+        if (!got[how].focus.startsWith('P.') || /MENU|panel|menu/i.test(got[how].open)) { await p.keyboard.press('Escape'); await quiet(p); }
+        if (!(await fpState(p)).focus.startsWith('P.')) { await p.keyboard.press('Escape'); await quiet(p); }
+        assert.ok((await saveAndRead(p, boot)).includes('\nTopx.\n'), how + ': what was typed is in the file');
+      }
+      await p.close();
+    }
+  });
+});
+
+check('first press after typing: a caption pressed and typed in at once, over a slow render', DESKTOP, async (page, boot) => {
+  await delayRender(page, 800);
+  await page.click('text=Alpha.'); await page.keyboard.press('End'); await page.keyboard.type(' more');
+  for (const [i, text] of ['Registers', 'Blocks'].entries()) {
+    await fpPress(page, '.ed-cap-slot[data-kind="' + ['tab', 'fig'][i] + '"]');
+    await page.keyboard.type(text);
+  }
+  await page.keyboard.press('Enter'); await quiet(page);
+  const disk = await saveAndRead(page, boot);
+  assert.ok(disk.includes('Alpha. more') && disk.includes('表 1：Registers') && disk.includes('圖 1：Blocks'), 'all three typed texts are in the file: ' + JSON.stringify(disk));
+}, { md: '# D\n\nAlpha.\n\n| A | B |\n|---|---|\n| c1 | c2 |\n\n![](assets/a.png)\n\nOmega.\n', assets: { 'assets/a.png': PNG_160 } });
+const FP_TABLE = '# D\n\nAlpha.\n\n| A | B |\n|---|---|\n| c1 | c2 |\n| d1 | d2 |\n\nOmega.\n';
+// [menu item, the cell its menu is opened from, the table after typing `new`]
+[['下方插入列', 'c1', '| A | B |\n|---|---|\n| c1 | c2 |\n| new |  |\n| d1 | d2 |'],
+  ['上方插入列', 'd1', '| A | B |\n|---|---|\n| c1 | c2 |\n| new |  |\n| d1 | d2 |'],
+  ['刪除列', 'c1', '| A | B |\n|---|---|\n| d1new | d2 |'],
+  ['刪除列', 'd1', '| A | B |\n|---|---|\n| c1new | c2 |'],
+  ['右側插入欄', 'c1', '| A | new | B |\n|---|---|---|\n| c1 |  | c2 |\n| d1 |  | d2 |'],
+  ['左側插入欄', 'c2', '| A | new | B |\n|---|---|---|\n| c1 |  | c2 |\n| d1 |  | d2 |'],
+  ['刪除欄', 'c1', '| Bnew |\n|---|\n| c2 |\n| d2 |'],
+  ['刪除欄', 'c2', '| Anew |\n|---|\n| c1 |\n| d1 |'],
+].forEach(([item, cell, want]) => {
+  ['', ' more'].forEach((typed) => {
+    check('table: after ' + item + ' on ' + cell + (typed ? ', pressed right after typing,' : '') + ' what is typed goes where the menu was used', DESKTOP, async (page, boot) => {
+      await page.click('text=Alpha.'); await page.keyboard.press('End');
+      if (typed) await page.keyboard.type(typed); else { await page.click('text=Omega.'); await quiet(page); }
+      await fpPress(page, item.endsWith('欄') ? '.ed-te-grip-col' : '.ed-te-grip-row', 'td >> text=' + cell);
+      await quiet(page);
+      await page.locator('.ed-te-menu-btn', { hasText: item }).click(); await quiet(page);
+      await page.keyboard.press('End'); await page.keyboard.type('new');
+      const norm = (t) => t.replace(/ +/g, ' ').replace(/-{3,}/g, '---').replace(/\| ?(---) ?(?=\|)/g, '|$1');
+      assert.strictEqual(norm(await commitAndRead(page, boot)), norm(FP_TABLE.replace('Alpha.', 'Alpha.' + typed).replace(/\| A[^]*d2 \|/, want)));
+    }, { md: FP_TABLE });
+  });
+});
+
+// ── A body row with more cells than the header: GFM draws none of the extra ones,
+// so they stay on their row (`data-md2doc-extra`) and in the file.
+const EXTRA_MD = '# D\n\n| A   | B  |\n|-----|----|\n| c1  | c2 |\n| d1  | d2 | extra | x\\|y |\n| e1  | e2 |\n\nOmega.\n';
+const extraRow = async (page, cell, item) => {
+  await fpPress(page, '.ed-te-grip-row', (item.th ? 'th' : 'td') + ' >> text=' + cell); await quiet(page);
+  await page.locator('.ed-te-menu-btn', { hasText: item.label }).click(); await quiet(page);
+};
+[['typing in another row', async (page) => { await page.click('td >> text=c1'); await page.keyboard.press('End'); await page.keyboard.type('Q'); },
+  (md) => md.replace('| c1  |', '| c1Q |')],
+ ['typing in the row itself', async (page) => { await page.click('td >> text=d1'); await page.keyboard.press('End'); await page.keyboard.type('Q'); },
+  (md) => md.replace('| d1  |', '| d1Q |')],
+ ['刪除列 on the row above', (page) => extraRow(page, 'c1', { label: '刪除列' }), (md) => md.replace('| c1  | c2 |\n', '')],
+ ['刪除列 on the row above, then typing in the row', async (page) => { await extraRow(page, 'c1', { label: '刪除列' }); await page.click('td >> text=d1'); await page.keyboard.press('End'); await page.keyboard.type('Q'); },
+  (md) => md.replace('| c1  | c2 |\n', '').replace('| d1  |', '| d1Q |')],
+].forEach(([name, act, want]) => {
+  check('table extra cells: they stay in the file after ' + name + '; undo puts all back', DESKTOP, async (page, boot) => {
+    await act(page);
+    assert.strictEqual(await commitAndRead(page, boot), want(EXTRA_MD));
+    await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+    assert.strictEqual(await saveAndRead(page, boot), EXTRA_MD);
+  }, { md: EXTRA_MD });
+});
+check('table extra cells: a row made the header gives them columns', DESKTOP, async (page, boot) => {
+  await extraRow(page, 'c1', { label: '刪除列' }); await extraRow(page, 'A', { label: '刪除列', th: true });
+  const md = await commitAndRead(page, boot);
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-table tr')].map((r) => [...r.cells].map((c) => c.textContent).join())), ['d1,d2,extra,x|y', 'e1,e2,,'], md);
+}, { md: EXTRA_MD });
+
+// A `*` pair with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
+['16*1024*8', '2**3**4', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
+  check('inline: ' + text + ' typed stays as typed, on the page and in the reader', DESKTOP, async (page, boot) => {
+    await page.click('text=Alpha.'); await page.keyboard.press('End'); await page.keyboard.press('Enter');
+    await page.keyboard.type(text + ' ok');
+    const shown = () => page.evaluate(() => { const p = document.querySelectorAll('.content p')[1]; return p.textContent + p.querySelectorAll('em, strong').length; });
+    assert.strictEqual(await shown(), text + ' ok0', 'while typing');
+    const md = await commitAndRead(page, boot);
+    assert.strictEqual(await shown(), text + ' ok0', 'saved: ' + md);
+    const reader = marked.parse(md);
+    assert.ok(reader.includes('<p>' + text + ' ok</p>'), 'in the reader: ' + reader);
+  }, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+});
+
+// D23: editing one word writes that word; everything else keeps the author's spelling.
+const D23_TEXT = 'See https://a.b/c?x=1, <https://d.e>, j@a.com, [t][r], _em_ &copy; 2 * 3 [x] c\\# now';
+const D23_REF = '\n\n[r]: http://r.r\n';
+[
+  ['a paragraph', D23_TEXT, 'Q', D23_TEXT + 'Q'],
+  ['a heading', '## ' + D23_TEXT, 'Q', '## ' + D23_TEXT + 'Q'],
+  ['a list item', '- ' + D23_TEXT + '\n  - b _c_', 'Q', '- ' + D23_TEXT + 'Q\n  - b _c_'],
+  ['a table cell', '| ' + D23_TEXT + ' | _b_ |\n|---|---|\n| c | d |', 'Q', '| ' + D23_TEXT + 'Q | _b_ |\n|---|---|\n| c | d |'],
+  ['a quote', '> ' + D23_TEXT, 'Q', '> ' + D23_TEXT + 'Q'],
+  ['two source lines', 'x _y_  \nz ' + D23_TEXT, 'Q', 'x _y_  \nz ' + D23_TEXT + 'Q'],
+  ['a paragraph, then Enter', D23_TEXT, 'Q{Enter}w', D23_TEXT + 'Q\n\nw'],
+  ['a list item, then Enter', '- ' + D23_TEXT, 'Q{Enter}w', '- ' + D23_TEXT + 'Q\n- w'],
+  ['a paragraph split in two', D23_TEXT, '{Left}{Left}{Left}{Enter}', D23_TEXT.replace(' now', '') + '\n\nnow'],
+  ['a list item split in two', '- ' + D23_TEXT, '{Left}{Left}{Left}{Enter}', '- ' + D23_TEXT.replace(' now', '') + '\n- now'],
+  ['two paragraphs joined', D23_TEXT + '\n\nx _y_ z', '{Delete}', D23_TEXT + 'x _y_ z'],
+].forEach(([name, src, keys, want]) => {
+  check('spelling kept: ' + name, DESKTOP, async (page, boot) => {
+    const at = await page.evaluate(() => {
+      const w = document.createTreeWalker(document.querySelector('.content'), NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) if (/ now$/.test(w.currentNode.data)) {
+        const r = document.createRange(); r.selectNodeContents(w.currentNode);
+        const b = Array.from(r.getClientRects()).pop(); return { x: b.right - 2, y: (b.top + b.bottom) / 2 };
+      }
+      return null;
+    });
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.press('End');
+    for (const k of keys.match(/\{\w+\}|[^{]+/g)) {
+      if (k === '{Enter}') { await page.keyboard.press('Enter'); await page.waitForTimeout(500); }
+      else if (k[0] === '{') await page.keyboard.press(k.slice(1, -1).replace('Left', 'ArrowLeft'));
+      else await page.keyboard.type(k);
+    }
+    await page.waitForTimeout(400);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + D23_REF);
+  }, { md: '# D\n\n' + src + D23_REF });
+});
+
+// D21: a wide table scrolled sideways stays there when a commit redraws it.
+const D21_COLS = Array.from({ length: 14 }, (_, i) => 'column_number_' + i);
+const D21_MD = '# D\n\nAlpha.\n\n| ' + D21_COLS.join(' | ') + ' |\n|' + D21_COLS.map(() => '---').join('|') + '|\n| ' +
+  D21_COLS.map((c, i) => 'value_' + i + '_long').join(' | ') + ' |\n\n```\n' + 'code '.repeat(200) + '\n```\n\nOmega.\n';
+const sideOf = (page) => page.evaluate(() => ['.content table', '.content pre'].map((s) => Math.round(document.querySelector(s).scrollLeft)));
+check('side scroll: Ctrl+S in the last cell leaves the wide table where it is, the caret in sight', DESKTOP, async (page, boot) => {
+  await page.click('text=value_0_long');
+  for (let i = 0; i < 13; i++) await page.keyboard.press('Tab');
+  await page.keyboard.type('Q');
+  const before = (await sideOf(page))[0];
+  assert.ok(before > 200, 'guard: scrolled, ' + before);
+  assert.ok((await commitAndRead(page, boot)).includes('Q'));
+  assert.ok(Math.abs((await sideOf(page))[0] - before) <= 1, before + ' -> ' + (await sideOf(page))[0]);
+  assert.ok(await page.evaluate(() => { const c = document.activeElement.getBoundingClientRect(); return c.left > 0 && c.right <= innerWidth; }), 'the cell with the caret is in sight');
+}, { md: D21_MD });
+check('side scroll: typing in another block, and a block added above, leave table and code where they are', DESKTOP, async (page) => {
+  await page.evaluate(() => { document.querySelector('.content table').scrollLeft = 300; document.querySelector('.content pre').scrollLeft = 200; });
+  assert.deepStrictEqual(await sideOf(page), [300, 200], 'guard');
+  await page.click('text=Alpha.');
+  await page.keyboard.press('End');
+  await page.keyboard.type('Q');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('new');
+  await page.click('text=Omega.');
+  await page.waitForTimeout(500);
+  assert.deepStrictEqual(await sideOf(page), [300, 200]);
+}, { md: D21_MD });
+
+// D26: a task's box stands at the middle of its first line.
+check('task box: level with the middle of its text, in a tight, a loose and a numbered list', DESKTOP, async (page) => {
+  const off = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-li-check')).map((c) => {
+    const b = c.getBoundingClientRect();
+    const r = document.createRange();
+    r.selectNodeContents(c.parentElement.querySelector('.ed-li-text'));
+    const t = r.getClientRects()[0].height > 30 ? r.getClientRects()[1] : r.getClientRects()[0];
+    return Math.round((b.top + b.height / 2 - t.top - t.height / 2) * 10) / 10;
+  }));
+  assert.strictEqual(off.length, 5, 'guard: five boxes');
+  assert.ok(off.every((d) => Math.abs(d) <= 1.5), off.join(', '));
+}, { md: '# D\n\n- [ ] one\n- [x] two\n\n1. [ ] num\n\nText.\n\n- [ ] loose\n\n- [ ] loose two\n' });
+
+// D30: every figure's caption, written or still a hint, 6px below the drawing.
+check('captions: 6px below a Mermaid, a Graphviz, a wave and a picture, as a hint and as written', DESKTOP, async (page) => {
+  await page.waitForFunction(() => document.querySelectorAll('.content .mermaid svg').length === 2);
+  const gaps = await page.evaluate(() => Array.from(document.querySelectorAll('.ed-cap-slot[data-kind=fig], .content p.md-caption-below')).map((c) => {
+    const own = c.closest('.ed-block');
+    const host = c.matches('.ed-cap-slot') ? own : own.previousElementSibling;
+    const pic = Array.from(host.querySelectorAll('svg, img')).filter((e) => !e.closest('button') && !e.parentElement.closest('svg') && e.getBoundingClientRect().height > 15).pop();
+    return Math.round(c.getBoundingClientRect().top - pic.getBoundingClientRect().bottom);
+  }));
+  assert.deepStrictEqual(gaps, [6, 6, 6, 6, 6, 6, 6, 6]);
+}, { md: ['hint', 'written'].map((kind) => ['```mermaid\ngraph LR; A-->B\n```', '```dot\ndigraph { a -> b }\n```',
+  '```wavedrom\n{signal:[{name:"a",wave:"01"}]}\n```', '![](assets/a.png)'].map((f, i) => f + (kind === 'hint' ? '' : '\n\n圖 ' + (i + 5) + '：cap')).join('\n\n')).join('\n\nText.\n\n') + '\n\nOmega.\n', assets: { 'assets/a.png': PNG_160 } });

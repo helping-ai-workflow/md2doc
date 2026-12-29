@@ -4950,12 +4950,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       console.log('wysiwyg: bold shows <strong> while editing, Esc reverts exactly — OK');
     }
 
-    // ── Migrated + Phase 3 Task 2 RED scenario "degrade block click ->
-    //    textarea": a paragraph containing an image (not WYSIWYG-eligible)
-    //    is a DEGRADED block — clicking it opens the raw-edit textarea
-    //    IMMEDIATELY, no ⠿ menu / MD step needed at all (brief: "click
-    //    swaps in the in-place monospace textarea immediately") ───────────
-    if (seg.scenario('degrade block click->textarea: image paragraph opens raw-edit immediately on click')) {
+    // ── A paragraph that is one image takes no caret: a click beside the
+    //    picture selects the block, its source is on ⠿ → MD 原始碼 ─────────
+    if (seg.scenario('degrade block: a click beside a picture selects it, MD 原始碼 opens the raw box')) {
       const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
@@ -4974,22 +4971,20 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         'sanity: a degraded (image-containing) block must NOT be armed contenteditable'
       );
 
-      // Dispatch the click on the block itself (bubbles to the delegated
-      // document listener) rather than a coordinate-based page.click(), which
-      // could land ON the <img> — a lightbox target excluded from selection.
+      // A click on the block itself, beside the picture, selects it (D14); a
+      // coordinate click could land ON the <img>, a lightbox target.
       await page.evaluate((s) => {
         document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true }));
       }, selImg);
+      await page.waitForSelector(selImg + '.ed-selected');
+      assert.strictEqual(await page.evaluate(() => document.querySelectorAll('textarea.ed-raw').length), 0,
+        'a click beside a picture must not open its source');
+      await clickGutterMenuItem(page, selImg, 'MD 原始碼');
       await page.waitForSelector(selImg + ' textarea.ed-raw');
-      assert.strictEqual(
-        await page.evaluate((s) => !!document.querySelector(s + ' textarea.ed-raw'), selImg),
-        true,
-        'a degraded block (image-containing paragraph) must open the raw-edit textarea on a SINGLE click, no menu step'
-      );
 
       await page.keyboard.press('Escape');
       await page.close();
-      console.log('degrade block click->textarea: image paragraph opens raw-edit immediately on click — OK');
+      console.log('degrade block: a click beside a picture selects it, MD 原始碼 opens the raw box — OK');
     }
 
     // ── §5.4 fallout, migrated from "⠿ menu heading ±": §3.5 moved the ±
@@ -5787,10 +5782,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const selDegraded = '.ed-block[data-block-id="' + blockId + '"]';
       const otherSel = await paragraphSelByText(page, 'Third paragraph');
 
-      // click swaps in the textarea immediately — no menu step.
-      await page.evaluate((s) => {
-        document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      }, selDegraded);
+      // a picture's raw box opens from its ⠿ menu.
+      await clickGutterMenuItem(page, selDegraded, 'MD 原始碼');
       await page.waitForSelector(selDegraded + ' textarea.ed-raw');
 
       // Unchanged -> blur restores (no textarea left, no server round trip).
@@ -5799,9 +5792,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await page.keyboard.press('Escape'); // end otherSel's own burst, never committed
 
       // Changed -> blur commits.
-      await page.evaluate((s) => {
-        document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      }, selDegraded);
+      await clickGutterMenuItem(page, selDegraded, 'MD 原始碼');
       await page.waitForSelector(selDegraded + ' textarea.ed-raw');
       await page.evaluate((s) => {
         const ta = document.querySelector(s + ' textarea.ed-raw');
@@ -12282,8 +12273,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
         // 8) Ctrl+Z #2: local history exhausted -> commits the (now no-op)
         // burst -> cascades to the document-level undo stack, reverting the
-        // column-insert commit (the topmost entry, pushed in step 5) — the
-        // burst ends entirely (rerenderAll() nulls currentBurst).
+        // column-insert commit (the topmost entry, pushed in step 5); the
+        // caret lands in the redrawn table (D11).
         await page.keyboard.down('Control');
         await page.keyboard.press('KeyZ');
         await page.keyboard.up('Control');
@@ -12292,8 +12283,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           {}, table0
         );
         assert.strictEqual(
-          await page.evaluate(() => document.activeElement === document.body),
-          true, 'Ctrl+Z #2 must cascade to the document-level undo and end the burst entirely'
+          await page.evaluate((s) => document.querySelector(s).contains(document.activeElement), table0),
+          true, 'Ctrl+Z #2 must cascade to the document-level undo and leave the caret in the table it changed'
         );
         assert.strictEqual(
           await page.evaluate((s) =>
@@ -15688,25 +15679,16 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // '<br>', and the file lost a line. T8-A's fixture now carries a hard-break
     // item so its whole-file oracle covers the list case; this scenario covers
     // what that oracle deliberately cannot state uniformly — the TWO-SPACE
-    // source form, whose bytes legitimately change.
+    // source form.
     //
-    // §3.12's stated cost is asserted here rather than described: a user's two
-    // trailing spaces come back as a backslash. Same meaning, same line count,
-    // and the alternative is the data loss above. The backslash is not a style
-    // preference — it is the only spelling that clears list-md.js's four
-    // unconditional trailing-whitespace trims AND gate-compat.test.js's
-    // assertNoTrailingWhitespace fossil, which also applies to serializeInline's
-    // output and therefore to the paragraph case.
-    //
-    // The '\~' in the expectations is NOT part of this fix. escapeText() has
-    // always escaped a tilde in a re-serialized block, hard break or not; it is
-    // written out so nobody reads it as a new regression.
+    // The two trailing spaces and the bare `~` are the author's own spelling,
+    // so they come back as written (lib/editor/keep-md.js).
     if (seg.scenario('T8-F (§3.12): a hard break survives an edit of its own block, in a list')) {
       const cases = [
         {
           name: 'list item',
           rows: ['# HB', '', '- a  ', '  b ~t', '- other', ''],
-          want: '# HB\n\n- a\\\n  b \\~tZ\n- other\n',
+          want: '# HB\n\n- a  \n  b ~tZ\n- other\n',
           pick: async (page) => {
             const el = await page.evaluate(() => {
               const li = document.querySelector('.ed-block[data-block-type="li"]');
@@ -15720,7 +15702,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         {
           name: 'paragraph',
           rows: ['# HB', '', 'para one  ', 'para two ~t', '', 'tail', ''],
-          want: '# HB\n\npara one\\\npara two \\~tZ\n\ntail\n',
+          want: '# HB\n\npara one  \npara two ~tZ\n\ntail\n',
           pick: async (page) => {
             const el = await paragraphSelByText(page, 'para one');
             await openWysiwyg(page, el);
@@ -15740,7 +15722,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           await settleEditor(page);
           const after = await saveAndRead(page, hmdPath);
           assert.strictEqual(after, c.want,
-            c.name + ': the hard break must survive as a hard break (backslash form) and ' +
+            c.name + ': the hard break must survive as it is written and ' +
             'the file must keep both lines; got:\n' + JSON.stringify(after));
           assert.strictEqual(after.split('\n').length, c.rows.length,
             c.name + ': the line count must not change — losing one is what the literal ' +
@@ -15751,7 +15733,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         } finally { hsrv.close(); }
       }
       console.log('T8-F (§3.12): a hard break survives an edit of its own block, in a list ' +
-        'item AND a paragraph, normalised to the backslash form — OK');
+        'item AND a paragraph, as written — OK');
     }
 
     // ── T8-F2: …and Shift+Enter's literal <br> is untouched by that ───────

@@ -297,3 +297,45 @@ code or a table is the content of an item. A quote of plain paragraphs stays one
 (`holdsForeign(`), whose lines are not Markdown. Both list paths use it (`convertBlocksIntoList()`
 and `convertSpanAcrossLists()`). A heading's text is escaped when it leaves its `#` line (`stripMarker(`'s `target`). Checks:
 `convert items:` and `test/convert-md.test.js`.
+
+## An edit keeps the author's spelling (`lib/editor/keep-md.js`)
+
+The serializers write one spelling (`*em*`, `[address](address)`). `keepSpelling(source, text, defs)` puts back the source's
+wherever the text then still reads the same (parsed by marked, HTML compared); an edit never reads the same, so it stays.
+The number of lines never changes. Who asks: `asWritten()` in every commit of typed text (`resolveBurst()`,
+`typedInBurst()`, `commitTypingThenStructure()`, `splitBlock()`), `listAsWritten()` in `serializeListEls()`, and
+`reuseRow()` for an edited table cell. A source box (MD 原始碼) never does: what is typed there is the spelling.
+`~`, `^`, `$` go back only when the text holds one of them, since a pair may be a sub / sup / formula marked does not know.
+Tests: `test/keep-md.test.js`, `spelling kept:` in `editor-click.test.js`.
+
+## The first press after typing (`lib/editor/page/press-keep.js`)
+
+Leaving a text commits it, and the commit redraws the page: every block at the first commit after opening (or whenever the
+patch path declines), the changed one later. A press on any control runs in that moment, so its element, or the block
+with the caret, can be gone when the gesture goes on. Rules for a control that opens something or changes a block:
+
+- **The control keeps the focus where it is**: `preventDefault()` on `mousedown` for every button drawn outside a text. Otherwise
+  the press itself commits, the redraw lands before the button comes up, and the browser sends no click. A picture or a
+  diagram is not a button (its press leaves the text on purpose): the release gives it the lost click.
+- **`liveForPress(blockEl)`** instead of `switchAwayFrom()` + `if (!blockEl.isConnected) return`: it finds the block again, says so
+  when it cannot, and leaves the text first, so that text's own `focusout` does not close the editor being opened.
+- **A render does not take the caret** (`caretTake()` / `caretSettle()` around `rerenderAll()`): put back in the same text unless the caller
+  placed it somewhere, an editor is open, blocks are selected or 截圖模式 is on. It never scrolls the page.
+- **A gesture that ends in the text leaves a caret**: the new cell after a table insert, the nearest one after a delete, the caption
+  after Enter, an empty line below an inserted picture.
+- **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it.
+
+A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing
+was typed in, after a first and after a later commit, with the button held 120 ms, and all three have to end the same.
+
+**Where the caret goes when the page redraws what it stood in** (`lib/editor/page/caret-land.js`). After any gesture made with
+the caret in the text, the caret is in the text and the next key is typed; one gesture is one undo step. `historyStep(`:
+an undo or redo of the document lands at the end of what the op changed, found through the SOURCE (line, column) and the block's
+visible text; a caret whose block was kept stays. `burstStep(`: the same inside one surface or table. `landAfterPaste(`: the
+end of the last pasted line; below a picture or a divider a new empty line that belongs to the paste (`withGesture`). It lands
+only while the caret is still the paste's to put: `pasteHold(` is taken when the paste is made, before the upload and the render,
+and a press or a key that moved the focus ends it (`paste under way` in editor-click). A paste
+of cells leaves nothing selected. A code edit opened by the gesture that made the block carries `born` (that gesture's op):
+Ctrl+Z with nothing left in the code goes on to the document (`stepPastCodeEdit(`); one opened by a click never does. A new gesture
+gets a row in `GESTURES` (editor-click, `caret after every gesture`). A press beside a picture or on a divider selects the
+block. A file's byte order mark never reaches the page: `textOf(` / `bytesLike(` in server.js.

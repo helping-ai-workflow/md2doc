@@ -15,7 +15,7 @@
 // 就缺了四列。
 //
 // 漏法有名字，下一個維護者請【按名字】查：「收了 table 變體、漏了平版雙胞胎」。
-// 初版收了 tableBurstUndo()/tableBurstRedo()，卻沒收與它們逐行對稱的
+// 初版收了 tableBurstUndo()/tableBurstRedo()（現為 stepTableHistory()），卻沒收與它們逐行對稱的
 // burstUndo()/burstRedo()；也收了 revertBurstAndEnd() 的 `editEl.blur();`，
 // 卻沒收【同一個函式裡更前面】那一行 `editEl.innerHTML = burst.original;`
 // （那一列的「已先歸零」理由蓋不到它 —— 它跑在 `currentBurst = null;` 之前）。
@@ -61,12 +61,10 @@ const CENSUS = [
     why: 'v3.2.1 Task 2：`currentBurst = null` 在這個 innerHTML 寫入之前已先執行（`dyingBurst = currentBurst; currentBurst = null;` 之後才寫 `dyingBurst.editEl.innerHTML =`）；table 重入分支的判斷式是 `currentBurst.blockType === \'table\'`，currentBurst 已為 null 時該分支不會匹配，與 restore()/commit() 同一種「先歸零再寫」樣式' },
   { fn: 'revertTableBurstAndEnd()', needle: 'tableEl.innerHTML = burst.original;', disposition: 'a',
     why: 'T6：focusout 帶 burst=null，無重入' },
-  { fn: 'tableBurstUndo()', needle: 'tableEl.innerHTML = state;', disposition: 'b',
-    why: '(b) lexical —— 在 suppressTableFocusout = true/false 這對指派之間；T3 測到 sup=[true,false]' },
-  { fn: 'tableBurstRedo()', needle: 'tableEl.innerHTML = state;', disposition: 'b',
-    why: '(b) lexical —— 同一個 suppressTableFocusout span；T3 測到 sup=[true,false]' },
+  { fn: 'stepTableHistory()', needle: 'tableEl.innerHTML = state;', disposition: 'b',
+    why: '(b) lexical —— 表格的復原與重做共用的一步，在 suppressTableFocusout = true/false 這對指派之間；T3 測到 sup=[true,false]' },
   { fn: 'restoreDiscardedBurst() 的表格分支', needle: 'tableEl.innerHTML = typed;', disposition: 'b',
-    why: '(b) lexical —— tableBurstUndo() 的雙胞胎（T21 item 1 新增），寫在自己的 suppressTableFocusout = true/false 之間。這一個【確實會 detach】而且量得到：實測 Escape → Ctrl+Z 在儲存格上，賦值當下 activeElement 由 TD.ed-wys-cell 變成 BODY 並同步送出 blur + focusout（驅動的手勢是「在儲存格裡打字 → Escape → Ctrl+Z」）—— 拿掉那對旗標，這一發 focusout 會在 burst 還活著的時候走進 resolveBurst()' },
+    why: '(b) lexical —— stepTableHistory() 的雙胞胎（T21 item 1 新增），寫在自己的 suppressTableFocusout = true/false 之間。這一個【確實會 detach】而且量得到：實測 Escape → Ctrl+Z 在儲存格上，賦值當下 activeElement 由 TD.ed-wys-cell 變成 BODY 並同步送出 blur + focusout（驅動的手勢是「在儲存格裡打字 → Escape → Ctrl+Z」）—— 拿掉那對旗標，這一發 focusout 會在 burst 還活著的時候走進 resolveBurst()' },
   { fn: 'retagCell()', needle: 'next.appendChild(cell.firstChild);', disposition: 'b',
     why: '(b) DYNAMIC —— 只有透過呼叫者 rebuildTableSections()（再上一層 performRowDrop()）開的 suppressTableFocusout span 才被抑制，本身不在任何 span 的語彙範圍內' },
   { fn: 'rebuildTableSections()', needle: '(i === 0 ? thead : tbody).appendChild(row);', disposition: 'b',
@@ -148,9 +146,9 @@ const CENSUS = [
   // detach 站點、處置也就必須從 (d) 改成 (b)。動 startBurst() 的 editEl 語意、
   // 或讓 handleBurstKeydown() 接受非聚焦的 editEl 時，要回來重判這三列。
   { fn: 'burstUndo()（tableBurstUndo() 的平版雙胞胎）', needle: 'editEl.innerHTML = state;', disposition: 'd',
-    why: '(d) —— editEl 是聚焦的 .ed-wys-armed 本身，賦值只換掉它的子樹；probe 情境 1/4 實測賦值前後 activeElement 不變、零 focus 事件、零 /api/render。下一行的 placeCaretAtEnd(editEl) 收的是被塌成 (editEl, 0) 的插入符（該函式沒呼叫 focus()），不是焦點。needle 與 burstRedo() 逐字相同 —— 兩個函式真的共用這一行內容' },
+    why: '(d) —— editEl 是聚焦的 .ed-wys-armed 本身，賦值只換掉它的子樹；probe 情境 1/4 實測賦值前後 activeElement 不變、零 focus 事件、零 /api/render。之後的 land() 收的是被塌成 (editEl, 0) 的插入符（焦點本來就在它身上），不是焦點。needle 與 burstRedo() 逐字相同 —— 兩個函式真的共用這一行內容' },
   { fn: 'burstRedo()（tableBurstRedo() 的平版雙胞胎）', needle: 'editEl.innerHTML = state;', disposition: 'd',
-    why: '(d) —— 與 burstUndo() 逐行對稱（burst.history.redo() 取代 undo()），同樣寫在聚焦的 editEl 自己身上、同樣接一行 placeCaretAtEnd(editEl)；probe 情境 2 實測賦值前後 activeElement 不變、零 focus 事件、零 /api/render' },
+    why: '(d) —— 與 burstUndo() 逐行對稱（burst.history.redo() 取代 undo()），同樣寫在聚焦的 editEl 自己身上、同樣接一次 land()；probe 情境 2 實測賦值前後 activeElement 不變、零 focus 事件、零 /api/render' },
   { fn: 'extractRangeInto()', needle: 'el.appendChild(range.extractContents());', disposition: 'd',
     why: '(d) —— 抽出的是聚焦面的【子樹】，聚焦元素本身沒動。T21 逐一驅動三種 range 形狀（純文字中段、起點落在 <em> 內、起點落在 <a> 內），每一次都在賦值前後各讀一次 document.activeElement 並在 capture 期記 focus/focusin/blur/focusout：三種都是 before=after=P.ed-wys-armed、零 focus 事件。這一列是【本分支新增】的站點，v3.3.0 之前不存在' },
   { fn: 'dropEmptied()', needle: 'x.el.parentNode.removeChild(x.el);', disposition: 'd',
@@ -216,8 +214,8 @@ assert.strictEqual(CENSUS.filter((r) => r.disposition.indexOf('d') !== -1).lengt
 // v3.17.0 T2：31 → 33，writeCodeEditHost()（d）與 endCodeEditVisual()（a）（R43）。
 // v3.17.0 T5：33 → 36，openDiagramPanel()（none）、endDiagramPanelVisual()（a）、
 // showDiagramPreview()（d）（R43）。
-assert.strictEqual(CENSUS.length, 36,
-  'census: 站點總數應為 36。新增或刪除站點時【一定要】連同這個數字一起改，並在 ' +
+assert.strictEqual(CENSUS.length, 35,
+  'census: 站點總數應為 35。新增或刪除站點時【一定要】連同這個數字一起改，並在 ' +
   'commit message 說明是哪一個站點 —— 這條斷言存在的唯一理由是讓「表悄悄變短或 ' +
   '變長」變成紅燈。');
 
