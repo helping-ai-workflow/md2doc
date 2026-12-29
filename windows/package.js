@@ -214,8 +214,8 @@ async function buildApp(cacheDir, appDir) {
 // 29 folders and a longest path of 72 characters
 // (md2doc/app/node_modules/katex/dist/fonts/KaTeX_Caligraphic-Regular.woff2),
 // the same 101 files on the GitHub Windows runner. After v3.44.0, with
-// lib/editor/client.js being split into files, measured on Linux: 132 files
-// (3 of them the drafts of unsaved work) in 29 folders, longest path unchanged. So
+// lib/editor/client.js being split into files, measured on the GitHub Windows
+// runner (v3.44.1): 131 files in 29 folders, longest path unchanged. So
 // the file ceiling went from 130 to 160: the split adds more files, and 160 is
 // still far under v3.21.4's 3,503. An installed md2doc can still update itself to
 // such a zip: its unzip.rs takes 1,000 entries (MAX_ENTRIES, since v3.36.0).

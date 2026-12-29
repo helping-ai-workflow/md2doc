@@ -63,7 +63,7 @@ assert.match(
 assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Section<\/a>/, 'expected deeper heading to appear in TOC');
 assert.match(
   html,
-  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="連到這一節">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
+  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="連到「Heading ref and code」">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
   'expected inline heading markdown to render as HTML (v3.28.0: 複製此節 right after the #)'
 );
 
@@ -1190,4 +1190,13 @@ console.log('md2doc dot WASM test passed');
   const edh = await renderMarkdown('# T\n\n## A\n', P, { editMode: true });
   assert.ok(!/sec-copy/.test(edh.bodyHtml) && !/md2doc-section-source/.test(edh.html), 'v324 sec: edit markup has none');
   console.log('md2doc v3.28.0 copy-section render test passed');
+})().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
+
+// Chinese has no spaces: a long Chinese cell is prose, not a narrow identifier
+// kept on one line; a short one stays narrow.
+(async () => {
+  const { renderMarkdown } = require('../lib/md2doc.js');
+  const { bodyHtml } = await renderMarkdown('| A | B |\n|---|---|\n| 系統重置 | ' + '接收端準備好時拉高，'.repeat(12) + ' |\n', path.join(tmpDir, 'cjk.md'), {});
+  assert.match(bodyHtml, /<td class="cell-narrow">系統重置<\/td><td class="cell-prose">接收端/);
+  console.log('md2doc long Chinese cell test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });

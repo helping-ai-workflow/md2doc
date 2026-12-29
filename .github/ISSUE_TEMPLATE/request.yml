@@ -1,0 +1,21 @@
+name: 提出需求
+description: 想要新功能，或想改變現在的做法
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 想完成什麼
+      description: 說明你要做的事，以及現在卡在哪裡。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望 md2doc 怎麼做
+      description: 可以附上範例 Markdown、草圖或其他工具的做法。這裡是公開的，請勿貼上公司文件。
+  - type: textarea
+    id: now
+    attributes:
+      label: 目前怎麼處理
+      description: 有替代做法的話，寫下來能幫助判斷輕重。

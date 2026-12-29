@@ -472,6 +472,10 @@ console.log('Task 9 — inference guardrails OK');
         await launchChromium(c, { env: {}, platform: 'darwin', uid: 501 });
         assert.deepStrictEqual(c.calls, [false], 'macOS: sandboxed');
         assert.ok(/Microsoft Edge/.test(noBrowserMessage(new Error('x'), 'win32')));
+        // The Chrome this puppeteer starts, not the newest one npx would install.
+        const missing = noBrowserMessage(new Error('Could not find Chrome (ver. 160.0.1.2). This can occur if either\n 1. x'), 'linux');
+        assert.ok(missing.includes('npx puppeteer browsers install chrome@160.0.1.2 '), missing);
+        assert.ok(!missing.includes('This can occur'), missing);
         console.log('v3.22.1 — no browser for PDF is one [ERROR] line; the Chromium sandbox stays on where it works OK');
     })().catch((e) => { console.error(e); process.exit(1); });
 }
@@ -482,7 +486,7 @@ console.log('Task 9 — inference guardrails OK');
     const tpl = specTemplate('2026-12-16');
     // The approved content: the bold-key metadata (not front matter), the
     // nine sections in order, the two diagrams as real fences.
-    assert.ok(tpl.startsWith('# <模組名稱>設計規格書\n\n**版本:** 0.1\n**作者:** <姓名>\n**狀態:** 草稿\n**日期:** 2026-12-16\n'),
+    assert.ok(tpl.startsWith('# <模組名稱>設計規格書\n\n**版本:** 0.1\\\n**作者:** <姓名>\\\n**狀態:** 草稿\\\n**日期:** 2026-12-16\n'),
         'template head');
     assert.ok(!tpl.startsWith('---'), 'metadata are bold-key lines, not front matter');
     const heads = tpl.split('\n').filter((l) => /^#{2,3} /.test(l));
@@ -515,14 +519,15 @@ console.log('Task 9 — inference guardrails OK');
     assert.ok(/class="wavedrom[^"]*"[^>]*>\s*<svg|<svg[^>]*id="svgcontent_0/.test(html) || /WaveDrom_Display_0/.test(html), 'wavedrom drawn');
     assert.ok(!/data-md2doc-diagram-engine="wavedrom"/.test(html), 'no wavedrom engine left to draw it in the browser');
     assert.ok(!/data-md2doc-diagram-engine="mermaid"/.test(html), 'mermaid drawn at render time (no engine shipped)');
-    assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd>/, 'the metadata grid');
+    assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd><dt>作者<\/dt><dd>&lt;姓名&gt;<\/dd><dt>狀態<\/dt><dd>草稿<\/dd><dt>日期<\/dt><dd>[\d-]+<\/dd><\/dl>/,
+        'the metadata grid, one row per line');
     console.log('v3.28.0 --new: template content, refusals and render OK');
 
     // --new writes the file and serves it in the editor like --edit.
     const fresh = path.join(dir, 'fresh.md');
     const { spawn } = require('child_process');
     const http = require('http');
-    const child = spawn(process.execPath, [BIN, '--new', fresh, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [BIN, '--new=' + fresh, '--port=0', '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (c) => { out += c; });
     const deadline = Date.now() + 20000;
@@ -535,6 +540,8 @@ console.log('Task 9 — inference guardrails OK');
         }
         try {
             assert.ok(url, '--new printed an edit URL: ' + out);
+            while (!/Ctrl\+C/.test(out) && Date.now() < deadline) await new Promise((res) => setTimeout(res, 50));
+            assert.match(out, /\/edit\/0\?t=[0-9a-f]+\nmd2doc: editing in the browser; press Ctrl\+C here to stop\.\n/, 'and, after it, how to stop');
             assert.strictEqual(fs.readFileSync(fresh, 'utf8').split('\n')[0], '# <模組名稱>設計規格書', 'the template was written');
             const body = await new Promise((resolve, reject) => {
                 const u = new URL(url);
@@ -543,11 +550,103 @@ console.log('Task 9 — inference guardrails OK');
             });
             assert.ok(body.includes('window.__ED__'), 'the edit page is served');
             assert.ok(body.includes('設計規格書'), 'for the new file');
+            const meta = /<p[^>]*>(<strong>版本:[\s\S]*?)<\/p>/.exec(body);
+            assert.deepStrictEqual(meta && meta[1].split(/<br[^>]*>/).map((l) => l.replace(/<[^>]+>/g, '').trim().replace(/ .*/, '')),
+                ['版本:', '作者:', '狀態:', '日期:'], 'the edit page shows one metadata line per line');
             console.log('v3.28.0 --new: opens the editor on the new file OK');
         } finally {
             child.kill('SIGTERM');
         }
     })().catch((e) => { console.error(e); process.exitCode = 1; child.kill('SIGKILL'); });
+}
+
+// A byte order mark is not text; a diagram that cannot be drawn says so once.
+{
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-bom-'));
+    try {
+        const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
+        for (const eol of ['\n', '\r\n']) {
+            fs.writeFileSync(path.join(dir, 'bom.md'), '\uFEFF' + ['---', 'version: 7', '---', '# Head', '', 'x', ''].join(eol));
+            fs.writeFileSync(path.join(dir, 'bom2.md'), '\uFEFF' + ['# Head', '', 'x', ''].join(eol));
+            const r = run([path.join(dir, 'bom.md'), path.join(dir, 'bom2.md'), '--out', dir]);
+            assert.strictEqual(r.status, 0, r.stderr);
+            assert.ok(/<dl class="doc-meta"[^>]*><dt>版本<\/dt><dd>7</.test(read('bom.html')), 'front matter after a BOM');
+            for (const f of ['bom.html', 'bom2.html']) assert.ok(/<title>Head<\/title>/.test(read(f)) && /<h1 id="head"/.test(read(f)), f + ': the heading after a BOM');
+        }
+        fs.writeFileSync(path.join(dir, 'bad.md'), '# Bad\n\n```dot\ndigraph { a -> }\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n' +
+            '```mermaid\ngraph TD\n  A-->B\n  B-->>>C\n```\n\n```wavedrom\n{ signal: [\n```\n');
+        const r = run([path.join(dir, 'bad.md'), '--out', dir]);
+        assert.strictEqual(r.status, 0, 'a wrong diagram does not stop the render: ' + r.stderr);
+        const warn = r.stderr.split('\n').filter((l) => l.trim());
+        assert.strictEqual(warn.length, 3, 'one line each: ' + r.stderr);
+        assert.ok(warn.some((l) => /^\[WARN\] Graphviz diagram 1 not drawn \(syntax error/.test(l)), r.stderr);
+        assert.ok(warn.some((l) => /^\[WARN\] Mermaid diagram 2 not drawn \(Parse error on line 3\)/.test(l)), r.stderr);
+        assert.ok(warn.some((l) => /^\[WARN\] WaveDrom diagram 1 not drawn at render time/.test(l)), r.stderr);
+        console.log('BOM stripped, one warning per diagram that cannot be drawn OK');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+// A user's mistake is one plain line and the right exit code, never a stack.
+{
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-mistakes-'));
+    try {
+        const p = (...a) => path.join(dir, ...a);
+        for (const d of ['a', 'b', 'sub']) fs.mkdirSync(p(d));
+        fs.writeFileSync(p('a', 'spec.md'), '# From A\n');
+        fs.writeFileSync(p('b', 'spec.md'), '# From B\n');
+        fs.writeFileSync(p('one.md'), '# One\n');
+        fs.writeFileSync(p('two.markdown'), '# Two\n');
+        fs.writeFileSync(p('page.html'), '# Source\n');
+        const bad = (args, code, re) => {
+            const r = run(args, { cwd: dir });
+            assert.strictEqual(r.status, code, args.join(' ') + '\n' + r.stderr);
+            assert.match(r.stderr, re);
+            assert.strictEqual(r.stderr.trim().split('\n').length, 1, 'one line: ' + r.stderr);
+            return r;
+        };
+        bad(['sub', '--out', 'o/'], 2, /^error: sub is a folder; name the Markdown files in it, for example sub\/\*\.md$/m);
+        bad(['--edit', 'sub'], 2, /^error: sub is a folder/);
+        bad(['a/spec.md', 'b/spec.md', '--out', 'o/'], 2, /^error: a\/spec\.md and b\/spec\.md would both be written to o\/spec\.html; nothing was converted/);
+        assert.ok(!fs.existsSync(p('o', 'spec.html')), 'neither was written');
+        bad(['page.html', '--out', 'page.html'], 2, /is an input file/);
+        assert.strictEqual(fs.readFileSync(p('page.html'), 'utf8'), '# Source\n', 'the source is untouched');
+        bad(['one.md', '--out', 'none/x.html'], 1, /^error: cannot write none\/x\.html: its folder does not exist/);
+        bad(['one.md', '--out', 'none/x.pdf'], 1, /^error: cannot write none\/x\.pdf: its folder does not exist/);
+        bad(['one.md', '--out', 'page.html/'], 1, /^error: cannot create the folder page\.html\/: part of that path is a file/);
+        bad(['one.md', '--out='], 2, /--out requires a value/);
+        bad(['--edit', 'one.md', '--port=x'], 2, /--port must be/);
+        bad(['one.md', '--html=1'], 2, /unknown flag --html=1/);
+        bad(['--edit', 'one.md', '--port', '70000'], 2, /up to 65535/);
+        bad(['x*.md'], 1, /^error: no file matches x\*\.md/);
+        // cmd.exe passes a wildcard on as written; .markdown is a Markdown name too.
+        const eq = run(['one.md', '--out=eq=1/x.html', '--lang=ja'], { cwd: (fs.mkdirSync(p('eq=1')), dir) });
+        assert.strictEqual(eq.status, 0, eq.stderr);
+        assert.ok(fs.readFileSync(p('eq=1', 'x.html'), 'utf8').includes('<html lang="ja"'), '--out=x and --lang=x are read, up to the first = only');
+        // The shell leaves the ~ of --out=~/x alone, so a folder named ~ was made.
+        const home = { cwd: dir, env: Object.assign({}, process.env, { HOME: p('home'), USERPROFILE: p('home') }) };
+        fs.mkdirSync(p('home'));
+        const tilde = run(['one.md', '--out=~/build/'], home);
+        assert.strictEqual(tilde.status, 0, tilde.stderr);
+        assert.ok(fs.existsSync(p('home', 'build', 'one.html')) && !fs.existsSync(p('~')), '--out=~/ is the home folder');
+        fs.writeFileSync(p('home', 'old.md'), '# Old\n');
+        assert.match(run(['--new=~/old.md'], home).stderr, /old\.md/, '--new=~/ too');
+        assert.ok(!fs.existsSync(p('~')), 'no folder named ~');
+        const r = run(['*.m*', '--out', 'w/'], { cwd: dir });
+        assert.strictEqual(r.status, 0, r.stderr);
+        assert.deepStrictEqual(fs.readdirSync(p('w')).sort(), ['one.html', 'two.html']);
+
+        const { fsErrorMessage } = require(path.join(REPO, 'lib', 'cli-errors.js'));
+        const said = (code, what) => fsErrorMessage(Object.assign(new Error('x'), { code }), what, 'f');
+        assert.match(said('EACCES', 'read'), /no permission to read f/);
+        assert.match(said('EACCES', 'write'), /cannot write f: no permission/);
+        assert.match(said('EBUSY', 'write'), /open in another program/);
+        assert.strictEqual(said('EWEIRD', 'write'), null, 'an unknown error keeps its stack');
+        console.log('CLI: a user mistake is one line, nothing is overwritten, wildcards expand OK');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 }
 
 // v3.31.0: Node.js 22.12+ only. The CLI checks before it loads anything, so

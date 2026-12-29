@@ -215,4 +215,37 @@ eq(cm.emitAs([''], 'h2', {}), ['##'], 'an empty heading emits no trailing space'
 eq(cm.emitAs([], 'h2', {}), ['##'], 'no content at all, same');
 eq(lexTypes(cm.emitAs([''], 'h2', {})), ['heading'], 'and it still lexes as a heading');
 
+// A quote as list items: its own items and nesting, its other text as items.
+const asList = (q, target, kind) => {
+  const r = cm.listItemsOf(q.split('\n'), kind || 'blockquote', target);
+  return cm.emitItems(r.items, target, {}).join('\n');
+};
+for (const [q, target, want] of [
+  ['> - q\n> - r', 'ul', '- q\n- r'],
+  ['> - q\n>   - k\n>     more\n> - r', 'ol', '1. q\n   1. k\n      more\n2. r'],
+  ['> intro:\n> - q\n>\n> tail\n> two', 'ul', '- intro:\n- q\n- tail\n  two'],
+  ['> 1. a\n>    lazy\n>\n>    second\n>    1. k\n>\n>    after\n> 2. b', 'ul', '- a\n  lazy\n\n  second\n  - k\n  - after\n- b'],
+  ['> # 1. T\n> body\n> - x', 'ul', '- 1\\. T\n- body\n- x'],
+  ['> > in\n> > - k\n>\n> out', 'ul', '- in\n- k\n- out'],
+  ['> [!NOTE]\n> - [x] done\n> - [ ] todo', 'task', '- [x] done\n- [ ] todo'],
+  ['> - - x\n> - y', 'ul', '- x\n- y'],
+  ['> - q\n>\n>   ```\n>   - code\n>   ```\n> - r', 'ul', '- q\n\n  ```\n  - code\n  ```\n- r'],
+  ['> a\n> 2. b', 'ul', '- a\n  2. b'],
+  // Formulas and html are not read as Markdown: the quote is one item then.
+  ['> $$\n> a\n> =\n> b\n> $$', 'ul', '- $$\n  a\n  =\n  b\n  $$'],
+  ['> <pre>\n> - a\n> # b\n> </pre>', 'ul', '- <pre>\n  - a\n  # b\n  </pre>'],
+  ['> t\n> <!-- a\n> # b -->', 'ul', '- t\n  <!-- a\n  # b -->'],
+  ['> <details>\n>\n> - a\n>\n> </details>', 'ul', '- <details>\n\n  - a\n\n  </details>'],
+  ['> - q\n>\n>   $$\n>   - a\n>   $$', 'ul', '- - q\n\n    $$\n    - a\n    $$'],
+  ['> - <https://a.b> `$x`\n> - r', 'ul', '- <https://a.b> `$x`\n- r'],
+  ['> - q\n>   ```\n>   <div>$$\n>   ```', 'ul', '- q\n\n  ```\n  <div>$$\n  ```'],
+  ['> a\n>\n> b', 'ul', '- a\n\n  b'],
+]) eq(asList(q, target), want, 'quote → ' + target + ': ' + JSON.stringify(q));
+eq(asList('## 1. Alpha', 'ul', 'heading'), '- 1\\. Alpha', 'a heading\'s text stays text');
+eq(cm.stripMarker(['## - a'], 'heading', 'text').content, ['\\- a'], 'as a paragraph too');
+eq(cm.stripMarker(['## - a'], 'heading', 'h1').content, ['- a'], 'on a heading line it needs nothing');
+eq(cm.stripMarker(['> - q', '> - r'], 'blockquote', 'h1').content, ['q', 'r'], 'one heading line holds the words, not the markers');
+eq(cm.emitItems([{ depth: 0, lines: ['a'] }, { depth: 1, lines: ['b'] }, { depth: 0, lines: ['c'] }], 'ol', { ordinal: 9, style: ')' }),
+  ['9) a', '   1. b', '10) c'], 'numbered on from the list it joins, in its style');
+
 console.log('convert-md.test.js OK (' + checks + ' checks)');

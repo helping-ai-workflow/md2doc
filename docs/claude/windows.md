@@ -103,7 +103,7 @@ registering as the `.md` app), upgrading into a new folder (the old folder stays
 new `md2doc.exe` is opened and 啟用 md2doc pressed; README says so), and removal. A
 release that changes packaging reports the zip's file count, unpacked size and longest path (the
 build log prints all three). Guard: `ZIP_LIMITS` in `windows/package.js` (160 files, 90-character
-paths; 130 files from v3.21.5's measured 101 / 72 characters until the split of `client.js` reached 132; v3.21.4's were
+paths; 130 files from v3.21.5's measured 101 / 72 characters until the split of `client.js` reached 131; v3.21.4's were
 4,000 / 140 over a pruned 3,503 / 109) fails the build via `censusProblems(`, `windows/smoke.js`
 checks the unzipped folder against the same limits on Windows, and `test/windows-package.test.js`
 pins both numbers.

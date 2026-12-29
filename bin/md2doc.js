@@ -19,6 +19,7 @@ const { spawnSync } = require('child_process');
 
 const LIB = path.resolve(__dirname, '..', 'lib', 'md2doc.js');
 const VERSION = require('../package.json').version;
+const EXIT_FILE = 4;   // lib/md2doc.js's, repeated so the CLI does not load the renderer
 
 function printHelp() {
     process.stdout.write([
@@ -32,7 +33,7 @@ function printHelp() {
         '  md2doc <input.md> --out <file.pdf>         Write a PDF (format inferred from extension)',
         '  md2doc <input.md>... --out <dir>/          Write each to <dir>/<stem>.html (no auto-open)',
         '',
-        'Flags:',
+        'Flags (--out=<path> works as well as --out <path>):',
         '  --html              Render HTML (default when neither --html/--pdf nor a .pdf file --out is given).',
         '  --pdf               Render PDF.',
         '  --out <path>        Output path. Ends with \'/\' or existing dir → directory mode.',
@@ -56,7 +57,15 @@ function printHelp() {
     ].join('\n'));
 }
 
-function parseArgs(argv) {
+function parseArgs(args) {
+    // --out=x is --out x.
+    // A shell expands ~/ only at the start of a word, so --out=~/x arrives as written.
+    const argv = args.flatMap((a) => {
+        const eq = /^(--(?:out|port|lang|new))=([\s\S]*)$/.exec(a);
+        if (!eq) return [a];
+        const isPath = /^--(?:out|new)$/.test(eq[1]);
+        return [eq[1], isPath ? eq[2].replace(/^~(?=$|[\\/])/, () => os.homedir()) : eq[2]];
+    });
     const inputs = [];
     let html = false;
     let pdf = false;
@@ -88,7 +97,7 @@ function parseArgs(argv) {
         if (a === '--edit') { edit = true; continue; }
         if (a === '--new') {
             i++;
-            if (i >= argv.length || argv[i].startsWith('-')) {
+            if (i >= argv.length || argv[i] === '' || argv[i].startsWith('-')) {
                 process.stderr.write('error: --new requires a file name\n');
                 process.exit(2);
             }
@@ -106,8 +115,8 @@ function parseArgs(argv) {
                 process.exit(2);
             }
             const n = Number(argv[i]);
-            if (!Number.isInteger(n) || n < 0) {
-                process.stderr.write('error: --port must be a non-negative integer\n');
+            if (argv[i].trim() === '' || !Number.isInteger(n) || n < 0 || n > 65535) {
+                process.stderr.write('error: --port must be a non-negative integer up to 65535\n');
                 process.exit(2);
             }
             port = n;
@@ -119,7 +128,7 @@ function parseArgs(argv) {
                 process.exit(2);
             }
             i++;
-            if (i >= argv.length) {
+            if (i >= argv.length || argv[i] === '') {
                 process.stderr.write('error: --out requires a value\n');
                 process.exit(2);
             }
@@ -140,7 +149,7 @@ function parseArgs(argv) {
             continue;
         }
         if (a.startsWith('-')) {
-            process.stderr.write('error: unknown flag ' + a + '\n');
+            process.stderr.write('error: unknown flag ' + a + ' (md2doc --help lists them)\n');
             process.exit(2);
         }
         inputs.push(a);
@@ -182,11 +191,43 @@ function shortHash(absPath) {
     return crypto.createHash('sha1').update(absPath).digest('hex').slice(0, 6);
 }
 
+function stemOf(input) {
+    return path.basename(input).replace(/\.(md|markdown|mdown|mkd)$/i, '');
+}
+
+function fail(message, code) {
+    process.stderr.write(message);
+    process.exit(code);
+}
+
+function makeDir(dir) {
+    try {
+        fs.mkdirSync(dir, { recursive: true });
+    } catch (e) {
+        fail(fsErrorMessage(e, 'mkdir', dir) || 'error: cannot create the folder ' + dir + ': ' + e.message + '\n', 1);
+    }
+}
+
+// <tmp>/md2doc, or <tmp>/md2doc-<uid> where another user of the same machine
+// made the first one (/tmp is shared on Linux) and this user cannot write it.
+function tempOutDir() {
+    const dir = path.join(os.tmpdir(), 'md2doc');
+    try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.accessSync(dir, fs.constants.W_OK);
+        return dir;
+    } catch (e) {
+        if (typeof process.getuid !== 'function') makeDir(dir);
+        const own = dir + '-' + (typeof process.getuid === 'function' ? process.getuid() : 'user');
+        makeDir(own);
+        return own;
+    }
+}
+
 function defaultOutputPath(input, format) {
     const abs = path.resolve(input);
-    const stem = path.basename(input).replace(/\.md$/i, '');
-    const dir = path.join(os.tmpdir(), 'md2doc');
-    fs.mkdirSync(dir, { recursive: true });
+    const stem = stemOf(input);
+    const dir = tempOutDir();
     return path.join(dir, stem + '-' + shortHash(abs) + '.' + format);
 }
 
@@ -256,9 +297,9 @@ function resolveOutputs(args) {
     }
 
     // cls.kind === 'dir'
-    fs.mkdirSync(args.out, { recursive: true });
+    makeDir(args.out);
     for (const input of args.inputs) {
-        const stem = path.basename(input).replace(/\.md$/i, '');
+        const stem = stemOf(input);
         for (const format of formats) {
             pairs.push({
                 input,
@@ -270,8 +311,67 @@ function resolveOutputs(args) {
     return pairs;
 }
 
+// Two inputs with one name (a/spec.md b/spec.md --out out/) would be written to
+// the same file, the second over the first; an --out that is an input would
+// replace the source. Neither starts.
+function refuseOverwrites(pairs) {
+    const key = (p) => {
+        const abs = path.resolve(p);
+        return process.platform === 'win32' || process.platform === 'darwin' ? abs.toLowerCase() : abs;
+    };
+    const sources = new Set(pairs.map((p) => key(p.input)));
+    const from = new Map();
+    for (const { input, output } of pairs) {
+        if (sources.has(key(output))) {
+            fail('error: ' + output + ' is an input file; writing the result there would replace it. Choose another --out\n', 2);
+        }
+        const first = from.get(key(output));
+        if (first !== undefined && key(first) !== key(input)) {
+            fail('error: ' + first + ' and ' + input + ' would both be written to ' + output +
+                '; nothing was converted. Run them separately with a different --out\n', 2);
+        }
+        from.set(key(output), input);
+    }
+}
+
+// cmd.exe and PowerShell hand `*.md` over as written (a Unix shell expands it
+// first), so a name with * or ? that is not a file is matched here, in the last
+// part of the path only.
+function expandWildcards(inputs) {
+    const out = [];
+    for (const input of inputs) {
+        const base = path.basename(input);
+        if (!/[*?]/.test(base) || fs.existsSync(input)) { out.push(input); continue; }
+        const re = new RegExp('^' + base.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$',
+            process.platform === 'win32' ? 'i' : '');
+        const dir = input.slice(0, input.length - base.length);
+        let names = [];
+        try {
+            names = fs.readdirSync(dir || '.', { withFileTypes: true })
+                .filter((e) => !e.isDirectory() && !e.name.startsWith('.') && re.test(e.name)).map((e) => e.name).sort();
+        } catch (e) { /* no such folder: the line below says nothing matched */ }
+        if (names.length === 0) fail('error: no file matches ' + input + '\n', 1);
+        for (const n of names) out.push(dir + n);
+    }
+    return out;
+}
+
 const { openViewer } = require('../lib/editor/open.js');
+const { fsErrorMessage, folderInputMessage } = require('../lib/cli-errors.js');
 const { inputNotFoundMessage } = require('../lib/wsl-path.js');
+
+function editFailed(e, port) {
+    fail(e && e.code === 'EADDRINUSE'
+        ? 'error: port ' + port + ' is already in use; choose another one, or leave --port out to get a free one\n'
+        : 'error: ' + (e && e.message) + '\n', 1);
+}
+
+// The command does not come back until the session ends. The Windows app has no
+// terminal to press Ctrl+C in; its output goes to a log.
+function sayHowToStop(quiet) {
+    if (quiet || process.env.MD2DOC_PORTABLE) return;
+    process.stdout.write('md2doc: editing in the browser; press Ctrl+C here to stop.\n');
+}
 
 function main() {
     const args = parseArgs(process.argv.slice(2));
@@ -298,15 +398,18 @@ function main() {
         if (!args.quiet) process.stdout.write('[NEW] ' + target + '\n');
         const { startEditSession } = require('../lib/editor/cli.js');
         startEditSession({ files: [target], port: args.port, open: args.open, quiet: args.quiet })
-            .catch((e) => { process.stderr.write('error: ' + e.message + '\n'); process.exit(1); });
+            .then(() => sayHowToStop(args.quiet))
+            .catch((e) => editFailed(e, args.port));
         return;
     }
 
+    args.inputs = expandWildcards(args.inputs);
     for (const input of args.inputs) {
         if (!fs.existsSync(input)) {
             process.stderr.write(inputNotFoundMessage(input));
             process.exit(1);
         }
+        if (fs.statSync(input).isDirectory()) fail(folderInputMessage(input), 2);
     }
 
     if (args.edit) {
@@ -314,27 +417,19 @@ function main() {
             process.stderr.write('error: --edit cannot be combined with --html/--pdf/--out/--bake-svg/--lang\n');
             process.exit(2);
         }
-        for (const input of args.inputs) {
-            if (!fs.existsSync(input)) {
-                process.stderr.write(inputNotFoundMessage(input));
-                process.exit(1);
-            }
-            if (fs.statSync(input).isDirectory()) {
-                process.stderr.write('error: --edit directory mode is not implemented yet (Phase 3)\n');
-                process.exit(2);
-            }
-        }
         const { startEditSession } = require('../lib/editor/cli.js');
         startEditSession({ files: args.inputs, port: args.port, open: args.open, quiet: args.quiet })
-            .catch((e) => { process.stderr.write('error: ' + e.message + '\n'); process.exit(1); });
+            .then(() => sayHowToStop(args.quiet))
+            .catch((e) => editFailed(e, args.port));
         return; // do not fall through to render pipeline
     }
     if (args.port !== null) {
-        process.stderr.write('error: --port is only valid with --edit\n');
+        process.stderr.write('error: --port is only valid with --edit or --new\n');
         process.exit(2);
     }
 
     const pairs = resolveOutputs(args);
+    refuseOverwrites(pairs);
     const outputs = [];
     // v3.23.0 (perf): one child per INPUT, handed every output of it, so
     // `--html --pdf` renders the document once (it used to render it once per
@@ -354,6 +449,7 @@ function main() {
         if (args.bakeSvg) childArgs.push('--bake-svg');
         if (args.lang) childArgs.push('--lang=' + args.lang);
         const r = spawnSync(process.execPath, childArgs, { stdio });
+        if (r.status === EXIT_FILE) process.exit(1);   // the child said which file and why
         if (r.status !== 0) {
             process.stderr.write('error: render failed for ' + input + ' (exit ' + r.status + ')\n');
             process.exit(r.status || 1);

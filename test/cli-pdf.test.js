@@ -49,18 +49,19 @@ function pdfStable(buf) {
 // (since v3.26.0 those include the contents page printPdf() inserts and the
 // footer, so the comparison is still about the wait alone).
 async function printOld(browser, htmlPath, pdfPath, waitMs) {
-  const { PRINT_EXTRAS_FN, pdfFooterTemplate } = require('../lib/md2doc.js');
+  const { PRINT_EXTRAS_FN, pdfFooterTemplate, withPdfAuthor } = require('../lib/md2doc.js');
   const page = await browser.newPage();
   try {
     await page.goto('file://' + htmlPath, { waitUntil: 'load' });
     const extras = await page.evaluate(PRINT_EXTRAS_FN);
     await new Promise((r) => setTimeout(r, waitMs));
-    await page.pdf({
-      path: pdfPath, format: 'A4', printBackground: true, outline: true, tagged: true,
+    const pdf = await page.pdf({
+      format: 'A4', printBackground: true, outline: true, tagged: true,
       margin: { top: '20mm', bottom: '20mm', left: '15mm', right: '15mm' },
       displayHeaderFooter: true, headerTemplate: '<span></span>',
       footerTemplate: pdfFooterTemplate(extras.title, extras.version),
     });
+    fs.writeFileSync(pdfPath, withPdfAuthor(pdf, extras.author));
   } finally {
     await page.close();
   }
@@ -200,11 +201,30 @@ async function pdfLayoutChecks(tmp) {
   assert.ok(at('FM Author') > at('FM Spec') && at('Bold Row') > at('FM Author') && at('Alpha') > at('Bold Row'),
     'title, front matter grid, bold-key grid, then the contents: ' + JSON.stringify(fp[0].slice(0, 12)));
   assert.ok(!fp[0].some((l) => /version: 4\.2|^---$/.test(l)), 'no raw front matter on the page');
+  assert.strictEqual(pdfInfo(fmPdf).Author, 'FM Author', 'the Author property is the front matter\'s');
   const fmNoH1 = path.join(tmp, 'fm-no-h1.md');
   fs.writeFileSync(fmNoH1, '---\ntitle: FM Named\nversion: 1\n---\nText.\n', 'utf8');
   const fmNoH1Pdf = path.join(tmp, 'fm-no-h1.pdf');
   run([fmNoH1, '--out', fmNoH1Pdf]);
   assert.strictEqual(pdfInfo(fmNoH1Pdf).Title, 'FM Named', 'no H1: the front matter title names the PDF');
+  assert.ok(!('Author' in pdfInfo(fmNoH1Pdf)), 'no author in the document: no Author property');
+  // Chinese and two names; the --new template's placeholder is nobody's name.
+  for (const [name, head, want] of [
+    ['au-list', '---\nversion: 1\nauthor:\n  - 王小明\n  - Lee (RTL)\n---\n# T\n', '王小明, Lee (RTL)'],
+    ['au-bold', '# T\n\n**版本:** 1\n**作者:** 陳\\\n**狀態:** 草稿\n', '陳'],
+    ['au-flow', '---\nversion: 1\nauthor: [王, "Lee, J", null]\n---\n# T\n', '王, Lee, J'],
+    ['au-null', '---\nversion: 1\nauthor: null\n---\n# T\n', undefined],
+    ['au-tilde', '---\nversion: 1\nauthor: ~\n---\n# T\n', undefined],
+    ['au-block', '---\nversion: 1\nauthor: |\n  王\n  李\n---\n# T\n', '王, 李'],
+    ['au-fold', '---\nversion: 1\nauthor: >-\n  Lee\n  Junior\n---\n# T\n', 'Lee Junior'],
+    ['au-br', '# T\n\n**版本:** 1\n**作者:** 王<br>李\n', '王, 李'],
+    ['au-tpl', '# T\n\n**版本:** 1\n**作者:** <姓名>\n', undefined],
+  ]) {
+    fs.writeFileSync(path.join(tmp, name + '.md'), head + '\nText.\n', 'utf8');
+    run([path.join(tmp, name + '.md'), '--out', path.join(tmp, name + '.pdf')]);
+    const got = pdfInfo(path.join(tmp, name + '.pdf'));
+    assert.deepStrictEqual([got.Title, got.Author, got.Pages, got.Tagged], ['T', want, '1', 'yes'], name);
+  }
   console.log('cli-pdf: front matter version in the footer, contents after both info grids, front matter title — OK');
 }
 
@@ -320,6 +340,168 @@ function pdfCaptionChecks(tmp) {
   console.log('cli-pdf: 14 figure and 14 table captions each on their figure\'s / table\'s page (' + pages.length + ' pages) — OK');
 }
 
+// Nothing the page scrolls to on screen may be cut off on paper: long code
+// lines, a table of long unspaced Chinese cells, a table of too many columns, a
+// long display formula. Each ends in a marker that must be on the PDF page,
+// inside its right margin. And a print leaves the page as it found it.
+async function pdfNothingCutOff(tmp, browser) {
+  const cell = (m) => '接收端準備好時拉高否則一直保持低電位直到下一次' + m;
+  const cols = Array.from({ length: 16 }, (_, i) => i);
+  const md = path.join(tmp, 'cut.md');
+  fs.writeFileSync(md, ['# Cut', '', '```c', 'int a = ' + 'signal_name + '.repeat(20) + 'CODEEND;', '```', '',
+    '| A | B | C | D |', '|---|---|---|---|', '| tx | ' + ['CELLA', 'CELLB', 'CELLC'].map(cell).join(' | ') + ' |', '',
+    '|' + cols.map((i) => 'column' + i).join('|') + '|', '|' + '---|'.repeat(16), '|' + cols.map((i) => '`W' + i + 'E`').join('|') + '|', '',
+    '| short | table |', '|---|---|', '| 1 | 2 |', '',
+    '$$ ' + Array.from({ length: 40 }, (_, i) => 'x_{' + i + '}').join(' + ') + ' + \\text{ZEND} $$', '',
+    '> | A | B | C |', '> |---|---|---|', '> | ' + ['NESTA', 'NESTB', 'NESTC'].map(cell).join(' | ') + ' |', '',
+    'note[^n]', '', '[^n]: text', ''].join('\n'), 'utf8');
+  const out = path.join(tmp, 'cut') + path.sep;
+  run([md, '--html', '--pdf', '--out', out]);
+  const r = spawnSync('pdftotext', ['-bbox', path.join(out, 'cut.pdf'), '-'], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const words = [...r.stdout.matchAll(/<word xMin="[\d.]+" yMin="([\d.]+)" xMax="([\d.]+)"[^>]*>([^<]*)</g)]
+    .map((m) => ({ top: Number(m[1]), right: Number(m[2]), text: m[3] }))
+    // The footer is not the document: its page number is flush with the margin,
+    // and rounds past it by a hair in some fonts (CI's, 0.005 pt).
+    .filter((w) => w.top < 841.89 - 15 * 72 / 25.4);
+  const right = 595.28 - 15 * 72 / 25.4 + 1;   // A4's right margin, in points
+  const all = words.map((w) => w.text).join('');
+  for (const mark of ['CODEEND', 'CELLA', 'CELLB', 'CELLC', 'NESTA', 'NESTB', 'NESTC', 'ZEND', ...cols.map((i) => 'W' + i + 'E')]) {
+    assert.ok(all.includes(mark), mark + ' is in the PDF');
+  }
+  assert.deepStrictEqual(words.filter((w) => w.right > right).map((w) => w.text), [], 'no word past the right margin');
+
+  const page = await browser.newPage();
+  try {
+    await page.goto('file://' + path.join(out, 'cut.html'), { waitUntil: 'load' });
+    const seen = await page.evaluate(() => {
+      const main = document.querySelector('main.content');
+      const before = main.innerHTML;
+      window.dispatchEvent(new Event('beforeprint'));
+      const during = Array.from(main.querySelectorAll('table')).map((t) => t.className);
+      window.dispatchEvent(new Event('beforeprint'));   // twice: no afterprint between
+      window.dispatchEvent(new Event('afterprint'));
+      return { same: main.innerHTML === before, during };
+    });
+    assert.deepStrictEqual(seen.during, ['print-fit', 'print-fit print-break', '', 'print-fit'], 'only a table that does not fit is touched');
+    assert.ok(seen.same, 'after a print the page is as it was');
+  } finally {
+    await page.close();
+  }
+  console.log('cli-pdf: long code, wide tables and long formulas are whole on the page — OK');
+}
+
+// On screen the sheet bar switches a multi-page drawing's pages; paper has none.
+// No page named: every page, in file order, each under its name. A named page:
+// that one alone, with no name over it.
+function pdfDrawioPages(tmp) {
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'drawio-two-pages.drawio'), path.join(tmp, 'two.drawio'));
+  fs.writeFileSync(path.join(tmp, 'sheets.vsdx'), require('./tools/make-vsdx.js').makeVsdx([
+    { name: 'VisioOne', text: 'VONE_BOX' }, { name: 'VisioTwo', text: 'VTWO_BOX' }]));
+  const words = (name, body) => {
+    fs.writeFileSync(path.join(tmp, name + '.md'), '# Sheets\n\n' + body + '\n', 'utf8');
+    run([path.join(tmp, name + '.md'), '--out', path.join(tmp, name + '.pdf')]);
+    return pdfPages(path.join(tmp, name + '.pdf')).flat()
+      .filter((l) => /^(Architecture|Flow|ARCH_BOX|FLOW_BOX|VisioOne|VisioTwo|VONE_BOX|VTWO_BOX)$/.test(l));
+  };
+  assert.deepStrictEqual(words('all-pages', '![d](two.drawio)'), ['Architecture', 'ARCH_BOX', 'Flow', 'FLOW_BOX']);
+  assert.deepStrictEqual(words('one-page', '![d](two.drawio#Flow)'), ['FLOW_BOX']);
+  assert.deepStrictEqual(words('visio-pages', '![d](sheets.vsdx)'), ['VisioOne', 'VONE_BOX', 'VisioTwo', 'VTWO_BOX']);
+  assert.deepStrictEqual(words('visio-one', '![d](sheets.vsdx#VisioTwo)'), ['VTWO_BOX']);
+
+  // Drawings larger than the paper: a name and its whole picture share one sheet, and
+  // the right edge of a wide one is there. A word in the first and last corner of each.
+  const cell = (id, text, x, y) => '<mxCell id="' + id + '" value="' + text + '" style="rounded=0;" vertex="1" parent="1">' +
+    '<mxGeometry x="' + x + '" y="' + y + '" width="100" height="40" as="geometry"/></mxCell>';
+  const sheets = (file, list) => {
+    fs.writeFileSync(path.join(tmp, file + '.drawio'), '<mxfile>' + list.map(([n, w, h]) =>
+      '<diagram id="' + n + '" name="' + n + '"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+      cell('a', n + '_TOP', 0, 0) + cell('b', n + '_END', w - 100, h - 40) + '</root></mxGraphModel></diagram>').join('') + '</mxfile>');
+    fs.writeFileSync(path.join(tmp, file + '.md'), '# Sheets\n\n## Two headings\n\n![d](' + file + '.drawio)\n', 'utf8');
+    run([path.join(tmp, file + '.md'), '--out', path.join(tmp, file + '.pdf')]);
+    return pdfPages(path.join(tmp, file + '.pdf')).map((lines) => lines.join(' ').match(/\bS[a-z](_TOP|_END)?\b/g) || []).filter((w) => w.length);
+  };
+  const whole = (n) => [n, n + '_TOP', n + '_END'];
+  for (const [file, list] of [['sheets-tall', [['Sa', 300, 700], ['Sb', 300, 2600], ['Sc', 300, 500]]], ['sheets-portrait', [['Sd', 600, 1000], ['Se', 600, 1000]]]]) {
+    const got = sheets(file, list);
+    for (const [n] of list) {
+      const on = got.filter((w) => w.some((x) => x.startsWith(n)));
+      assert.strictEqual(on.length, 1, file + ': ' + n + ' and its picture are on one sheet: ' + JSON.stringify(got));
+      assert.deepStrictEqual(on[0].filter((x) => x.startsWith(n)), whole(n), file + ': ' + n + ' is whole');
+    }
+  }
+  assert.deepStrictEqual(sheets('sheets-wide', [['Sf', 1600, 300], ['Sg', 300, 300]]).flat().sort(), [...whole('Sf'), ...whole('Sg')].sort(), 'a wide sheet keeps its right edge');
+  assert.deepStrictEqual(sheets('sheet-wide', [['Sh', 1600, 300]]), [['Sh_TOP', 'Sh_END']], 'so does a drawing of one sheet');
+  console.log('cli-pdf: every page of a draw.io / Visio drawing is printed under its name, a named page alone — OK');
+}
+
+// A PDF handed to a customer says nothing about the author's folders: a link to
+// a file is plain text, a web, mail or in-document link stays one, and neither
+// the PDF nor the HTML holds the folder's name anywhere, error boxes included.
+async function noAuthorPaths(tmp, browser) {
+  const dir = path.join(tmp, 'JOEACCOUNT');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'broken.vsdx'), 'x');
+  const md = path.join(dir, 'links.md');
+  fs.writeFileSync(md, ['# Links', '',
+    '[rel](./other.md) [up](../x.pdf) [relsec](./other.md#two) [web](https://example.com/web) [mail](mailto:a@example.com)' +
+    ' [inside](#two) [nosuch](#nosuch) [empty](#) [abs](/JOEACCOUNT/x) [top](#top) [tel](tel:+886212345678)' +
+    ' <a href="//JOEACCOUNT/x">unc</a> <a href="FILE:///JOEACCOUNT/x">f</a> <a href="C:/JOEACCOUNT/x">drive</a> <a class="k" href="raw.html" title="t">raw</a>', '',
+    '![v](broken.vsdx)', '', '![p](none.png)', '', '## Two', '', '```dot',
+    'digraph { a [URL="./node.html"]; b [URL="https://example.com/node"]; a -> b [URL="../edge.md"] }', '```', ''].join('\n'), 'utf8');
+  const out = path.join(dir, 'out') + path.sep;
+  run([md, '--html', '--pdf', '--out', out]);
+  const pdf = fs.readFileSync(path.join(out, 'links.pdf')).toString('latin1');
+  assert.deepStrictEqual([...pdf.matchAll(/\/URI \(([^)]*)\)/g)].map((m) => m[1]).sort(),
+    ['https://example.com/node', 'https://example.com/web', 'mailto:a@example.com', 'tel:+886212345678'], 'the only addresses in the PDF');
+  assert.strictEqual((pdf.match(/\/Subtype \/Link/g) || []).length, 6, 'those four and the links to #two and #top');
+  assert.ok(/\/Dest \/top\b/.test(pdf), '#top goes to the top');
+  assert.ok(!/JOEACCOUNT|file:|_tmp\.html/i.test(pdf), 'no path in the PDF');
+  const html = fs.readFileSync(path.join(out, 'links.html'), 'utf8').split('/JOEACCOUNT/x').join('');
+  assert.deepStrictEqual(html.match(/.{0,80}JOEACCOUNT.{0,40}/g), null, 'no path in the HTML but the one the author typed');
+  // No browser: puppeteer's own message names the path it tried.
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), path.join(dir, 'one.drawio'));
+  fs.writeFileSync(path.join(dir, 'nb.md'), '![d](one.drawio)\n', 'utf8');
+  run([path.join(dir, 'nb.md'), '--out', path.join(out, 'nb.html')], { PUPPETEER_EXECUTABLE_PATH: '/JOEACCOUNT/chrome' });
+  const nb = fs.readFileSync(path.join(out, 'nb.html'), 'utf8');
+  assert.ok(nb.includes('<div class="drawio drawio-failed">') && !nb.includes('JOEACCOUNT'), 'the box names no path');
+
+  // A file held by Visio, or without permission: Node's message names it in full.
+  const { readFileSync } = fs;
+  const { error } = console;
+  const denied = path.join(dir, 'broken.vsdx');
+  try {
+    console.error = () => {};
+    fs.readFileSync = (p, ...a) => {
+      if (p !== denied) return readFileSync(p, ...a);
+      throw Object.assign(new Error("EACCES: permission denied, open '" + p + "'"), { code: 'EACCES', path: p });
+    };
+    const held = await require('../lib/md2doc.js').renderMarkdown('![v](broken.vsdx)\n', md);
+    assert.ok(held.html.includes('Visio 圖無法渲染：EACCES: permission denied<') && !held.html.includes('JOEACCOUNT'), 'nor does this one');
+  } finally {
+    fs.readFileSync = readFileSync;
+    console.error = error;
+  }
+
+  const page = await browser.newPage();
+  try {
+    await page.goto('file://' + path.join(out, 'links.html'), { waitUntil: 'load' });
+    const seen = await page.evaluate(() => {
+      const main = document.querySelector('main.content');
+      const before = main.innerHTML;
+      window.dispatchEvent(new Event('beforeprint'));
+      const during = main.querySelectorAll('a[data-print-text]').length;
+      window.dispatchEvent(new Event('beforeprint'));
+      window.dispatchEvent(new Event('afterprint'));
+      return { during, same: main.innerHTML === before };
+    });
+    assert.deepStrictEqual(seen, { during: 12, same: true }, 'after a print every link is back as it was');
+  } finally {
+    await page.close();
+  }
+  console.log('cli-pdf: file links are plain text in a PDF, and no output holds the author\'s folders — OK');
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cli-pdf-'));
   const puppeteer = require('puppeteer');
@@ -380,6 +562,9 @@ function pdfCaptionChecks(tmp) {
     await pdfLayoutChecks(tmp);
     pdfStructureChecks(tmp);
     pdfCaptionChecks(tmp);
+    await pdfNothingCutOff(tmp, browser);
+    pdfDrawioPages(tmp);
+    await noAuthorPaths(tmp, browser);
   } finally {
     await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });

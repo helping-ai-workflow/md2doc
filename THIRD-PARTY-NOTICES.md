@@ -1,8 +1,8 @@
 # Third-party notices
 
 md2doc's own source code is licensed under the MIT License — see
-[`LICENSE`](LICENSE). `"license": "MIT"` in `package.json` refers to that
-code and only to that code.
+[`LICENSE`](LICENSE). `package.json` says `"MIT AND Apache-2.0"`: MIT for
+that code, Apache-2.0 for the vendored files below.
 
 **The published npm package also contains code that is not md2doc's and
 is not MIT.** If you are running a licence scan, this is the file you
@@ -38,8 +38,9 @@ declaration in the artifact itself.
 
 ## Runtime dependencies (installed by npm, not vendored)
 
-md2doc's `dependencies` (marked, mermaid, wavedrom, katex, puppeteer,
-turndown, `@hpcc-js/wasm-graphviz`) are ordinary npm packages: they are
+md2doc's `dependencies` (marked, marked-katex-extension, mermaid, wavedrom,
+katex, highlight.js, puppeteer, turndown, `@hpcc-js/wasm-graphviz`) are
+ordinary npm packages: they are
 resolved into your `node_modules` by your own installer, carry their own
 licence files there, and are not redistributed inside md2doc's tarball.
 They are out of scope for this file.

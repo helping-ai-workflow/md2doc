@@ -99,7 +99,7 @@ const html = fs.readFileSync(htmlPath, 'utf8');
 
 // Scope every assertion to the rendered document body: the page also carries
 // bundled mermaid/katex JS whose source text contains the literal '<img'.
-const bodyStart = html.indexOf('<main class="content">');
+const bodyStart = html.indexOf('<main class="content"');
 assert.ok(bodyStart > 0, 'located the content container');
 const body = html.slice(bodyStart, html.indexOf('</main>', bodyStart) + 1 || undefined);
 
