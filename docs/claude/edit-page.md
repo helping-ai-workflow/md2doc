@@ -29,7 +29,9 @@ swaps the characters between two burst snapshots and moves the next input out of
 Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
 `paste-md.js`'s `plainTextAsMarkdown(`. Plain text with an empty line in it is several paragraphs:
 `pasteParagraphs(` (page/paste.js) puts each in a block of its own through Enter's own commits (`splitBlockAtCaret(`,
-`splitItem(`, a transient's one insertion, a quote's split inside its surface); `paste text:` in editor-click.
+`splitItem(`, a transient's one insertion, a quote's split inside its surface); `paste text:` in editor-click. Enter, Tab and
+such a paste in a list beside an item that holds code, a table or a picture: `listRunSupportsStructuralEdit(…, { carriesOthers })`
+asks list-md.js for `refusing` (names of what the replay of the other items' own lines does not cover), not `unsupported`.
 
 **TOC chevrons (v3.38.0, approved preview 9RzX26q77iiYbrDGmsgiYd, option A).** `renderTocNodes(` writes every parent row as
 `<li class="toc-item … toc-parent"><div class="toc-row"><button class="toc-twisty" aria-expanded aria-controls="toc-sub-<id>"

@@ -22009,6 +22009,50 @@ for (const [what, list, rows] of [
     }, { md: CLOSED_LIST(list) });
   }
 }
+// An item beside one that holds code, a table or a picture: Enter, Tab and a
+// paste rewrite the list with the other item's own lines, byte for byte.
+const F3 = '\x60\x60\x60';
+const intoItem = async (page, text, at) => {
+  await page.locator('.ed-li-text', { hasText: text }).last().click(); await quiet(page);
+  await page.keyboard.press('Home');
+  for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight');
+};
+const HELD = {
+  code: ['- one\n- two\n\n  ' + F3 + 'make\n  all:\n  \techo *x* ~5  \n    \n\n      y\n  ' + F3 + '\n- three\n', '\n\n'],
+  table: ['- one\n- two\n\n  | a | b |\n  |---|---|\n  | *1* | 2 |\n\n- three\n', '\n\n'],
+  picture: ['- one\n- two ![x](a.png) *y*\n- three\n', '\n'],
+  'nested code': ['- one\n  1. two\n     ' + F3 + '\n     x\n     ' + F3 + '\n  2. kid\n- three\n', '\n'],
+  quote: ['- [ ] one\n- two\n  > q *z*\n- three\n', '\n'],
+};
+for (const what of Object.keys(HELD)) {
+  const [list, gap] = HELD[what];
+  const md = '# D\n\n' + list + '\nOmega.\n';
+  const bullet = what === 'quote' ? '- [ ] ' : '- ';
+  for (const [gesture, press, want] of [
+    ['Enter above it', async (page) => { await intoItem(page, 'one', 3); await page.keyboard.press('Enter'); await page.keyboard.type('N'); },
+      md.replace('one\n', 'one' + gap + bullet + 'N' + gap)],
+    ['Enter below it', async (page) => { await intoItem(page, 'three', 2); await page.keyboard.press('Enter'); await page.keyboard.type('N'); },
+      md.replace('- three', '- th' + gap + '- Nree')],
+    ['Tab below it', async (page) => { await intoItem(page, 'three', 2); await page.keyboard.press('Tab'); }, md.replace('- three', '  - three')],
+    ['two paragraphs pasted below it', async (page) => { await intoItem(page, 'three', 5); await clipboardEvent(page, 'paste', 'a\n\nb'); },
+      md.replace('- three', '- threea' + gap + '- b')],
+  ]) {
+    if (gesture[0] === 'T' && what === 'nested code') continue; // joins the ordered list
+    check('structure: ' + gesture + ', beside an item holding ' + what, DESKTOP, async (page, boot) => {
+      await press(page); await quiet(page);
+      assert.strictEqual(await noticeText(page), null);
+      assert.strictEqual(await saveAndRead(page, boot), want);
+      if (gesture[0] === 'E') { await page.keyboard.press('Control+z'); await quiet(page); } // the typed N
+      await structUndone(page, boot, md);
+    }, { md });
+  }
+}
+const TABBED = '# D\n\n- one\n- two\n\n\t' + F3 + '\n\tx\n\t' + F3 + '\n- three\n';
+check('structure: Enter beside an item whose lines are set in by tabs is refused, and nothing is written', DESKTOP, async (page, boot) => {
+  await intoItem(page, 'one', 3); await page.keyboard.press('Enter'); await quiet(page);
+  assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
+  assert.strictEqual(await saveAndRead(page, boot), TABBED);
+}, { md: TABBED });
 // The element around a list closed right below it is one thing to act on, and
 // an outer one is not hit.
 for (const [tag, list] of [['details', '- x'], ['div', '- x\n  - y'], ['details', '1. x\n2. y']]) {

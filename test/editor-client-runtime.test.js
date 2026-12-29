@@ -17620,16 +17620,14 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         }
         // (f) a Tab refused RUN-WIDE by listRunSupportsStructuralEdit().
         {
+          // `one` holds code set in by tabs: its lines cannot be replayed at
+          // another column, so the run still refuses. (An item beside the
+          // target whose own lines can be replayed no longer does.)
           const page = await newPage(browser);
-          resetTnr();
+          fs.writeFileSync(tnrMdPath, tnrOriginal.replace('- one\n', '- one\n\n\t```\n\tx\n\t```\n'), 'utf8');
           await page.goto(tnrUrl, { waitUntil: 'networkidle2' });
           await armKeyRecorder(page);
-          const one = await liBlockSelByText(page, 'one');
           const bravo = await liBlockSelByText(page, 'bravo');
-          await page.evaluate((s) => {
-            document.querySelector(s + ' > .ed-li-text').innerHTML +=
-              '<span style="color:red">unsupported</span>';
-          }, one);
           await openWysiwyg(page, bravo);
           const before = fs.readFileSync(tnrMdPath, 'utf8');
           const t = await pressRecorded(page, 'Tab');

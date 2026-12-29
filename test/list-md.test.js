@@ -1697,4 +1697,22 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
   }
 }
 
+// ── a replayed item: what of it refuses, and where its lines go ───────────
+{
+  const code = (id) => liBlock({ id: id }, el('pre', {}, 'x'));
+  const olBlock = (o, ...inner) => liBlock(Object.assign({ type: 'ol' }, o), ...inner);
+  const run = (src) => serializeBlocks([olBlock({ id: '0' }, 'new'), olBlock({ id: '1' }, el('pre', {}, 'x'))],
+    { carryOver: src && { 1: src.split('\n') }, blankBefore: () => false });
+  // From `9. ` to `2. `, no column moves; the names stand, and none refuses.
+  const same = run('9. two\n\n   ```\n   \tx  \n     \n   ```');
+  assert.strictEqual(same.md, '1. new\n2. two\n\n   ```\n   \tx  \n     \n   ```');
+  assert.deepStrictEqual([same.unsupported, same.refusing], [['PRE'], []]);
+  // From `10. ` to `2. `, one column out: tabs and spaces of the code stay.
+  assert.strictEqual(run('10. two\n\n    ```\n    \tx\n      \n      y\n    ```').md, '1. new\n2. two\n\n   ```\n   \tx\n     \n     y\n   ```');
+  assert.deepStrictEqual(run('9. two\n\n\t```\n\tx\n\t```').refusing, ['PRE'], 'a tab in the item\'s own indent refuses');
+  assert.deepStrictEqual(run(null).refusing, ['PRE'], 'nothing replayed: everything refuses');
+  assert.deepStrictEqual(serializeBlocks([code('0'), liBlock({ id: '1' }, 'b')], { carryOver: { 1: ['- b'] } }).refusing, ['PRE'],
+    'another item\'s replay does not clear it');
+}
+
 console.log('list-md.test.js OK');
