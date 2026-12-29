@@ -3661,6 +3661,47 @@ check('desktop: v3240 a11y: task checkboxes are named and axe finds no serious o
   assert.deepStrictEqual(bad, []);
 });
 
+// The parent of a formula in bold or in a link has no box of its own: it was
+// taken for a column 0 px wide, and the formula printed at half size.
+check('desktop: printing leaves a formula that fits at its size, inside bold and a link too', DESKTOP, async (page) => {
+  const f = '$$x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7 + x_8 = y$$';
+  await page.goto(fixtureUrl('print-formula', ['# P', '', f, '', '**bold: ' + f + '**', '', '- [link ' + f + '](https://example.com)']), { waitUntil: 'load' });
+  await loaded(page);
+  const zooms = await page.evaluate(() => {
+    window.dispatchEvent(new Event('beforeprint'));
+    const z = Array.from(document.querySelectorAll('main.content .katex-display')).map((e) => e.style.zoom);
+    window.dispatchEvent(new Event('afterprint'));
+    return z;
+  });
+  assert.deepStrictEqual(zooms, ['', '', '']);
+});
+
+// A printout has no scrollbar: a wide table is fitted for the time of the print
+// (test/cli-pdf.test.js reads the PDF itself; page.pdf() is Chromium only).
+for (const [label, view] of [['desktop', DESKTOP], ['phone', { width: 390, height: 844 }]]) {
+  check(label + ': printing fits a wide table and leaves the page as it was', view, async (page) => {
+    const cell = '接收端準備好時拉高否則一直保持低電位直到下一次';
+    await page.goto(fixtureUrl('print-fit', ['# P', '', '| A | B | C | D |', '|---|---|---|---|', '| tx | ' + [cell, cell, cell].join(' | ') + ' |', '',
+      '| a | b |', '|---|---|', '| 1 | 2 |']), { waitUntil: 'load' });
+    await loaded(page);
+    const r = await page.evaluate(() => {
+      const main = document.querySelector('main.content');
+      const tables = Array.from(main.querySelectorAll('table'));
+      const before = main.innerHTML;
+      window.dispatchEvent(new Event('beforeprint'));
+      const during = tables.map((t) => t.classList.contains('print-fit'));
+      tables[0].style.width = '658px';
+      const need = tables[0].scrollWidth;
+      tables[0].style.width = '';
+      window.dispatchEvent(new Event('afterprint'));
+      return { during, need, same: main.innerHTML === before };
+    });
+    assert.deepStrictEqual(r.during, [true, false], 'only the table wider than the page');
+    assert.ok(r.need <= 660, 'it fits the page: ' + r.need);
+    assert.ok(r.same, 'the page is as it was');
+  });
+}
+
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];

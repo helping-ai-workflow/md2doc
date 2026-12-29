@@ -13772,6 +13772,17 @@ check('print: Ctrl+P on the edit page prints what screenshot mode shows', DESKTO
   assert.notStrictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-toolbar')).display), 'none', 'the screen keeps its toolbar');
 });
 
+const PRINT_FORMULA = '$$x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7 + x_8 = y$$';
+check('print: a formula that fits the page prints at its size (its chip has no box of its own)', DESKTOP, async (page) => {
+  const zooms = await page.evaluate(() => {
+    window.dispatchEvent(new Event('beforeprint'));
+    const z = Array.from(document.querySelectorAll('main.content .katex-display')).map((e) => e.style.zoom);
+    window.dispatchEvent(new Event('afterprint'));
+    return z;
+  });
+  assert.deepStrictEqual(zooms, ['', '']);
+}, { md: '# P\n\nText ' + PRINT_FORMULA + '\n\n- item ' + PRINT_FORMULA + '\n' });
+
 // ── v3.39.0: no state is told by colour alone (approved preview CZDuUt47oySzCVGMLVrqPo) ──
 // Each row reads the non-colour cue itself (a gradient layer, an outline, a role
 // and a check), never the colour the cue is drawn in.
