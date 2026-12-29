@@ -21448,3 +21448,31 @@ const D23_REF = '\n\n[r]: http://r.r\n';
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + D23_REF);
   }, { md: '# D\n\n' + src + D23_REF });
 });
+
+// D21: a wide table scrolled sideways stays there when a commit redraws it.
+const D21_COLS = Array.from({ length: 14 }, (_, i) => 'column_number_' + i);
+const D21_MD = '# D\n\nAlpha.\n\n| ' + D21_COLS.join(' | ') + ' |\n|' + D21_COLS.map(() => '---').join('|') + '|\n| ' +
+  D21_COLS.map((c, i) => 'value_' + i + '_long').join(' | ') + ' |\n\n```\n' + 'code '.repeat(200) + '\n```\n\nOmega.\n';
+const sideOf = (page) => page.evaluate(() => ['.content table', '.content pre'].map((s) => Math.round(document.querySelector(s).scrollLeft)));
+check('side scroll: Ctrl+S in the last cell leaves the wide table where it is, the caret in sight', DESKTOP, async (page, boot) => {
+  await page.click('text=value_0_long');
+  for (let i = 0; i < 13; i++) await page.keyboard.press('Tab');
+  await page.keyboard.type('Q');
+  const before = (await sideOf(page))[0];
+  assert.ok(before > 200, 'guard: scrolled, ' + before);
+  assert.ok((await commitAndRead(page, boot)).includes('Q'));
+  assert.ok(Math.abs((await sideOf(page))[0] - before) <= 1, before + ' -> ' + (await sideOf(page))[0]);
+  assert.ok(await page.evaluate(() => { const c = document.activeElement.getBoundingClientRect(); return c.left > 0 && c.right <= innerWidth; }), 'the cell with the caret is in sight');
+}, { md: D21_MD });
+check('side scroll: typing in another block, and a block added above, leave table and code where they are', DESKTOP, async (page) => {
+  await page.evaluate(() => { document.querySelector('.content table').scrollLeft = 300; document.querySelector('.content pre').scrollLeft = 200; });
+  assert.deepStrictEqual(await sideOf(page), [300, 200], 'guard');
+  await page.click('text=Alpha.');
+  await page.keyboard.press('End');
+  await page.keyboard.type('Q');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('new');
+  await page.click('text=Omega.');
+  await page.waitForTimeout(500);
+  assert.deepStrictEqual(await sideOf(page), [300, 200]);
+}, { md: D21_MD });
