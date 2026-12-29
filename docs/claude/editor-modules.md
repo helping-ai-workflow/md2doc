@@ -89,3 +89,4 @@ handed to the second.
 | `capture-mode.js` | Screenshot mode on the edit page: the reader's mode, the page not editable meanwhile, the scroll position and the caret back after Esc |
 | `link-card.js` | The card under a link the caret rests in: its address, 開啟, 編輯, 移除 |
 | `image-insert.js` | A picture, a draw.io or a Visio file put into the page: the file dialog, the upload, files dropped from outside |
+| `text-drag.js` | Selected text dragged to another place in the page |
