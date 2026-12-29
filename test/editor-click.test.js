@@ -22079,8 +22079,108 @@ check('table extra cells: a row made the header gives them columns', DESKTOP, as
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-table tr')].map((r) => [...r.cells].map((c) => c.textContent).join())), ['d1,d2,extra,x|y', 'e1,e2,,'], md);
 }, { md: EXTRA_MD });
 
-// A `*` pair with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
-['16*1024*8', '2**3**4', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
+check('table extra cells: the header row that had them goes; the row that takes its place has none', DESKTOP, async (page, boot) => {
+  await extraRow(page, 'c1', { label: '刪除列' });
+  await extraRow(page, 'A', { label: '刪除列', th: true }); await extraRow(page, 'd1', { label: '刪除列', th: true });
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\n| e1 | e2 |\n|---|---|\n\nOmega.\n');
+}, { md: EXTRA_MD });
+
+// A formula is written only when the file reads it back as that one formula.
+const heldField = (page) => page.evaluate(() => {
+  const a = document.activeElement;
+  const box = a.closest('.ed-mathpop, .ed-mathblock-edit');
+  return box ? { value: a.value, err: box.querySelector('.ed-math-err').textContent } : null;
+});
+[['inside a paragraph', '# D\n\nQ $x$ and $y$ end.\n\nOmega.\n', '.ed-math', 'x', (tex) => '# D\n\nQ $' + tex + '$ and $y$ end.\n\nOmega.\n'],
+  ['in a cell', '# D\n\n| a | b |\n|---|---|\n| $x$ | $y$ |\n\nOmega.\n', '.ed-math', 'x', null],
+  ['in a block', '# D\n\n$$\nx\n$$\n\nOmega.\n', '[data-block-type="blockKatex"] .katex-display', 'x', (tex) => '# D\n\n$$\n' + tex + '\n$$\n\nOmega.\n'],
+].forEach(([where, md, sel, tex, want]) => {
+  const inBlock = where === 'in a block';
+  [['a trailing backslash', '\\', 'alpha', 'x\\alpha'], ['a $ of its own', inBlock ? '\n$$\nz' : '$z', null, 'xz'], ['a $ KaTeX lets pass', inBlock ? null : '\\text{a$b$}', null, 'xz']].forEach(([what, typed, more, end]) => {
+    if (!typed) return;
+    check('formula held: ' + what + ' ' + where + ' keeps the field open, writes nothing and loses nothing', DESKTOP, async (page, boot) => {
+      await page.locator(sel).first().click(); await wait(300); await quiet(page);
+      if (typed.includes('\n')) { for (const [i, l] of typed.split('\n').entries()) { if (i) await page.keyboard.press('Enter'); await page.keyboard.type(l); } } else await page.keyboard.type(typed);
+      await quiet(page);
+      const still = async (how) => {
+        const st = await heldField(page);
+        assert.ok(st && st.value === tex + typed, how + ': the field is open on what was typed: ' + JSON.stringify(st));
+        assert.ok(/^LaTeX 有誤：./.test(st.err), how + ': ' + st.err);
+        assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, how + ': nothing is written');
+      };
+      await still('typed');
+      await page.keyboard.press(inBlock ? 'Control+Enter' : 'Enter'); await renderIdle(page); await still('Enter');
+      await page.keyboard.press('Escape'); await renderIdle(page); await still('Escape');
+      await page.keyboard.press('Control+s'); await renderIdle(page); await still('Ctrl+S');
+      await page.locator('.ed-block p', { hasText: 'Omega.' }).click(); await renderIdle(page); await still('a press elsewhere');
+      await page.keyboard.press('Tab'); await renderIdle(page); await still('Tab');
+      assert.ok((await page.title()).startsWith('● '), 'unsaved work');
+      if (more) await page.keyboard.type(more);
+      else { await page.keyboard.press('Control+a'); await page.keyboard.type(end); }
+      await page.locator('.ed-block p', { hasText: 'Omega.' }).click(); await renderIdle(page);
+      assert.strictEqual(await heldField(page), null, 'put right, it closes');
+      const disk = await saveAndRead(page, boot);
+      if (want) assert.strictEqual(disk, want(end)); else assert.ok(disk.includes('| $' + end + '$') && disk.includes('$y$ |'), disk);
+      await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+      assert.strictEqual(await saveAndRead(page, boot), md, 'one undo step');
+    }, { md });
+  });
+});
+[['a paragraph', '# D\n\nSet ${1,2}$ here.\n'], ['a list item', '# D\n\n- Set ${1,2}$ here.\n'], ['a cell', '# D\n\n| a | b |\n|---|---|\n| ${1,2}$ | c |\n'], ['a quote', '# D\n\n> Set ${1,2}$ here.\n'],
+].forEach(([where, md]) => check('spelling kept: an edit inside a formula in ' + where + ' is written, \\{ for {', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-math').first().click(); await wait(300);
+  await page.keyboard.press('Control+a'); await page.keyboard.type('\\{1,2\\}'); await page.keyboard.press('Enter');
+  const disk = await commitAndRead(page, boot);
+  assert.ok(disk.includes('$\\{1,2\\}$'), disk);
+}, { md }));
+check('spelling kept: a space deleted beside a comment stays deleted', DESKTOP, async (page, boot) => {
+  await focusSurface(page, await page.evaluate(() => document.querySelectorAll('.ed-wys-armed')[1].textContent), 2);
+  await page.keyboard.press('Backspace');
+  const disk = await commitAndRead(page, boot);
+  assert.ok(/^a<!-- c -->b and more$/m.test(disk), disk);
+}, { md: '# D\n\na <!-- c -->b and more\n\nOmega.\n' });
+check('spelling kept: a list item split before its comment has the comment once', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'a b and more', 1); await page.keyboard.press('Enter'); await renderIdle(page);
+  const disk = await commitAndRead(page, boot);
+  assert.strictEqual(disk.split('<!-- c -->').length, 2, disk);
+}, { md: '# D\n\n- a <!-- c -->b and more\n\nOmega.\n' });
+check('spelling kept: a word typed in front of a space gets a plain space', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha beta', 5); await page.keyboard.type(' more');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha more beta\n\nOmega.\n');
+}, { md: '# D\n\nAlpha beta\n\nOmega.\n' });
+check('spelling kept: a word typed in front of a mark leaves the space before the mark plain', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha em x', 5); await page.keyboard.type(' more');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha more _em_ x\n\nOmega.\n');
+}, { md: '# D\n\nAlpha _em_ x\n\nOmega.\n' });
+check('spelling kept: words typed after an address that ends the paragraph', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'See https://a.b/c', 17); await page.keyboard.type(' more');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nSee https://a.b/c more\n\nOmega.\n');
+}, { md: '# D\n\nSee https://a.b/c\n\nOmega.\n' });
+
+// The render is slow and the writer has gone on to another field: the keys are that field's.
+const SLOW_MD = '# D\n\n## One\n\nalpha\n\n| a | b |\n|---|---|\n| c | d |\n\n<div>raw</div>\n\n$$\nx\n$$\n\n## Two\n\nOmega.\n';
+[['a table caption', '.ed-cap-slot'], ['a source box', '[data-block-type="html"]'], ['a formula block', '.katex-display']].forEach(([name, sel]) => {
+  [['the search box', (p) => p.click('#doc-search-input'), '#doc-search-input'], ['the find bar', (p) => p.keyboard.press('Control+f'), '.ed-find-input']].forEach(([to, go, field]) => {
+    check('press left behind: ' + name + ' pressed on a slow render, then ' + to + ': the keys go there', DESKTOP, async (page, boot) => {
+      await focusSurface(page, 'alpha', 5); await page.keyboard.type('X');
+      await delayRender(page, 1200);
+      await page.locator(sel).first().click(); await wait(100);
+      await go(page); await page.keyboard.type('two');
+      await renderIdle(page); await wait(300); await quiet(page);
+      assert.deepStrictEqual(await page.evaluate((f) => [document.querySelector(f).value, document.activeElement === document.querySelector(f),
+        document.querySelectorAll('.ed-raw, .ed-mathblock-edit, .ed-cap-slot[data-editing]').length], field), ['two', true, 0]);
+      assert.strictEqual(await saveAndRead(page, boot), SLOW_MD.replace('alpha', 'alphaX'));
+    }, { md: SLOW_MD });
+  });
+});
+check('inline: bold right against a letter is bold, on the page and in the reader', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.type(' **bold**s');
+  assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-block strong') || {}).textContent), 'bold');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha. **bold**s\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+
+// A `*x*` with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
+['16*1024*8', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
   check('inline: ' + text + ' typed stays as typed, on the page and in the reader', DESKTOP, async (page, boot) => {
     await page.click('text=Alpha.'); await page.keyboard.press('End'); await page.keyboard.press('Enter');
     await page.keyboard.type(text + ' ok');

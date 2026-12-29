@@ -305,7 +305,15 @@ wherever the text then still reads the same (parsed by marked, HTML compared); a
 The number of lines never changes. Who asks: `asWritten()` in every commit of typed text (`resolveBurst()`,
 `typedInBurst()`, `commitTypingThenStructure()`, `splitBlock()`), `listAsWritten()` in `serializeListEls()`, and
 `reuseRow()` for an edited table cell. A source box (MD 原始碼) never does: what is typed there is the spelling.
-`~`, `^`, `$` go back only when the text holds one of them, since a pair may be a sub / sup / formula marked does not know.
+- **What the comparison knows**: `$…$`, `$$` blocks, `[[…]]`, `~sub~` and `^sup^` are read by the page's own rules (copied from
+  `lib/md2doc.js` and marked-katex-extension; the unit test fails when they differ) and compare as their source, so `\,` and `,`
+  in a formula are two things and an edited formula is never put back. A citation or a formula is one token.
+- **Comments** show nothing, so nothing compares them: a comment is one token, it is put back alone when the browser dropped it with the
+  space beside it, never with that space, and never twice (`commentsKept()`, `listAsWritten()` for a split item).
+- `linkApart()`: words typed right against a written-out link are a difference of their own.
+- Over `MAX_CELLS` differences to compare, or past `MAX_READ`, nothing (more) is put back: the serializer's text is written.
+- `lib/editor/page/typed-space.js`: a space the browser wrote as U+00A0 while typing (behind a mark, or the author's own in front
+  of one) is a plain space again at the next character.
 Tests: `test/keep-md.test.js`, `spelling kept:` in `editor-click.test.js`.
 
 ## The first press after typing (`lib/editor/page/press-keep.js`)
@@ -323,7 +331,9 @@ with the caret, can be gone when the gesture goes on. Rules for a control that o
   placed it somewhere, an editor is open, blocks are selected or 截圖模式 is on. It never scrolls the page.
 - **A gesture that ends in the text leaves a caret**: the new cell after a table insert, the nearest one after a delete, the caption
   after Enter, an empty line below an inserted picture.
-- **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it.
+- **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it. A press or a focus elsewhere ends that: the
+  field is not opened or focused any more (`still()`), unless keys were kept and the press is on something else in the page that is not a
+  text (the next caption): those are written first. Keys whose target is an input, a textarea or a dialog are never held.
 
 A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing
 was typed in, after a first and after a later commit, with the button held 120 ms, and all three have to end the same.
