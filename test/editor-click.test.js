@@ -4858,6 +4858,7 @@ const PASTE_CARETS = [
   ['a heading', BASE_MD, 'Alpha.', 'h', '<h2>h</h2>', '## hX\n\nOmega.\n'],
   ['a quote', BASE_MD, 'Alpha.', 'q\n\nr', '<blockquote><p>q</p><p>r</p></blockquote>', '> rX\n\nOmega.\n'],
   ['a table', BASE_MD, 'Alpha.', 'a b', '<table><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>', '| c | dX |'],
+  ['a code block', BASE_MD, 'Alpha.', 'x = 1', '<pre><code>x = 1\ny = 2</code></pre>', 'x = 1\ny = 2X\n```\n\nOmega.\n'],
   ['a divider', BASE_MD, 'Alpha.', 'one', '<p>one</p><hr>', ['* * *\n\nX\n\nOmega.\n', '---\n\nX\n\nOmega.\n']],
   ['a picture', BASE_MD, 'Alpha.', 'one', '<p>one</p><p><img src="https://example.invalid/a.png"></p>', '![](https://example.invalid/a.png)\n\nX\n\nOmega.\n'],
 ];
@@ -4885,6 +4886,56 @@ for (const [what, md, text, plain, html, want] of PASTE_CARETS) {
     assert.strictEqual((await commitAndRead(page, boot)).split('X').length, 2, 'the key was typed');
   }, { md });
 }
+
+// Ctrl+Z in a code block a gesture has just made goes on past the code's own
+// history to the gesture itself; in one opened by a click it never does (the
+// code-edit checks above).
+async function menuConvert(page, text) {
+  await gutterMenu(page, await blockByText(page, text), ['轉換成', '程式碼']); await renderIdle(page);
+}
+const MADE_CODE = [
+  ['three backquotes', BASE_MD, async (page) => { await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('```'); await page.keyboard.press('Enter'); await renderIdle(page); }],
+  ['"/" 程式碼', BASE_MD, async (page) => { await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('/code'); await settle(page); await page.keyboard.press('Enter'); await renderIdle(page); }],
+  ['轉換成 程式碼 on a paragraph', BASE_MD, (page) => menuConvert(page, 'Alpha.')],
+  ['轉換成 程式碼 on a heading', '# D\n\n## Alpha.\n\nOmega.\n', (page) => menuConvert(page, 'Alpha.')],
+  ['a paste of code', BASE_MD, async (page) => { await focusSurface(page, 'Alpha.', 6); await clipboardEvent(page, 'paste', 'x = 1', '<pre><code>x = 1\ny = 2</code></pre>'); await renderIdle(page); }],
+];
+const pressTimes = async (page, key, n) => { for (let i = 0; i < n; i++) { await page.keyboard.press(key); await renderIdle(page); } };
+const hasCode = (page) => page.evaluate(() => !!document.querySelector('.content .ed-block[data-block-type="code"]'));
+for (const [what, md, make] of MADE_CODE) {
+  check('undo a new code block: ' + what + ', at once', DESKTOP, async (page, boot) => {
+    await make(page);
+    assert.strictEqual(await hasCode(page), true, 'precondition: the block is there');
+    await pressTimes(page, 'Control+z', 3);
+    assert.strictEqual(await commitAndRead(page, boot), md);
+  }, { md });
+  for (const saved of [false, true]) {
+    check('undo a new code block: ' + what + ', after typing in it' + (saved ? ' and Ctrl+S' : ''), DESKTOP, async (page, boot) => {
+      await make(page);
+      await page.keyboard.type('zq'); await settle(page);
+      if (saved) { await page.keyboard.press('Control+s'); await renderIdle(page); }
+      await page.keyboard.press('Control+z'); await settle(page);
+      assert.strictEqual(await hasCode(page), true, 'the first one takes the typing back');
+      await pressTimes(page, 'Control+z', 3);
+      assert.strictEqual(await commitAndRead(page, boot), md);
+    }, { md });
+  }
+}
+check('undo a new code block: one Ctrl+Z after a conversion gives the paragraph back with the caret in it, Ctrl+Y the code', DESKTOP, async (page, boot) => {
+  await menuConvert(page, 'Alpha.');
+  await pressTimes(page, 'Control+z', 1);
+  assert.strictEqual(await hasCode(page), false);
+  await pressTimes(page, 'Control+y', 1);
+  assert.strictEqual(await hasCode(page), true);
+  await pressTimes(page, 'Control+z', 1);
+  await page.keyboard.type('X'); await settle(page);
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.X\n\nOmega.\n');
+}, { md: BASE_MD });
+check('undo a new code block: the toolbar\'s 復原 does the same', DESKTOP, async (page, boot) => {
+  await menuConvert(page, 'Alpha.');
+  await page.click('.ed-toolbar [data-tb="undo"], .ed-toolbar [aria-label^="復原"]'); await renderIdle(page);
+  assert.strictEqual(await commitAndRead(page, boot), BASE_MD);
+}, { md: BASE_MD });
 
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
