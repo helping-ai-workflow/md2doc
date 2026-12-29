@@ -1,0 +1,82 @@
+# The edit page's feature files (lib/editor/page/)
+
+Read this file before adding code to the edit page or moving code out of `lib/editor/client.js`.
+
+`client.js` was one function of 37,900 lines in which every feature could read and write every variable. It is being
+split, one feature a file, by pure moves (owner decision, 2026-12-29). `client.js` may only shrink:
+`CLIENT_MAX_LINES` in `test/editor-modules.test.js` is lowered by every batch and never raised. **New edit-page code goes
+in a file of its own.**
+
+| Kind | Where | What it may touch |
+|---|---|---|
+| Pure core | `lib/editor/*.js` (`lineops.js`, `inline-md.js`, `find-md.js`, …) | its arguments; loads in node, has its own test |
+| Feature file | `lib/editor/page/*.js` | the DOM, plus exactly what `create(page)` was handed |
+| `client.js` | `lib/editor/client.js` | the rest: the shared variables, and the wiring that hands them out |
+
+There is no bundler. `lib/editor/page/index.js` holds the list (`FILES`); `server.js` puts each file in its own nonced
+`<script>` ahead of `client.js`. The npm package takes `lib/` whole and the Windows bundle copies `lib/` as npm packs it, so
+neither needs a change for a new file.
+
+## The shape of a feature file
+
+- A UMD header (`root.md2docPage<Name> = factory()`), like the pure modules. Nothing runs at load: no DOM read, no listener.
+- A comment that says what the feature is, then four checked parts: `State read:`, `State written:`, `Gives:` (names of
+  what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
+- `create(page)` runs once. Its body is the code as it stood in `client.js`, at the same indentation, so `git blame -C`
+  and `git diff --color-moved` still follow it.
+- Its own state is `let` inside `create()`. Nobody else sees it, unless `create()` returns an accessor for it.
+
+## Shared state
+
+The shared variables (`lines`, `blocks`, `activeEditor`, …) are still declared in `client.js`. A feature file reaches one
+as `pageState.lines`: `pageState` (right after `let lines` in `client.js`) is an object of accessors, a getter for each
+variable a feature file reads and a setter only for one it writes. Every feature file is strict, so writing a variable
+that has no setter throws. Read `pageState.x` each time it is needed, as the closure did; do not copy it to a local across an
+`await` where the old code did not.
+
+Functions and constants are handed over by name, as themselves. A constant is handed over when `create()` runs, so
+`create()` must stand below it in `client.js` (a function declaration is hoisted and may stand anywhere). Everything between
+the top of `client.js` and that `create()` that runs at load must not call what it gives.
+
+What a feature gives comes back by name (`const { drawCaptionSlots } = window.md2docPageCaptions.create({ … })`), so the callers
+in `client.js` do not change. When a caller reads one of the feature's own variables, `create()`'s result is kept in a
+const and the caller reads it there through a getter (`imageTools.imgTbBlock`), never a copy.
+
+A feature file never reads another one's global. What one needs from another goes through `client.js`: created first,
+handed to the second.
+
+## Moving a feature
+
+1. Take a stretch of whole top-level statements. Look at what crosses its edge in both directions: variables read,
+   variables written, functions called, names used by the rest. If it writes more than a few shared variables, it is not
+   separable yet.
+2. Move the text unchanged. The only edits are `x` → `pageState.x` for a shared variable, and `<feature>.x` in `client.js`
+   for a variable the feature now owns.
+3. Call `create()` where the code stood, so listeners are added in the same order as before: several features listen on
+   `window` or `document` in the capture phase, and the first added is the first to run.
+4. Add the file to `FILES`, add accessors to `pageState`, lower `CLIENT_MAX_LINES`.
+5. A comment that says why a rule exists moves along. A long account of how something was debugged may be cut to its rule.
+
+## Tests
+
+- `test/editor-modules.test.js` reads all of the above from the source: the line limit, `FILES` against the folder, the header
+  against the code, what `client.js` hands over against what the file asks for, and **no name left behind**: a function that
+  moved and is still called by its bare name would be a ReferenceError only when that line runs, so the test finds every
+  free name of every file with esbuild's scope analysis (`freeNames(`) and allows only the browser's (`BROWSER_NAMES`).
+- A test that checks what the source says (retired names, the detach census, call-site counts) reads `clientSource()` from
+  `test/tools/client-source.js`: `client.js` plus every feature file, so moving a feature does not take it out of the check. One that
+  looks at a file at a time uses that module's `CLIENT_ONLY` / `PAGE_PARTS`.
+- Browser tests need nothing: `createEditorServer({ clientJs })` injects the feature files itself.
+
+## The files
+
+| File | Feature |
+|---|---|
+| `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
+| `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
+| `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
+| `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
+| `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
+| `update-banner.js` | 「有新版本」 and 「更新到 X.Y.Z」 on the Windows zip; its pure core is `lib/editor/update-notice.js` |
+| `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
+| `drafts.js` | Unsaved work kept against a crash ([drafts.md](drafts.md)); draws nothing yet |

@@ -189,7 +189,7 @@ const payloadOf = (html) => JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script
   const p0 = await req(plain.port, 'GET', '/edit/0');
   assert.strictEqual(p0.status, 200);
   assert.strictEqual(payloadOf(p0.body).update, null);
-  assert.strictEqual(p0.body.indexOf('md2docUpdateNotice'), -1, 'the module is not on an npm page');
+  assert.strictEqual(p0.body.indexOf('root.md2docUpdateNotice = factory()'), -1, 'the module is not on an npm page');
   assert.strictEqual((await req(plain.port, 'POST', '/api/update', { enabled: false })).status, 404);
   plain.close();
   // With it: the running version and the kept state on the page; the route
@@ -201,7 +201,7 @@ const payloadOf = (html) => JSON.parse(/window\.__ED__ = (\{[\s\S]*?\})<\/script
   assert.deepStrictEqual(payloadOf(p1.body).update, { current: '3.31.0', state: { latest: '3.32.0', lastCheck: 5 },
     install: 'off', progress: null, drive: '這個磁碟' }, 'no root: the v3.33.0 banner, nothing installs');
   assert.strictEqual((await req(zip.port, 'POST', '/api/update/start', {})).status, 404, 'no in-place update without a root');
-  assert.notStrictEqual(p1.body.indexOf('md2docUpdateNotice'), -1);
+  assert.notStrictEqual(p1.body.indexOf('root.md2docUpdateNotice = factory()'), -1);
   const r = await req(zip.port, 'POST', '/api/update', { skip: '3.32.0', theme: 'light', asset: 'https://evil.example/x' });
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual(JSON.parse(r.body).state, { latest: '3.32.0', lastCheck: 5, skip: '3.32.0' });

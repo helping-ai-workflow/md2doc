@@ -724,7 +724,8 @@ const clone = function (doc) { return JSON.parse(JSON.stringify(doc)); };
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', f), 'utf8');
   // prologue 的定義是「檔案的第一個 statement」，兩種引號都算數
   const prologue = (text) => /^(?:'use strict';|"use strict";)/.test(text);
-  for (const f of ['client.js', 'wave-store.js', 'wave-codec.js']) {
+  const pageFiles = require('../lib/editor/page/index.js').PAGE_PARTS.map((p) => 'page/' + p.name);
+  for (const f of ['client.js', 'wave-store.js', 'wave-codec.js'].concat(pageFiles)) {
     assert.strictEqual(prologue(read(f)), true,
       f + ' 的第一件事必須是 strict prologue（凍結的牙齒靠它）');
   }

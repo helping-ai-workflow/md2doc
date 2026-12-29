@@ -176,7 +176,7 @@ a 「圖 N：」 / `Figure N:` one right below an image-only paragraph or a Merm
 `md-caption-below`; drawn as the image caption, 13px muted; print keeps each on its figure's or table's page) and which
 figures / tables still NEED one (no title or alt; no caption paragraph; no `accTitle` / graph `label` / `head.text`). N counts
 every figure (or table) in document order. `markCaptionTokens(` in `lib/md2doc.js` applies the plan; the edit-mode loop writes
-`data-cap="fig|tab"` `data-cap-n` on a block that needs one. `client.js`'s `drawCaptionSlots(` (after every `rerenderAll` and at
+`data-cap="fig|tab"` `data-cap-n` on a block that needs one. `drawCaptionSlots(` in `lib/editor/page/captions.js` (after every `rerenderAll` and at
 open) puts a `.ed-cap-slot` as the block's LAST child (never the first: `blockContentEl(` is the first element child) whose
 prefix and words are CSS (`data-prefix`, `data-ph`), so find, copy and the serializers read no text there; a table's sits in the
 `padding-top` its block keeps. A press (`wireCaptionSlots(`, window capture, ahead of every document listener; the press's own
@@ -222,7 +222,7 @@ One toolbar button (`view-mode`, Ctrl+Alt+M by `e.code`) cycles 頁面 → 並�
 
 ## 「分頁」 on a drawing (v3.42.0)
 
-Approved preview: EfZP87M4r3Y42XKexGWVqV (choice A). `client.js` `sheetsOf(` / `showSheetToolbarFor(` /
+Approved preview: EfZP87M4r3Y42XKexGWVqV (choice A). `lib/editor/page/sheet-toolbar.js`: `sheetsOf(` / `showSheetToolbarFor(` /
 `openSheetMenu(` / `pickSheet(`; the element is `.ed-imgtb.ed-sheettb`, so every press rule of the image
 toolbar covers it. `bakeDrawio(…, edit)` puts `data-ed-sheets` (base64 UTF-8 JSON `{ names, refs, at }`;
 `at` -1 all pages, -2 a page the file has not) on the box in edit mode only. `refs` is what goes after `#`

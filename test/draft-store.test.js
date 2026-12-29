@@ -226,7 +226,7 @@ check('the routes: token, content type, open files only, and a round trip', asyn
   const srv = await createEditorServer({ files: [t.file], configDir: t.cfg });
   try {
     const page = await (await fetch(srv.pageUrlFor(t.file), { headers: { cookie: srv.cookie } })).text();
-    assert.ok(page.includes('"drafts":true') && page.includes('root.md2docDraftClient'), 'the page gets the client');
+    assert.ok(page.includes('"drafts":true') && page.includes('root.md2docPageDrafts'), 'the page is told');
     assert.strictEqual(fs.existsSync(path.join(t.cfg, 'drafts')), false, 'opening the page wrote nothing');
     const w = { fileId: 0, id: A, seq: 1, text: '# Doc\ntyped\n', baseMtimeMs: base(t.file) };
     for (const verb of ['write', 'list', 'read', 'discard']) {
@@ -268,7 +268,7 @@ check('a server with no settings folder has no drafts', async () => {
   const srv = await createEditorServer({ files: [t.file] });
   try {
     const page = await (await fetch(srv.pageUrlFor(t.file), { headers: { cookie: srv.cookie } })).text();
-    assert.ok(page.includes('"drafts":false') && !page.includes('root.md2docDraftClient'));
+    assert.ok(page.includes('"drafts":false'), 'the page is told there are none');
     assert.strictEqual((await call(srv, '/api/draft/write', { fileId: 0, id: A, text: 'x', baseMtimeMs: 1 })).status, 404);
   } finally { srv.close(); }
 });

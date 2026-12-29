@@ -7,13 +7,13 @@ tab closed by mistake does not lose it. **Nothing is drawn yet**: the notice tha
 | Where | What |
 |---|---|
 | `lib/editor/draft-store.js` | The files, the leases, the clean-up, and `handleDraftRequest()` for `POST /api/draft/write`, `list`, `read`, `discard` |
-| `lib/editor/draft-client.js` | `textNow(d)`, what the file would hold if everything were committed now; `createSession(d)`, when it is written |
-| `lib/editor/client.js` | The hooks: `draftSession` in `setDirty()` and `sendSave()`, and the last block of the file, which lends the functions |
+| `lib/editor/page/drafts.js` | `textNow()`, what the file would hold if everything were committed now, and when it is written |
+| `lib/editor/client.js` | The hooks: `draftSession` in `setDirty()` and `sendSave()`, and its `create()` at the end of the file |
 | `lib/editor/server.js` | The routes, and `drafts.hold` / `release` in `registerAliveConnection()` |
 | `test/draft-store.test.js` (`npm test`), `test/draft-recovery.test.js` (`npm run test:browser`) | The store and the routes; SIGKILL and everything else in real browsers |
 
 **The files.** `<configDir>/drafts/<hash of the document's path>.<draft id>.json`, folder 0700, file 0600; `configDir` is
-`settings.defaultConfigDir()`. A server without it (most tests) has no drafts: the routes answer 404 and the page gets no client.
+`settings.defaultConfigDir()`. A server without it (most tests) has no drafts: the routes answer 404 and the page's half does nothing (`ED.drafts`).
 Not beside the document (it would show in people's Git trees), not in localStorage (the origin changes with the port). A draft holds
 the whole text, the path, the mtime and SHA-256 it began from, and the time. Written to a temporary file, fsynced, renamed. The
 folder is made by the first draft, never by opening a file. Drafts older than 30 days go, at the first write of a session.
@@ -27,9 +27,9 @@ and the page does not offer it. A lease 45 s old, or of a process that is gone, 
 page's text is the saved text again: a save, an undo, typing deleted. A failed write is retried after 5, 15, 60 s and says nothing.
 
 **`textNow()` is a pure read** and mirrors what the commits do: `resolveBurst()`, `removeEmptiedParagraph()`,
-`resolveTransientBurst()`, `commitTransientAsListPara()` (its planning half, `planTransientAsListPara()`, is shared),
+`resolveTransientBurst()`, `commitTransientAsListPara()` (its planning half is shared: `lib/editor/page/list-para-plan.js`),
 `retryPendingStructure()`, and every `activeEditor` through its `snapshot()`. **When you change one of those, or add an editor that
-keeps typing outside `lines`, the draft must follow**: give it a `snapshot()`, or a line in `state()`, and a row in `SURFACES` of
+keeps typing outside `lines`, the draft must follow**: give it a `snapshot()`, or a line in `readState()`, and a row in `SURFACES` of
 the browser test, which compares the draft with what Ctrl+S writes, byte for byte. While a commit's render is out the draft waits
 (up to 2 s, then `lines` alone).
 

@@ -2,7 +2,7 @@
 'use strict';
 
 // Unsaved work that survives a crash, in real browsers (Chromium and WebKit):
-// lib/editor/draft-client.js on the edit page against lib/editor/draft-store.js.
+// lib/editor/page/drafts.js on the edit page against lib/editor/draft-store.js.
 //
 //   crash:   type, SIGKILL the browser and the md2doc process, open the file
 //            again and get the text back. The server is the real CLI, in a
