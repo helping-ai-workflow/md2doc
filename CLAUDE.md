@@ -697,9 +697,9 @@ create a real worktree with `git worktree add`.
 ## The Transient Paragraph (v3.14.0)
 
 **Since v3.43.0 an empty line can also be a real block, a blank row**: read `docs/claude/edit-page.md` "Blank rows" first.
-A row has a `data-block-id` and `data-ed-blank`; a transient is only the empty paragraph not written yet. The ones an Enter
-made carry `keepRow` and are written as a row when left empty or saved; those of ＋, "/" and a click below the text are
-dropped when left empty, as described here.
+A row has a `data-block-id` and `data-ed-blank`; a transient is only the empty paragraph not written yet. The ones the
+writer asked for (Enter; since v3.43.2 also ＋, 在上方／下方插入 and 文字 in the "/" menu) carry `keepRow` and are written as a
+row when left empty or saved; those of a click below the text or an inserted diagram are dropped when left empty, as described here.
 
 Markdown cannot hold an empty block: a blank line is a separator, so an empty paragraph has no bytes to live in. The editor therefore keeps an empty paragraph as a **transient**: a DOM-only `.ed-block` marked `data-ed-transient` with **no `data-block-id`**, which owns no line until it has text. Every render drops it (`applyFullRender` clears the state), and it is discarded when left empty.
 

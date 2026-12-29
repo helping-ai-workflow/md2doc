@@ -186,7 +186,10 @@ field); Enter / switch-away writes ONE `commitFencedRangeAndRender` over the blo
 `.ed-toolbar-status` (so `layoutToolbar` / `fitFileName` make room), and its list `.ed-cap-list`. Both `.ed-cap-slot` and
 `.ed-cap-list` are in `CAPTURE_HIDE_EDITOR`. While one is typed in, its key hint (`::after`) floats below a figure's, above a
 table's, and the block being edited keeps a 15px margin on that side. A figure's caption is centred, a table's starts at the
-table's left edge, and the two back to back are 30px apart, captions and placeholders alike (v3.43.1, owner choice A). No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
+table's left edge, and the two back to back are 30px apart, captions and placeholders alike (v3.43.1, owner choice A). A
+picture on a line of its own is centred (v3.43.2): `p.md-image` / `figure.md-figure` for the reader, `.ed-block[data-image]` (a grid whose
+one column is the picture's width, the block itself page-wide so ⠿ stays in the margin) on the edit page. One inside a quote or a list stays at the left on both.
+A divider's ⠿ is centred on its line, unrounded (`alignGutterTops()`). No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
 engines), the 14-figure page-break row in cli-pdf.
 
 ## The document as Markdown (v3.42.0)
@@ -242,10 +245,16 @@ and drawn on the edit page, in HTML and in the PDF.
   Dropping one there is refused; when what stood between two lists of one kind leaves and only rows would remain, the rows go
   too and the lists join (`listsMetOverRows()`, the `seq` filter in `moveSpanAcrossLists()`). `listJoinOf()` and
   `widenRangeForListMerge()` look past rows to find the list a new item joins.
-- **Writing one**: an Enter's transient (`keepRow`) is written by `resolveTransientBurst()` when it is left or saved, by Enter in
-  it, by its own ⠿, and before a ⠿ or ＋ on another block acts (`leavesEnterRow()`). That write redraws the page, so a gesture
+- **Writing one**: a transient the writer asked for (`keepRow`: Enter; since v3.43.2 also ＋, 在上方／下方插入 and 文字 in the "/"
+  menu) is written by `resolveTransientBurst()` when it is left or saved, by an arrow key out of it, by a press below the last
+  block, by Enter in it, by its own ⠿, and before a ⠿ or ＋ on another block acts (`leavesEnterRow()`). That write redraws the page, so a gesture
   that resolves the open session must find its block again (`refindBlock()`), as the code, formula and diagram editors do.
+  One a press below the text or an inserted diagram made has no `keepRow` and goes when it is left empty.
 - **Converting a selection** leaves its rows as rows; where the result is a list they go (`keepRows` in
   `convertBlockViaMenuBody()`). A row converted alone converts.
-- A line holding a full-width or non-breaking space is a paragraph, not blank: `isBlankLine()` counts spaces and tabs only.
+- A line holding a full-width or non-breaking space is a paragraph, not blank: `isBlankLine()` counts spaces and tabs only,
+  and so must every test of a source line in `client.js`: `mdBlank()`, never `trim()`, which also takes U+00A0 and U+3000 and left
+  such a line without its separator (v3.43.2). Spaces typed in an empty line are not a paragraph, though: `holdsNoText()` keeps it
+  a row on commit, and `dropLineSpaces()` clears them before ＋ or a toolbar item acts.
+- **Dragging** a line not written yet, or any block beside one: `performBlockDrop()` writes the line first (v3.43.2).
 - Browser checks: `blank rows: …` in `test/editor-click.test.js`.
