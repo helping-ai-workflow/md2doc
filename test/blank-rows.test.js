@@ -36,6 +36,8 @@ const docs = [];
   if (u.length === 5) return;
   grow(u.concat([ROW]));
   grow(u.concat([u.length % 2 ? '# T' + u.length : 'T' + u.length]));
+  // v3.43.2: a paragraph of one full-width or non-breaking space is text.
+  if (u.length < 4) grow(u.concat([u.length % 2 ? '\u00a0' : '\u3000']));
 })([]);
 
 let checks = 0;

@@ -4914,15 +4914,16 @@ async function tb(page, id) {
 }
 
 // ── transient-model (v3.14.0 T1) ──
-check('transient-model: 在下方插入 opens a focused empty paragraph that writes nothing', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.2: the empty line stays when it is left, as a blank row.
+check('transient-model: 在下方插入 opens a focused empty paragraph that stays as an empty line', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await tb(page, 'insert-after');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:Omega.']);
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:Omega.']);
   const disk = await saveAndRead(page, boot);
-  assert.strictEqual(disk, BASE_MD);
+  assert.strictEqual(disk, '# D\n\nAlpha.\n\n\nOmega.\n');
   assert.strictEqual(disk.indexOf('​'), -1, 'no ZWSP');
 }, { md: BASE_MD });
 check('transient-model: typing then leaving commits one paragraph, one undo step', DESKTOP, async (page, boot) => {
@@ -4968,14 +4969,15 @@ check('transient-model: 在上方插入 on the first block puts it at the top', 
   await page.keyboard.type('Top.');
   assert.strictEqual(await commitAndRead(page, boot), 'Top.\n\n# D\n\nAlpha.\n\nOmega.\n');
 }, { md: BASE_MD });
-check('transient-model: ＋ 段落 opens a transient and abandoning it leaves the file alone', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.2: the empty line stays when it is left, as a blank row.
+check('transient-model: ＋ 段落 opens a transient, and leaving it empty keeps an empty line', DESKTOP, async (page, boot) => {
   // v3.15.0 T2: ＋ opens the "/" menu on the transient; 段落 is its 文字.
   await plusClick(page, 'Alpha.');
   await slashPick(page, '文字');
   assert.strictEqual((await slashMenu(page)).open, false);
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
 }, { md: BASE_MD });
 check('transient-model: at most one, and 在下方插入 inside it keeps it', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6);
@@ -4983,12 +4985,13 @@ check('transient-model: at most one, and 在下方插入 inside it keeps it', DE
   assert.strictEqual(await transientCount(page), 1);
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
 }, { md: BASE_MD });
-check('transient-model: Ctrl+S with an empty transient focused keeps it and writes nothing', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.2: a save writes it.
+check('transient-model: Ctrl+S with the caret in an empty line 在下方插入 opened writes it and keeps the caret there', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await tb(page, 'insert-after');
-  assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
-  assert.strictEqual(await transientCount(page), 1);
-  assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
+  assert.strictEqual(await transientCount(page), 0);
+  assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: false });
 }, { md: BASE_MD });
 check('transient-model: Enter on an empty last item ends the list with a transient, one undo step', DESKTOP, async (page, boot) => {
   await liText(page, 'charlie').click(); await page.keyboard.press('End');
@@ -5003,13 +5006,14 @@ check('transient-model: Enter on an empty last item ends the list with a transie
 // The press that blurs an empty transient removes it, and the blocks below it
 // move up. The press must still open the block it landed on: the transient
 // stays until the press is over, so the click lands on the same block.
+// MIGRATED by v3.43.2: the empty line stays when it is left, as a blank row.
 check('transient-model: a press on the paragraph below an empty transient opens that paragraph', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await tb(page, 'insert-after');
   await page.locator('.ed-block[data-block-type="paragraph"]', { hasText: 'Omega.' }).click(); await renderIdle(page);
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:Omega.']);
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:Omega.']);
   await page.keyboard.press('End'); await page.keyboard.type('X');
-  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.X\n');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.X\n');
 }, { md: BASE_MD });
 // ── transient-model, fix round 1 (I1): keys typed after a press that
 // commits a transient go to the block that was pressed. The commit inserts
@@ -5048,6 +5052,7 @@ check('transient-model: typing after a click two blocks below a committing top t
 }, { md: BASE_MD });
 // I2: a ⠿ / ＋ gesture on a block below a typed transient. The gesture's
 // switchAwayFrom() commits the transient, which moves the target down.
+// MIGRATED by v3.43.2: the save writes the new empty line.
 check('transient-model: ＋ 段落 on the block below a typed transient commits it and opens the new one below', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await tb(page, 'insert-after');
@@ -5059,7 +5064,7 @@ check('transient-model: ＋ 段落 on the block below a typed transient commits 
   assert.strictEqual(await noticeText(page), null, 'no 文件已更新 notice');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:New.', 'paragraph:Omega.', '~paragraph:']);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nNew.\n\nOmega.\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nNew.\n\nOmega.\n\n\n');
 }, { md: BASE_MD });
 check('failed-render: a transient whose commit fails keeps its text and commits on the next try', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
@@ -5898,12 +5903,13 @@ check('empty-doc: erasing the last block leaves a transient to type into', DESKT
 }, { md: '' });
 
 // ── arrow-transient / paste-transient (v3.14.0 T5) ──
-check('arrow-transient: ↑ out of an empty transient removes it and lands above', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.2: it was removed.
+check('arrow-transient: ↑ out of the empty line Enter opened keeps it and lands above', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.press('ArrowUp'); await renderIdle(page);
   assert.strictEqual(await transientCount(page), 0);
   assert.strictEqual((await caretNow(page)).text, 'Alpha.');
-  assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
 }, { md: BASE_MD });
 check('arrow-transient: ↓ out of a transient with text commits it and lands below', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type('New');
@@ -6782,15 +6788,17 @@ check('plus: Alt+＋ inserts above', DESKTOP, async (page) => {
   assert.strictEqual((await slashMenu(page)).open, true);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
 }, { md: BASE_MD });
-check('plus: Esc closes the menu and leaving the empty paragraph writes nothing', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.43.2: the empty line stays when it is left, as a blank row.
+check('plus: Esc closes the menu and leaving the empty paragraph keeps it as an empty line', DESKTOP, async (page, boot) => {
   await plusClick(page, 'Alpha.');
   await page.keyboard.press('Escape');
   assert.strictEqual((await slashMenu(page)).open, false);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true }, 'Esc keeps the paragraph and the caret');
   await page.locator('.ed-block[data-block-type="heading"]').first().click(); await renderIdle(page);
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:Omega.']);
-  assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:Omega.']);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
 }, { md: BASE_MD });
+// MIGRATED by v3.43.2: the first empty line stays.
 check('plus: toolbar 在下方插入 / 在上方插入 open the menu too', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 3);
   await tb(page, 'insert-after');
@@ -6799,7 +6807,7 @@ check('plus: toolbar 在下方插入 / 在上方插入 open the menu too', DESKT
   await page.keyboard.press('Escape');
   await focusSurface(page, 'Omega.', 3);
   await tb(page, 'insert-before');
-  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:', '~paragraph:', 'paragraph:Omega.']);
   assert.strictEqual((await slashMenu(page)).open, true);
 }, { md: BASE_MD });
 check('plus: the pill menu is gone', DESKTOP, async (page) => {
@@ -18132,16 +18140,95 @@ check('blank rows: keys typed right after Enter are not lost', DESKTOP, async (p
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\n\nabc\n\nOmega.\n');
 }, { md: BASE_MD });
 
-check('blank rows: an empty line Enter made stays when it is left, one ＋ made does not', DESKTOP, async (page, boot) => {
-  await caretIn(page, 'Alpha.', 6);
-  await page.keyboard.press('Enter');
-  await caretIn(page, 'Omega.', 6);
-  await rowsAre(page, 'D Alpha. _ Omega.', 3);
-  await rowGrip(page, 1, '.ed-insert');
-  await page.keyboard.press('Escape');
-  await caretIn(page, 'Omega.', 6);
-  await rowsAre(page, 'D Alpha. _ Omega.', 3, 'the menu was dismissed: no line');
+// v3.43.2 (owner report): ＋'s went away when it was left; only Enter's stayed.
+const LEAVES = [
+  ['a press on another paragraph', (page) => caretIn(page, 'Omega.', 6)],
+  ['a press below the last block', async (page) => {
+    const y = await page.evaluate(() => { const b = [...document.querySelectorAll('.content > .ed-block')].pop().getBoundingClientRect(); return b.bottom + 60; });
+    await page.mouse.click(700, y);
+  }],
+  ['↑', (page) => page.keyboard.press('ArrowUp')],
+  ['↓', (page) => page.keyboard.press('ArrowDown')],
+];
+for (const [how, leave] of LEAVES) for (const by of ['Enter', '＋', '在下方插入', '在上方插入', '文字']) {
+  check('blank rows: the empty line ' + by + ' opened stays when it is left by ' + how, DESKTOP, async (page, boot) => {
+    if (by === '＋') { await plusClick(page, 'Alpha.'); await page.keyboard.press('Escape'); }
+    else {
+      await caretIn(page, by === '在上方插入' ? 'Omega.' : 'Alpha.', 6);
+      if (by === 'Enter') await page.keyboard.press('Enter');
+      else if (by === '文字') { await page.keyboard.press('Enter'); await page.keyboard.type('/'); await slashPick(page, '文字'); }
+      else { await tb(page, by === '在上方插入' ? 'insert-before' : 'insert-after'); await page.keyboard.press('Escape'); }
+    }
+    await renderIdle(page); await quiet(page);
+    await leave(page); await renderIdle(page); await quiet(page);
+    assert.deepStrictEqual((await blockList(page)).filter((b) => b[0] !== '~'), ['heading:D', 'paragraph:Alpha.', 'paragraph:', 'paragraph:Omega.']);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
+  }, { md: BASE_MD });
+}
+// v3.43.2 (owner report): ⠿ did not drag, and ＋ did nothing, on a line just
+// opened or holding only spaces; spaces typed in a row joined it to the
+// paragraph below on disk.
+const spaceLines = {
+  'a line ＋ opened': [BASE_MD, async (page) => { await plusClick(page, 'Alpha.'); await page.keyboard.press('Escape'); }],
+  'a line ＋ opened, its menu still open': [BASE_MD, async (page) => { await plusClick(page, 'Alpha.'); }],
+  'a line Enter opened, a space in it': [BASE_MD, async (page) => { await caretIn(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await page.keyboard.type(' '); }],
+  'a blank row, two spaces in it': ['# D\n\nAlpha.\n\n\nOmega.\n', async (page) => { await rowBlock(page, 2).locator('.ed-wys-armed').click(); await page.keyboard.type('  '); }],
+  'a blank row, a full-width space in it, left': ['# D\n\nAlpha.\n\n\nOmega.\n', async (page) => {
+    await rowBlock(page, 2).locator('.ed-wys-armed').click(); await page.keyboard.insertText('\u3000'); await caretIn(page, 'Omega.', 6);
+  }],
+};
+for (const name of Object.keys(spaceLines)) {
+  const [md, open] = spaceLines[name];
+  check('blank rows: ⠿ drags ' + name, DESKTOP, async (page, boot) => {
+    await open(page); await renderIdle(page); await quiet(page);
+    await dragRow(page, 2, 3, true); await renderIdle(page); await quiet(page);
+    assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', 'paragraph:Omega.', 'paragraph:']);
+    assert.strictEqual(await noticeText(page), null);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nOmega.\n\n\n');
+  }, { md });
+  check('blank rows: ＋ opens the menu in ' + name, DESKTOP, async (page, boot) => {
+    await open(page); await renderIdle(page); await quiet(page);
+    await rowGrip(page, 2, '.ed-insert'); await renderIdle(page);
+    assert.strictEqual((await slashMenu(page)).open, true, 'the menu is open');
+    await slashPick(page, '分隔線'); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n---\n\nOmega.\n', 'the item takes the line');
+  }, { md });
+}
+check('blank rows: only spaces typed in a row, saved: still a row, not part of the paragraph below', DESKTOP, async (page, boot) => {
+  await rowBlock(page, 2).locator('.ed-wys-armed').click(); await page.keyboard.type('  ');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
+  await page.keyboard.type('Mid'); await caretIn(page, 'Omega.', 6); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nMid\n\nOmega.\n', 'the caret stayed in it');
+}, { md: '# D\n\nAlpha.\n\n\nOmega.\n' });
+check('blank rows: Shift+Enter in a row, saved: one line on screen, as in the file', DESKTOP, async (page, boot) => {
+  const row = rowBlock(page, 2).locator('.ed-wys-armed');
+  await row.click(); await page.keyboard.press('Shift+Enter');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n\nOmega.\n');
+  assert.strictEqual(await row.evaluate((x) => x.querySelectorAll('br').length), 0);
+}, { md: '# D\n\nAlpha.\n\n\nOmega.\n' });
+check('v3432 divider: ⠿ and ＋ are centred on the line', DESKTOP, async (page) => {
+  const off = await page.evaluate(() => [...document.querySelectorAll('.ed-block > hr')].map((hr) => {
+    const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+    return ['.ed-handle', '.ed-insert'].map((s) => Math.abs(mid(hr.parentNode.querySelector(':scope > ' + s)) - mid(hr)));
+  }));
+  assert.strictEqual(off.length, 3);
+  off.flat().forEach((d) => assert.ok(d < 0.1, 'off by ' + JSON.stringify(off)));
+  // and the pointer still reaches the pair from the line
+  const r = await page.locator('.ed-block > hr').first().boundingBox();
+  await page.mouse.move(r.x + 100, r.y); await page.mouse.move(r.x - 24, r.y, { steps: 10 }); await wait(250);
+  assert.strictEqual(await page.evaluate(([x, y]) => { const h = document.elementFromPoint(x, y).closest('.ed-handle'); return h && getComputedStyle(h).opacity; }, [r.x - 24, r.y]), '1');
+}, { md: '# D\n\nAlpha.\n\n---\n\nOmega.\n\n---\n\n## H\n\n- a\n\n***\n' });
+check('blank rows: dragging another block keeps the line ＋ just opened', DESKTOP, async (page, boot) => {
+  await plusClick(page, 'Alpha.'); await page.keyboard.press('Escape');
+  await dragRow(page, 3, 1, false); await renderIdle(page); await quiet(page);
+  assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Omega.', 'paragraph:Alpha.', 'paragraph:']);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nOmega.\n\nAlpha.\n\n\n');
+}, { md: BASE_MD });
+check('blank rows: the paragraph a press below the last block opened still goes when it is left empty', DESKTOP, async (page, boot) => {
+  await LEAVES[1][1](page); await quiet(page);
+  assert.strictEqual(await transientCount(page), 1);
+  await caretIn(page, 'Omega.', 6); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), BASE_MD);
 }, { md: BASE_MD });
 
 check('blank rows: Ctrl+S with the caret in a new empty line writes it', DESKTOP, async (page, boot) => {
@@ -18608,6 +18695,43 @@ check('v324 caption: the image title is drawn under it, centred on the image wid
   assert.strictEqual(await saveAndRead(page, boot), CAP_MD.replace(' "圖 1：頂層方塊圖，一行放不下時在圖的寬度裡換行"', ''), 'an empty caption takes the title away');
   assert.strictEqual(await v24Caption(page), null);
 }, CAP_OPTS);
+// v3.43.2 (owner report): with a caption the pair went down to it, and the
+// picture stood at the left edge while a diagram is centred.
+for (const cap of [true, false]) check('v3432 figure: ' + (cap ? 'a captioned' : 'a plain') + ' picture is centred and its ⠿ is at its top, in the margin', DESKTOP, async (page) => {
+  await page.hover('.content img'); await quiet(page);
+  const m = await page.evaluate(() => {
+    const mid = (r) => r.left + r.width / 2;
+    const b = document.querySelector('.ed-block[data-image]'); const p = [...document.querySelectorAll('.ed-block')].find((x) => x.textContent.trim() === 'Alpha.');
+    const i = b.querySelector('img').getBoundingClientRect(); const h = b.querySelector(':scope > .ed-handle').getBoundingClientRect();
+    return { off: Math.round(mid(i) - mid(p.getBoundingClientRect())), down: Math.round(h.top - i.top),
+      side: Math.round(h.left - p.querySelector(':scope > .ed-handle').getBoundingClientRect().left) };
+  });
+  assert.deepStrictEqual({ off: m.off, side: m.side }, { off: 0, side: 0 });
+  assert.ok(m.down >= -4 && m.down <= 12, 'beside the picture\'s top: ' + m.down);
+}, { md: cap ? CAP_MD : CAP_MD.replace(/ "[^"]*"/, ''), assets: CAP_OPTS.assets });
+check('v3432 figure: a picture inside a quote or a list stays at the left in the reader, as on the edit page', DESKTOP, async (page, boot) => {
+  const lefts = () => page.evaluate(() => [...document.querySelectorAll('.content img')].map((i) => {
+    const host = i.closest('blockquote, li, .ed-block, .content'); return Math.round(i.getBoundingClientRect().left - host.getBoundingClientRect().left) > 100;
+  }));
+  await quiet(page);
+  assert.deepStrictEqual(await lefts(), [true, false, false, false], 'edit page');
+  const { html } = await require('../lib/md2doc.js').renderMarkdown(fs.readFileSync(boot.mdPath, 'utf8'), boot.mdPath, {});
+  await page.setContent(html, { waitUntil: 'load' });
+  assert.deepStrictEqual(await lefts(), [true, false, false, false], 'reader');
+}, { md: '# D\n\n![](assets/a.png)\n\n> ![](assets/a.png)\n\n> ![](assets/a.png "圖 1：甲")\n\n- a\n\n  ![](assets/a.png)\n\n- b\n', assets: CAP_OPTS.assets });
+check('v3432 caption: a pressed placeholder has room for a caret right after 「圖 N：」 and 「表 N：」', DESKTOP, async (page) => {
+  for (const kind of ['fig', 'tab']) {
+    await page.locator('.ed-cap-slot[data-kind="' + kind + '"]').click();
+    const m = await page.evaluate(() => {
+      const t = document.activeElement; const cs = getComputedStyle(t); const r = t.getBoundingClientRect();
+      return { on: t.className, display: cs.display, align: cs.textAlign, h: r.height, w: r.width };
+    });
+    // an empty inline box draws no caret in either engine (measured)
+    assert.deepStrictEqual([m.on, m.display, m.align], ['ed-cap-text', 'inline-block', 'left'], kind);
+    assert.ok(m.h >= 13 && m.w > 20, kind + ': ' + JSON.stringify(m));
+    await page.keyboard.press('Escape');
+  }
+}, { md: '# D\n\n![](assets/a.png)\n\n| a | b |\n|---|---|\n| 1 | 2 |\n', assets: CAP_OPTS.assets });
 check('v324 caption: 圖說 left unchanged writes nothing', DESKTOP, async (page, boot) => {
   await page.hover('.content img'); await wait(300);
   await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await quiet(page);

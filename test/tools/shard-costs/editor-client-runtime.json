@@ -182,7 +182,7 @@
   "§10: Ctrl+Z removes insert": 1.6,
   "§10: insert with a dirty burst open elsewhere commits BOTH": 1.9,
   "§10: 標題/清單/程式碼 inserts all land correctly": 2.1,
-  "§10 review fix: abandoned inserts (all 5 kinds) auto-remove, zero net undo ops, byte-id...": 3.7,
+  "§10 review fix: abandoned inserts (all 4 kinds) auto-remove, zero net undo ops, byte-id...": 3.7,
   "§10 review fix: Ctrl+Z on a pristine insert removes ONLY the insert (no double-cascade;": 1.7,
   "Task 9: checkbox toggle (unordered) — unchecked→checked→unchecked, Ctrl+Z reverts": 3,
   "Task 9: checkbox toggle (ordered list) — marker kept, state flipped": 1.5,

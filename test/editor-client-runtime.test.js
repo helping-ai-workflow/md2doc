@@ -12064,7 +12064,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         // since focus is inside it, writes no byte either way).
         await page.waitForFunction(
           () => !!document.activeElement && !!document.activeElement.closest &&
-            !!document.activeElement.closest('.ed-block[data-block-type="paragraph"]'),
+            !!document.activeElement.closest('.ed-block[data-ed-transient]'),
           { timeout: 5000 }
         );
 
@@ -13361,15 +13361,16 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           const paras = document.querySelectorAll('.ed-block[data-block-type="paragraph"] > *');
           return Array.from(paras).some((p) => p === document.activeElement);
         });
-        // v3.14.0 T1: the insert is a transient — it writes nothing until it
-        // has content, so the file holds ONLY the dirty burst's commit here.
+        // v3.14.0 T1: the insert is a transient. MIGRATED by v3.43.2: a save
+        // writes it as a blank row (one more blank line), and the text typed
+        // next goes into that row.
         assert.strictEqual(
           await page.evaluate(() => document.querySelectorAll('.ed-block[data-ed-transient]').length), 1,
           'the 段落 insert is one transient');
         assert.strictEqual(
           await saveAndRead(page, biMdPath),
-          '# Doc\n\nDirty target text here. EDITED\n\nInsert target text here.\n\nTrailer text here.',
-          'before typing, only the dirty burst\'s commit is on disk');
+          '# Doc\n\nDirty target text here. EDITED\n\nInsert target text here.\n\n\nTrailer text here.',
+          'before typing, the dirty burst\'s commit and the empty line are on disk');
         await page.keyboard.type('New inserted text');
 
         const savedText = await saveAndRead(page, biMdPath);
@@ -13477,17 +13478,19 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
     // ── review fix: abandoned (never-edited) inserts must not pollute the
     //    file — "insert ＋, click away without typing" is an ordinary
-    //    changed-my-mind action. For EACH of the 5 block kinds: insert,
+    //    changed-my-mind action. For EACH of the 4 block kinds: insert,
     //    click a DIFFERENT existing block (blur away, never typing a single
     //    character), then confirm (a) the block is gone from the DOM, (b)
     //    the document title carries no dirty marker (zero net undo ops —
     //    checked BEFORE any save), and (c) the saved file is byte-identical
-    //    to the pre-insert original. All five reuse the SAME original
+    //    to the pre-insert original. All four reuse the SAME original
     //    doc/page sequentially — each abandon must leave the doc back at
     //    the exact same baseline for the next one to start from. ─────────
-    if (seg.scenario('§10 review fix: abandoned inserts (all 5 kinds) auto-remove, zero net undo ops, byte-id...')) {
+    // MIGRATED by v3.43.2: 文字 is no longer one of them. Its empty line stays
+    // as a blank row when it is left (editor-click's 'blank rows' checks).
+    if (seg.scenario('§10 review fix: abandoned inserts (all 4 kinds) auto-remove, zero net undo ops, byte-id...')) {
       const rows = [
-        'Away target.', '', 'Paragraph anchor.', '', 'Heading anchor.', '',
+        'Away target.', '', 'Heading anchor.', '',
         'List anchor.', '', 'Table anchor.', '', 'Code anchor.',
       ];
       const { srv: biSrv, url: biUrl, mdPath: biMdPath, original } = await setupBlockOpsDoc(rows);
@@ -13507,16 +13510,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             {}, countSel, beforeCount + 1
           );
           if (waitExtra) await page.waitForSelector(waitExtra);
-          // v3.14.0 T1: 段落 is a transient (zero ops from the start, nothing
-          // to discard); the other four kinds are still skeletons written to
-          // the file and discarded again (discardPristineInsert()).
+          // The four kinds are skeletons written to the file and discarded
+          // again (discardPristineInsert()).
           assert.strictEqual(
             await page.evaluate(() => document.querySelectorAll('.ed-block[data-ed-transient]').length),
-            kind === '文字' ? 1 : 0, kind + ': transient count after the insert');
-          if (kind === '文字') {
-            assert.strictEqual(fs.readFileSync(biMdPath, 'utf8'), original,
-              '段落: the abandoned transient never wrote a byte, even before it was abandoned');
-          }
+            0, kind + ': transient count after the insert');
           // Click a DIFFERENT, untouched block — a real blur, no typing.
           const awaySel = await paragraphSelByText(page, 'Away target.');
           await page.click(awaySel);
@@ -13533,7 +13531,6 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             kind + ': an untouched abandoned insert must leave the saved file byte-identical to the pre-insert original, got:\n' + savedText);
         }
 
-        await abandonAndVerify('Paragraph anchor.', '文字', '.ed-block[data-block-type="paragraph"]');
         await abandonAndVerify('Heading anchor.', '標題 2', '.ed-block[data-block-type="heading"]');
         await abandonAndVerify('List anchor.', '項目符號列表', '.ed-block[data-block-type="li"]');
         await abandonAndVerify('Table anchor.', '表格', '.ed-block[data-block-type="table"]');
@@ -13541,8 +13538,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           '.ed-block[data-block-type="code"] > pre[data-ed-code-edit]');
 
         await page.close();
-        console.log('§10 review fix: abandoned inserts (all 5 kinds) auto-remove, zero net undo ops, byte-identical file ' +
-          '(段落: an abandoned transient, zero ops) — OK');
+        console.log('§10 review fix: abandoned inserts (all 4 kinds) auto-remove, zero net undo ops, byte-identical file — OK');
       } finally {
         biSrv.close();
       }
