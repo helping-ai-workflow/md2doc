@@ -222,7 +222,7 @@ One toolbar button (`view-mode`, Ctrl+Alt+M by `e.code`) cycles 頁面 → 並�
 
 ## 「分頁」 on a drawing (v3.42.0)
 
-Approved preview: EfZP87M4r3Y42XKexGWVqV (choice A). `client.js` `sheetsOf(` / `showSheetToolbarFor(` /
+Approved preview: EfZP87M4r3Y42XKexGWVqV (choice A). `lib/editor/page/sheet-toolbar.js`: `sheetsOf(` / `showSheetToolbarFor(` /
 `openSheetMenu(` / `pickSheet(`; the element is `.ed-imgtb.ed-sheettb`, so every press rule of the image
 toolbar covers it. `bakeDrawio(…, edit)` puts `data-ed-sheets` (base64 UTF-8 JSON `{ names, refs, at }`;
 `at` -1 all pages, -2 a page the file has not) on the box in edit mode only. `refs` is what goes after `#`
