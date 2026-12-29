@@ -41,4 +41,7 @@ draft's old mtime as its base, so the next save is refused with a 409 and the co
 write back (a save drops it too); an empty line an Enter opened; a picture still uploading; a file renamed or moved since. The last
 0.8 to 3 s of typing before a kill.
 
-**Measured** (typing cost): see `test/draft-recovery.test.js`'s numbers in the commit that added this file.
+**Measured** (2026-12-29, 4-core cloud container, Chromium, a generated 3,453-block / 692 KB document, 180 keys in rounds of 60,
+drafts off and on in turn): key to painted frame, median 25.0 / 24.4 ms and 95th percentile 32.9 / 30.1 ms in a paragraph, 28.1
+/ 26.5 and 90.7 / 90.5 ms in a table cell, so no difference beyond noise. Reading the page for one draft took at most 2.0 ms in
+the paragraph and 8.2 ms in the table; 180 keys made 5 and 7 writes. A key itself only sets a time.
