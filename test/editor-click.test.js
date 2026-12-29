@@ -4843,6 +4843,49 @@ for (const [what, md, text, offset, gesture, undone, redone] of HISTORY_CARETS) 
   }
 }
 
+// The keys after a paste of blocks go on after the last of them; an undo takes
+// the paste back in one step: [what, markdown, the text pressed in, plain text,
+// html, the document with X typed after the paste].
+const TWO_P = ['one\n\ntwo', '<p>one</p><p>two</p>'];
+const PASTE_CARETS = [
+  ['two paragraphs in a paragraph', BASE_MD, 'Alpha.', ...TWO_P, 'Alpha.\n\none\n\ntwoX\n\nOmega.\n'],
+  ['two paragraphs in a heading', BASE_MD, 'D', ...TWO_P, '# D\n\none\n\ntwoX\n\nAlpha.\n'],
+  ['two paragraphs in a list item', '# D\n\n- one item\n- last item\n\nOmega.\n', 'last item', ...TWO_P, 'one\n\ntwoX\n\nOmega.\n'],
+  ['two paragraphs in the last block', BASE_MD, 'Omega.', ...TWO_P, 'Omega.\n\none\n\ntwoX\n'],
+  ['blocks of Markdown text', BASE_MD, 'Alpha.', '# one\n\n- a\n\n**two**', null, ['a\n\n**two**X\n\nOmega.\n', 'a\n\n**twoX**\n\nOmega.\n']],
+  ['a list', BASE_MD, 'Alpha.', 'a\nb', '<ul><li>a</li><li>b</li></ul>', 'bX\n\nOmega.\n'],
+  ['a list in a list', '# D\n\n- one item\n- last item\n\nOmega.\n', 'one item', 'a\nb', '<ul><li>a</li><li>b</li></ul>', 'bX\n- last item\n'],
+  ['a heading', BASE_MD, 'Alpha.', 'h', '<h2>h</h2>', '## hX\n\nOmega.\n'],
+  ['a quote', BASE_MD, 'Alpha.', 'q\n\nr', '<blockquote><p>q</p><p>r</p></blockquote>', '> rX\n\nOmega.\n'],
+  ['a table', BASE_MD, 'Alpha.', 'a b', '<table><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>', '| c | dX |'],
+  ['a divider', BASE_MD, 'Alpha.', 'one', '<p>one</p><hr>', ['* * *\n\nX\n\nOmega.\n', '---\n\nX\n\nOmega.\n']],
+  ['a picture', BASE_MD, 'Alpha.', 'one', '<p>one</p><p><img src="https://example.invalid/a.png"></p>', '![](https://example.invalid/a.png)\n\nX\n\nOmega.\n'],
+];
+for (const [what, md, text, plain, html, want] of PASTE_CARETS) {
+  for (const typedBefore of [false, true]) {
+    check('caret after a paste: ' + what + (typedBefore ? ', with typing just before it' : ''), DESKTOP, async (page, boot) => {
+      await focusSurface(page, text, text.length);
+      if (typedBefore) await page.keyboard.type('z');
+      await clipboardEvent(page, 'paste', plain, html); await renderIdle(page);
+      await page.keyboard.type('X'); await settle(page);
+      const got = await commitAndRead(page, boot);
+      assert.ok([].concat(want).some((w) => got.replace('z', '').includes(w)), 'want ' + JSON.stringify(want) + ', got ' + JSON.stringify(got));
+    }, { md });
+  }
+  check('caret after a paste: one Ctrl+Z takes it back and typing goes on, ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, text.length);
+    await clipboardEvent(page, 'paste', plain, html); await renderIdle(page);
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    assert.strictEqual(await commitAndRead(page, boot), md);
+    await focusSurface(page, text, text.length);
+    await clipboardEvent(page, 'paste', plain, html); await renderIdle(page);
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    await page.keyboard.type('X'); await settle(page);
+    assert.strictEqual((await commitAndRead(page, boot)).replace('X', ''), md);
+    assert.strictEqual((await commitAndRead(page, boot)).split('X').length, 2, 'the key was typed');
+  }, { md });
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
