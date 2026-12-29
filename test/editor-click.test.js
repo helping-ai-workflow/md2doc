@@ -4987,6 +4987,27 @@ for (const place of Object.keys(PLACES)) {
   }
 }
 
+// A press beside a picture, or on a divider, selects the block; its source is
+// on ⠿ → MD 原始碼 only.
+const PRESS_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const PRESS_DRAWIO = Buffer.from('<mxfile><diagram id="a" name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Hi" vertex="1" parent="1"><mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>').toString('base64');
+for (const [what, src] of [['a picture', '![](a.png)'], ['a picture with a caption', '![](a.png "Cap")'], ['a draw.io drawing', '![](d.drawio)'], ['a divider', '---']]) {
+  check('press beside: the empty space at either side of ' + what + ' selects the block', DESKTOP, async (page, boot) => {
+    const state = () => page.evaluate(() => ({ raw: document.querySelectorAll('textarea.ed-raw').length,
+      selected: [...document.querySelectorAll('.content .ed-block')].map((b, i) => (b.classList.contains('ed-selected') ? i : -1)).filter((i) => i >= 0) }));
+    for (const side of ['left', 'right']) {
+      await focusSurface(page, 'Alpha.', 6);
+      if (side === 'left') await page.keyboard.type('x'); // what is being typed is kept, and the press still counts
+      const b = await (await page.$$('.content .ed-block'))[2].boundingBox();
+      await page.mouse.click(side === 'left' ? b.x + 12 : b.x + b.width - 12, b.y + b.height / 2); await renderIdle(page);
+      assert.deepStrictEqual(await until(state, (s) => s.raw || s.selected.length), { raw: 0, selected: [2] }, side);
+      if (side === 'left') { await focusSurface(page, 'Alpha.x', 7); await page.keyboard.press('Backspace'); }
+    }
+    await page.keyboard.press('Delete'); await renderIdle(page);
+    assert.strictEqual(await commitAndRead(page, boot), BASE_MD);
+  }, { md: '# D\n\nAlpha.\n\n' + src + '\n\nOmega.\n', assets: { 'a.png': PRESS_PNG, 'd.drawio': PRESS_DRAWIO } });
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
