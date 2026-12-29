@@ -94,3 +94,4 @@ handed to the second.
 | `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
 | `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
 | `math-edit.js` | Formulas edited in place: a `$$` block, and the field over a formula inside a line |
+| `find-bar.js` | 尋找與取代: the bar, its marks on the page, the replacing; the pure core is `lib/editor/find-md.js` |
