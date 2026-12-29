@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const TOP: &str = "md2doc/";
-/// Entries (files and folders): ZIP_LIMITS allows 130 files; folders add a few dozen.
+/// Entries (files and folders): ZIP_LIMITS allows 160 files; folders add a few dozen.
 pub const MAX_ENTRIES: usize = 1000;
 /// The unpacked total; the zip of v3.35.0 unpacks to well under this.
 pub const MAX_UNPACKED: u64 = 1 << 30;

@@ -33,10 +33,12 @@ const { scanSpecifiers, targetPath, katexFonts, countTree } = require('../window
 const { LANGS } = require('../lib/highlight.js');
 
 // The budget: package.js's ZIP_LIMITS for the whole folder, less the three
-// files outside app/ (md2doc.exe, runtime/node.exe, runtime/LICENSE). 3.21.3's
-// app/ was ~14,900 files; bundled it is ~100. node_modules on its own: 48 when
+// files outside app/ (md2doc.exe, runtime/node.exe, runtime/LICENSE) and the
+// app/package-lock.json that package.js adds and packApp() here does not
+// (missed until v3.44.1: this test passed at 131 files over a 130 ceiling). 3.21.3's
+// app/ was ~14,900 files; bundled it is ~130. node_modules on its own: 48 when
 // measured, so crossing 80 means the bundling stopped applying to something.
-const APP_FILE_BUDGET = ZIP_LIMITS.maxFiles - 3;
+const APP_FILE_BUDGET = ZIP_LIMITS.maxFiles - 4;
 const NODE_MODULES_FILE_BUDGET = 80;
 
 // --- pure helpers ---

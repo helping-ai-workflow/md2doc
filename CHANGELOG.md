@@ -21,6 +21,11 @@ All notable changes to this project will be documented here. This project adhere
 - Linux 多人共用的電腦上，第二個使用者不加 `--out` 轉檔時不再因為暫存資料夾是別人的而失敗。
 - 找不到瀏覽器時，訊息給的安裝指令會指定 md2doc 用的 Chrome 版本；draw.io 與 Visio 圖的警告也會說要裝什麼。
 
+### Changed
+
+- Windows 免安裝版的檔案數上限從 130 調到 160（`windows/package.js` 的 `ZIP_LIMITS`）。編輯頁的程式正在拆成多個檔，
+  檔案數會增加，目前量到 131 個；160 仍遠低於 v3.21.4 的 3,503 個，最長路徑 72 字元不變。
+
 ## v3.44.0 — 2026-12-29
 
 ### Changed
