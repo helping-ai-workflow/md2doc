@@ -1,0 +1,83 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const U = require('../lib/editor/block-units.js');
+
+const h = (text) => ({ type: 'html', text });
+const p = (text) => ({ type: 'paragraph', text: text || 'p' });
+const li = (indent) => ({ type: 'li', indent });
+const para = (indent) => ({ type: 'paragraph', para: true, indent, text: 'c' });
+const row = { type: 'paragraph', text: '' };
+const FM = { type: 'frontMatter' };
+
+// ── htmlPairs: which blocks are the two ends of one html element ─────────
+const D = '<details>\n<summary>s</summary>';
+[
+  ['closed', [p(), h(D), p(), h('</details>'), p()], [[1, 3]]],
+  ['in one block', [h(D + 'x</details>')], []],
+  ['never closed', [h(D), p(), p()], []],
+  ['never opened', [p(), h('</details>')], []],
+  ['nested', [h(D), h(D), p(), h('</details>'), h('</details>')], [[1, 3], [0, 4]]],
+  ['nested, the outer one never closed', [h(D), h(D), p(), h('</details>'), p()], [[1, 3]]],
+  ['one closes and the next opens in the same block', [h(D), p(), h('</details>\n' + D), p(), h('</details>')], [[0, 2], [2, 4]]],
+  ['a void tag, a self-closed one, a <p> left open', [h('<div><br><img src=x><x-a /><p>'), p(), h('</div>')], [[0, 2]]],
+  ['any case, an attribute holding >', [h('<DIV title="a > b">'), p(), h('</div>')], [[0, 2]]],
+  ['a tag in a comment', [h('<!-- <div> -->'), p(), h('</div>')], []],
+  ['a tag in a script', [h('<script>"<div>"</script>'), p(), h('</div>')], []],
+  ['a closer at the end of a paragraph', [h('<div align="center">'), p('text</div>')], [[0, 1]]],
+  ['a tag in code, or escaped', [p('write `<details>` or \\<details>'), p(), h('</details>')], []],
+  ['a tag in a fenced block', [{ type: 'code', text: '<details>' }, p(), h('</details>')], []],
+].forEach(([what, recs, want]) => assert.deepStrictEqual(U.htmlPairs(recs), want, what));
+
+// ── wholeRange ───────────────────────────────────────────────────────────
+{
+  const pairs = [[2, 4], [1, 6], [6, 8]];
+  [[0, 0, 0, 0], [2, 2, 2, 4], [4, 4, 2, 4], [3, 3, 3, 3], [5, 5, 5, 5], [1, 1, 1, 8], [8, 8, 1, 8], [0, 2, 0, 8], [3, 5, 2, 5]]
+    .forEach(([i, j, a, b]) => assert.deepStrictEqual(U.wholeRange(pairs, i, j), [a, b], i + '..' + j));
+}
+
+// ── stepOf ───────────────────────────────────────────────────────────────
+const step = (recs, i, j, dir) => {
+  const s = U.stepOf(recs, U.htmlPairs(recs), i, j, dir);
+  return s && [s.at, s.base, s.to];
+};
+const LIST = [p(), li(0), li(1), li(1), li(0), para(1), li(0), p()];
+[
+  ['a paragraph past a paragraph', [p(), p(), p()], 0, 0, 1, [2, 0, 1]],
+  ['the last one to the end', [p(), p()], 0, 0, 1, [2, 0, 1]],
+  ['up', [p(), p()], 1, 1, -1, [0, 0, 0]],
+  ['nothing above the first', [p(), p()], 0, 0, -1, null],
+  ['nothing below the last', [p(), p()], 1, 1, 1, null],
+  ['a blank row is one step', [p(), row, p()], 0, 0, 1, [2, 0, 1]],
+  ['nothing goes above the front matter', [FM, p()], 1, 1, -1, null],
+  ['the front matter stays', [FM, p()], 0, 0, 1, null],
+  ['an item with children goes past an item with a second paragraph', LIST, 1, 1, 1, [6, 0, 3]],
+  ['and back', LIST, 4, 4, -1, [1, 0, 1]],
+  ['an item past the item above with its second paragraph', LIST, 6, 6, -1, [4, 0, 4]],
+  ['a child past its sibling', LIST, 2, 2, 1, [4, 1, 3]],
+  ['the first child goes above its parent, to its level', LIST, 2, 2, -1, [1, 0, 1]],
+  ['the last child goes past the next item', LIST, 3, 3, 1, [6, 0, 5]],
+  ['the last item leaves the list', LIST, 6, 6, 1, [8, 0, 7]],
+  ['a paragraph past a whole item, not into it', LIST, 0, 0, 1, [4, 0, 3]],
+  ['and up past one', [li(0), li(1), para(2), p()], 3, 3, -1, [0, 0, 0]],
+  ['a child past its parent\'s second paragraph', [li(0), li(1), para(1), li(0)], 1, 1, 1, [3, 1, 2]],
+  ['a selection moves as one', [p(), p(), p()], 0, 1, 1, [3, 0, 1]],
+  ['past a whole <details>', [p(), h(D), p(), h('</details>'), p()], 0, 0, 1, [4, 0, 3]],
+  ['up past a whole <details>', [p(), h(D), p(), h('</details>'), p()], 4, 4, -1, [1, 0, 1]],
+  ['a <details> past a paragraph', [p(), h(D), p(), h('</details>'), p()], 1, 3, 1, [5, 0, 2]],
+  ['out of the <details> it stands in, up', [p(), h(D), p(), h('</details>'), p()], 2, 2, -1, [1, 0, 1]],
+  ['and down', [p(), h(D), p(), h('</details>'), p()], 2, 2, 1, [4, 0, 3]],
+  ['past nested ones', [p(), h(D), h(D), h('</details>'), h('</details>')], 0, 0, 1, [5, 0, 4]],
+  ['an inner one past its neighbour only', [h(D), h(D), p(), h('</details>'), p(), h('</details>')], 1, 3, 1, [5, 0, 2]],
+  ['past an unclosed one', [p(), h(D), p()], 0, 0, 1, [2, 0, 1]],
+  ['out of the second of two that touch', [h(D), p(), h('</details>\n' + D), p(), h('</details>')], 3, 3, -1, [2, 0, 2]],
+].forEach(([what, recs, i, j, dir, want]) => assert.deepStrictEqual(step(recs, i, j, dir), want, what));
+
+// ── how the page loads it ────────────────────────────────────────────────
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'block-units.js'), 'utf8');
+assert.ok(!/<\/script/i.test(SRC), 'block-units.js is interpolated into a script tag');
+const root = {};
+new Function('self', 'module', SRC)(root, undefined);
+assert.deepStrictEqual(Object.keys(root.md2docBlockUnits), Object.keys(U));
+console.log('block-units.test.js: OK');

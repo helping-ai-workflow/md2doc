@@ -3758,7 +3758,7 @@ const gutterMenu = async (page, sel, path, opts) => {
   const inFlight = rendersOut(page) > 0 || !!(opts && opts.keepFlight);
   await page.hover(sel); await settle(page);
   await page.click(sel + ' > .ed-handle');
-  await page.waitForSelector('.ed-handle-menu-btn', { state: 'visible', timeout: 5000 });
+  await page.waitForSelector('.ed-handle-menu-btn:visible', { timeout: 5000 });
   await settle(page);
   const steps = Array.isArray(path) ? path : [path];
   for (let i = 0; i < steps.length; i++) {
@@ -21225,3 +21225,61 @@ check('structure: a selection ending at an item converts to 編號列表 and kee
   await gutterMenu(page, await blockByText(page, 'Alpha.'), ['轉換成', '編號列表']);
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n1. Alpha.\n2. one\n   - kid\n     - deep\n   - kid2\n3. two\n4. three\n');
 }, { md: '# D\n\nAlpha.\n\n1. one\n   - kid\n     - deep\n   - kid2\n2. two\n3. three\n' });
+// A <details> with blank lines in it is several blocks and one thing to act on.
+const STRUCT_FOLD = '<details>\n<summary>More</summary>\n\nInner.\n\n- one\n\n  second\n- two\n\n</details>';
+const STRUCT_FOLD_MD = '# D\n\nAlpha.\n\n' + STRUCT_FOLD + '\n\nOmega.\n';
+const structOpener = (page) => page.evaluate(() => '.ed-block[data-block-id="' + document.querySelector('.ed-block details').closest('.ed-block').getAttribute('data-block-id') + '"]');
+const structUndone = async (page, boot, md) => {
+  await page.keyboard.press('Control+z'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), md, 'one undo step');
+};
+for (const [item, want] of [
+  ['下移', '# D\n\nAlpha.\n\nOmega.\n\n' + STRUCT_FOLD + '\n'],
+  ['上移', '# D\n\n' + STRUCT_FOLD + '\n\nAlpha.\n\nOmega.\n'],
+  ['建立副本', '# D\n\nAlpha.\n\n' + STRUCT_FOLD + '\n\n' + STRUCT_FOLD + '\n\nOmega.\n'],
+  ['刪除', '# D\n\nAlpha.\n\nOmega.\n'],
+]) {
+  check('structure: ⠿ ' + item + ' on a <details> with blank lines in it acts on the whole of it', DESKTOP, async (page, boot) => {
+    await gutterMenu(page, await structOpener(page), [item]);
+    assert.strictEqual(await noticeText(page), null);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    await structUndone(page, boot, STRUCT_FOLD_MD);
+  }, { md: STRUCT_FOLD_MD });
+}
+check('structure: a <details> dragged by its ⠿ takes its content and </details> along', DESKTOP, async (page, boot) => {
+  await dragBlock(page, 'More', 'Alpha.');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + STRUCT_FOLD + '\n\nAlpha.\n\nOmega.\n');
+  await structUndone(page, boot, STRUCT_FOLD_MD);
+}, { md: STRUCT_FOLD_MD });
+check('structure: ⠿ MD 原始碼 on a <details> opens the whole of it', DESKTOP, async (page) => {
+  await gutterMenu(page, await structOpener(page), ['MD 原始碼']);
+  assert.strictEqual(await page.inputValue('textarea.ed-raw'), STRUCT_FOLD);
+}, { md: STRUCT_FOLD_MD });
+check('structure: Ctrl+X on a selection ending inside the opening of a <details> puts on the clipboard what it deletes', DESKTOP, async (page, boot) => {
+  assert.strictEqual(await selectBlocks(page, 'Alpha.', 'More'), 2, 'guard: two blocks selected');
+  const text = await page.evaluate(() => {
+    const dt = new DataTransfer();
+    document.body.dispatchEvent(new ClipboardEvent('cut', { clipboardData: dt, bubbles: true, cancelable: true }));
+    return dt.getData('text/plain');
+  });
+  await quiet(page);
+  assert.strictEqual(text, 'Alpha.\n\n' + STRUCT_FOLD);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nOmega.\n');
+}, { md: STRUCT_FOLD_MD });
+check('structure: 下移 goes past a whole <details>, and out of the one a paragraph stands in', DESKTOP, async (page, boot) => {
+  await gutterMenu(page, await blockByText(page, 'Alpha.'), ['下移']);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + STRUCT_FOLD + '\n\nAlpha.\n\nOmega.\n');
+  await structUndone(page, boot, STRUCT_FOLD_MD);
+  await gutterMenu(page, await blockByText(page, 'Inner.'), ['上移']);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nInner.\n\n' + STRUCT_FOLD.replace('Inner.\n\n', '') + '\n\nOmega.\n');
+}, { md: STRUCT_FOLD_MD });
+for (const [what, md, item, want] of [
+  ['never closed', '# D\n\n<details>\n<summary>More</summary>\n\nInner.\n\nOmega.\n', '刪除', '# D\n\nInner.\n\nOmega.\n'],
+  ['inside another one', '# D\n\n<details>\n\n<details>\n<summary>More</summary>\n\nInner.\n\n</details>\n\nTwo.\n\n</details>\n', '刪除', '# D\n\n<details>\n\nTwo.\n\n</details>\n'],
+]) {
+  check('structure: ⠿ ' + item + ' on a <details> ' + what + ' takes only its own lines', DESKTOP, async (page, boot) => {
+    await gutterMenu(page, await blockByText(page, 'More'), [item]);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    await structUndone(page, boot, md);
+  }, { md });
+}
