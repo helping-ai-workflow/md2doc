@@ -14,6 +14,8 @@ All notable changes to this project will be documented here. This project adhere
 - 畫不出 draw.io 或 Visio 圖時，頁面上的錯誤方框不再寫出電腦上的路徑；轉檔訊息照舊寫清楚。
 - `md2doc --new` 的範本：版本、作者、狀態、日期在編輯頁一行一項，以前四項連成一行。
 - PDF 的文件屬性會帶「作者」，取自文件資訊的作者（front matter 的 `author`，或標題下的 `**作者:**`）；以前一律空白。
+- `--edit` 與 `--new` 印出網址後，會接著說明按 Ctrl+C 結束。
+- `--out=x`、`--port=N`、`--lang=x`、`--new=x` 和用空格分開的寫法一樣可用；以前會報錯。
 
 ## v3.44.1 — 2026-12-30
 

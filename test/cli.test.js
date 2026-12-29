@@ -526,7 +526,7 @@ console.log('Task 9 — inference guardrails OK');
     const fresh = path.join(dir, 'fresh.md');
     const { spawn } = require('child_process');
     const http = require('http');
-    const child = spawn(process.execPath, [BIN, '--new', fresh, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [BIN, '--new=' + fresh, '--port=0', '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (c) => { out += c; });
     const deadline = Date.now() + 20000;
@@ -539,6 +539,8 @@ console.log('Task 9 — inference guardrails OK');
         }
         try {
             assert.ok(url, '--new printed an edit URL: ' + out);
+            while (!/Ctrl\+C/.test(out) && Date.now() < deadline) await new Promise((res) => setTimeout(res, 50));
+            assert.match(out, /\/edit\/0\?t=[0-9a-f]+\nmd2doc: editing in the browser; press Ctrl\+C here to stop\.\n/, 'and, after it, how to stop');
             assert.strictEqual(fs.readFileSync(fresh, 'utf8').split('\n')[0], '# <模組名稱>設計規格書', 'the template was written');
             const body = await new Promise((resolve, reject) => {
                 const u = new URL(url);
@@ -612,10 +614,15 @@ console.log('Task 9 — inference guardrails OK');
         bad(['one.md', '--out', 'none/x.html'], 1, /^error: cannot write none\/x\.html: its folder does not exist/);
         bad(['one.md', '--out', 'none/x.pdf'], 1, /^error: cannot write none\/x\.pdf: its folder does not exist/);
         bad(['one.md', '--out', 'page.html/'], 1, /^error: cannot create the folder page\.html\/: part of that path is a file/);
-        bad(['one.md', '--out=o/'], 2, /unknown flag --out=o\/; write it as --out o\//);
+        bad(['one.md', '--out='], 2, /--out requires a value/);
+        bad(['--edit', 'one.md', '--port=x'], 2, /--port must be/);
+        bad(['one.md', '--html=1'], 2, /unknown flag --html=1/);
         bad(['--edit', 'one.md', '--port', '70000'], 2, /up to 65535/);
         bad(['x*.md'], 1, /^error: no file matches x\*\.md/);
         // cmd.exe passes a wildcard on as written; .markdown is a Markdown name too.
+        const eq = run(['one.md', '--out=eq=1/x.html', '--lang=ja'], { cwd: (fs.mkdirSync(p('eq=1')), dir) });
+        assert.strictEqual(eq.status, 0, eq.stderr);
+        assert.ok(fs.readFileSync(p('eq=1', 'x.html'), 'utf8').includes('<html lang="ja"'), '--out=x and --lang=x are read, up to the first = only');
         const r = run(['*.m*', '--out', 'w/'], { cwd: dir });
         assert.strictEqual(r.status, 0, r.stderr);
         assert.deepStrictEqual(fs.readdirSync(p('w')).sort(), ['one.html', 'two.html']);

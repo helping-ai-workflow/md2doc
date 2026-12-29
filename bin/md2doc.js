@@ -33,7 +33,7 @@ function printHelp() {
         '  md2doc <input.md> --out <file.pdf>         Write a PDF (format inferred from extension)',
         '  md2doc <input.md>... --out <dir>/          Write each to <dir>/<stem>.html (no auto-open)',
         '',
-        'Flags:',
+        'Flags (--out=<path> works as well as --out <path>):',
         '  --html              Render HTML (default when neither --html/--pdf nor a .pdf file --out is given).',
         '  --pdf               Render PDF.',
         '  --out <path>        Output path. Ends with \'/\' or existing dir → directory mode.',
@@ -57,7 +57,12 @@ function printHelp() {
     ].join('\n'));
 }
 
-function parseArgs(argv) {
+function parseArgs(args) {
+    // --out=x is --out x.
+    const argv = args.flatMap((a) => {
+        const eq = /^(--(?:out|port|lang|new))=([\s\S]*)$/.exec(a);
+        return eq ? [eq[1], eq[2]] : [a];
+    });
     const inputs = [];
     let html = false;
     let pdf = false;
@@ -89,7 +94,7 @@ function parseArgs(argv) {
         if (a === '--edit') { edit = true; continue; }
         if (a === '--new') {
             i++;
-            if (i >= argv.length || argv[i].startsWith('-')) {
+            if (i >= argv.length || argv[i] === '' || argv[i].startsWith('-')) {
                 process.stderr.write('error: --new requires a file name\n');
                 process.exit(2);
             }
@@ -120,7 +125,7 @@ function parseArgs(argv) {
                 process.exit(2);
             }
             i++;
-            if (i >= argv.length) {
+            if (i >= argv.length || argv[i] === '') {
                 process.stderr.write('error: --out requires a value\n');
                 process.exit(2);
             }
@@ -141,8 +146,7 @@ function parseArgs(argv) {
             continue;
         }
         if (a.startsWith('-')) {
-            const eq = /^(--(?:out|port|lang|new))=(.*)$/.exec(a);
-            process.stderr.write('error: unknown flag ' + a + (eq ? '; write it as ' + eq[1] + ' ' + (eq[2] || '<value>') : ' (md2doc --help lists them)') + '\n');
+            process.stderr.write('error: unknown flag ' + a + ' (md2doc --help lists them)\n');
             process.exit(2);
         }
         inputs.push(a);
@@ -359,6 +363,13 @@ function editFailed(e, port) {
         : 'error: ' + (e && e.message) + '\n', 1);
 }
 
+// The command does not come back until the session ends. The Windows app has no
+// terminal to press Ctrl+C in; its output goes to a log.
+function sayHowToStop(quiet) {
+    if (quiet || process.env.MD2DOC_PORTABLE) return;
+    process.stdout.write('md2doc: editing in the browser; press Ctrl+C here to stop.\n');
+}
+
 function main() {
     const args = parseArgs(process.argv.slice(2));
 
@@ -384,6 +395,7 @@ function main() {
         if (!args.quiet) process.stdout.write('[NEW] ' + target + '\n');
         const { startEditSession } = require('../lib/editor/cli.js');
         startEditSession({ files: [target], port: args.port, open: args.open, quiet: args.quiet })
+            .then(() => sayHowToStop(args.quiet))
             .catch((e) => editFailed(e, args.port));
         return;
     }
@@ -404,6 +416,7 @@ function main() {
         }
         const { startEditSession } = require('../lib/editor/cli.js');
         startEditSession({ files: args.inputs, port: args.port, open: args.open, quiet: args.quiet })
+            .then(() => sayHowToStop(args.quiet))
             .catch((e) => editFailed(e, args.port));
         return; // do not fall through to render pipeline
     }
