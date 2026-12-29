@@ -91,3 +91,4 @@ handed to the second.
 | `image-insert.js` | A picture, a draw.io or a Visio file put into the page: the file dialog, the upload, files dropped from outside |
 | `text-drag.js` | Selected text dragged to another place in the page |
 | `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
+| `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
