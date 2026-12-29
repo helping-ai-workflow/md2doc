@@ -5008,6 +5008,29 @@ for (const [what, src] of [['a picture', '![](a.png)'], ['a picture with a capti
   }, { md: '# D\n\nAlpha.\n\n' + src + '\n\nOmega.\n', assets: { 'a.png': PRESS_PNG, 'd.drawio': PRESS_DRAWIO } });
 }
 
+// A file that starts with a UTF-8 byte order mark reads as one without it, and a
+// save keeps the mark and the line ends.
+for (const [what, text, first] of [
+  ['a heading', '# D\n\nAlpha.\n', ['heading', 'D']],
+  ['a heading, CRLF', '# D\r\n\r\nAlpha.\r\n', ['heading', 'D']],
+  ['front matter', '---\ntitle: T\n---\n\n# D\n\nAlpha.\n', null],
+  ['a list', '- D\n\nAlpha.\n', ['li', 'D']],
+]) {
+  check('byte order mark: a file that starts with ' + what, DESKTOP, async (page, boot) => {
+    const plain = await page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].map((b) => [b.getAttribute('data-block-type'), b.textContent.trim()]));
+    if (first) assert.deepStrictEqual(plain[0], first);
+    else assert.ok(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-fm]')), 'the front matter is drawn as one');
+    assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.includes('\uFEFF')), false);
+    await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
+    for (const again of ['', 'Y']) { // the second save goes against the first one's bytes
+      if (again) await page.keyboard.type(again);
+      await page.keyboard.press('Control+s'); await renderIdle(page);
+      assert.strictEqual(await saveStateUntil(page, 'clean'), 'clean');
+      assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), '\uFEFF' + text.replace('Alpha.', 'Alpha.X' + again));
+    }
+  }, { md: '\uFEFF' + text });
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {

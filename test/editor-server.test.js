@@ -2029,6 +2029,12 @@ function assertNoAutoCloseFor(server, ms) {
         assert.strictEqual(fs.readFileSync(path.join(kdir, name), 'utf8'), 'my version, 中文\n');
         assert.strictEqual(fs.readFileSync(md, 'utf8'), 'disk version\n', 'the document is untouched');
         assert.strictEqual((await req(srv.port, 'POST', '/api/save-conflict', { fileId: 'length', content: 'x' })).status, 400);
+        // A document that starts with a byte order mark: its conflict copy does too.
+        const was = fs.readFileSync(md);
+        fs.writeFileSync(md, '\uFEFF# D\n', 'utf8');
+        const marked = await req(srv.port, 'POST', '/api/save-conflict', { fileId: 0, content: '# D2\n' });
+        assert.strictEqual(fs.readFileSync(path.join(kdir, JSON.parse(marked.body).name), 'utf8'), '\uFEFF# D2\n');
+        fs.writeFileSync(md, was);
         assert.strictEqual((await req(srv.port, 'POST', '/api/save-conflict', { fileId: 0 })).status, 400);
         assert.strictEqual((await req(srv.port, 'POST', '/api/save-conflict', { fileId: 0, content: 'x' }, { cookie: null })).status, 403);
         const before = fs.readdirSync(kdir).length;

@@ -18,6 +18,7 @@ All notable changes to this project will be documented here. This project adhere
 - 剛轉成程式碼、用 ```、「/」選單或貼上做出來的程式碼區塊，按 Ctrl+Z 會先退回在裡面打的字，再退回原本的內容，游標回到原處；以前「復原」看起來可以按，按了卻沒有反應
 - 游標在表格裡時按 Ctrl+D 複製整個表格，游標會停在複製出來的表格裡；以前游標不見，後面打的字沒有作用
 - 點一下圖片（含 draw.io、Visio 圖）兩旁的空白，或點分隔線，現在是選取那個區塊，可以按 Delete 刪除；以前會打開 MD 原始碼框。原始碼仍在 ⠿ 選單的「MD 原始碼」
+- 開頭帶有 BOM 的 UTF-8 檔案（Windows 記事本、PowerShell 存出來的）在編輯頁讀起來和沒有 BOM 的一樣：第一行標題是標題、文件資訊是文件資訊；存檔會保留 BOM 和原本的換行符號
 
 ## v3.44.0 — 2026-12-29
 
