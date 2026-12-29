@@ -3744,6 +3744,7 @@ check('table-tab: the row Tab adds is one undo step', DESKTOP, async (page) => {
 // ['轉換成', '<target>'] for the convert submenu.
 const blockByText = (page, text) => page.evaluate((t) => {
   const b = [...document.querySelectorAll('.ed-block')].find((x) => (x.textContent || '').includes(t));
+  if (b && b.hasAttribute('data-ed-transient')) return '.ed-block[data-ed-transient]'; // not written yet: no id
   return b ? '.ed-block[data-block-id="' + b.getAttribute('data-block-id') + '"]' : null;
 }, text);
 // ⠿ → `path` on the block `sel`. Each step waits for what it opens (the menu,
@@ -3921,7 +3922,7 @@ const dragBlock = async (page, srcText, destText) => {
   if (destText === null) {
     y = await page.evaluate(() => { const all = document.querySelectorAll('.content .ed-block'); return all[all.length - 1].getBoundingClientRect().bottom - 2; });
   } else {
-    const dst = await blockByText(page, destText);
+    const dst = destText.startsWith('[') ? destText : await blockByText(page, destText);
     y = await page.evaluate((q) => document.querySelector(q).getBoundingClientRect().top + 3, dst);
   }
   await page.mouse.move(h.x, h.y); await page.mouse.down();
@@ -15187,10 +15188,10 @@ check('v3180 around: typing in one changes only its line', DESKTOP, async (page,
   await tb(page, 'undo');
   assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'undo gives back the source');
 }, { md: V3180_B12 });
-check('v3180 around: ⠿ drag of one below four leaves P and the children; P becomes a paragraph', DESKTOP, async (page, boot) => {
+check('v3180 around: ⠿ drag of one below four takes P and the children along', DESKTOP, async (page, boot) => {
   await dragBlock(page, 'one', null);
   assert.strictEqual(await noticeText(page), null, 'no notice');
-  assert.strictEqual(await saveAndRead(page, boot), 'P\n\n- two\n- three\n- four\n- one\n', 'the bytes on disk');
+  assert.strictEqual(await saveAndRead(page, boot), '- four\n- one\n\n  P\n\n  - two\n  - three\n', 'the bytes on disk');
   await tb(page, 'undo');
   assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'undo gives back the source');
 }, { md: V3180_B12 });
@@ -21373,3 +21374,45 @@ check('twins: ＋ on the first of two dividers right after typing elsewhere open
   await page.keyboard.press('Escape'); await page.keyboard.type('new');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n---\n\nnew\n\nMid.\n\n---\n\nOmega.x\n');
 }, { md: TWIN_HR });
+// A line just opened and typed in is not in the file yet when another block is
+// moved: it is written first, and the move goes where it was aimed.
+const OPEN_LINE_MD = '# D\n\nAlpha.\n\nBravo.\n\nOmega.\n';
+for (const [what, open, typed, act, want] of [
+  ['above it, opened with Enter', 'enter', 'new', ['drag', 'Omega.', 'new'], '# D\n\nAlpha.\n\nOmega.\n\nnew\n\nBravo.\n'],
+  ['above it, opened with ＋', 'plus', 'new', ['drag', 'Omega.', 'new'], '# D\n\nAlpha.\n\nOmega.\n\nnew\n\nBravo.\n'],
+  ['below it', 'enter', 'new', ['drag', 'Omega.', 'Bravo.'], '# D\n\nAlpha.\n\nnew\n\nOmega.\n\nBravo.\n'],
+  ['far from it', 'enter', 'new', ['drag', 'Omega.', 'Alpha.'], '# D\n\nOmega.\n\nAlpha.\n\nnew\n\nBravo.\n'],
+  ['which is the line itself', 'enter', 'new', ['drag', 'new', null], '# D\n\nAlpha.\n\nBravo.\n\nOmega.\n\nnew\n'],
+  ['past it with 上移', 'enter', 'new', ['menu', 'Bravo.', '上移'], '# D\n\nAlpha.\n\nBravo.\n\nnew\n\nOmega.\n'],
+  ['past it with 下移', 'enter', 'new', ['menu', 'Alpha.', '下移'], '# D\n\nnew\n\nAlpha.\n\nBravo.\n\nOmega.\n'],
+]) {
+  check('open line: a block moved ' + what + ', a line just typed in', DESKTOP, async (page, boot) => {
+    if (open === 'plus') { await plusClick(page, 'Alpha.'); await page.keyboard.press('Escape'); }
+    else { await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); }
+    await page.keyboard.type(typed);
+    if (act[0] === 'drag') await dragBlock(page, act[1], act[2]);
+    else await gutterMenu(page, await blockByText(page, act[1]), [act[2]]);
+    await quiet(page);
+    assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) }, { notice: null, disk: want });
+    await tb(page, 'undo'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nnew\n\nBravo.\n\nOmega.\n', 'one step; the typing is another');
+  }, { md: OPEN_LINE_MD });
+}
+check('open line: a block dropped right above the empty line below the text goes to the end', DESKTOP, async (page, boot) => {
+  const y = await page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].pop().getBoundingClientRect().bottom);
+  const x = await page.evaluate(() => { const r = document.querySelector('.content .ed-block').getBoundingClientRect(); return r.left + r.width / 2; });
+  await page.mouse.click(x, y + 30); await quiet(page);
+  assert.strictEqual(await page.locator('[data-ed-transient]').count(), 1, 'guard: the click opened a line');
+  await dragBlock(page, 'Alpha.', '[data-ed-transient]'); await quiet(page);
+  assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) }, { notice: null, disk: '# D\n\nBravo.\n\nOmega.\n\nAlpha.\n' });
+}, { md: OPEN_LINE_MD });
+check('open line: a drag let go while a split is still rendering moves the block it was on', DESKTOP, async (page, boot) => {
+  await delayRender(page, 3000);
+  const t0 = renderTotal(page);
+  await focusSurface(page, 'Alpha one.', 5); await page.keyboard.press('Enter'); await renderSent(page, t0, 1);
+  await dragBlock(page, 'Omega.', 'Bravo.');
+  assert.ok(rendersOut(page) > 0, 'guard: let go while the split was out');
+  await quiet(page); await page.unroute('**/api/render');
+  assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
+    { notice: null, disk: '# D\n\nAlpha\n\none.\n\nOmega.\n\nBravo.\n' });
+}, { md: '# D\n\nAlpha one.\n\nBravo.\n\nOmega.\n' });
