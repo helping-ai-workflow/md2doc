@@ -270,7 +270,15 @@ wherever the text then still reads the same (parsed by marked, HTML compared); a
 The number of lines never changes. Who asks: `asWritten()` in every commit of typed text (`resolveBurst()`,
 `typedInBurst()`, `commitTypingThenStructure()`, `splitBlock()`), `listAsWritten()` in `serializeListEls()`, and
 `reuseRow()` for an edited table cell. A source box (MD 原始碼) never does: what is typed there is the spelling.
-`~`, `^`, `$` go back only when the text holds one of them, since a pair may be a sub / sup / formula marked does not know.
+- **What the comparison knows**: `$…$`, `$$` blocks, `[[…]]`, `~sub~` and `^sup^` are read by the page's own rules (copied from
+  `lib/md2doc.js` and marked-katex-extension; the unit test fails when they differ) and compare as their source, so `\,` and `,`
+  in a formula are two things and an edited formula is never put back. A citation or a formula is one token.
+- **Comments** show nothing, so nothing compares them: a comment is one token, it is put back alone when the browser dropped it with the
+  space beside it, never with that space, and never twice (`commentsKept()`, `listAsWritten()` for a split item).
+- `linkApart()`: words typed right against a written-out link are a difference of their own.
+- Over `MAX_CELLS` differences to compare, or past `MAX_READ`, nothing (more) is put back: the serializer's text is written.
+- `lib/editor/page/typed-space.js`: a space the browser wrote as U+00A0 while typing (behind a mark, or the author's own in front
+  of one) is a plain space again at the next character.
 Tests: `test/keep-md.test.js`, `spelling kept:` in `editor-click.test.js`.
 
 ## The first press after typing (`lib/editor/page/press-keep.js`)

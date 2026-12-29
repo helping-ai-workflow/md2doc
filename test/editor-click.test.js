@@ -21792,6 +21792,24 @@ check('table extra cells: a row made the header gives them columns', DESKTOP, as
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-table tr')].map((r) => [...r.cells].map((c) => c.textContent).join())), ['d1,d2,extra,x|y', 'e1,e2,,'], md);
 }, { md: EXTRA_MD });
 
+[['a paragraph', '# D\n\nSet ${1,2}$ here.\n'], ['a list item', '# D\n\n- Set ${1,2}$ here.\n'], ['a cell', '# D\n\n| a | b |\n|---|---|\n| ${1,2}$ | c |\n'], ['a quote', '# D\n\n> Set ${1,2}$ here.\n'],
+].forEach(([where, md]) => check('spelling kept: an edit inside a formula in ' + where + ' is written, \\{ for {', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-math').first().click(); await wait(300);
+  await page.keyboard.press('Control+a'); await page.keyboard.type('\\{1,2\\}'); await page.keyboard.press('Enter');
+  const disk = await commitAndRead(page, boot);
+  assert.ok(disk.includes('$\\{1,2\\}$'), disk);
+}, { md }));
+check('spelling kept: a space deleted beside a comment stays deleted', DESKTOP, async (page, boot) => {
+  await focusSurface(page, await page.evaluate(() => document.querySelectorAll('.ed-wys-armed')[1].textContent), 2);
+  await page.keyboard.press('Backspace');
+  const disk = await commitAndRead(page, boot);
+  assert.ok(/^a<!-- c -->b and more$/m.test(disk), disk);
+}, { md: '# D\n\na <!-- c -->b and more\n\nOmega.\n' });
+check('spelling kept: a list item split before its comment has the comment once', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'a b and more', 1); await page.keyboard.press('Enter'); await renderIdle(page);
+  const disk = await commitAndRead(page, boot);
+  assert.strictEqual(disk.split('<!-- c -->').length, 2, disk);
+}, { md: '# D\n\n- a <!-- c -->b and more\n\nOmega.\n' });
 // A `*` pair with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
 ['16*1024*8', '2**3**4', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
   check('inline: ' + text + ' typed stays as typed, on the page and in the reader', DESKTOP, async (page, boot) => {
