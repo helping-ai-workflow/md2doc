@@ -32,6 +32,8 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
 `splitItem(`, a transient's one insertion, a quote's split inside its surface); `paste text:` in editor-click. Enter, Tab and
 such a paste in a list beside an item that holds code, a table or a picture: `listRunSupportsStructuralEdit(…, { carriesOthers })`
 asks list-md.js for `refusing` (names of what the replay of the other items' own lines does not cover), not `unsupported`.
+- **A picture in a table cell** carries its source (`data-md2doc-img`, `withSource(` in `lib/md2doc.js`, edit mode, cells only), because
+  the page shows an embedded copy of the file; `inline-md.js` writes it back. `table: typing` in editor-click.
 
 **TOC chevrons (v3.38.0, approved preview 9RzX26q77iiYbrDGmsgiYd, option A).** `renderTocNodes(` writes every parent row as
 `<li class="toc-item … toc-parent"><div class="toc-row"><button class="toc-twisty" aria-expanded aria-controls="toc-sub-<id>"

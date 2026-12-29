@@ -1221,4 +1221,12 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   assert.ok(n3.length === 1 && n3[0].callout === 'note' && n3[0].tokens.some((t) => t.type === 'blockquote'), 'a callout holding a quote');
 }
 
+// A picture in a table cell carries its source (lib/md2doc.js, edit mode).
+{
+  const pic = (raw) => el('img', { src: 'data:image/png;base64,AA', 'data-md2doc-img': raw });
+  assert.deepStrictEqual(serializeInline(el('td', {}, 'a*', pic('![x*y](a.png "t")'), el('strong', {}, pic('![z][r]')))),
+    { md: 'a\\*![x*y](a.png "t")**![z][r]**', unsupported: [] });
+  assert.ok(!canWysiwyg(el('td', {}, pic(''))), 'no source, no typing');
+}
+
 console.log('inline-md.test.js OK');

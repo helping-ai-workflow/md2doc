@@ -6768,7 +6768,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| Col |',
         '|---|',
-        '| ![img](https://example.com/x.png) |',
+        '| H<sub>2</sub>O |',
         '',
       ]);
       try {
@@ -6786,7 +6786,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         await page.waitForSelector(table0 + ' textarea.ed-raw');
         const rawValue = await page.evaluate(
           (s) => document.querySelector(s + ' textarea.ed-raw').value, table0);
-        assert.ok(rawValue.includes('![img](https://example.com/x.png)'),
+        assert.ok(rawValue.includes('H<sub>2</sub>O'),
           'a click on an unsupported table must degrade straight to raw-edit prefilled with its source, got:\n' + rawValue);
 
         await page.close();
@@ -6814,7 +6814,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // updateTableInsertBubbles() gates on exactly that class.
     if (seg.scenario('table hover-insert: an unsupported table shows no insert bubble')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
-        '| Col |', '|---|', '| ![img](https://example.com/x.png) |', '',
+        '| Col |', '|---|', '| H<sub>2</sub>O |', '',
       ]);
       try {
         const page = await newPageStubbingRemote(browser);
@@ -10523,17 +10523,18 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       }
     }
 
-    // RULING F-R: a structural key is refused RUN-WIDE when any li in the run is
-    // unsupported, because spec §3 makes the commit unit the whole run (an
-    // indent rewrites other lines' indent prefixes and ordinals) and
-    // re-serializing a run that holds an unsupported li strips that li's
-    // content. Spec §8's per-li narrowing applies to TYPING, not to this.
+    // RULING F-R: the commit unit of a structural key is the whole run (spec
+    // §3), and an li beside the one worked on is replayed from its own source
+    // lines. So an li holding something the serializer cannot write refuses the
+    // key RUN-WIDE only when those lines cannot be replayed (here: code set in
+    // by tabs); a <video> li does not, and keeps its bytes. (Until the fix for
+    // lists holding code or tables, any such li refused.)
     if (seg.scenario('list WYSIWYG (F-R): a structural key inside a run holding an unsupported li is')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
           '- ok item',
-          '- bad <video src="x"></video>',
+          '- bad <video src="x"></video>', '', '\t```', '\tcode', '\t```',
           '- also ok',
           '',
         ]);
@@ -10564,6 +10565,15 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.strictEqual(fileText, lorig,
           'the refused key must leave the file byte-identical — including the <video> li\'s own ' +
           'source line, got:\n' + JSON.stringify(fileText));
+
+        // The same key beside a <video> li whose lines can be replayed.
+        fs.writeFileSync(lmdPath, lorig.replace('\n\n\t```\n\tcode\n\t```', ''), 'utf8');
+        await page.goto(lurl, { waitUntil: 'networkidle2' });
+        await openWysiwyg(page, await liBlockSelByText(page, 'also ok'));
+        await page.keyboard.press('Tab');
+        await settleEditor(page);
+        assert.strictEqual(await saveAndRead(page, lmdPath),
+          '# List doc\n\n- ok item\n- bad <video src="x"></video>\n  - also ok\n');
 
         await page.close();
         console.log('list WYSIWYG (F-R): a structural key inside a run holding an unsupported li is ' +

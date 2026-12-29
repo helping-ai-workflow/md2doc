@@ -22053,6 +22053,33 @@ check('structure: Enter beside an item whose lines are set in by tabs is refused
   assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
   assert.strictEqual(await saveAndRead(page, boot), TABBED);
 }, { md: TABBED });
+// A table with a picture in a cell is typed in like any other: the picture's
+// own source stays as it was written, whatever the page shows of the file.
+const PIC_ROW = '| t1 ![x\\|y](a.png "ti") t2 | b1 |\n| **![z](a.png)** [![q](a.png)](http://q.r) | <img src="a.png" width="20"> 中文 |';
+const PIC_MD = '# D\n\n| A | B |\n|---|---|\n' + PIC_ROW + '\n\nOmega.\n';
+const intoCell = async (page, n, key) => { await page.locator('.content td').nth(n).click({ position: { x: 4, y: 4 } }); await quiet(page); await page.keyboard.press(key); };
+for (const [where, act, from, to] of [
+  ['after the picture', async (page) => { await intoCell(page, 0, 'End'); await page.keyboard.type('N*'); }, 't2 |', 't2N\\* |'],
+  ['before the picture', async (page) => { await intoCell(page, 0, 'Control+Home'); await page.keyboard.type('N'); }, '| t1', '| Nt1'],
+  ['in the next cell', async (page) => { await intoCell(page, 1, 'End'); await page.keyboard.type('N'); }, 'b1', 'b1N'],
+  ['beside a sized picture', async (page) => { await intoCell(page, 3, 'End'); await page.keyboard.type('N'); }, '中文', '中文N'],
+  ['with Backspace over the picture', async (page) => { await intoCell(page, 0, 'Control+Home');
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight'); await page.keyboard.press('Backspace'); }, 't1 ![x\\|y](a.png "ti") t2', 't1  t2'],
+]) {
+  check('table: typing ' + where + ' keeps every other byte', DESKTOP, async (page, boot) => {
+    await act(page); await quiet(page);
+    const got = await saveAndRead(page, boot);
+    // (the browser may keep one of the two spaces around a deleted picture as a no-break one)
+    assert.strictEqual(got.replace(/\u00a0/g, ' '), PIC_MD.replace(from, to));
+    await structUndone(page, boot, PIC_MD);
+  }, { md: PIC_MD, assets: { 'a.png': PNG_160 } });
+}
+check('table: a press on a picture in a cell opens it, and what is typed then does not land in the cell', DESKTOP, async (page, boot) => {
+  await page.locator('.content td img').first().click(); await quiet(page);
+  assert.ok(await page.evaluate(() => document.body.hasAttribute('data-lightbox-open')), 'the picture is open');
+  await page.keyboard.type('Nn'); await page.keyboard.press('Escape'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), PIC_MD);
+}, { md: PIC_MD, assets: { 'a.png': PNG_160 } });
 // The element around a list closed right below it is one thing to act on, and
 // an outer one is not hit.
 for (const [tag, list] of [['details', '- x'], ['div', '- x\n  - y'], ['details', '1. x\n2. y']]) {

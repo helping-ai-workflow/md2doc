@@ -495,4 +495,10 @@ eq(items(pm.htmlToMarkdown(wordItem(1, '1.', 'a') + wordItem(1, '2.', '') + word
   ok(ms < 2000, '1000 spans deep took ' + ms + ' ms (it grew with the cube of the depth)');
 }
 
+// A picture copied out of a table cell of the edit page keeps its own source.
+eq(pm.htmlToMarkdown('<p>a <img src="data:image/png;base64,AA" alt="x" data-md2doc-img="![x](a.png)"> b</p>'), 'a ![x](a.png) b', 'own picture');
+for (const raw of ['<b>x</b>', '![x](a.png) # H', '![x][r]']) {
+  eq(pm.htmlToMarkdown('<p><img src="u.png" alt="x" data-md2doc-img="' + raw.replace(/</g, '&lt;') + '"></p>'), '![x](u.png)', 'only one picture is taken as source: ' + raw);
+}
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');
