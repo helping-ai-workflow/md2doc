@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// lib/reader-slim.js: the file a reader is handed carries no edit-page rule and no
+// slimReaderPage (lib/theme/tokens.js): the file a reader is handed carries no edit-page rule and no
 // developer comment, and is otherwise the page it was: the same programs, the same
 // rules for every element, the same pixels.
 
@@ -13,7 +13,7 @@ const esbuild = require('esbuild');
 const puppeteer = require('puppeteer');
 
 // lib/md2doc.js takes slimReaderPage when it loads: keep what it is given.
-const slim = require('../lib/reader-slim');
+const slim = require('../lib/theme/tokens');
 const real = slim.slimReaderPage;
 let raw = null;
 let calls = 0;
