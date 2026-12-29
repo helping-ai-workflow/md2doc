@@ -231,6 +231,14 @@ for (const [q, target, want] of [
   ['> - - x\n> - y', 'ul', '- x\n- y'],
   ['> - q\n>\n>   ```\n>   - code\n>   ```\n> - r', 'ul', '- q\n\n  ```\n  - code\n  ```\n- r'],
   ['> a\n> 2. b', 'ul', '- a\n  2. b'],
+  // Formulas and html are not read as Markdown: the quote is one item then.
+  ['> $$\n> a\n> =\n> b\n> $$', 'ul', '- $$\n  a\n  =\n  b\n  $$'],
+  ['> <pre>\n> - a\n> # b\n> </pre>', 'ul', '- <pre>\n  - a\n  # b\n  </pre>'],
+  ['> t\n> <!-- a\n> # b -->', 'ul', '- t\n  <!-- a\n  # b -->'],
+  ['> <details>\n>\n> - a\n>\n> </details>', 'ul', '- <details>\n\n  - a\n\n  </details>'],
+  ['> - q\n>\n>   $$\n>   - a\n>   $$', 'ul', '- - q\n\n    $$\n    - a\n    $$'],
+  ['> - <https://a.b> `$x`\n> - r', 'ul', '- <https://a.b> `$x`\n- r'],
+  ['> - q\n>   ```\n>   <div>$$\n>   ```', 'ul', '- q\n\n  ```\n  <div>$$\n  ```'],
   ['> a\n>\n> b', 'ul', '- a\n\n  b'],
 ]) eq(asList(q, target), want, 'quote → ' + target + ': ' + JSON.stringify(q));
 eq(asList('## 1. Alpha', 'ul', 'heading'), '- 1\\. Alpha', 'a heading\'s text stays text');
