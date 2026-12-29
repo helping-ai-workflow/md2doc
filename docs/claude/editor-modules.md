@@ -43,7 +43,10 @@ in `client.js` do not change. When a caller reads one of the feature's own varia
 const and the caller reads it there through a getter (`imageTools.imgTbBlock`), never a copy.
 
 A feature file never reads another one's global. What one needs from another goes through `client.js`: created first,
-handed to the second.
+handed to the second. When each needs the other, or the giver has to be created lower down (its listeners keep their
+place), the giver's `create()` result is kept in a const and the name is a declared function right below it:
+`function isImageBlock(blockEl) { return imageTools.isImageBlock(blockEl); }`. It is hoisted, so a file created above can be
+handed it. It passes every parameter on, the optional ones too, and must not be called before the const exists.
 
 ## Moving a feature
 
@@ -86,3 +89,12 @@ handed to the second.
 | `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
 | `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
 | `update-banner.js` | 「有新版本」 and 「更新到 X.Y.Z」 on the Windows zip; its pure core is `lib/editor/update-notice.js` |
+| `capture-mode.js` | Screenshot mode on the edit page: the reader's mode, the page not editable meanwhile, the scroll position and the caret back after Esc |
+| `link-card.js` | The card under a link the caret rests in: its address, 開啟, 編輯, 移除 |
+| `image-insert.js` | A picture, a draw.io or a Visio file put into the page: the file dialog, the upload, files dropped from outside |
+| `text-drag.js` | Selected text dragged to another place in the page |
+| `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
+| `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
+| `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
+| `math-edit.js` | Formulas edited in place: a `$$` block, and the field over a formula inside a line |
+| `find-bar.js` | 尋找與取代: the bar, its marks on the page, the replacing; the pure core is `lib/editor/find-md.js` |
