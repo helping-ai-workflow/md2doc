@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- 有好幾個分頁的 draw.io 或 Visio 圖，PDF 與列印會依序印出每一頁，並標上分頁名稱；以前只印第一頁，也沒有提示。
+  文件裡用 `#` 指定分頁時，仍然只印那一頁。網頁上的樣子不變。
+
 ## v3.44.1 — 2026-12-30
 
 ### Fixed

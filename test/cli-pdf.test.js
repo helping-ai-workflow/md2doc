@@ -368,6 +368,26 @@ async function pdfNothingCutOff(tmp, browser) {
   console.log('cli-pdf: long code, wide tables and long formulas are whole on the page — OK');
 }
 
+// On screen the sheet bar switches a multi-page drawing's pages; paper has none.
+// No page named: every page, in file order, each under its name. A named page:
+// that one alone, with no name over it.
+function pdfDrawioPages(tmp) {
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'drawio-two-pages.drawio'), path.join(tmp, 'two.drawio'));
+  fs.writeFileSync(path.join(tmp, 'sheets.vsdx'), require('./tools/make-vsdx.js').makeVsdx([
+    { name: 'VisioOne', text: 'VONE_BOX' }, { name: 'VisioTwo', text: 'VTWO_BOX' }]));
+  const words = (name, body) => {
+    fs.writeFileSync(path.join(tmp, name + '.md'), '# Sheets\n\n' + body + '\n', 'utf8');
+    run([path.join(tmp, name + '.md'), '--out', path.join(tmp, name + '.pdf')]);
+    return pdfPages(path.join(tmp, name + '.pdf')).flat()
+      .filter((l) => /^(Architecture|Flow|ARCH_BOX|FLOW_BOX|VisioOne|VisioTwo|VONE_BOX|VTWO_BOX)$/.test(l));
+  };
+  assert.deepStrictEqual(words('all-pages', '![d](two.drawio)'), ['Architecture', 'ARCH_BOX', 'Flow', 'FLOW_BOX']);
+  assert.deepStrictEqual(words('one-page', '![d](two.drawio#Flow)'), ['FLOW_BOX']);
+  assert.deepStrictEqual(words('visio-pages', '![d](sheets.vsdx)'), ['VisioOne', 'VONE_BOX', 'VisioTwo', 'VTWO_BOX']);
+  assert.deepStrictEqual(words('visio-one', '![d](sheets.vsdx#VisioTwo)'), ['VTWO_BOX']);
+  console.log('cli-pdf: every page of a draw.io / Visio drawing is printed under its name, a named page alone — OK');
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cli-pdf-'));
   const puppeteer = require('puppeteer');
@@ -429,6 +449,7 @@ async function pdfNothingCutOff(tmp, browser) {
     pdfStructureChecks(tmp);
     pdfCaptionChecks(tmp);
     await pdfNothingCutOff(tmp, browser);
+    pdfDrawioPages(tmp);
   } finally {
     await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });

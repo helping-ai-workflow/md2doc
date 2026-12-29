@@ -56,7 +56,7 @@ async function render(md, opts) {
     const pages = b.split('<div class="drawio-page"').slice(1);
     return {
       names: JSON.parse(Buffer.from(b.slice(0, b.indexOf('"')), 'base64').toString('utf8')),
-      shown: pages.findIndex((p) => p.startsWith('>')),
+      shown: pages.findIndex((p) => !/^[^>]* hidden/.test(p)),
       texts: pages.map((p) => (p.match(/\b(?:ONE|BACK|TWO|THREE|FOUR)_BOX\b/g) || []).filter((t, i, a) => a.indexOf(t) === i)),
       raw: b,
     };
