@@ -434,6 +434,31 @@ eq(pm.htmlToMarkdown(GDOC + '<h1 dir="ltr"><span style="font-weight:700">Head</s
 '# Head\n\n**bold** text *it**both*** ~~old~~', 'Google Docs: the wrapping <b> is not bold, the spans are what they say');
 eq(items(pm.htmlToMarkdown(GDOC + '<p><span>x</span></p><br><ul><li dir="ltr"><p><span>a</span></p></li><ul><li><p><span style="font-weight:700">a1</span></p></li></ul><li><p>b</p></li></ul></b>')),
   ['x', '-   a', '    -   **a1**', '-   b'], 'Google Docs: a nested list stays nested, an empty line between blocks adds nothing');
+eq(pm.htmlToMarkdown(GDOC + '<ol><li dir="ltr" aria-level="1"><p dir="ltr" role="presentation"><span>a</span></p></li><li><p><span>b</span></p></li><ul><li><p>b1</p></li><li><p>b2</p></li></ul><li><p>c</p></li></ol></b>'),
+  '1.  a\n2.  b\n    -   b1\n    -   b2\n3.  c', 'Google Docs: no empty line between a list\'s items');
+ok(/a\n\s*\n-/.test(pm.htmlToMarkdown('<ul><li><p>a</p></li><li><p>b</p></li></ul>')), 'a list a page draws loose stays loose');
+
+// --- code told by its looks (VS Code, JetBrains) ---------------------------
+const VSC = (body) => '<meta charset=\'utf-8\'><div style="color: #cccccc;background-color: #1f1f1f;font-family: Consolas, \'Courier New\', monospace;font-weight: normal;font-size: 14px;line-height: 19px;white-space: pre;">' + body + '</div>';
+const VLINE = (...spans) => '<div>' + spans.map((t) => '<span style="color: #c586c0;font-weight: bold;">' + t + '</span>').join('') + '</div>';
+eq(pm.htmlToMarkdown(VSC(VLINE('def', ' f(a):') + '<br>' + VLINE('    # 註解 *x*') + '<br><br>' + VLINE('    ', 'return', ' a &lt; 1  ') + VLINE('```'))),
+  '````\ndef f(a):\n\n    # 註解 *x*\n\n\n    return a < 1  \n```\n````', 'VS Code: every line, empty line and indent');
+eq(pm.htmlToMarkdown('<p>a</p>' + VSC(VLINE('  x') + VLINE('\u00a0\u00a0y')) + '<p>b</p>'), 'a\n\n```\n  x\n  y\n```\n\nb', 'the same between paragraphs');
+eq(pm.htmlToMarkdown('<html><body><pre style="font-family:\'JetBrains Mono\',monospace;"><span>if</span> x:<br>    y()<br><br>z</pre></body></html>'),
+  '```\nif x:\n    y()\n\nz\n```', 'JetBrains: a <pre> with no <code> in it');
+eq(pm.htmlToMarkdown('<p><span style="font-family:Consolas,monospace;white-space:pre-wrap">a</span></p><div style="white-space:pre-wrap">b</div>'), 'a\n\nb', 'a font alone, or white space alone, is not code');
+
+// --- one cell, one line of code: words for the sentence --------------------
+const lone = (html, text) => pm.pickPayload({ 'text/html': html, 'text/plain': text || '' }, false);
+eq(lone('<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head>' + OFFICE_STYLE + '</head><body><table border=0><!--StartFragment--><col width=64><tr height=20><td height=20 class=xl65>EN_*x* <br>\r\n  二</td></tr><!--EndFragment--></table></body></html>', '"EN\n二"\r\n'),
+  { kind: 'text', value: 'EN_*x*\n二' }, 'one Excel cell is its words');
+eq(lone('<table><tr><td></td></tr></table>', '\r\n'), { kind: 'text', value: '' }, 'an empty cell is nothing');
+eq(lone('<table><tr><td>a</td><td></td></tr></table>').kind, 'markdown', 'two cells are a table');
+eq(lone('<table><tr><td>a</td></tr><tr><td>b</td></tr></table>').kind, 'markdown', 'two rows are a table');
+eq(lone('<p>x</p><table><tr><td>a</td></tr></table>').kind, 'markdown', 'a cell beside a paragraph is a table');
+eq(lone('<table><tr><td><p>a</p><p>b</p></td></tr></table>').kind, 'markdown', 'a cell holding blocks is not words');
+eq(lone(VSC(VLINE('  foo_', 'bar()')), '  foo_bar()'), { kind: 'text', value: 'foo_bar()' }, 'one line of VS Code is words');
+eq(lone(VSC(VLINE('a') + VLINE('b'))).kind, 'markdown', 'two lines are code');
 [
   ['a word taken out of bold', '<p><strong>a <span style="font-weight:normal">plain</span> b</strong></p>', '**a** plain **b**'],
   ['bold given twice', '<p><strong><span style="font-weight:700">x</span></strong></p>', '**x**'],

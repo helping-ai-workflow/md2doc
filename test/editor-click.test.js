@@ -4733,6 +4733,31 @@ for (const from of Object.keys(OFFICE_HTML)) {
   }, { md: BASE_MD });
 }
 
+// One cell of a spreadsheet, and code out of VS Code.
+const ONE_CELL = ['EN_a\r\n', '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table><tr><td>EN_a</td></tr></table></body></html>'];
+const VSCODE = ['if a:\r\n\r\n    b = "*"\r\n', '<meta charset=\'utf-8\'><div style="font-family: Consolas, \'Courier New\', monospace;white-space: pre;"><div><span style="color: #c586c0;">if</span><span> a:</span></div><br><div><span>    b = </span><span>"*"</span></div></div>'];
+for (const [what, clip, body, text, at, want] of [
+  ['one Excel cell into a sentence', ONE_CELL, 'Alpha beta.', 'Alpha beta.', 6, 'Alpha EN_aXbeta.'],
+  ['one Excel cell into an item', ONE_CELL, '- a\n  - Alpha.', 'Alpha.', 6, '- a\n  - Alpha.EN_aX'],
+  ['one Excel cell into a quote', ONE_CELL, '> Alpha.', 'Alpha.', 6, '> Alpha.EN_aX'],
+  ['one Excel cell into the words of a cell', ONE_CELL, '| Alpha. | b |\n|---|---|\n| 1 | 2 |', 'Alpha.', 5, '| AlphaEN_aX. | b |\n|---|---|\n| 1 | 2 |'],
+  ['code from VS Code into a paragraph', VSCODE, 'Alpha.', 'Alpha.', 6, 'Alpha.\n\n```\nif a:\n\n    b = "*"X\n```'],
+  ['code from VS Code into an item with an item under it', VSCODE, '- Alpha.\n  - kid', 'Alpha.', 6, null],
+]) {
+  const md = '# D\n\n' + body + '\n\nOmega.\n';
+  check('paste html: ' + what, DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, at);
+    await clipboardEvent(page, 'paste', clip[0], clip[1]); await quiet(page);
+    if (want) { await page.keyboard.type('X'); await quiet(page); }
+    const disk = await saveAndRead(page, boot);
+    if (want) assert.strictEqual(disk, '# D\n\n' + want + '\n\nOmega.\n');
+    else assert.ok(disk.includes('if a:\n\n') && disk.includes('    b = "*"\n') && disk.includes('- Alpha.\n  - kid\n'), JSON.stringify(disk));
+    await page.keyboard.press('Control+z'); await quiet(page);
+    if (await saveAndRead(page, boot) !== md) { await page.keyboard.press('Control+z'); await quiet(page); }
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
+
 // Plain text of several paragraphs: the words up to the empty line go in at the
 // caret and each paragraph after it gets a block of its own, as Enter would make.
 const PARAS = 'First 一.\r\n\r\nSecond\r\nline.\r\n';
