@@ -5,6 +5,10 @@ All notable changes to this project will be documented here. This project adhere
 
 ## Unreleased
 
+### Added
+
+- GitHub 上有「回報問題」與「提出需求」兩張中文表單，另有參與說明（CONTRIBUTING.md）與安全問題的不公開回報方式（SECURITY.md）。
+
 ### Fixed
 
 - 有好幾個分頁的 draw.io 或 Visio 圖，PDF 與列印會依序印出每一頁，並標上分頁名稱；以前只印第一頁，也沒有提示。

@@ -517,7 +517,7 @@ npm run test:browser     # 在 Chromium 與 WebKit 實際點過閱讀頁和編�
 node docs/readme/shots.js   # 重新產生 README 的截圖（用 docs/readme/demo.md）
 ```
 
-貢獻規則與發版流程見 [CLAUDE.md](CLAUDE.md)。
+參與方式見 [CONTRIBUTING.md](CONTRIBUTING.md)，安全問題見 [SECURITY.md](SECURITY.md)；細部規則與發版流程見 [CLAUDE.md](CLAUDE.md)。
 
 </details>
 
