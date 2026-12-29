@@ -212,6 +212,12 @@ async function pdfLayoutChecks(tmp) {
   for (const [name, head, want] of [
     ['au-list', '---\nversion: 1\nauthor:\n  - 王小明\n  - Lee (RTL)\n---\n# T\n', '王小明, Lee (RTL)'],
     ['au-bold', '# T\n\n**版本:** 1\n**作者:** 陳\\\n**狀態:** 草稿\n', '陳'],
+    ['au-flow', '---\nversion: 1\nauthor: [王, "Lee, J", null]\n---\n# T\n', '王, Lee, J'],
+    ['au-null', '---\nversion: 1\nauthor: null\n---\n# T\n', undefined],
+    ['au-tilde', '---\nversion: 1\nauthor: ~\n---\n# T\n', undefined],
+    ['au-block', '---\nversion: 1\nauthor: |\n  王\n  李\n---\n# T\n', '王, 李'],
+    ['au-fold', '---\nversion: 1\nauthor: >-\n  Lee\n  Junior\n---\n# T\n', 'Lee Junior'],
+    ['au-br', '# T\n\n**版本:** 1\n**作者:** 王<br>李\n', '王, 李'],
     ['au-tpl', '# T\n\n**版本:** 1\n**作者:** <姓名>\n', undefined],
   ]) {
     fs.writeFileSync(path.join(tmp, name + '.md'), head + '\nText.\n', 'utf8');
@@ -402,6 +408,30 @@ function pdfDrawioPages(tmp) {
   assert.deepStrictEqual(words('one-page', '![d](two.drawio#Flow)'), ['FLOW_BOX']);
   assert.deepStrictEqual(words('visio-pages', '![d](sheets.vsdx)'), ['VisioOne', 'VONE_BOX', 'VisioTwo', 'VTWO_BOX']);
   assert.deepStrictEqual(words('visio-one', '![d](sheets.vsdx#VisioTwo)'), ['VTWO_BOX']);
+
+  // Drawings larger than the paper: a name and its whole picture share one sheet, and
+  // the right edge of a wide one is there. A word in the first and last corner of each.
+  const cell = (id, text, x, y) => '<mxCell id="' + id + '" value="' + text + '" style="rounded=0;" vertex="1" parent="1">' +
+    '<mxGeometry x="' + x + '" y="' + y + '" width="100" height="40" as="geometry"/></mxCell>';
+  const sheets = (file, list) => {
+    fs.writeFileSync(path.join(tmp, file + '.drawio'), '<mxfile>' + list.map(([n, w, h]) =>
+      '<diagram id="' + n + '" name="' + n + '"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+      cell('a', n + '_TOP', 0, 0) + cell('b', n + '_END', w - 100, h - 40) + '</root></mxGraphModel></diagram>').join('') + '</mxfile>');
+    fs.writeFileSync(path.join(tmp, file + '.md'), '# Sheets\n\n## Two headings\n\n![d](' + file + '.drawio)\n', 'utf8');
+    run([path.join(tmp, file + '.md'), '--out', path.join(tmp, file + '.pdf')]);
+    return pdfPages(path.join(tmp, file + '.pdf')).map((lines) => lines.join(' ').match(/\bS[a-z](_TOP|_END)?\b/g) || []).filter((w) => w.length);
+  };
+  const whole = (n) => [n, n + '_TOP', n + '_END'];
+  for (const [file, list] of [['sheets-tall', [['Sa', 300, 700], ['Sb', 300, 2600], ['Sc', 300, 500]]], ['sheets-portrait', [['Sd', 600, 1000], ['Se', 600, 1000]]]]) {
+    const got = sheets(file, list);
+    for (const [n] of list) {
+      const on = got.filter((w) => w.some((x) => x.startsWith(n)));
+      assert.strictEqual(on.length, 1, file + ': ' + n + ' and its picture are on one sheet: ' + JSON.stringify(got));
+      assert.deepStrictEqual(on[0].filter((x) => x.startsWith(n)), whole(n), file + ': ' + n + ' is whole');
+    }
+  }
+  assert.deepStrictEqual(sheets('sheets-wide', [['Sf', 1600, 300], ['Sg', 300, 300]]).flat().sort(), [...whole('Sf'), ...whole('Sg')].sort(), 'a wide sheet keeps its right edge');
+  assert.deepStrictEqual(sheets('sheet-wide', [['Sh', 1600, 300]]), [['Sh_TOP', 'Sh_END']], 'so does a drawing of one sheet');
   console.log('cli-pdf: every page of a draw.io / Visio drawing is printed under its name, a named page alone — OK');
 }
 
@@ -415,15 +445,17 @@ async function noAuthorPaths(tmp, browser) {
   const md = path.join(dir, 'links.md');
   fs.writeFileSync(md, ['# Links', '',
     '[rel](./other.md) [up](../x.pdf) [relsec](./other.md#two) [web](https://example.com/web) [mail](mailto:a@example.com)' +
-    ' [inside](#two) [nosuch](#nosuch) [empty](#) [abs](/JOEACCOUNT/x) <a class="k" href="raw.html" title="t">raw</a>', '',
+    ' [inside](#two) [nosuch](#nosuch) [empty](#) [abs](/JOEACCOUNT/x) [top](#top) [tel](tel:+886212345678)' +
+    ' <a href="//JOEACCOUNT/x">unc</a> <a href="FILE:///JOEACCOUNT/x">f</a> <a href="C:/JOEACCOUNT/x">drive</a> <a class="k" href="raw.html" title="t">raw</a>', '',
     '![v](broken.vsdx)', '', '![p](none.png)', '', '## Two', '', '```dot',
     'digraph { a [URL="./node.html"]; b [URL="https://example.com/node"]; a -> b [URL="../edge.md"] }', '```', ''].join('\n'), 'utf8');
   const out = path.join(dir, 'out') + path.sep;
   run([md, '--html', '--pdf', '--out', out]);
   const pdf = fs.readFileSync(path.join(out, 'links.pdf')).toString('latin1');
   assert.deepStrictEqual([...pdf.matchAll(/\/URI \(([^)]*)\)/g)].map((m) => m[1]).sort(),
-    ['https://example.com/node', 'https://example.com/web', 'mailto:a@example.com'], 'the only addresses in the PDF');
-  assert.strictEqual((pdf.match(/\/Subtype \/Link/g) || []).length, 4, 'those three and the link to #two');
+    ['https://example.com/node', 'https://example.com/web', 'mailto:a@example.com', 'tel:+886212345678'], 'the only addresses in the PDF');
+  assert.strictEqual((pdf.match(/\/Subtype \/Link/g) || []).length, 6, 'those four and the links to #two and #top');
+  assert.ok(/\/Dest \/top\b/.test(pdf), '#top goes to the top');
   assert.ok(!/JOEACCOUNT|file:|_tmp\.html/i.test(pdf), 'no path in the PDF');
   const html = fs.readFileSync(path.join(out, 'links.html'), 'utf8').split('/JOEACCOUNT/x').join('');
   assert.deepStrictEqual(html.match(/.{0,80}JOEACCOUNT.{0,40}/g), null, 'no path in the HTML but the one the author typed');
@@ -463,7 +495,7 @@ async function noAuthorPaths(tmp, browser) {
       window.dispatchEvent(new Event('afterprint'));
       return { during, same: main.innerHTML === before };
     });
-    assert.deepStrictEqual(seen, { during: 9, same: true }, 'after a print every link is back as it was');
+    assert.deepStrictEqual(seen, { during: 12, same: true }, 'after a print every link is back as it was');
   } finally {
     await page.close();
   }

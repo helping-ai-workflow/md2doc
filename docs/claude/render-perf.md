@@ -86,7 +86,7 @@ and the parity with the live drawing.
   `test:browser:perf`: the spec commit's delta size, patch and key-to-drawn budget, and the 10-diagram full
   redraw drawing nothing in the page).
 
-**The reader page carries nothing it does not use** (`slimReaderPage(` in `lib/theme/tokens.js`, called right after
+**The reader page carries nothing it does not use** (`slimReaderPage(` in `lib/reader-slim.js`, called right after
 `applyReaderTheme(` in `renderMarkdown`; never for `opts.editMode`). The reader and the edit page share one
 stylesheet in the template, so the finished reader page loses the rules whose selector needs an `.ed-` class or a
 `data-ed-` attribute, the `ed-*` / `wave-*` colours no kept rule reads, the CSS comments and the whole-line `//`

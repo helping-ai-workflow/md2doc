@@ -623,6 +623,15 @@ console.log('Task 9 — inference guardrails OK');
         const eq = run(['one.md', '--out=eq=1/x.html', '--lang=ja'], { cwd: (fs.mkdirSync(p('eq=1')), dir) });
         assert.strictEqual(eq.status, 0, eq.stderr);
         assert.ok(fs.readFileSync(p('eq=1', 'x.html'), 'utf8').includes('<html lang="ja"'), '--out=x and --lang=x are read, up to the first = only');
+        // The shell leaves the ~ of --out=~/x alone, so a folder named ~ was made.
+        const home = { cwd: dir, env: Object.assign({}, process.env, { HOME: p('home'), USERPROFILE: p('home') }) };
+        fs.mkdirSync(p('home'));
+        const tilde = run(['one.md', '--out=~/build/'], home);
+        assert.strictEqual(tilde.status, 0, tilde.stderr);
+        assert.ok(fs.existsSync(p('home', 'build', 'one.html')) && !fs.existsSync(p('~')), '--out=~/ is the home folder');
+        fs.writeFileSync(p('home', 'old.md'), '# Old\n');
+        assert.match(run(['--new=~/old.md'], home).stderr, /old\.md/, '--new=~/ too');
+        assert.ok(!fs.existsSync(p('~')), 'no folder named ~');
         const r = run(['*.m*', '--out', 'w/'], { cwd: dir });
         assert.strictEqual(r.status, 0, r.stderr);
         assert.deepStrictEqual(fs.readdirSync(p('w')).sort(), ['one.html', 'two.html']);

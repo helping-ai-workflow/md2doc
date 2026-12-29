@@ -687,6 +687,13 @@ for (const [name, viewport] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     assert.strictEqual((await focusRing(page)).outline, RING, 'with the ring');
     await page.keyboard.press('Enter');
     await settle(page);
+    // The document's title is on screen, below the phone's bar.
+    const title = await page.evaluate(() => {
+      const bar = document.querySelector('.mobile-bar').getBoundingClientRect();
+      const r = document.querySelector('main h1').getBoundingClientRect();
+      return { top: r.top, floor: bar.height ? bar.bottom : 0, inView: r.bottom <= innerHeight };
+    });
+    assert.ok(title.inView && title.top >= title.floor, 'the title is in full view: ' + JSON.stringify(title));
     await page.keyboard.press('Tab');
     assert.strictEqual(await page.evaluate(() => !!document.activeElement.closest('main.content')), true, 'the next stop is in the text');
     await settle(page);

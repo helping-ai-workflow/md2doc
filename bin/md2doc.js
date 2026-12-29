@@ -59,9 +59,12 @@ function printHelp() {
 
 function parseArgs(args) {
     // --out=x is --out x.
+    // A shell expands ~/ only at the start of a word, so --out=~/x arrives as written.
     const argv = args.flatMap((a) => {
         const eq = /^(--(?:out|port|lang|new))=([\s\S]*)$/.exec(a);
-        return eq ? [eq[1], eq[2]] : [a];
+        if (!eq) return [a];
+        const isPath = /^--(?:out|new)$/.test(eq[1]);
+        return [eq[1], isPath ? eq[2].replace(/^~(?=$|[\\/])/, () => os.homedir()) : eq[2]];
     });
     const inputs = [];
     let html = false;

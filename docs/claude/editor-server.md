@@ -58,7 +58,7 @@ with `printPdf(`'s margins. `pdfNothingCutOff(` in cli-pdf holds a marker at the
 in two: a very wide diagram, and one taller than a page.
 
 **What the PDF leaves out or adds.** Every page of a multi-page `.drawio` / Visio picture is printed, each under its name
-(`data-page-name`, print CSS); a link to a file next to the document is plain text on paper (`linkSurvivesPrint(` in the
+(`data-page-name`, print CSS), and shrinks to share one sheet of paper with it; a relative, `//`, `file:` or drive link is plain text on paper (`linkSurvivesPrint(` in the
 reader runtime, undone on `afterprint`), so no `file:///` path of the author's machine gets in; the Author property comes
 from the document's own metadata (`withPdfAuthor(`). `test/cli-pdf.test.js` reads each from a real PDF.
 
