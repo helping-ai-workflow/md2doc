@@ -21913,6 +21913,22 @@ for (const [tag, list] of [['details', '- x'], ['div', '- x\n  - y'], ['details'
     }, { md: doc(inner + '\n\nkeep me') });
   }
 }
+// Several lone `~` in one text: an edit beside them leaves them as they are.
+for (const [what, md, sel] of [
+  ['a paragraph', '# D\n\na ~5 b ~x~ c ~7 end\n\na ~5 b ~x~ c ~7 end\n', 'p'],
+  ['a nested item', '# D\n\n- 一 ~1 二 ~2\n  - a ~5 b ~x~ c ~7 end\n', '.ed-block[data-indent="1"] .ed-li-text'],
+  ['a quote', '# D\n\n> a ~5 b ~x~ c ~7 end\n', '.ed-quote-body p'],
+  ['a cell', '# D\n\n| a ~5 b ~x~ c ~7 end | ~1 |\n|---|---|\n| ~2 | b |\n', 'th'],
+]) {
+  check('spelling kept: lone ~ in ' + what + ' after typing beside them', DESKTOP, async (page, boot) => {
+    await page.locator('.content ' + sel).first().click(); await quiet(page);
+    await page.keyboard.press('End');
+    await page.keyboard.type('X'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md.replace('end', 'endX'));
+    await page.keyboard.press('Control+z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
 for (const open of ['Use the <b>b tag.', 'Top <a id="top">here.', 'Use the <div>div tag.']) {
   const close = open.includes('<b>') ? 'Then </b>.' : open.includes('<a') ? 'Then </a>.' : 'Then </div>.';
   check('structure: ⠿ 刪除 on a paragraph with an unclosed tag takes that paragraph only: ' + open, DESKTOP, async (page, boot) => {
