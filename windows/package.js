@@ -214,12 +214,11 @@ async function buildApp(cacheDir, appDir) {
 // 29 folders and a longest path of 72 characters
 // (md2doc/app/node_modules/katex/dist/fonts/KaTeX_Caligraphic-Regular.woff2),
 // the same 101 files on the GitHub Windows runner. The ceilings leave modest
-// headroom over that: 140 files (133 measured once the edit page's code was
-// split into files, lib/editor/page/; a feature adds one or two),
+// headroom over that: 130 files (+29%: a new dependency adds a file or two),
 // and 90 characters, so a folder extracted under a 120-character prefix such
 // as C:\Users\<name>\Downloads\md2doc-win-x64-v<version>\ stays well under 260.
 // Raise one only with a new measurement and a reason in CHANGELOG.md.
-const ZIP_LIMITS = { maxFiles: 140, maxPathLength: 90 };
+const ZIP_LIMITS = { maxFiles: 130, maxPathLength: 90 };
 
 // Files, folders, bytes and the longest relative path (with the folder's own
 // name, '/'-separated) of the folder that goes into the zip.
