@@ -73,6 +73,7 @@ handed to the second.
 | File | Feature |
 |---|---|
 | `as-written.js` | Typed text committed in the author's own spelling (the pure core is `lib/editor/keep-md.js`) |
+| `typed-space.js` | A space the browser wrote as U+00A0 while typing becomes a plain space again |
 | `side-scroll.js` | A table or code block scrolled sideways stays there across a render |
 | `press-keep.js` | The first press after typing: the pressed control found again after the commit's redraw, the caret kept across a render, keys typed before a field is open |
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |

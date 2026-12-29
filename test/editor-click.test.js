@@ -21857,6 +21857,19 @@ check('spelling kept: a list item split before its comment has the comment once'
   const disk = await commitAndRead(page, boot);
   assert.strictEqual(disk.split('<!-- c -->').length, 2, disk);
 }, { md: '# D\n\n- a <!-- c -->b and more\n\nOmega.\n' });
+check('spelling kept: a word typed in front of a space gets a plain space', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha beta', 5); await page.keyboard.type(' more');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha more beta\n\nOmega.\n');
+}, { md: '# D\n\nAlpha beta\n\nOmega.\n' });
+check('spelling kept: a word typed in front of a mark leaves the space before the mark plain', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha em x', 5); await page.keyboard.type(' more');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha more _em_ x\n\nOmega.\n');
+}, { md: '# D\n\nAlpha _em_ x\n\nOmega.\n' });
+check('spelling kept: words typed after an address that ends the paragraph', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'See https://a.b/c', 17); await page.keyboard.type(' more');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nSee https://a.b/c more\n\nOmega.\n');
+}, { md: '# D\n\nSee https://a.b/c\n\nOmega.\n' });
+
 // The render is slow and the writer has gone on to another field: the keys are that field's.
 const SLOW_MD = '# D\n\n## One\n\nalpha\n\n| a | b |\n|---|---|\n| c | d |\n\n<div>raw</div>\n\n$$\nx\n$$\n\n## Two\n\nOmega.\n';
 [['a table caption', '.ed-cap-slot'], ['a source box', '[data-block-type="html"]'], ['a formula block', '.katex-display']].forEach(([name, sel]) => {
