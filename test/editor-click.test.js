@@ -21792,6 +21792,12 @@ check('table extra cells: a row made the header gives them columns', DESKTOP, as
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-table tr')].map((r) => [...r.cells].map((c) => c.textContent).join())), ['d1,d2,extra,x|y', 'e1,e2,,'], md);
 }, { md: EXTRA_MD });
 
+check('table extra cells: the header row that had them goes; the row that takes its place has none', DESKTOP, async (page, boot) => {
+  await extraRow(page, 'c1', { label: '刪除列' });
+  await extraRow(page, 'A', { label: '刪除列', th: true }); await extraRow(page, 'd1', { label: '刪除列', th: true });
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\n| e1 | e2 |\n|---|---|\n\nOmega.\n');
+}, { md: EXTRA_MD });
+
 // A formula is written only when the file reads it back as that one formula.
 const heldField = (page) => page.evaluate(() => {
   const a = document.activeElement;
