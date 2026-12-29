@@ -63,7 +63,7 @@ assert.match(
 assert.match(html, /<a href="#deeper-section" title="Deeper Section">Deeper Section<\/a>/, 'expected deeper heading to appear in TOC');
 assert.match(
   html,
-  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="連到這一節">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
+  /<h2 id="heading-ref-and-code" class="heading-with-anchor[^"]*"[^>]*>Heading <a href="#top">ref<\/a> and <code>code<\/code><a class="heading-anchor" href="#heading-ref-and-code" aria-label="連到「Heading ref and code」">#<\/a><button class="sec-copy" type="button" data-sec="\d+" title="複製此節" aria-label="複製此節"><svg[^]*?<\/svg><\/button><\/h2>/,
   'expected inline heading markdown to render as HTML (v3.28.0: 複製此節 right after the #)'
 );
 
