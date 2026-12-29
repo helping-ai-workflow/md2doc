@@ -6190,15 +6190,23 @@ check('toolbar-transient: 清單 on an empty one right below a list continues th
   await page.keyboard.type('Two');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha.\n\n- One\n- Two\n\nOmega.\n');
 }, { md: BASE_MD });
+// The picture took the empty paragraph's place; typing goes on in a new empty one
+// below it, which is not written until it has text.
+const pictureThenTyping = async (page, boot) => {
+  const drawn = () => page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].slice(1).map((b) => (b.querySelector('img') ? 'img' : b.textContent.trim())));
+  assert.deepStrictEqual(await until(drawn, (d) => d.length === 4), ['Alpha.', 'img', '', 'Omega.']);
+  const disk = await saveAndRead(page, boot);
+  assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(disk), 'file: ' + JSON.stringify(disk));
+  await page.keyboard.type('X');
+  assert.ok(/\.png\)\n\nX\n\nOmega\.\n$/.test(await commitAndRead(page, boot)), 'the next key is typed below the picture');
+};
 check('toolbar-transient: 圖片 on an empty one replaces it with the picked image', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-ed-tb="image"]')]);
   // MIGRATED by v3.15.0 T10 (R41): setFiles + renderIdle -> pickImage(), which
   // also waits for the /api/asset upload renderIdle does not count.
   await pickImage(page, chooser);
-  assert.strictEqual(await transientCount(page), 0);
-  const disk = await saveAndRead(page, boot);
-  assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(disk), 'file: ' + JSON.stringify(disk));
+  await pictureThenTyping(page, boot);
 }, { md: BASE_MD });
 check('empty-doc: the code button inserts a fenced block at the top', DESKTOP, async (page, boot) => {
   await tb(page, 'code');
@@ -7143,8 +7151,7 @@ check('plus: 圖片 from the menu replaces the empty paragraph with the picked i
   await page.keyboard.press('Enter');
   const chooser = await chooserP;
   await pickImage(page, chooser);
-  assert.strictEqual(await transientCount(page), 0);
-  assert.ok(/^# D\n\nAlpha\.\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(await saveAndRead(page, boot)));
+  await pictureThenTyping(page, boot);
 }, { md: BASE_MD });
 check('plus: on an empty paragraph 引用 / 編號 / 核取 are enabled and insert their block', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -7195,6 +7202,15 @@ check('slash: a real paragraph emptied to "/圖片" becomes the picked image', D
   assert.ok(/^# D\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nOmega\.\n$/.test(await saveAndRead(page, boot)), 'the paragraph became the image');
   await tb(page, 'undo');
   assert.strictEqual(await saveAndRead(page, boot), BASE_MD, 'one undo step back to the original paragraph');
+}, { md: BASE_MD });
+check('slash: after "/圖片" in a real paragraph the next key is typed below the picture', DESKTOP, async (page, boot) => {
+  const chooserP = page.waitForEvent('filechooser');
+  await emptyAlphaTo(page, '/圖片'); await slashMenu(page);
+  await page.keyboard.press('Enter');
+  await pickImage(page, await chooserP);
+  await until(() => transientCount(page), (n) => n === 1);
+  await page.keyboard.type('X');
+  assert.ok(/^# D\n\n!\[\]\(assets\/dot(-\d+)?\.png\)\n\nX\n\nOmega\.\n$/.test(await commitAndRead(page, boot)));
 }, { md: BASE_MD });
 check('slash: a mouse pick of 文字 in a real paragraph does what Enter does', DESKTOP, async (page) => {
   await emptyAlphaTo(page, '/');
