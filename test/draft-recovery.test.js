@@ -225,7 +225,7 @@ for (const name of ['a paragraph', 'a table cell', 'a code block', 'a raw box'])
       assert.ok((await page.locator('.content').textContent()).includes('zq7'), 'on the page');
       assert.strictEqual(read(t), DOC, 'restoring wrote nothing to the file');
       await draftSettled(page);
-      assert.strictEqual(draftFiles(t).length, 1, 'one draft: this page took the old one over');
+      assert.strictEqual(draftFiles(t).length, 2, 'the restored draft stays until the save, beside this page\'s own');
       assert.strictEqual(await save(page), 200);
       assert.strictEqual(read(t), expected);
       const left = await until(() => draftFiles(t), (n) => n.length === 0);
@@ -420,9 +420,86 @@ for (const [how, change] of [
     assert.strictEqual(read(t), THEIRS, 'the newer file is untouched');
     await page.waitForSelector('.ed-conflict[data-conflict="unsaved"]');
     await draftSettled(page);
-    assert.strictEqual(draftFiles(t).length, 1, 'and the draft is still kept');
+    assert.strictEqual(draftFiles(t).length, 2, 'and the draft is still kept, beside this page\'s own');
   }));
 }
+const restore = (page, id) => page.evaluate((x) => window.__md2docDrafts.restore(x), id);
+const textNow = (page) => page.evaluate(() => window.__md2docDrafts.textNow());
+const clean = (page) => until(() => page.evaluate(() => !document.title.startsWith('● ')), (x) => x);
+const change = (t) => fs.writeFileSync(t.file, THEIRS);
+// The restore undone: the page is clean and closes without a question, so the
+// draft has to be there still, and offered.
+check('a restore that is undone gives the draft back', reopened(() => {}, async (page, t, offer, text) => {
+  assert.strictEqual(await restore(page, offer.id), true);
+  await draftSettled(page);
+  assert.deepStrictEqual(await offers(page), [], 'taken');
+  await page.keyboard.press('Control+z');
+  assert.strictEqual(await clean(page), true);
+  await draftSettled(page);
+  assert.deepStrictEqual((await offered(page, 1)).map((o) => o.id), [offer.id], 'offered again');
+  const kept = () => draftFiles(t).map((n) => JSON.parse(fs.readFileSync(path.join(t.drafts, n), 'utf8')).text);
+  assert.deepStrictEqual(await until(kept, (k) => k.length === 1), [text], 'and on disk');
+  assert.strictEqual(await save(page), 200, 'a save that changes nothing');
+  await page.keyboard.press('Control+y');
+  await until(() => textNow(page), (x) => x === text);
+  assert.deepStrictEqual(await until(() => offers(page), (o) => o.length === 0), [], 'redone: taken again');
+  assert.strictEqual(await save(page), 200);
+  assert.deepStrictEqual(await until(() => draftFiles(t), (n) => n.length === 0), [], 'saved: none is left');
+}));
+check('a restore over a changed file, undone: the page saves as before; redone: a conflict again', reopened(change, async (page, t, offer, text) => {
+  assert.strictEqual(await restore(page, offer.id), true);
+  await page.keyboard.press('Control+z');
+  assert.strictEqual(await clean(page), true);
+  await page.keyboard.press('Control+y');
+  await until(() => textNow(page), (x) => x === text);
+  assert.strictEqual(await save(page), 409, 'redone');
+  assert.strictEqual(read(t), THEIRS);
+  await page.keyboard.press('Control+z');
+  assert.strictEqual(await clean(page), true);
+  await SURFACES['a heading'].open(page);
+  await page.keyboard.type(' new');
+  assert.strictEqual(await save(page), 200, 'undone: nothing of the draft is in it');
+  assert.strictEqual(read(t), THEIRS.replace(/^# Title/m, '# Title new'));
+  assert.deepStrictEqual((await until(() => offers(page), (o) => o.length === 1 && o[0].changedOnDisk)).map((o) => [o.id, o.changedOnDisk]), [[offer.id, true]]);
+}));
+check('a conflict answered with 仍要覆寫 writes the restored draft', reopened(change, async (page, t, offer, text) => {
+  assert.strictEqual(await restore(page, offer.id), true);
+  assert.strictEqual(await save(page), 409);
+  const isSave = (r) => new URL(r.url()).pathname === '/api/save';
+  await page.getByText('仍要覆寫').click();
+  const [res] = await Promise.all([page.waitForResponse(isSave, { timeout: 20000 }), page.getByText('再按一次確認覆寫').click()]);
+  assert.strictEqual(res.status(), 200);
+  assert.strictEqual(read(t), text);
+}));
+check('edited and saved with the offer open, then restored: the save is a conflict', reopened(() => {}, async (page, t, offer, text) => {
+  await SURFACES['a heading'].open(page);
+  await page.keyboard.type(' new');
+  assert.strictEqual(await save(page), 200);
+  const mine = read(t);
+  assert.ok(/^# Title new/m.test(mine));
+  assert.strictEqual(await restore(page, offer.id), true);
+  assert.strictEqual(await textNow(page), text);
+  assert.strictEqual(await save(page), 409);
+  assert.strictEqual(read(t), mine, 'what was just saved is untouched');
+}));
+check('Ctrl+S while a restore is still being drawn is a conflict too', reopened(change, async (page, t, offer) => {
+  let let_go;
+  const held = new Promise((r) => { let_go = r; });
+  let asked = 0;
+  await page.route('**/api/render', async (route) => { asked++; await held; await route.continue(); });
+  await page.route('**/__live', (route) => route.fulfill({ status: 204, body: '' }));
+  await until(() => page.evaluate(() => fetch('/__live').then((r) => r.status, () => 0)), (s) => s === 204);
+  const done = restore(page, offer.id);
+  await until(() => asked, (n) => n > 0);
+  const isSave = (r) => new URL(r.url()).pathname === '/api/save';
+  const saved = page.waitForResponse(isSave, { timeout: 20000 });
+  await page.keyboard.press('Control+s');
+  await Promise.race([saved, wait(1500)]);
+  let_go();
+  assert.strictEqual((await saved).status(), 409);
+  assert.strictEqual(await done, true);
+  assert.strictEqual(read(t), THEIRS);
+}));
 check('a draft that is not answered stays, beside the new one', reopened(() => {}, async (page, t, offer) => {
   await SURFACES['a heading'].open(page);
   await page.keyboard.type(' new');

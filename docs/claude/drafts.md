@@ -33,9 +33,20 @@ keeps typing outside `lines`, the draft must follow**: give it a `snapshot()`, o
 the browser test, which compares the draft with what Ctrl+S writes, byte for byte. While a commit's render is out the draft waits
 (up to 2 s, then `lines` alone).
 
-**Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work, and the old draft goes only
-when this page's own is on disk. If the file changed since the draft began (`changedOnDisk`, by content hash), the page takes the
-draft's old mtime as its base, so the next save is refused with a 409 and the conflict card asks. Never applied by itself.
+**Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work. Never applied by itself. The
+restored draft stays on disk until its text is saved (`saved()`) or it is discarded: undone, the page is clean and closes without a
+question, so the draft is on offer again (`followRestore()`), and a redo takes it again. Whether it is in the page's text is asked of
+the undo stack (`stack.has(op)`), never remembered. Meanwhile the page's own draft names it (`from`): `list` offers only the later
+one, and `removeAll()` removes both.
+
+**The file changed since the draft began** (`changedOnDisk`, by content hash): `read` compares again at the moment of the restore,
+since the page itself may have saved with the offer open. The page's `mtimeMs` is not touched. `saving()` works out the base of each
+save as it leaves: with such a draft in the text it is the draft's old one, so the server answers 409 and the conflict card asks. That
+holds from the moment the text is in `lines`, before it is drawn, and ends with an undo or 仍要覆寫 (`overwrites()`).
+
+**One key per document, worked out once** at the server's start (`keyOf()`). A file that is away for a moment (a branch switch)
+cannot be resolved, and through a symbolic link it would look like another document. A mapped Windows drive should gain from the same
+rule; not tested.
 
 **Not kept.** A waveform gesture the source cannot express (`waveUnwrittenEdit`); typing in a block holding markup the page cannot
 write back (a save drops it too); an empty line an Enter opened; a picture still uploading; a file renamed or moved since. The last

@@ -201,6 +201,45 @@ check('a draft id is never a path', () => {
   }
 });
 
+// The file is gone for a moment (a branch switch, a program that saves by
+// deleting first): its path can no longer be resolved, and the drafts must
+// still be the same document's.
+check('a document reached through a link keeps one draft while its file is away', async () => {
+  if (!POSIX) return;
+  const t = temp();
+  fs.mkdirSync(path.join(t.dir, 'real'));
+  fs.symlinkSync(path.join(t.dir, 'real'), path.join(t.dir, 'link'));
+  const file = path.join(t.dir, 'link', 'doc.md');
+  fs.writeFileSync(file, '# Doc\n');
+  const srv = await createEditorServer({ files: [file], configDir: t.cfg });
+  const kept = () => fs.readdirSync(path.join(t.cfg, 'drafts')).filter((n) => n.endsWith('.json'));
+  const write = (seq, text) => call(srv, '/api/draft/write', { fileId: 0, id: A, seq, text, baseMtimeMs: 1 });
+  try {
+    fs.unlinkSync(file);
+    assert.strictEqual((await write(1, 'while away\n')).status, 200);
+    fs.writeFileSync(file, '# Doc\n');
+    assert.strictEqual((await write(2, 'back\n')).status, 200);
+    assert.strictEqual(kept().length, 1, 'one page, one draft');
+    fs.unlinkSync(file);
+    assert.strictEqual((await call(srv, '/api/draft/discard', { fileId: 0, id: A })).status, 200);
+    assert.deepStrictEqual(kept(), [], 'and nothing is left of it');
+  } finally { srv.close(); }
+});
+
+check('a draft taken over by another is not offered beside it, and goes with it', async () => {
+  const t = temp();
+  const s = createDraftStore({ configDir: t.cfg });
+  await s.write(t.file, draft(A, 'first\n', t.file));
+  await s.write(t.file, draft(B, 'first, and more\n', t.file, { from: A }));
+  const ids = async () => (await s.list(t.file, C)).map((d) => d.id);
+  assert.deepStrictEqual(await ids(), [B]);
+  await s.remove(t.file, B);
+  assert.deepStrictEqual(await ids(), [A], 'the later one was only undone: the first is offered again');
+  await s.write(t.file, draft(B, 'first, and more\n', t.file, { from: A }));
+  await s.removeAll(t.file, B);
+  assert.deepStrictEqual(fs.readdirSync(s.dir), [], 'saved or discarded: both are gone');
+});
+
 // ── the routes ──
 function call(srv, pathname, body, more) {
   const o = more || {};
