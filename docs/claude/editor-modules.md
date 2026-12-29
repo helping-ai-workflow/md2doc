@@ -73,3 +73,4 @@ handed to the second.
 | File | Feature |
 |---|---|
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
+| `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
