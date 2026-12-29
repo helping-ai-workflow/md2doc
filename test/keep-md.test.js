@@ -23,6 +23,10 @@ assert.strictEqual(defs, '[r]: http://r.r', 'link definitions only');
   ['a@b.c, www.a.b', '[a@b.c](mailto:a@b.c), [www.a.b](http://www.a.b)Q', 'a@b.c, [www.a.b](http://www.a.b)Q'],
   ['~x~ a ~5 b ~6 c^2 _d_', '~x~ a \\~5 b \\~6 c\\^2 *d* Q', '~x~ a ~5 b ~6 c^2 _d_ Q'],
   ['a ~5~ b', 'a \\~5\\~ b', 'a \\~5~ b'],                       // a subscript taken off
+  // A mark's opening and its closing tag go back together, or not at all.
+  ['See <b>A</b> and <b>B</b> now.', 'See **the A** and **B** now.', 'See **the A** and <b>B</b> now.'],
+  ['See <b>A</b> and <b>B</b> now.', 'See **A** and **B x** now.', 'See <b>A</b> and **B x** now.'],
+  ['<i>A</i> <s>B</s> <i>C</i> <s>D</s>', '*A x* ~~B~~ *C* ~~D y~~', '*A x* ~~B~~ <i>C</i> ~~D y~~'],
   // An edit always stays.
   ['a _b_ c', 'a b c', 'a b c'],
   ['16*1024 x', '16\\*1024\\*8 x', '16*1024\\*8 x'],

@@ -22126,6 +22126,36 @@ const heldField = (page) => page.evaluate(() => {
     }, { md });
   });
 });
+check('formula held: Ctrl+F is typed into the find bar, and the formula stays as it was', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-math').first().click(); await wait(300); await page.keyboard.type('\\'); await quiet(page);
+  await page.keyboard.press('Control+f'); await wait(200); await page.keyboard.type('sec'); await quiet(page);
+  const at = await page.evaluate(() => ({ find: document.activeElement.value, tag: document.activeElement.className, math: document.querySelector('.ed-mathpop-input').value }));
+  assert.strictEqual(at.find, 'sec', JSON.stringify(at));
+  assert.strictEqual(at.math, 'x\\', 'the formula is as typed');
+  await page.keyboard.press('Escape'); await renderIdle(page);
+  await page.locator('.ed-block p', { hasText: 'Omega.' }).click(); await renderIdle(page);
+  await page.click('.ed-mathpop-input'); await page.keyboard.press('End'); await page.keyboard.type('alpha'); await page.keyboard.press('Enter');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nQ $x\\alpha$ end.\n\nOmega.\n');
+}, { md: '# D\n\nQ $x$ end.\n\nOmega.\n' });
+check('formula held: 另存新檔… of a read-only file does not leave the formula out silently', DESKTOP, async (page, boot) => {
+  fs.chmodSync(boot.mdPath, 0o444);
+  try {
+    await page.locator('.ed-block p', { hasText: 'Omega.' }).click(); await page.keyboard.press('End'); await page.keyboard.type('x');
+    await page.keyboard.press('Control+s'); await page.waitForSelector('.ed-conflict[data-level="error"]', { timeout: 8000 });
+    await page.locator('.ed-math').first().click(); await wait(300); await page.keyboard.type('\\'); await quiet(page);
+    let got = 0; page.on('download', () => { got++; });
+    await page.locator('.ed-conflict button', { hasText: '另存新檔…' }).click(); await renderIdle(page); await wait(400);
+    assert.strictEqual(got, 0, 'no file without the formula');
+    const st = await heldField(page);
+    assert.ok(st && st.value === 'x\\' && /^LaTeX 有誤：./.test(st.err), 'its field has the focus and says why: ' + JSON.stringify(st));
+  } finally { fs.chmodSync(boot.mdPath, 0o644); }
+}, { md: '# D\n\nQ $x$ end.\n\nOmega.\n' });
+check('spelling kept: typing in one of two <b> words writes both whole', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-block strong, .ed-block b').first().click(); await page.keyboard.press('Home');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.type('the ');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nSee the **A** and <b>B</b> now.\n');
+}, { md: '# D\n\nSee <b>A</b> and <b>B</b> now.\n' });
 [['a paragraph', '# D\n\nSet ${1,2}$ here.\n'], ['a list item', '# D\n\n- Set ${1,2}$ here.\n'], ['a cell', '# D\n\n| a | b |\n|---|---|\n| ${1,2}$ | c |\n'], ['a quote', '# D\n\n> Set ${1,2}$ here.\n'],
 ].forEach(([where, md]) => check('spelling kept: an edit inside a formula in ' + where + ' is written, \\{ for {', DESKTOP, async (page, boot) => {
   await page.locator('.ed-math').first().click(); await wait(300);
