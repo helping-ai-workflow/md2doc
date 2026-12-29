@@ -21792,6 +21792,47 @@ check('table extra cells: a row made the header gives them columns', DESKTOP, as
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-table tr')].map((r) => [...r.cells].map((c) => c.textContent).join())), ['d1,d2,extra,x|y', 'e1,e2,,'], md);
 }, { md: EXTRA_MD });
 
+// A formula is written only when the file reads it back as that one formula.
+const heldField = (page) => page.evaluate(() => {
+  const a = document.activeElement;
+  const box = a.closest('.ed-mathpop, .ed-mathblock-edit');
+  return box ? { value: a.value, err: box.querySelector('.ed-math-err').textContent } : null;
+});
+[['inside a paragraph', '# D\n\nQ $x$ and $y$ end.\n\nOmega.\n', '.ed-math', 'x', (tex) => '# D\n\nQ $' + tex + '$ and $y$ end.\n\nOmega.\n'],
+  ['in a cell', '# D\n\n| a | b |\n|---|---|\n| $x$ | $y$ |\n\nOmega.\n', '.ed-math', 'x', null],
+  ['in a block', '# D\n\n$$\nx\n$$\n\nOmega.\n', '[data-block-type="blockKatex"] .katex-display', 'x', (tex) => '# D\n\n$$\n' + tex + '\n$$\n\nOmega.\n'],
+].forEach(([where, md, sel, tex, want]) => {
+  const inBlock = where === 'in a block';
+  [['a trailing backslash', '\\', 'alpha', 'x\\alpha'], ['a $ of its own', inBlock ? '\n$$\nz' : '$z', null, 'xz'], ['a $ KaTeX lets pass', inBlock ? null : '\\text{a$b$}', null, 'xz']].forEach(([what, typed, more, end]) => {
+    if (!typed) return;
+    check('formula held: ' + what + ' ' + where + ' keeps the field open, writes nothing and loses nothing', DESKTOP, async (page, boot) => {
+      await page.locator(sel).first().click(); await wait(300); await quiet(page);
+      if (typed.includes('\n')) { for (const [i, l] of typed.split('\n').entries()) { if (i) await page.keyboard.press('Enter'); await page.keyboard.type(l); } } else await page.keyboard.type(typed);
+      await quiet(page);
+      const still = async (how) => {
+        const st = await heldField(page);
+        assert.ok(st && st.value === tex + typed, how + ': the field is open on what was typed: ' + JSON.stringify(st));
+        assert.ok(/^LaTeX 有誤：./.test(st.err), how + ': ' + st.err);
+        assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, how + ': nothing is written');
+      };
+      await still('typed');
+      await page.keyboard.press(inBlock ? 'Control+Enter' : 'Enter'); await renderIdle(page); await still('Enter');
+      await page.keyboard.press('Escape'); await renderIdle(page); await still('Escape');
+      await page.keyboard.press('Control+s'); await renderIdle(page); await still('Ctrl+S');
+      await page.locator('.ed-block p', { hasText: 'Omega.' }).click(); await renderIdle(page); await still('a press elsewhere');
+      await page.keyboard.press('Tab'); await renderIdle(page); await still('Tab');
+      assert.ok((await page.title()).startsWith('● '), 'unsaved work');
+      if (more) await page.keyboard.type(more);
+      else { await page.keyboard.press('Control+a'); await page.keyboard.type(end); }
+      await page.locator('.ed-block p', { hasText: 'Omega.' }).click(); await renderIdle(page);
+      assert.strictEqual(await heldField(page), null, 'put right, it closes');
+      const disk = await saveAndRead(page, boot);
+      if (want) assert.strictEqual(disk, want(end)); else assert.ok(disk.includes('| $' + end + '$') && disk.includes('$y$ |'), disk);
+      await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+      assert.strictEqual(await saveAndRead(page, boot), md, 'one undo step');
+    }, { md });
+  });
+});
 [['a paragraph', '# D\n\nSet ${1,2}$ here.\n'], ['a list item', '# D\n\n- Set ${1,2}$ here.\n'], ['a cell', '# D\n\n| a | b |\n|---|---|\n| ${1,2}$ | c |\n'], ['a quote', '# D\n\n> Set ${1,2}$ here.\n'],
 ].forEach(([where, md]) => check('spelling kept: an edit inside a formula in ' + where + ' is written, \\{ for {', DESKTOP, async (page, boot) => {
   await page.locator('.ed-math').first().click(); await wait(300);
