@@ -43,7 +43,10 @@ in `client.js` do not change. When a caller reads one of the feature's own varia
 const and the caller reads it there through a getter (`imageTools.imgTbBlock`), never a copy.
 
 A feature file never reads another one's global. What one needs from another goes through `client.js`: created first,
-handed to the second.
+handed to the second. When each needs the other, or the giver has to be created lower down (its listeners keep their
+place), the giver's `create()` result is kept in a const and the name is a declared function right below it:
+`function isImageBlock(blockEl) { return imageTools.isImageBlock(blockEl); }`. It is hoisted, so a file created above can be
+handed it. It passes every parameter on, the optional ones too, and must not be called before the const exists.
 
 ## Moving a feature
 
