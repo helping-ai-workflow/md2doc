@@ -138,6 +138,32 @@ async function settled(page, n0) {
       });
       const med = median(rs.map((r) => r.ms));
       assert.ok(med <= COMMIT_BUDGET_MS, 'median key-to-drawn ' + med + ' ms, budget ' + COMMIT_BUDGET_MS + ' ms' + (CI ? ' (CI)' : ''));
+      // Two words and Enter, again and again: in a paragraph, then in a list
+      // (each was a full redraw, 0.7-0.9 s on 2,500 blocks).
+      for (const [what, type] of [['paragraph', 'paragraph'], ['list item', 'li']]) {
+        await page.evaluate((t) => {
+          const els = [...document.querySelectorAll('.content > .ed-block[data-block-type="' + t + '"]:not([data-list-para]) [contenteditable="true"]')]
+            .map((e) => document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode()).filter((n) => n && n.data.trim().length > 5);
+          const n = els[els.length >> 1]; n.parentElement.scrollIntoView({ block: 'center' }); n.parentElement.closest('[contenteditable="true"]').focus();
+          getSelection().collapse(n, 5);
+          const hs = document.querySelectorAll('.content > .ed-block[data-block-type="heading"]');
+          hs[hs.length - 1].__perfKeep = 2;
+        }, type);
+        await wait(100);
+        const times = [];
+        for (let i = 0; i < 4; i++) {
+          await page.keyboard.type('ab');
+          const n0 = await page.evaluate(() => window.__renders.length);
+          const t0 = Date.now();
+          await page.keyboard.press('Enter'); await settled(page, n0);
+          times.push(Date.now() - t0);
+          await wait(200);
+        }
+        console.log('editor-render-perf: words and Enter in a ' + what + ', key to drawn ' + JSON.stringify(times) + ' ms');
+        assert.strictEqual(await page.evaluate(() => { const hs = document.querySelectorAll('.content > .ed-block[data-block-type="heading"]'); return hs[hs.length - 1].__perfKeep; }), 2,
+          'every Enter in a ' + what + ' lands as a patch');
+        assert.ok(median(times) <= COMMIT_BUDGET_MS, 'median ' + median(times) + ' ms, budget ' + COMMIT_BUDGET_MS + ' ms');
+      }
       await page.close();
     }
     // ── 2. Mermaid on the edit page ──

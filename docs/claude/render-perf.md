@@ -63,12 +63,21 @@ and the parity with the live drawing.
   marked's paragraph `start()` ran over the whole rest of the document, and `dotSvgMemo` lays each distinct
   dot source out once per process.
 - *Gap extras*: `patchableDom(` lets a patch through when `.content` holds, besides the last render's
-  blocks, the transient being committed or a paragraph split's right half (id-less children that each
+  blocks, the transient being committed or a paragraph's or list item's split-off half (id-less children that each
   forced a full redraw, ~0.5–2.4 s on a spec) and every such child sits inside the span the patch replaces
-  (`gapExtrasFit(`); `applyPatch(`'s `extras` are removed with the span (`transient = null` for the
-  transient), exactly what the full redraw's innerHTML did to them. A provisional list item, a clone, a
+  (`cover(` in `patchmap.js` grows it by up to 3 kept blocks a side: words typed at the start of a split's right
+  half read as a block put in before it); `applyPatch(`'s `extras` are removed with the span (`transient = null` for the
+  transient), exactly what the full redraw's innerHTML did to them. A clone, a
   moved or a missing block still fall back. Rows: `v3300 split` / `v3300 transient` in `editor-click`,
   the `v3.30.0 diff renders` journey scenario.
+  Measured on the 2,553-block spec fixture: words and Enter, again and again, 2.0–2.4 s an Enter before `cover(`, 0.5 s
+  after (a plain 2,500-block document 0.7–0.9 s, then 0.2 s).
+- *Not done: the first commit after an open* is still a full redraw (0.9 s and 2 s on those two: ~0.3 s layout, the
+  rest arming every block), because `lastParts` is then read off the DOM and is not the server's own strings
+  (`lastPartsIsBootstrapSeed`). What it would take: after the load, while the page is idle and nothing was committed, ask
+  `/api/render` for the parts of `ED.lines`, keep them as `lastParts` when their count and ids match the DOM, and
+  clear the flag. It removes the "first commit is always full" property that the journey suite's primed / unprimed axis
+  is built on, so those scenarios need their own way to force a full redraw first.
 - *Baked Mermaid on the edit page*: with `createEditorServer({ mermaidBake: true })` (only
   `lib/editor/cli.js` passes it, like `prerender`; tests that want it pass it, `mermaidBakeWait` draws
   before answering), `renderMarkdown`'s edit-mode loop hands its mermaid jobs to `bakeEditMermaidParts(`:

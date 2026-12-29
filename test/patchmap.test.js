@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { stripBlockId, patchmap } = require('../lib/editor/patchmap.js');
+const { stripBlockId, patchmap, cover } = require('../lib/editor/patchmap.js');
 
 let checks = 0;
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); checks++; };
@@ -137,6 +137,27 @@ eq(stripBlockId('<div data-block-id="0" data-block-id="11">'), '<div>',
      'newParts.length !== newBlocks.length 回 null');
   eq(patchmap({ oldBlocks: bl, newBlocks: bl, oldParts: null, newParts: ['a'], editRange: {} }), null,
      'oldParts 不存在（首次載入）回 null');
+}
+
+// ── cover(): a gap the plan does not touch ───────────────────────
+{
+  const p = (t, i) => P(i, 'paragraph', '<p>' + t + '</p>');
+  const plan = (o, n) => patchmap({ oldBlocks: o.map((_, i) => B(i, 'paragraph', i, i)), newBlocks: n.map((_, i) => B(i, 'paragraph', i, i)),
+    oldParts: o.map(p), newParts: n.map(p) });
+  const O = ['a', 'b', 'rest', 'c', 'd', 'e', 'f'], N = ['a', 'b', 'ab', 'rest', 'c', 'd', 'e', 'f'];
+  const parts = N.map(p);
+  const base = plan(O, N);
+  eq([base.replaceSpan.oldStart, base.replaceSpan.oldEnd].join(), '2,1', 'read as a block put in before `rest`');
+  const c = cover(base, [2], parts);
+  eq([c.keepPrefix, c.keepSuffix, c.replaceSpan.oldStart, c.replaceSpan.oldEnd, c.idDelta].join(), '2,4,2,2,1', 'the split block goes with it');
+  eq(c.replaceSpan.newParts.join(), parts.slice(2, 4).join(), 'and is drawn again');
+  eq(cover(base, [1], parts).replaceSpan.newParts.join(), parts.slice(2, 3).join(), 'a gap it touches changes nothing');
+  eq(cover(base, [0], parts).replaceSpan.oldStart, 1, 'upwards');
+  eq(cover(base, [0], parts).replaceSpan.newParts.length, 2, 'upwards, its part');
+  eq(cover(base, [-1, 2], parts).replaceSpan.newParts.join(), parts.slice(0, 4).join(), 'both ways');
+  eq(cover(base, [5], parts), null, 'too far from the edit');
+  eq(cover(null, [1], parts), null, 'no plan');
+  eq(cover(base, [], parts), base, 'nothing in a gap');
 }
 
 console.log(`patchmap.test.js OK (${checks} checks)`);

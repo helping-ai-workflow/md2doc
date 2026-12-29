@@ -20744,6 +20744,30 @@ check('v3300 transient: text typed into the paragraph Enter made is committed by
   await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), V3300_MD.replace('Omega.', 'Omega.!'));
 }, { md: V3300_MD });
+// Words typed at the start of a split's right half, and a list's new item: each
+// Enter is a patch too, and the page is a fresh open of the same file.
+for (const [what, md, at, want] of [
+  ['a paragraph', V3300_MD, ['Alpha bravo charlie.', 6], ['Alpha bravo charlie.', 'Alpha\n\none\n\ntwo\n\n3bravo charlie.']],
+  ['a list item', V3300_MD.replace('- a\n- b', '- first item\n- b'), ['first item', 6], ['- first item', '- first\n- one\n- two\n- 3item']],
+  ['an ordered item over a nested one', V3300_MD.replace('- a\n- b', '9. first item\n   - kid\n10. b'), ['first item', 6],
+    ['9. first item\n   - kid\n10. b', '9. first\n10. one\n11. two\n12. 3item\n    - kid\n13. b']],
+]) {
+  check('v3300 split: Enter after words typed in ' + what + ' is patched in each time', DESKTOP, async (page, boot) => {
+    await v3300Prime(page);
+    await v3300Mark(page);
+    await focusSurface(page, at[0], at[1]);
+    for (const w of ['one', 'two', '3']) { await page.keyboard.press('Enter'); await renderIdle(page); await page.keyboard.type(w); }
+    assert.strictEqual(await v3300Kept(page), true, 'a block far from the split was kept: the renders were patches');
+    assert.strictEqual(await page.locator('.content > .ed-block:not([data-block-id])').count(), 0, 'no provisional block left behind');
+    assert.strictEqual(await saveAndRead(page, boot), md.replace(want[0], want[1]).replace('Omega.', 'Omega.!'));
+    await quiet(page);
+    const drawn = await v3300Blocks(page);
+    const fresh = await page.context().newPage();
+    await fresh.goto(boot.url.replace(/\?t=.*$/, ''), { waitUntil: 'load' }); await fresh.waitForSelector('.ed-toolbar'); await quiet(page);
+    assert.deepStrictEqual(drawn, await v3300Blocks(fresh), 'same blocks, ids and text as a fresh open');
+    await fresh.close();
+  }, { md });
+}
 const V3300_MERMAID = '# D\n\nAlpha.\n\n```mermaid\ngraph LR\n  A[Start] --> B[End]\n```\n\nMiddle.\n\n```mermaid\ngraph TD\n  C --> D\n```\n\nOmega.\n';
 const v3300Hosts = (page) => page.evaluate(() => ({
   engine: typeof window.mermaid,
