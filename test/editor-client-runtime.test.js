@@ -15184,19 +15184,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       } finally { isrv.close(); }
     }
 
-    // ── Task 7: a gesture that CANNOT be re-resolved must say so ───────────
-    // When the intervening commit moves the target and the target cannot be
-    // proven (an identical twin), the conservative answer is to drop the
-    // gesture — which is right, and which used to happen in total silence:
-    // the menu closed, nothing changed, no banner.
-    // MIGRATED by v3.17.0 T10 (R104 / T9a M-R5): the original fixture (a
-    // UNIQUE Charlie below a raw edit that added a line) is now found again
-    // by content and the delete lands on Charlie, so that fixture pins the
-    // new behaviour (below) and the dropped-with-banner assertions run on an
-    // identical twin, the one case a re-find still refuses. Same assertions
-    // (banner asks for a retry; nothing deleted), different premise.
+    // ── Task 7: the pressed block is found again after a commit moved it ───
+    // With an identical twin too (2026-12-29: its place is followed through the
+    // edit; before, that press was refused). A press that truly cannot be
+    // followed is refused with the notice: editor-click's `v3173 B4`.
     if (seg.scenario('T8: Enter on an emptied item after a same-line nest lands its transient')) for (const twin of [true, false]) {
-      const rows = twin ? ['# Doc', '', 'Alpha', '', 'Bravo', '', 'Charlie', '', 'Charlie', '']
+      const rows = twin ? ['# Doc', '', 'Alpha', '', 'Bravo', '', 'Charlie', '', 'Mid', '', 'Charlie', '']
         : ['# Doc', '', 'Alpha', '', 'Bravo', '', 'Charlie', ''];
       const { srv: nsrv, url: nurl, mdPath: nmdPath } = await setupBlockOpsDoc(rows);
       try {
@@ -15218,19 +15211,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           return el ? el.textContent : null;
         });
         const after = await saveAndRead(page, nmdPath);
-        if (twin) {
-          assert.ok(bannerText && bannerText.indexOf('請重試') !== -1,
-            'a dropped ⠿ gesture must surface a banner asking for a retry, got: ' +
-            JSON.stringify(bannerText));
-          assert.ok(/(^|\n)Bravo(\n|$)/.test(after) && (after.match(/(^|\n)Charlie(\n|$)/g) || []).length === 2,
-            'a dropped delete must delete NOTHING — neither the target nor its neighbour, got:\n' + after);
-        } else {
-          assert.strictEqual(bannerText, null, 'a unique target is found again: no banner, got: ' + JSON.stringify(bannerText));
-          assert.strictEqual(after, '# Doc\n\nAlpha1\n\nAlpha2\n\nBravo\n',
-            'the delete lands on Charlie, the block pressed, got:\n' + JSON.stringify(after));
-        }
+        assert.strictEqual(bannerText, null, 'found again: no banner, got: ' + JSON.stringify(bannerText));
+        assert.strictEqual(after, '# Doc\n\nAlpha1\n\nAlpha2\n\nBravo\n' + (twin ? '\nMid\n\nCharlie\n' : ''),
+          'the delete lands on the block pressed, got:\n' + JSON.stringify(after));
         await page.close();
-        console.log(twin ? 'T7: an unresolvable ⠿ gesture is dropped WITH a banner, not silently — OK'
+        console.log(twin ? 'T7: a ⠿ gesture on the first of two identical blocks lands on that one — OK'
           : 'T7: a ⠿ gesture on a unique block is found again after the intervening commit — OK');
       } finally { nsrv.close(); }
     }
