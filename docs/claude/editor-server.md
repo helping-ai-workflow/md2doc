@@ -49,6 +49,18 @@ page's own 目錄 H2 included), nested by level. `pdfStructureChecks(` in cli-pd
 straight from the file (Skia writes outline items as plain objects) and `pdfinfo -struct`; drop either
 option and it fails.
 
+**Nothing is cut off on paper.** On screen a wide table, code line or formula scrolls; on paper it lost its right
+end. Code wraps and drawings shrink in the reader's `@media print`; tables and `.katex-display` are measured by
+`fitForPrint(` in the reader runtime, at `beforeprint` (Ctrl+P and `page.pdf()` both fire it), and put back at
+`afterprint`: long cells wrap (`print-fit` / `print-long`), then the table shrinks (`zoom`, not under
+`PRINT_MIN_ZOOM`), then words break (`print-break`). The width measured against is A4's, `PRINT_COL_PX`: change it
+with `printPdf(`'s margins. `pdfNothingCutOff(` in cli-pdf holds a marker at the end of each. Still small or cut
+in two: a very wide diagram, and one taller than a page.
+
+**What the CLI says about a mistake** is `lib/cli-errors.js`: one line with the path and the next step. The render
+child prints it and exits `EXIT_FILE` (4), and `bin/md2doc.js` then exits 1 without a second line. An error that is not a
+user's mistake keeps its stack.
+
 **`/api/preview` is not `/api/render`.** `POST /api/render` re-renders the document with
 `renderMarkdown` and records its draw.io references with `trackDrawioRefs` (the staleness
 heartbeat reads them). `POST /api/preview` (v3.17.0) serves the diagram panel's live Graphviz

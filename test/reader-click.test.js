@@ -3661,6 +3661,32 @@ check('desktop: v3240 a11y: task checkboxes are named and axe finds no serious o
   assert.deepStrictEqual(bad, []);
 });
 
+// A printout has no scrollbar: a wide table is fitted for the time of the print
+// (test/cli-pdf.test.js reads the PDF itself; page.pdf() is Chromium only).
+for (const [label, view] of [['desktop', DESKTOP], ['phone', { width: 390, height: 844 }]]) {
+  check(label + ': printing fits a wide table and leaves the page as it was', view, async (page) => {
+    const cell = '接收端準備好時拉高否則一直保持低電位直到下一次';
+    await page.goto(fixtureUrl('print-fit', ['# P', '', '| A | B | C | D |', '|---|---|---|---|', '| tx | ' + [cell, cell, cell].join(' | ') + ' |', '',
+      '| a | b |', '|---|---|', '| 1 | 2 |']), { waitUntil: 'load' });
+    await loaded(page);
+    const r = await page.evaluate(() => {
+      const main = document.querySelector('main.content');
+      const tables = Array.from(main.querySelectorAll('table'));
+      const before = main.innerHTML;
+      window.dispatchEvent(new Event('beforeprint'));
+      const during = tables.map((t) => t.classList.contains('print-fit'));
+      tables[0].style.width = '658px';
+      const need = tables[0].scrollWidth;
+      tables[0].style.width = '';
+      window.dispatchEvent(new Event('afterprint'));
+      return { during, need, same: main.innerHTML === before };
+    });
+    assert.deepStrictEqual(r.during, [true, false], 'only the table wider than the page');
+    assert.ok(r.need <= 660, 'it fits the page: ' + r.need);
+    assert.ok(r.same, 'the page is as it was');
+  });
+}
+
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];
