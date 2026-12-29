@@ -21,6 +21,10 @@ All notable changes to this project will be documented here. This project adhere
 - 待辦清單的核取方塊對齊文字中線（之前偏高約 3 px）。
 - 圖說到圖的距離統一是 6 px：「請輸入說明」的提示與寫好的「圖 N：」都一樣，Mermaid、Graphviz、WaveDrom、圖片與 draw.io 不再各自不同，閱讀頁同步。
 
+### Changed
+
+- Windows 免安裝版的檔案數上限由 130 提高到 140：編輯頁的程式拆成多個檔案後，實測 133 個。
+
 ## v3.44.0 — 2026-12-29
 
 ### Changed

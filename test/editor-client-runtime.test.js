@@ -15703,25 +15703,16 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // '<br>', and the file lost a line. T8-A's fixture now carries a hard-break
     // item so its whole-file oracle covers the list case; this scenario covers
     // what that oracle deliberately cannot state uniformly — the TWO-SPACE
-    // source form, whose bytes legitimately change.
+    // source form.
     //
-    // §3.12's stated cost is asserted here rather than described: a user's two
-    // trailing spaces come back as a backslash. Same meaning, same line count,
-    // and the alternative is the data loss above. The backslash is not a style
-    // preference — it is the only spelling that clears list-md.js's four
-    // unconditional trailing-whitespace trims AND gate-compat.test.js's
-    // assertNoTrailingWhitespace fossil, which also applies to serializeInline's
-    // output and therefore to the paragraph case.
-    //
-    // The '\~' in the expectations is NOT part of this fix. escapeText() has
-    // always escaped a tilde in a re-serialized block, hard break or not; it is
-    // written out so nobody reads it as a new regression.
+    // The two trailing spaces and the bare `~` are the author's own spelling,
+    // so they come back as written (lib/editor/keep-md.js).
     if (seg.scenario('T8-F (§3.12): a hard break survives an edit of its own block, in a list')) {
       const cases = [
         {
           name: 'list item',
           rows: ['# HB', '', '- a  ', '  b ~t', '- other', ''],
-          want: '# HB\n\n- a\\\n  b \\~tZ\n- other\n',
+          want: '# HB\n\n- a  \n  b ~tZ\n- other\n',
           pick: async (page) => {
             const el = await page.evaluate(() => {
               const li = document.querySelector('.ed-block[data-block-type="li"]');
@@ -15735,7 +15726,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         {
           name: 'paragraph',
           rows: ['# HB', '', 'para one  ', 'para two ~t', '', 'tail', ''],
-          want: '# HB\n\npara one\\\npara two \\~tZ\n\ntail\n',
+          want: '# HB\n\npara one  \npara two ~tZ\n\ntail\n',
           pick: async (page) => {
             const el = await paragraphSelByText(page, 'para one');
             await openWysiwyg(page, el);
@@ -15755,7 +15746,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           await settleEditor(page);
           const after = await saveAndRead(page, hmdPath);
           assert.strictEqual(after, c.want,
-            c.name + ': the hard break must survive as a hard break (backslash form) and ' +
+            c.name + ': the hard break must survive as it is written and ' +
             'the file must keep both lines; got:\n' + JSON.stringify(after));
           assert.strictEqual(after.split('\n').length, c.rows.length,
             c.name + ': the line count must not change — losing one is what the literal ' +
@@ -15766,7 +15757,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         } finally { hsrv.close(); }
       }
       console.log('T8-F (§3.12): a hard break survives an edit of its own block, in a list ' +
-        'item AND a paragraph, normalised to the backslash form — OK');
+        'item AND a paragraph, as written — OK');
     }
 
     // ── T8-F2: …and Shift+Enter's literal <br> is untouched by that ───────
