@@ -21369,3 +21369,31 @@ const FP_TABLE = '# D\n\nAlpha.\n\n| A | B |\n|---|---|\n| c1 | c2 |\n| d1 | d2 
     }, { md: FP_TABLE });
   });
 });
+
+// ── A body row with more cells than the header: GFM draws none of the extra ones,
+// so they stay on their row (`data-md2doc-extra`) and in the file.
+const EXTRA_MD = '# D\n\n| A   | B  |\n|-----|----|\n| c1  | c2 |\n| d1  | d2 | extra | x\\|y |\n| e1  | e2 |\n\nOmega.\n';
+const extraRow = async (page, cell, item) => {
+  await fpPress(page, '.ed-te-grip-row', (item.th ? 'th' : 'td') + ' >> text=' + cell); await quiet(page);
+  await page.locator('.ed-te-menu-btn', { hasText: item.label }).click(); await quiet(page);
+};
+[['typing in another row', async (page) => { await page.click('td >> text=c1'); await page.keyboard.press('End'); await page.keyboard.type('Q'); },
+  (md) => md.replace('| c1  |', '| c1Q |')],
+ ['typing in the row itself', async (page) => { await page.click('td >> text=d1'); await page.keyboard.press('End'); await page.keyboard.type('Q'); },
+  (md) => md.replace('| d1  |', '| d1Q |')],
+ ['刪除列 on the row above', (page) => extraRow(page, 'c1', { label: '刪除列' }), (md) => md.replace('| c1  | c2 |\n', '')],
+ ['刪除列 on the row above, then typing in the row', async (page) => { await extraRow(page, 'c1', { label: '刪除列' }); await page.click('td >> text=d1'); await page.keyboard.press('End'); await page.keyboard.type('Q'); },
+  (md) => md.replace('| c1  | c2 |\n', '').replace('| d1  |', '| d1Q |')],
+].forEach(([name, act, want]) => {
+  check('table extra cells: they stay in the file after ' + name + '; undo puts all back', DESKTOP, async (page, boot) => {
+    await act(page);
+    assert.strictEqual(await commitAndRead(page, boot), want(EXTRA_MD));
+    await page.click('[data-ed-tb="undo"]'); await renderIdle(page);
+    assert.strictEqual(await saveAndRead(page, boot), EXTRA_MD);
+  }, { md: EXTRA_MD });
+});
+check('table extra cells: a row made the header gives them columns', DESKTOP, async (page, boot) => {
+  await extraRow(page, 'c1', { label: '刪除列' }); await extraRow(page, 'A', { label: '刪除列', th: true });
+  const md = await commitAndRead(page, boot);
+  assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-wys-table tr')].map((r) => [...r.cells].map((c) => c.textContent).join())), ['d1,d2,extra,x|y', 'e1,e2,,'], md);
+}, { md: EXTRA_MD });

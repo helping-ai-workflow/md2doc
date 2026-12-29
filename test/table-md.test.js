@@ -828,4 +828,10 @@ if (f1Failures.length) {
   assert.strictEqual(serializeTable(t5, orig5).md, '| H | I |\n|---|---|\n|  | x |\n| <br> | x |', 'v31712 N1: no swap');
 }
 
+// A body line's cells past the header's columns, as the renderer keeps them on the row.
+[['| a | b |', null], ['| a | b | |', ' '], ['| a | b | x', ' x'], ['a | b | x | y |', ' x | y '],
+  ['| a \\| q | b | z \\| |', ' z \\| '], ['| a |', null], ['lazy', null]].forEach(([line, want]) => {
+  assert.strictEqual(require('../lib/editor/table-md.js').extraCellsOf(line, 2), want, 'extra cells of ' + line);
+});
+
 console.log('table-md.test.js OK');
