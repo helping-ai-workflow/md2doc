@@ -267,7 +267,9 @@ and drawn on the edit page, in HTML and in the PDF.
 the caret in the text, the caret is in the text and the next key is typed; one gesture is one undo step. `historyStep(`:
 an undo or redo of the document lands at the end of what the op changed, found through the SOURCE (line, column) and the block's
 visible text; a caret whose block was kept stays. `burstStep(`: the same inside one surface or table. `landAfterPaste(`: the
-end of the last pasted line; below a picture or a divider a new empty line that belongs to the paste (`withGesture`). A paste
+end of the last pasted line; below a picture or a divider a new empty line that belongs to the paste (`withGesture`). It lands
+only while the caret is still the paste's to put: `pasteHold(` is taken when the paste is made, before the upload and the render,
+and a press or a key that moved the focus ends it (`paste under way` in editor-click). A paste
 of cells leaves nothing selected. A code edit opened by the gesture that made the block carries `born` (that gesture's op):
 Ctrl+Z with nothing left in the code goes on to the document (`stepPastCodeEdit(`); one opened by a click never does. A new gesture
 gets a row in `GESTURES` (editor-click, `caret after every gesture`). A press beside a picture or on a divider selects the

@@ -42,6 +42,7 @@ All notable changes to this project will be documented here. This project adhere
 
 - Windows 免安裝版的檔案數上限從 130 調到 160（`windows/package.js` 的 `ZIP_LIMITS`）。編輯頁的程式正在拆成多個檔，
   檔案數會增加，目前量到 131 個；160 仍遠低於 v3.21.4 的 3,503 個，最長路徑 72 字元不變。
+- 貼上圖片後、圖片還在存入時就離開那個空行，圖片仍放在貼上的位置；以前會跑到文件最後面
 
 ## v3.44.0 — 2026-12-29
 

@@ -5031,6 +5031,59 @@ for (const [what, text, first] of [
   }, { md: '\uFEFF' + text });
 }
 
+// A paste that is still being written (a picture's upload, the render) does not
+// take the caret back from where the writer has gone meanwhile.
+const HOLD_MD = '# D\n\nalpha\n\nbravo\n\ngamma\n';
+const pastePicture = (page) => page.evaluate((b64) => {
+  const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const dt = new DataTransfer(); dt.items.add(new File([u], 'dot.png', { type: 'image/png' }));
+  document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+}, PNG_1PX);
+const HOLD_WAITS = {
+  'a picture': ['**/api/asset', pastePicture, '![]'],
+  'two paragraphs': ['**/api/render', (page) => page.evaluate(() => {
+    const dt = new DataTransfer(); dt.setData('text/plain', 'one\n\ntwo'); dt.setData('text/html', '<p>one</p><p>two</p>');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }), 'two'],
+};
+const HOLD_GOES = {
+  'the find bar': [async (page) => { await page.keyboard.press('Control+f'); await page.keyboard.type('be'); }, 'ta',
+    async (page, disk) => { assert.strictEqual(await page.inputValue('.ed-find-input'), 'beta'); assert.ok(!/ta/.test(disk), disk); }],
+  // The keys after the redraw: only that they are not put at the paste.
+  'another paragraph by a click': [async (page) => { await page.click('.content .ed-block:last-child > *'); await page.keyboard.press('End'); await page.keyboard.type('X'); }, 'YZ',
+    async (page, disk) => assert.ok(/\ngammaX(YZ)?\n$/.test(disk) && !/^YZ|(two|\))YZ/m.test(disk), disk)],
+  'another paragraph by the arrow keys': [async (page) => { await press('ArrowDown', 'ArrowDown', 'End')(page); await page.keyboard.type('X'); }, 'YZ',
+    async (page, disk) => assert.ok(/\ngammaX(YZ)?\n$/.test(disk) && !/^YZ|(two|\))YZ/m.test(disk), disk)],
+  'nowhere': [async () => {}, 'YZ', async (page, disk) => assert.ok(/(\.png\)\n\nYZ|\ntwoYZ)\n\nbravo\n/.test(disk), disk)],
+  'nowhere, typing on': [async (page) => { await page.keyboard.type('X'); }, 'YZ', async (page, disk) => assert.ok(/YZ/.test(disk), disk)],
+};
+for (const what of Object.keys(HOLD_WAITS)) {
+  for (const inEmpty of [false, true]) {
+    for (const goes of Object.keys(HOLD_GOES)) {
+      check('paste under way: ' + what + (inEmpty ? ' into an empty line' : '') + ', the writer goes to ' + goes, DESKTOP, async (page, boot) => {
+        const [url, paste, shows] = HOLD_WAITS[what];
+        await focusSurface(page, 'alpha', 5);
+        if (inEmpty) await press('Enter')(page);
+        let release; const held = new Promise((r) => { release = r; }); let asked;
+        const reached = new Promise((r) => { asked = r; });
+        await page.route(url, async (route) => { asked(); await held; await route.continue(); });
+        await routeLive(page, 'paste under way');
+        await paste(page); await reached;
+        // The arrow keys wait for no render here: it is the one held back.
+        if (goes.includes('arrow') && url.includes('render')) { await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('End'); await page.keyboard.type('X'); } else await HOLD_GOES[goes][0](page);
+        release();
+        await until(() => page.evaluate((t) => (t === '![]' ? !!document.querySelector('.content img') : document.querySelector('.content').textContent.includes(t)), shows), (v) => v);
+        await settle(page);
+        await page.keyboard.type(HOLD_GOES[goes][1]);
+        const typed = await page.evaluate(() => (document.querySelector('.ed-find-input') || {}).value);
+        const disk = await saveAndRead(page, boot);
+        assert.ok(disk.includes(shows), disk);
+        await HOLD_GOES[goes][2](page, disk, typed);
+      }, { md: HOLD_MD });
+    }
+  }
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
