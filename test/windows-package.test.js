@@ -128,9 +128,9 @@ assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'ut
         assert.deepStrictEqual(censusProblems(c), []);
         const over = censusProblems({ files: 14848, longestPath: 'md2doc/' + 'a'.repeat(140) });
         assert.strictEqual(over.length, 2);
-        assert.match(over[0], /^14848 files, over the 130 ceiling/);
+        assert.match(over[0], /^14848 files, over the 160 ceiling/);
         assert.match(over[1], /^a 147-character path, over the 90 ceiling/);
-        assert.deepStrictEqual(censusProblems({ files: 130, longestPath: 'm'.repeat(90) }), [], 'the ceilings are inclusive');
+        assert.deepStrictEqual(censusProblems({ files: 160, longestPath: 'm'.repeat(90) }), [], 'the ceilings are inclusive');
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
