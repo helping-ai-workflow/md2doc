@@ -34,7 +34,6 @@ All notable changes to this project will be documented here. This project adhere
 - `--edit` 與 `--new` 印出網址後，會接著說明按 Ctrl+C 結束。
 - `--out=x`、`--port=N`、`--lang=x`、`--new=x` 和用空格分開的寫法一樣可用；以前會報錯。
   `--out=~/資料夾/` 的 `~` 是使用者的家目錄。
-- 用鍵盤看文件：開頁後按一次 Tab 會出現「跳到內容」，按 Enter 直接到內文，不必先走完整個目錄。平常看不到它。
 - 螢幕閱讀器唸標題旁的 `#` 連結時會說出是哪一節；以前每一個都是「連到這一節」。
 - 產生的 HTML 檔小了約 150 KB：幾乎空白的文件從約 330 KB 變成約 175 KB。以前每個檔都帶著編輯頁的樣式和開發用的註解，
   閱讀時用不到。畫面和功能不變。
