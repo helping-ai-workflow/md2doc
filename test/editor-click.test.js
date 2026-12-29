@@ -3154,7 +3154,7 @@ check('icons: selection toolbar has six icon buttons and a divider before link',
 check('icons: gutter handle and plus are svg', DESKTOP, async (page) => {
   const p = page.locator('.ed-block[data-block-type="paragraph"]').first();
   await p.hover(); await quiet(page);
-  const r = await p.evaluate((e) => ({ h: !!e.querySelector('.ed-handle svg'), i: !!e.querySelector('.ed-insert svg') }));
+  const r = await p.evaluate((e) => ({ h: e.querySelectorAll('.ed-handle .ed-grip-dots > span').length === 6, i: !!e.querySelector('.ed-insert svg') }));
   assert.deepStrictEqual(r, { h: true, i: true });
 });
 
@@ -13858,14 +13858,15 @@ check('v3400 caption: a placeholder under the image and the diagram, above the t
   await page.click('#capture-mode-toggle'); await quiet(page);
   assert.deepStrictEqual((await cap4State(page)).slots.map((x) => x.shown), [false, false, false], 'hidden in screenshot mode');
 }, CAP4_OPTS);
-check('v3400 caption: an image\'s caption is typed in place and written as its title; one undo takes it back', DESKTOP, async (page, boot) => {
+// MIGRATED by v3.44.0 (owner choice 2A): it went in the image's title.
+check('v3400 caption: an image\'s caption is typed in place and written as a 圖 N： paragraph below it; one undo takes it back', DESKTOP, async (page, boot) => {
   await cap4Press(page, '圖 1：');
   assert.strictEqual(await page.evaluate(() => document.activeElement && document.activeElement.className), 'ed-cap-text', 'the caret is in the placeholder');
   await page.keyboard.type('Top block'); await page.keyboard.press('Enter'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), CAP4_MD.replace('![](assets/a.png)', '![](assets/a.png "圖 1：Top block")'));
+  assert.strictEqual(await saveAndRead(page, boot), CAP4_MD.replace('![](assets/a.png)', '![](assets/a.png)\n\n圖 1：Top block'));
   const s = await cap4State(page);
   assert.deepStrictEqual([s.slots.map((x) => x.prefix), s.status], [['表 1：', '圖 2：'], '2 項圖表未附說明']);
-  assert.strictEqual(await page.evaluate(() => document.querySelector('.md-figcaption').textContent), '圖 1：Top block', 'drawn as the image caption');
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-block > p.md-caption-below').textContent), '圖 1：Top block', 'drawn as a caption');
   await page.keyboard.press('Escape'); await page.mouse.click(5, 400); await quiet(page);
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), CAP4_MD, 'one undo');
@@ -18732,6 +18733,76 @@ check('v3432 caption: a pressed placeholder has room for a caret right after 「
     await page.keyboard.press('Escape');
   }
 }, { md: '# D\n\n![](assets/a.png)\n\n| a | b |\n|---|---|\n| 1 | 2 |\n', assets: CAP_OPTS.assets });
+// v3.44.0 (owner choices 1A, 2A)
+const pressCapButton = async (page, i) => { await page.locator('.content img').nth(i).hover(); await wait(300);
+  await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await quiet(page); };
+check('v3440 caption: marks typed in a caption are kept as text', DESKTOP, async (page, boot) => {
+  await page.locator('.ed-cap-slot').click(); await page.keyboard.type('a*b*c <valid> [x](y)'); await page.keyboard.press('Enter'); await renderIdle(page);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('p.md-caption-below').textContent), '圖 1：a*b*c <valid> [x](y)');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![](assets/a.png)\n\n圖 1：a\\*b\\*c &lt;valid> \\[x\\](y)\n\nOmega.\n');
+}, { md: '# D\n\n![](assets/a.png)\n\nOmega.\n', assets: CAP_OPTS.assets });
+check('v3440 caption: 圖說 finds the caption past blank rows; one not edited in place opens its source', DESKTOP, async (page, boot) => {
+  await pressCapButton(page, 0); await page.keyboard.type('乙');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![](assets/a.png)\n\n\n\n圖 1：甲乙\n\n![](assets/a.png)\n\n圖 2：<span style="color:red">重點</span>\n');
+  await pressCapButton(page, 1);
+  assert.strictEqual(await page.evaluate(() => (document.activeElement.value || '').trim()), '圖 2：<span style="color:red">重點</span>');
+}, { md: '# D\n\n![](assets/a.png)\n\n\n\n圖 1：甲\n\n![](assets/a.png)\n\n圖 2：<span style="color:red">重點</span>\n', assets: CAP_OPTS.assets });
+check('v3440 caption: 圖說 names the picture\'s number, diagrams counted, code and quoted pictures not', DESKTOP, async (page) => {
+  await pressCapButton(page, 2);
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.ed-cap-slot[data-editing]').getAttribute('data-prefix')), '圖 3：');
+}, { md: '# D\n\n```dot\ndigraph { label="t"; a -> b }\n```\n\n```c\nint a;\n```\n\n> ![q](assets/a.png)\n\n![](assets/a.png "圖 2：甲")\n\n![chip](assets/a.png)\n', assets: CAP_OPTS.assets });
+check('v3440 caption: on a dark page the caption stays clear of the picture\'s white plate', DESKTOP, async (page) => {
+  await page.evaluate(() => document.documentElement.setAttribute('data-md2doc-theme', 'dark'));
+  assert.strictEqual(await page.evaluate(() => Math.round(document.querySelector('p.md-caption-below').getBoundingClientRect().top - document.querySelector('.content img').getBoundingClientRect().bottom)), 16);
+}, { md: '# D\n\n![](assets/a.png)\n\n圖 1：甲\n', assets: CAP_OPTS.assets });
+check('v3440 caption: 圖說 pressed from the keyboard leaves the caret in the caption after a render', DESKTOP, async (page, boot) => {
+  await page.locator('.content p', { hasText: 'Alpha.' }).click(); await page.keyboard.press('Escape'); await page.keyboard.press('ArrowDown'); await quiet(page);
+  await page.keyboard.press('Enter'); await quiet(page);
+  for (let i = 0; i < 6 && !(await page.evaluate(() => document.activeElement.textContent === '圖說')); i++) await page.keyboard.press('Tab');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), '圖說');
+  await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.type('乙');
+  await page.keyboard.press('Control+s'); await renderIdle(page); await page.keyboard.type('丙');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\n![](assets/a.png)\n\n圖 1：甲乙丙\n');
+}, { md: '# D\n\nAlpha.\n\n![](assets/a.png)\n\n圖 1：甲\n', assets: CAP_OPTS.assets });
+check('v3440 grips: a hovered ⠿ keeps its 20px plate', DESKTOP, async (page) => {
+  await page.locator('.ed-block > .ed-handle').first().hover({ force: true });
+  assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.ed-block > .ed-handle')).backgroundClip), 'padding-box');
+});
+check('v3440 caption: a picture and its caption each have a ⠿, the caption as close as a title draws it, and it drags alone', DESKTOP, async (page, boot) => {
+  const m = await page.evaluate(() => {
+    const cap = document.querySelector('p.md-caption-below'); const own = (e) => e.closest('.ed-block').querySelector(':scope > .ed-handle').getBoundingClientRect();
+    const img = document.querySelector('.content img'); const c = cap.getBoundingClientRect(); const h = own(cap);
+    return { gap: Math.round(c.top - img.getBoundingClientRect().bottom), blocks: cap.closest('.ed-block') !== img.closest('.ed-block'),
+      mid: Math.abs(h.top + h.height / 2 - (c.top + c.height / 2)) <= 1, column: h.left === own(img).left };
+  });
+  assert.deepStrictEqual(m, { gap: 6, blocks: true, mid: true, column: true });
+  await dragRow(page, 3, 1, false); await renderIdle(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n圖 1：甲\n\nAlpha.\n\n![](assets/a.png)\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\n![](assets/a.png)\n\n圖 1：甲\n\nOmega.\n', assets: CAP_OPTS.assets });
+check('v3440 caption: 圖說 on a picture with no title types the paragraph below it, alt text or not, and goes back to it', DESKTOP, async (page, boot) => {
+  const press = async (i) => { await page.locator('.content img').nth(i).hover(); await wait(300);
+    await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await quiet(page); };
+  const slots = () => page.evaluate(() => [document.querySelectorAll('.ed-cap-slot').length, (document.querySelector('.ed-cap-status') || {}).textContent || null]);
+  await press(0);
+  assert.deepStrictEqual(await slots(), [1, null], 'alt text: a line for the occasion, not counted');
+  await page.keyboard.press('Escape'); await quiet(page);
+  assert.deepStrictEqual(await slots(), [0, null], 'left empty: gone');
+  await press(0); await page.keyboard.type('乙'); await page.keyboard.press('Enter'); await renderIdle(page);
+  await press(0); await page.keyboard.type('丙');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n![chip](assets/a.png)\n\n圖 1：乙丙\n\nOmega.\n');
+}, { md: '# D\n\n![chip](assets/a.png)\n\nOmega.\n', assets: CAP_OPTS.assets });
+check('v3440 grips: ⠿, the row grip and the column grip draw the same dots', DESKTOP, async (page) => {
+  await page.locator('.content td').first().hover(); await quiet(page);
+  const g = await page.evaluate(() => ['.ed-block:has(table) > .ed-handle', '.ed-te-grip-row', '.ed-te-grip-col'].map((s) => {
+    const e = document.querySelector(s); const b = e.getBoundingClientRect(); const cs = getComputedStyle(e);
+    const d = [...e.querySelectorAll('.ed-grip-dots > span')].map((i) => i.getBoundingClientRect()); const r = (n) => Math.round(n * 10) / 10;
+    const box = [Math.min(...d.map((x) => x.left)), Math.min(...d.map((x) => x.top)), Math.max(...d.map((x) => x.right)), Math.max(...d.map((x) => x.bottom))];
+    return { n: d.length, dot: [r(d[0].width), r(d[0].height)], span: [r(box[2] - box[0]), r(box[3] - box[1])], colour: cs.color,
+      plate: [b.width - parseFloat(cs.borderLeftWidth) * 2, b.height], centred: Math.abs(box[0] + box[2] - b.left - b.right) <= 1 && Math.abs(box[1] + box[3] - b.top - b.bottom) <= 1 };
+  }));
+  const one = { n: 6, dot: [3, 3], span: [8, 13], colour: g[0].colour, plate: [20, 24], centred: true };
+  assert.deepStrictEqual(g, [one, one, { ...one, span: [13, 8], plate: [24, 20] }]);
+}, { md: '# D\n\n| Signal | Dir | Width |\n|---|---|---|\n| clk | in | 1 |\n' });
 check('v324 caption: 圖說 left unchanged writes nothing', DESKTOP, async (page, boot) => {
   await page.hover('.content img'); await wait(300);
   await page.locator('.ed-imgtb-btn', { hasText: '圖說' }).click(); await quiet(page);

@@ -3,6 +3,16 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.44.0 — 2026-12-29
+
+### Changed
+
+- 區塊的 ⠿、表格左側和上方的握把統一成同一種點：大小、間距、顏色和底框都相同，上方的橫放。
+- 圖片的圖說改寫成圖下方「圖 N：…」的一段（和 Mermaid 等圖表一樣），圖和圖說各有一個 ⠿，可以分開拖曳、刪除。
+  只拖圖時圖說留在原位，要一起搬就兩個一起選取。原本寫在圖片標題裡的圖說照常顯示、照常可改，不會自動改寫。
+- 圖片下方「圖 N：…」一段離圖的距離，和寫在標題裡的圖說一樣近；draw.io / Visio 圖也一樣（編輯頁、HTML 與 PDF）。
+- 在圖表說明欄位打的 `*`、`<`、`[` 等字元照原樣顯示，不會變成 Markdown 格式。
+
 ## v3.43.2 — 2026-12-29
 
 ### Fixed
