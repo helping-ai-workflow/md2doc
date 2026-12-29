@@ -67,7 +67,7 @@ const D = '<details>\n<summary>s</summary>';
       }
     };
     fill(0);
-    const map = buildBlockMap(L.join('\n'));
+    const map = buildBlockMap(L.join('\n')).blocks;
     const recs = map.map((r) => ({ type: r.type, para: r.listPara, indent: r.indent, blank: r.blank, text: L.slice(r.startLine - 1, r.endLine).join('\n') }));
     const pairs = U.htmlPairs(recs);
     els.forEach(([from, to]) => {
