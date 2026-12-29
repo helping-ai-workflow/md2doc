@@ -471,6 +471,10 @@ console.log('Task 9 — inference guardrails OK');
         await launchChromium(c, { env: {}, platform: 'darwin', uid: 501 });
         assert.deepStrictEqual(c.calls, [false], 'macOS: sandboxed');
         assert.ok(/Microsoft Edge/.test(noBrowserMessage(new Error('x'), 'win32')));
+        // The Chrome this puppeteer starts, not the newest one npx would install.
+        const missing = noBrowserMessage(new Error('Could not find Chrome (ver. 160.0.1.2). This can occur if either\n 1. x'), 'linux');
+        assert.ok(missing.includes('npx puppeteer browsers install chrome@160.0.1.2 '), missing);
+        assert.ok(!missing.includes('This can occur'), missing);
         console.log('v3.22.1 — no browser for PDF is one [ERROR] line; the Chromium sandbox stays on where it works OK');
     })().catch((e) => { console.error(e); process.exit(1); });
 }
@@ -572,6 +576,53 @@ console.log('Task 9 — inference guardrails OK');
         assert.ok(warn.some((l) => /^\[WARN\] Mermaid diagram 2 not drawn \(Parse error on line 3\)/.test(l)), r.stderr);
         assert.ok(warn.some((l) => /^\[WARN\] WaveDrom diagram 1 not drawn at render time/.test(l)), r.stderr);
         console.log('BOM stripped, one warning per diagram that cannot be drawn OK');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+// A user's mistake is one plain line and the right exit code, never a stack.
+{
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-mistakes-'));
+    try {
+        const p = (...a) => path.join(dir, ...a);
+        for (const d of ['a', 'b', 'sub']) fs.mkdirSync(p(d));
+        fs.writeFileSync(p('a', 'spec.md'), '# From A\n');
+        fs.writeFileSync(p('b', 'spec.md'), '# From B\n');
+        fs.writeFileSync(p('one.md'), '# One\n');
+        fs.writeFileSync(p('two.markdown'), '# Two\n');
+        fs.writeFileSync(p('page.html'), '# Source\n');
+        const bad = (args, code, re) => {
+            const r = run(args, { cwd: dir });
+            assert.strictEqual(r.status, code, args.join(' ') + '\n' + r.stderr);
+            assert.match(r.stderr, re);
+            assert.strictEqual(r.stderr.trim().split('\n').length, 1, 'one line: ' + r.stderr);
+            return r;
+        };
+        bad(['sub', '--out', 'o/'], 2, /^error: sub is a folder; name the Markdown files in it, for example sub\/\*\.md$/m);
+        bad(['--edit', 'sub'], 2, /^error: sub is a folder/);
+        bad(['a/spec.md', 'b/spec.md', '--out', 'o/'], 2, /^error: a\/spec\.md and b\/spec\.md would both be written to o\/spec\.html; nothing was converted/);
+        assert.ok(!fs.existsSync(p('o', 'spec.html')), 'neither was written');
+        bad(['page.html', '--out', 'page.html'], 2, /is an input file/);
+        assert.strictEqual(fs.readFileSync(p('page.html'), 'utf8'), '# Source\n', 'the source is untouched');
+        bad(['one.md', '--out', 'none/x.html'], 1, /^error: cannot write none\/x\.html: its folder does not exist/);
+        bad(['one.md', '--out', 'none/x.pdf'], 1, /^error: cannot write none\/x\.pdf: its folder does not exist/);
+        bad(['one.md', '--out', 'page.html/'], 1, /^error: cannot create the folder page\.html\/: part of that path is a file/);
+        bad(['one.md', '--out=o/'], 2, /unknown flag --out=o\/; write it as --out o\//);
+        bad(['--edit', 'one.md', '--port', '70000'], 2, /up to 65535/);
+        bad(['x*.md'], 1, /^error: no file matches x\*\.md/);
+        // cmd.exe passes a wildcard on as written; .markdown is a Markdown name too.
+        const r = run(['*.m*', '--out', 'w/'], { cwd: dir });
+        assert.strictEqual(r.status, 0, r.stderr);
+        assert.deepStrictEqual(fs.readdirSync(p('w')).sort(), ['one.html', 'two.html']);
+
+        const { fsErrorMessage } = require(path.join(REPO, 'lib', 'cli-errors.js'));
+        const said = (code, what) => fsErrorMessage(Object.assign(new Error('x'), { code }), what, 'f');
+        assert.match(said('EACCES', 'read'), /no permission to read f/);
+        assert.match(said('EACCES', 'write'), /cannot write f: no permission/);
+        assert.match(said('EBUSY', 'write'), /open in another program/);
+        assert.strictEqual(said('EWEIRD', 'write'), null, 'an unknown error keeps its stack');
+        console.log('CLI: a user mistake is one line, nothing is overwritten, wildcards expand OK');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
