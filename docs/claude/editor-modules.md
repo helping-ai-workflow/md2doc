@@ -40,13 +40,21 @@ the top of `client.js` and that `create()` that runs at load must not call what 
 
 What a feature gives comes back by name (`const { drawCaptionSlots } = window.md2docPageCaptions.create({ … })`), so the callers
 in `client.js` do not change. When a caller reads one of the feature's own variables, `create()`'s result is kept in a
-const and the caller reads it there through a getter (`imageTools.imgTbBlock`), never a copy.
+const and the caller reads it there through a getter (`imageTools.imgTbBlock`), never a copy. A setter beside it exists only
+where a caller writes the variable (`banners.activeBannerIsRefusal = true`).
 
 A feature file never reads another one's global. What one needs from another goes through `client.js`: created first,
 handed to the second. When each needs the other, or the giver has to be created lower down (its listeners keep their
 place), the giver's `create()` result is kept in a const and the name is a declared function right below it:
 `function isImageBlock(blockEl) { return imageTools.isImageBlock(blockEl); }`. It is hoisted, so a file created above can be
 handed it. It passes every parameter on, the optional ones too, and must not be called before the const exists.
+
+A constant cannot be handed over that way. One that a file needs and that is declared below its `create()` is moved up, with its
+comment, to right above it (`DROPPED_GESTURE_MESSAGE` over `code-chips.js`), rather than moving `create()` down past other
+listeners.
+
+A source guard in `test/` that reads the moved code by its spelling now sees `pageState.lines` for `lines`. Change the pattern to
+match both; one that expects no match (`[]`, `-1`) goes on passing without checking anything, so look for those by hand.
 
 ## Moving a feature
 
