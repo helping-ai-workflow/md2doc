@@ -98,3 +98,4 @@ handed it. It passes every parameter on, the optional ones too, and must not be 
 | `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
 | `math-edit.js` | Formulas edited in place: a `$$` block, and the field over a formula inside a line |
 | `find-bar.js` | 尋找與取代: the bar, its marks on the page, the replacing; the pure core is `lib/editor/find-md.js` |
+| `shortcut-sheet.js` | The keyboard shortcut sheet, and the page-wide chords (Ctrl+F / Ctrl+H, Ctrl+Alt+M, 「?」) |
