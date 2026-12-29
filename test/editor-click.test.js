@@ -21873,8 +21873,14 @@ const SLOW_MD = '# D\n\n## One\n\nalpha\n\n| a | b |\n|---|---|\n| c | d |\n\n<d
     }, { md: SLOW_MD });
   });
 });
-// A `*` pair with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
-['16*1024*8', '2**3**4', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
+check('inline: bold right against a letter is bold, on the page and in the reader', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Alpha.', 6); await page.keyboard.type(' **bold**s');
+  assert.strictEqual(await page.evaluate(() => (document.querySelector('.ed-block strong') || {}).textContent), 'bold');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nAlpha. **bold**s\n\nOmega.\n');
+}, { md: '# D\n\nAlpha.\n\nOmega.\n' });
+
+// A `*x*` with a letter or a digit right outside it is no mark: it stays as typed, on the reader page too.
+['16*1024*8', 'x *a*b', 'a_b_c _d_e'].forEach((text) => {
   check('inline: ' + text + ' typed stays as typed, on the page and in the reader', DESKTOP, async (page, boot) => {
     await page.click('text=Alpha.'); await page.keyboard.press('End'); await page.keyboard.press('Enter');
     await page.keyboard.type(text + ' ok');
