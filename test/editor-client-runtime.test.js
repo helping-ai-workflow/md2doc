@@ -7180,8 +7180,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           const r = document.querySelector('.ed-te-grip-col').getBoundingClientRect();
           return { width: r.width, height: r.height };
         });
-        assert.ok(colBox.width >= 18 && colBox.height >= 24,
-          'the column grip must be at least 18x24px, got ' + colBox.width + 'x' + colBox.height);
+        // v3.44.0: the row grip's box on its side (owner choice 1A).
+        assert.ok(colBox.width >= 24 && colBox.height >= 18,
+          'the column grip must be at least 24x18px, got ' + colBox.width + 'x' + colBox.height);
 
         await hoverBodyRowCell(page, table0, 0);
         const rowBox = await page.evaluate(() => {

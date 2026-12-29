@@ -181,15 +181,19 @@ open) puts a `.ed-cap-slot` as the block's LAST child (never the first: `blockCo
 prefix and words are CSS (`data-prefix`, `data-ph`), so find, copy and the serializers read no text there; a table's sits in the
 `padding-top` its block keeps. A press (`wireCaptionSlots(`, window capture, ahead of every document listener; the press's own
 mouseup / click are owned wherever WebKit lands them) starts an `activeEditor` session (`startCaptionEdit(`, like 文件資訊's
-field); Enter / switch-away writes ONE `commitFencedRangeAndRender` over the block's lines (`capValueOf(`: the image's title, a
-`表 N：…` paragraph above, a `圖 N：…` paragraph after the fence). The toolbar's 「N 項圖表未附說明」 is `.ed-cap-status`, first in
+field); Enter / switch-away writes ONE `commitFencedRangeAndRender` over the block's lines (`capValueOf(`: a
+`表 N：…` paragraph above the table, a `圖 N：…` paragraph below the picture or after the fence). The toolbar's 「N 項圖表未附說明」 is `.ed-cap-status`, first in
 `.ed-toolbar-status` (so `layoutToolbar` / `fitFileName` make room), and its list `.ed-cap-list`. Both `.ed-cap-slot` and
 `.ed-cap-list` are in `CAPTURE_HIDE_EDITOR`. While one is typed in, its key hint (`::after`) floats below a figure's, above a
 table's, and the block being edited keeps a 15px margin on that side. A figure's caption is centred, a table's starts at the
 table's left edge, and the two back to back are 30px apart, captions and placeholders alike (v3.43.1, owner choice A). A
 picture on a line of its own is centred (v3.43.2): `p.md-image` / `figure.md-figure` for the reader, `.ed-block[data-image]` (a grid whose
 one column is the picture's width, the block itself page-wide so ⠿ stays in the margin) on the edit page. One inside a quote or a list stays at the left on both.
-A divider's ⠿ is centred on its line, unrounded (`alignGutterTops()`). No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
+A divider's ⠿ is centred on its line, unrounded (`alignGutterTops()`).
+Since v3.44.0 (owner choice 2A) a picture's new caption is a 「圖 N：」 paragraph below it, with its own ⠿, as a diagram's is; a title
+caption is still drawn and edited by 圖說. On a picture with no title 圖說 goes to that paragraph (`captionPictureBelow()`; with alt text
+the placeholder is drawn for the occasion, `data-cap-asked`). All grips draw `gripDotsHtml()` / `.ed-grip-dots` (owner choice 1A):
+3px dots 5px apart on a 20x24 plate, the column grip's on its side. No dismissal, by owner decision. Rows: `v3400 caption` in editor-click (both
 engines), the 14-figure page-break row in cli-pdf.
 
 ## The document as Markdown (v3.42.0)

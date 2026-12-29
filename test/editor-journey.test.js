@@ -8716,11 +8716,15 @@ async function main() {
       await setViewportSettled(ctx.page, { width: 1400, height: 1000 });
       const g = await ctx.page.evaluate(() => {
         const tb = document.querySelector('.ed-block[data-block-type="table"] table');
+        // The grip is 24px tall, centred on its row (v3.44.0; 28px before):
+        // 1px inside its top edge.
+        const next = tb.tBodies[0].rows[1].getBoundingClientRect();
         return { left: tb.getBoundingClientRect().left,
-          boundary: tb.tBodies[0].rows[0].getBoundingClientRect().bottom };
+          boundary: tb.tBodies[0].rows[0].getBoundingClientRect().bottom,
+          onGrip: next.top + next.height / 2 - 12 + 1 };
       });
       const out = await reachForBubble(ctx.page, '.ed-tb-insert-row',
-        { x: g.left + 10, y: g.boundary + 5 }, { x: g.left + 9.5, y: g.boundary + 6 }, 1);
+        { x: g.left + 10, y: g.boundary + 5 }, { x: g.left + 9, y: g.onGrip }, 1);
       assert.ok(isLive(out.raised),
         'F7/grip 前提失敗：泡泡根本沒升起來，這一列什麼都沒量到，got ' + JSON.stringify(out.raised));
       // 前提：指標停的那一點踩到的【真的】是 row grip。少了它，一個落在
@@ -8729,7 +8733,7 @@ async function main() {
       const underPointer = await ctx.page.evaluate((p) => {
         const el = document.elementFromPoint(p.x, p.y);
         return el ? el.tagName + '.' + String(el.className || '') : 'null';
-      }, { x: g.left + 9.5, y: g.boundary + 6 });
+      }, { x: g.left + 9, y: g.onGrip });
       assert.ok(underPointer.indexOf('ed-te-grip-row') !== -1,
         'F7/grip 前提失敗：指標停的那一點踩到的不是 row grip，got ' + underPointer);
       assert.strictEqual(out.hides, 0,
