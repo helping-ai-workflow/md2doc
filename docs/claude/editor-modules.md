@@ -73,3 +73,4 @@ handed to the second.
 | File | Feature |
 |---|---|
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
+| `caret-land.js` | Where the caret goes after a step that redrew what it stood in |

@@ -4751,6 +4751,60 @@ check('paste html: a copy from Google Docs is bold where its CSS says, with no *
   assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.includes('**')), false);
 }, { md: BASE_MD });
 
+// The keys after a paste of cells add to the last pasted cell; the paste is
+// one undo step.
+const CELLS_MD = '# D\n\n| A | B |\n|---|---|\n| a1 | b1 |\n| a2 | b2 |\n';
+const cellTexts = (page) => page.evaluate(() => [...document.querySelectorAll('.content table tr')].map((tr) => [...tr.cells].map((c) => c.textContent)));
+for (const [how, cell, before, text, html, want] of [
+  ['at the caret', 'a1', null, 'p\tq\nr\ts', null, [['A', 'B'], ['p', 'q'], ['r', 'sX']]],
+  ['from the heading row', 'A', null, 'p\tq\nr\ts', null, [['p', 'q'], ['r', 'sX'], ['a2', 'b2']]],
+  ['over a range of cells', 'a1', (page) => shiftClickCell(page, 'b2'), 'p\tq', null, [['A', 'B'], ['p', 'qX'], ['a2', 'b2']]],
+  ['that makes the table larger', 'b2', null, 'p\tq\nr\ts', null, [['A', 'B', ''], ['a1', 'b1', ''], ['a2', 'p', 'q'], ['', 'r', 'sX']]],
+  ['from a web page', 'a1', null, 'p q', '<table><tr><td>p</td><td><b>q</b></td></tr></table>', [['A', 'B'], ['p', 'qX'], ['a2', 'b2']]],
+]) {
+  check('paste cells: typing goes on after the last cell of a paste ' + how, DESKTOP, async (page, boot) => {
+    await focusSurface(page, cell, 1);
+    if (before) await before(page);
+    const was = await cellTexts(page);
+    await clipboardEvent(page, 'paste', text, html);
+    await page.keyboard.press('Control+z'); await settle(page);
+    assert.deepStrictEqual(await cellTexts(page), was, 'one Ctrl+Z takes the whole paste back');
+    await page.keyboard.press('Control+y'); await settle(page);
+    await page.keyboard.type('X');
+    assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), want);
+  }, { md: CELLS_MD });
+  check('paste cells: the same with no undo between, ' + how, DESKTOP, async (page, boot) => {
+    await focusSurface(page, cell, 1);
+    if (before) await before(page);
+    await clipboardEvent(page, 'paste', text, html);
+    await page.keyboard.type('X');
+    assert.deepStrictEqual(mdTable(await commitAndRead(page, boot)), want);
+  }, { md: CELLS_MD });
+}
+
+// A step of undo or redo inside a table puts the caret in the cell it changed.
+check('paste cells: Ctrl+Z in a table leaves the caret at what they changed', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'a1', 1);
+  await clipboardEvent(page, 'paste', 'XY');
+  await focusSurface(page, 'b1', 2);
+  await page.keyboard.press('Control+z'); await settle(page);
+  await page.keyboard.type('!');
+  assert.deepStrictEqual(mdTable(await commitAndRead(page, boot))[1], ['a!1', 'b1']);
+}, { md: CELLS_MD });
+for (const [what, text, md, want] of [
+  ['paragraph', 'Alpha beta.', '# D\n\nAlpha beta.\n', '# D\n\nAlphaX beta.\n'],
+  ['heading', 'Alpha beta.', '# D\n\n## Alpha beta.\n', '# D\n\n## AlphaX beta.\n'],
+  ['list item', 'Alpha beta.', '# D\n\n- Alpha beta.\n', '# D\n\n- AlphaX beta.\n'],
+]) {
+  check('caret after undo: Ctrl+Z of a paste in the middle of a ' + what + ' leaves it there', DESKTOP, async (page, boot) => {
+    await focusSurface(page, text, 5);
+    await clipboardEvent(page, 'paste', 'PASTED');
+    await page.keyboard.press('Control+z'); await settle(page);
+    await page.keyboard.type('X');
+    assert.strictEqual(await commitAndRead(page, boot), want);
+  }, { md });
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {

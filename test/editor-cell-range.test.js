@@ -385,11 +385,11 @@ async function main() {
     });
 
     // ── Task 6: grid paste ───────────────────────────────────────────────
-    await scenario('TSV paste fills from the caret cell and selects the pasted block', TBL,
+    await scenario('TSV paste fills from the caret cell and leaves nothing selected', TBL,
       async (page, mdPath) => {
         await focusText(page, 'b1', 0);
         await clipboardEvent(page, 'paste', 'x\ty\nz\tw');
-        assert.deepStrictEqual(await rangeTexts(page), ['x', 'y', 'z', 'w']);
+        assert.deepStrictEqual(await rangeTexts(page), []);
         assert.deepStrictEqual(mdTable(await saveAndRead(page, mdPath)),
           [['A', 'B', 'C'], ['a1', 'x', 'y'], ['a2', 'z', 'w']]);
       });
