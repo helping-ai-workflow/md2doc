@@ -102,3 +102,4 @@ handed it. It passes every parameter on, the optional ones too, and must not be 
 | `heading-tools.js` | 重新編號標題 in a heading's ⠿ menu, and the 複製此節 button beside a heading; the pure cores are `lib/editor/renumber.js` and `lib/section-copy.js` |
 | `outline.js` | The sidebar's outline: a row scrolls to its heading without taking the caret, and the list follows each render |
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
+| `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
