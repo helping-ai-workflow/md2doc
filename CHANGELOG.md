@@ -10,6 +10,9 @@ All notable changes to this project will be documented here. This project adhere
 - PDF 與瀏覽器列印不再切掉右邊的內容：比紙寬的表格會先讓長的儲存格換行，還放不下才縮小；太長的程式碼行會換行；
   太長的公式與 draw.io 圖會縮小。以前超出紙邊的字直接不見，四欄中文說明的表格就會發生。
 - PDF 最後的「註腳」兩字不會單獨留在頁尾，一定和第一則說明在同一頁。
+- 開頭帶 BOM 的 UTF-8 檔（舊版記事本、PowerShell 存的）：第一行的標題與文件資訊在 HTML 與 PDF 裡正常顯示。
+- 中文長說明的表格欄（沒有空格）會換行，不再排成一條幾千像素長的一行。
+- 畫不出來的 Mermaid 與 WaveDrom 圖，轉檔時會印出是第幾張、為什麼；Graphviz 的警告不再印兩次。
 
 ## v3.44.0 — 2026-12-29
 

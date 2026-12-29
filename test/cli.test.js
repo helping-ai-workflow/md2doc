@@ -549,6 +549,34 @@ console.log('Task 9 — inference guardrails OK');
     })().catch((e) => { console.error(e); process.exitCode = 1; child.kill('SIGKILL'); });
 }
 
+// A byte order mark is not text; a diagram that cannot be drawn says so once.
+{
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-bom-'));
+    try {
+        const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
+        for (const eol of ['\n', '\r\n']) {
+            fs.writeFileSync(path.join(dir, 'bom.md'), '\uFEFF' + ['---', 'version: 7', '---', '# Head', '', 'x', ''].join(eol));
+            fs.writeFileSync(path.join(dir, 'bom2.md'), '\uFEFF' + ['# Head', '', 'x', ''].join(eol));
+            const r = run([path.join(dir, 'bom.md'), path.join(dir, 'bom2.md'), '--out', dir]);
+            assert.strictEqual(r.status, 0, r.stderr);
+            assert.ok(/<dl class="doc-meta"[^>]*><dt>版本<\/dt><dd>7</.test(read('bom.html')), 'front matter after a BOM');
+            for (const f of ['bom.html', 'bom2.html']) assert.ok(/<title>Head<\/title>/.test(read(f)) && /<h1 id="head"/.test(read(f)), f + ': the heading after a BOM');
+        }
+        fs.writeFileSync(path.join(dir, 'bad.md'), '# Bad\n\n```dot\ndigraph { a -> }\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n' +
+            '```mermaid\ngraph TD\n  A-->B\n  B-->>>C\n```\n\n```wavedrom\n{ signal: [\n```\n');
+        const r = run([path.join(dir, 'bad.md'), '--out', dir]);
+        assert.strictEqual(r.status, 0, 'a wrong diagram does not stop the render: ' + r.stderr);
+        const warn = r.stderr.split('\n').filter((l) => l.trim());
+        assert.strictEqual(warn.length, 3, 'one line each: ' + r.stderr);
+        assert.ok(warn.some((l) => /^\[WARN\] Graphviz diagram 1 not drawn \(syntax error/.test(l)), r.stderr);
+        assert.ok(warn.some((l) => /^\[WARN\] Mermaid diagram 2 not drawn \(Parse error on line 3\)/.test(l)), r.stderr);
+        assert.ok(warn.some((l) => /^\[WARN\] WaveDrom diagram 1 not drawn at render time/.test(l)), r.stderr);
+        console.log('BOM stripped, one warning per diagram that cannot be drawn OK');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
 // v3.31.0: Node.js 22.12+ only. The CLI checks before it loads anything, so
 // an older Node gets one plain zh-TW + English message and exit 1, not a
 // puppeteer error. The decision is pure (lib/node-version.js); the bin's own
