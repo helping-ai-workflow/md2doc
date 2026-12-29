@@ -21416,3 +21416,38 @@ check('open line: a drag let go while a split is still rendering moves the block
   assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
     { notice: null, disk: '# D\n\nAlpha\n\none.\n\nOmega.\n\nBravo.\n' });
 }, { md: '# D\n\nAlpha one.\n\nBravo.\n\nOmega.\n' });
+// A quote or heading that turns into a list: what it holds are the items.
+for (const [name, md, text, target, want] of [
+  ['a quote holding a list → 項目符號', '> - q\n> - r', 'q', '項目符號列表', '- q\n- r'],
+  ['a quote holding a nested list and text → 編號', '> intro\n>\n> - q\n>   - k\n> - r\n>\n> tail', 'intro', '編號列表', '1. intro\n2. q\n   1. k\n3. r\n4. tail'],
+  ['a quote holding tasks → 待辦', '> - [x] q\n> - [ ] r', 'q', '待辦清單', '- [x] q\n- [ ] r'],
+  ['a callout holding a list → 項目符號', '> [!NOTE]\n> 1. q\n> 2. r', 'q', '項目符號列表', '- q\n- r'],
+  ['a quote in a quote → 項目符號', '> > in\n>\n> out', 'in', '項目符號列表', '- in\n- out'],
+  ['a quote holding a list → 標題 2', '> - q\n> - r', 'q', '標題 2', '## q r'],
+  ['a heading that reads like an item → 項目符號', '## 1. Alpha', '1. Alpha', '項目符號列表', '- 1\\. Alpha'],
+  ['a heading that reads like an item → 文字', '## - Alpha', '- Alpha', '文字', '\\- Alpha'],
+]) {
+  const src = '# D\n\n' + md + '\n\nOmega.\n';
+  check('convert items: ' + name, DESKTOP, async (page, boot) => {
+    await gutterMenu(page, await blockByText(page, text), ['轉換成', target]); await quiet(page);
+    assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) }, { notice: null, disk: '# D\n\n' + want + '\n\nOmega.\n' });
+    await tb(page, 'undo'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), src);
+  }, { md: src });
+}
+for (const [target, want] of [
+  ['項目符號列表', '# D\n\n- one\n- P.\n- q\n  - k\n- r\n\n- two\n'],
+  ['編號列表', '# D\n\n1. one\n2. P.\n3. q\n   1. k\n4. r\n\n- two\n'],
+]) {
+  check('convert items: an item, a paragraph and a quote holding a list, selected together → ' + target, DESKTOP, async (page, boot) => {
+    await selectBlocks(page, 'one', 'q');
+    await gutterMenu(page, await blockByText(page, 'P.'), ['轉換成', target]); await quiet(page);
+    assert.strictEqual(await noticeText(page), null);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+  }, { md: '# D\n\n- one\n\nP.\n\n> - q\n>   - k\n> - r\n\n- two\n' });
+}
+check('convert items: a quote holding a list next to a list joins it', DESKTOP, async (page, boot) => {
+  await gutterMenu(page, await blockByText(page, 'q'), ['轉換成', '編號列表']); await quiet(page);
+  assert.deepStrictEqual({ notice: await noticeText(page), disk: await saveAndRead(page, boot) },
+    { notice: null, disk: '# D\n\n1) one\n2) q\n   1. k\n3) r\n4) two\n' });
+}, { md: '# D\n\n1) one\n\n> - q\n>   - k\n> - r\n\n1) two\n' });

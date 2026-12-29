@@ -287,3 +287,11 @@ block again by its **place**: the lines it was drawn from, followed through each
 pressed while a write was rendering. Failing that, by its **content**, when it is the only block of its type that has it. When an
 edit wrote into the block's own lines and a twin exists, when an undo or redo was rendering at the press, or across a
 reconciliation, neither holds and the gesture is refused with 「文件已更新，請重試這個操作」. Checks: `twins:` and `gutter-unique:`.
+
+## 轉換成 a list, from a quote (2026-12-29)
+
+`listItemsOf(` / `emitItems(` in `lib/editor/convert-md.js`: a quote or callout that holds items, headings or an inner quote becomes
+several items, each at its depth; every other paragraph is an item of its own, one below an item's children goes last among them, and
+code or a table is the content of an item. A quote of plain paragraphs stays one item. Both list paths use it (`convertBlocksIntoList()`
+and `convertSpanAcrossLists()`). A heading's text is escaped when it leaves its `#` line (`stripMarker(`'s `target`). Checks:
+`convert items:` and `test/convert-md.test.js`.
