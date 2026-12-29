@@ -3,6 +3,14 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- PDF 與瀏覽器列印不再切掉右邊的內容：比紙寬的表格會先讓長的儲存格換行，還放不下才縮小；太長的程式碼行會換行；
+  太長的公式與 draw.io 圖會縮小。以前超出紙邊的字直接不見，四欄中文說明的表格就會發生。
+- PDF 最後的「註腳」兩字不會單獨留在頁尾，一定和第一則說明在同一頁。
+
 ## v3.44.0 — 2026-12-29
 
 ### Changed
