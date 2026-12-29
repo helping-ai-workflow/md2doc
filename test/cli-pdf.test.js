@@ -388,6 +388,71 @@ function pdfDrawioPages(tmp) {
   console.log('cli-pdf: every page of a draw.io / Visio drawing is printed under its name, a named page alone — OK');
 }
 
+// A PDF handed to a customer says nothing about the author's folders: a link to
+// a file is plain text, a web, mail or in-document link stays one, and neither
+// the PDF nor the HTML holds the folder's name anywhere, error boxes included.
+async function noAuthorPaths(tmp, browser) {
+  const dir = path.join(tmp, 'JOEACCOUNT');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'broken.vsdx'), 'x');
+  const md = path.join(dir, 'links.md');
+  fs.writeFileSync(md, ['# Links', '',
+    '[rel](./other.md) [up](../x.pdf) [relsec](./other.md#two) [web](https://example.com/web) [mail](mailto:a@example.com)' +
+    ' [inside](#two) [nosuch](#nosuch) [empty](#) [abs](/JOEACCOUNT/x) <a class="k" href="raw.html" title="t">raw</a>', '',
+    '![v](broken.vsdx)', '', '![p](none.png)', '', '## Two', '', '```dot',
+    'digraph { a [URL="./node.html"]; b [URL="https://example.com/node"]; a -> b [URL="../edge.md"] }', '```', ''].join('\n'), 'utf8');
+  const out = path.join(dir, 'out') + path.sep;
+  run([md, '--html', '--pdf', '--out', out]);
+  const pdf = fs.readFileSync(path.join(out, 'links.pdf')).toString('latin1');
+  assert.deepStrictEqual([...pdf.matchAll(/\/URI \(([^)]*)\)/g)].map((m) => m[1]).sort(),
+    ['https://example.com/node', 'https://example.com/web', 'mailto:a@example.com'], 'the only addresses in the PDF');
+  assert.strictEqual((pdf.match(/\/Subtype \/Link/g) || []).length, 4, 'those three and the link to #two');
+  assert.ok(!/JOEACCOUNT|file:|_tmp\.html/i.test(pdf), 'no path in the PDF');
+  const html = fs.readFileSync(path.join(out, 'links.html'), 'utf8').split('/JOEACCOUNT/x').join('');
+  assert.deepStrictEqual(html.match(/.{0,80}JOEACCOUNT.{0,40}/g), null, 'no path in the HTML but the one the author typed');
+  // No browser: puppeteer's own message names the path it tried.
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), path.join(dir, 'one.drawio'));
+  fs.writeFileSync(path.join(dir, 'nb.md'), '![d](one.drawio)\n', 'utf8');
+  run([path.join(dir, 'nb.md'), '--out', path.join(out, 'nb.html')], { PUPPETEER_EXECUTABLE_PATH: '/JOEACCOUNT/chrome' });
+  const nb = fs.readFileSync(path.join(out, 'nb.html'), 'utf8');
+  assert.ok(nb.includes('<div class="drawio drawio-failed">') && !nb.includes('JOEACCOUNT'), 'the box names no path');
+
+  // A file held by Visio, or without permission: Node's message names it in full.
+  const { readFileSync } = fs;
+  const { error } = console;
+  const denied = path.join(dir, 'broken.vsdx');
+  try {
+    console.error = () => {};
+    fs.readFileSync = (p, ...a) => {
+      if (p !== denied) return readFileSync(p, ...a);
+      throw Object.assign(new Error("EACCES: permission denied, open '" + p + "'"), { code: 'EACCES', path: p });
+    };
+    const held = await require('../lib/md2doc.js').renderMarkdown('![v](broken.vsdx)\n', md);
+    assert.ok(held.html.includes('Visio 圖無法渲染：EACCES: permission denied<') && !held.html.includes('JOEACCOUNT'), 'nor does this one');
+  } finally {
+    fs.readFileSync = readFileSync;
+    console.error = error;
+  }
+
+  const page = await browser.newPage();
+  try {
+    await page.goto('file://' + path.join(out, 'links.html'), { waitUntil: 'load' });
+    const seen = await page.evaluate(() => {
+      const main = document.querySelector('main.content');
+      const before = main.innerHTML;
+      window.dispatchEvent(new Event('beforeprint'));
+      const during = main.querySelectorAll('a[data-print-text]').length;
+      window.dispatchEvent(new Event('beforeprint'));
+      window.dispatchEvent(new Event('afterprint'));
+      return { during, same: main.innerHTML === before };
+    });
+    assert.deepStrictEqual(seen, { during: 9, same: true }, 'after a print every link is back as it was');
+  } finally {
+    await page.close();
+  }
+  console.log('cli-pdf: file links are plain text in a PDF, and no output holds the author\'s folders — OK');
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cli-pdf-'));
   const puppeteer = require('puppeteer');
@@ -450,6 +515,7 @@ function pdfDrawioPages(tmp) {
     pdfCaptionChecks(tmp);
     await pdfNothingCutOff(tmp, browser);
     pdfDrawioPages(tmp);
+    await noAuthorPaths(tmp, browser);
   } finally {
     await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });

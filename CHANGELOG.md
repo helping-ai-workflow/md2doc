@@ -9,6 +9,9 @@ All notable changes to this project will be documented here. This project adhere
 
 - 有好幾個分頁的 draw.io 或 Visio 圖，PDF 與列印會依序印出每一頁，並標上分頁名稱；以前只印第一頁，也沒有提示。
   文件裡用 `#` 指定分頁時，仍然只印那一頁。網頁上的樣子不變。
+- PDF 不再帶出作者電腦的資料夾與帳號名稱：連到旁邊檔案的連結（`[檔案](./other.md)`）在 PDF 裡是一般文字，
+  以前會變成 `file:///…` 的完整路徑。網址、信箱和文件內的連結照常可以點。
+- 畫不出 draw.io 或 Visio 圖時，頁面上的錯誤方框不再寫出電腦上的路徑；轉檔訊息照舊寫清楚。
 
 ## v3.44.1 — 2026-12-30
 
