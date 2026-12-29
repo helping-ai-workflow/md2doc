@@ -2182,6 +2182,12 @@ async function main() {
       if (st.enabled <= 4) return shown + '（必需答案 caret：工具列塌成 ' + st.enabled + ' 顆）';
       return null;
     }
+    // 分隔線沒有文字可以放游標：新的那一條必須被選取、焦點在它身上（和點一下
+    // 分隔線相同），再由 bar-only 證明工具列還瞄著它。
+    if (answer === 'selected') {
+      if (!/\bed-selected\b/.test(st.activeClass)) return shown + '（必需答案 selected：新的區塊必須被選取）';
+      answer = 'bar-only';
+    }
     if (answer === 'bar-only') {
       if (st.enabled <= 4) return shown + '（必需答案 bar-only：工具列塌成 ' + st.enabled + ' 顆）';
       // 證明「工具列還瞄著」不是計數好看而已：再按一次「在下方插入區塊」，
@@ -2417,9 +2423,9 @@ async function main() {
           : (a.text !== 'H | Alpha bravo charlie delta. |  | Bravo paragraph.'
             ? '新段落必須落在游標那個 block 【後面】，got ' + a.text
             : (a.transient === '2' ? null : '新段落必須是暫存段落（transient），got ' + JSON.stringify(a.transient))) },
-      // Task 9 review M4: bar-only → caret. insertBlockBelow()'s own
+      // Task 9 review M4: bar-only → caret → selected. insertBlockBelow()'s own
       // `kind === 'line'` branch leaves the new hr selected, with the focus on it.
-      { id: 'line',         state: 'sel',  answer: 'caret',
+      { id: 'line',         state: 'sel',  answer: 'selected',
         effect: (b, a) => a.types === 'heading,paragraph,hr,paragraph' ? null
           : '必須在游標那個 block 後面長出一條分隔線，got ' + a.types },
       // 圖片按鈕開的是一顆 hidden 的 input[type=file]（pickAndInsertImage()
