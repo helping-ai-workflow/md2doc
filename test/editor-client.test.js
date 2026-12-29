@@ -2703,7 +2703,7 @@ function countInCode(source, needle) {
   // commit replaces `lines`, so typing still sitting in a raw editor expires
   // the offer instead of being outranked by it. It is spent whether or not it
   // held. redo(): the matching Ctrl+Y offer, same order.
-  const undoFn = src.slice(src.indexOf('async function undo() {'), src.indexOf('async function redo() {'));
+  const undoFn = src.slice(src.indexOf('async function undo(held) {'), src.indexOf('async function redo(held) {'));
   const offerAt = undoFn.indexOf('waveUndoOfferValid()');
   const switchAt = undoFn.indexOf('if (!(await switchAwayFrom())) return;');
   assert.ok(offerAt !== -1, 'undo() asks the whole-session offer');
@@ -2713,7 +2713,7 @@ function countInCode(source, needle) {
   assert.ok(undoFn.includes('waveUndoOffer = null;'), 'and the offer is spent by the Ctrl+Z that asks it');
   assert.ok(undoFn.includes("if (done !== 'missing') return;"),
     'a block that can no longer be found falls through to an ordinary undo');
-  const redoAt = src.indexOf('async function redo() {');
+  const redoAt = src.indexOf('async function redo(held) {');
   const redoFn = src.slice(redoAt, src.indexOf('\n  }\n', redoAt));
   const redoOfferAt = redoFn.indexOf('waveRedoOfferValid()');
   const redoSwitchAt = redoFn.indexOf('if (!(await switchAwayFrom())) return;');

@@ -4937,6 +4937,56 @@ check('undo a new code block: the toolbar\'s 復原 does the same', DESKTOP, asy
   assert.strictEqual(await commitAndRead(page, boot), BASE_MD);
 }, { md: BASE_MD });
 
+// The general rule: after any gesture made with the caret in the text, the
+// caret is somewhere in the text and the next key is typed there, once, with
+// nothing else lost. Every row of GESTURES is made in every place it applies to.
+const PLACES = {
+  paragraph: ['# D\n\nAlpha.\n\nwork here\n\nOmega.\n', 'work here'],
+  heading: ['# D\n\nAlpha.\n\n## work here\n\nOmega.\n', 'work here'],
+  'list item': ['# D\n\n- Alpha.\n- work here\n- Omega.\n', 'work here'],
+  'nested item': ['# D\n\n- Alpha.\n  - inner\n  - work here\n- Omega.\n', 'work here'],
+  'to-do item': ['# D\n\n- [ ] Alpha.\n- [ ] work here\n- [ ] Omega.\n', 'work here'],
+  quote: ['# D\n\nAlpha.\n\n> work here\n\nOmega.\n', 'work here'],
+  cell: ['# D\n\nAlpha.\n\n| A | B |\n|---|---|\n| work here | b1 |\n| a2 | b2 |\n\nOmega.\n', 'work here'],
+};
+const press = (...keys) => async (page) => { for (const k of keys) { await page.keyboard.press(k); await renderIdle(page); } };
+const GESTURES = {
+  'Enter at the end': [9, press('Enter')],
+  'Enter in the middle': [4, press('Enter')],
+  'Enter at the start': [0, press('Enter')],
+  'Enter twice': [9, press('Enter', 'Enter')],
+  'Shift+Enter': [4, press('Shift+Enter')],
+  'Backspace at the start': [0, press('Backspace')],
+  'Delete at the end': [9, press('Delete')],
+  Tab: [4, press('Tab')],
+  'Shift+Tab': [4, press('Shift+Tab')],
+  'Ctrl+S': [4, press('Control+s')],
+  'Ctrl+B on a word': [4, press('Shift+Control+ArrowLeft', 'Control+b', 'ArrowRight')],
+  'a paste of a word': [4, async (page) => { await clipboardEvent(page, 'paste', 'w', '<b>w</b>'); await renderIdle(page); }],
+  'a paste of two paragraphs': [9, async (page) => { await clipboardEvent(page, 'paste', 'p\n\nq', '<p>p</p><p>q</p>'); await renderIdle(page); }],
+  'a paste of cells': [9, async (page) => { await clipboardEvent(page, 'paste', 'p\tq', null); await renderIdle(page); }],
+  'Ctrl+Alt+1': [4, press('Control+Alt+1')],
+  'Ctrl+D': [4, press('Control+d')],
+  'Alt+Shift+ArrowUp': [4, press('Alt+Shift+ArrowUp')],
+};
+for (const place of Object.keys(PLACES)) {
+  for (const gesture of Object.keys(GESTURES)) {
+    check('caret after every gesture: ' + gesture + ' in a ' + place, DESKTOP, async (page, boot) => {
+      await focusSurface(page, PLACES[place][1], GESTURES[gesture][0]);
+      await GESTURES[gesture][1](page);
+      await page.keyboard.type('@'); await settle(page);
+      const shown = await page.evaluate(() => document.querySelector('.content').textContent);
+      assert.strictEqual(shown.split('@').length, 2, 'the next key is typed: ' + shown.replace(/\s+/g, ' '));
+      await press('Control+z', 'Control+z')(page);
+      await page.keyboard.type('#'); await settle(page);
+      const got = await saveAndRead(page, boot);
+      assert.strictEqual(got.replace(/^#+ /gm, '').split('#').length, 2, 'the key after two undos is typed: ' + JSON.stringify(got));
+      const words = got.replace(/<br>|[^A-Za-z]/g, '');
+      for (const w of ['Alpha', 'work', 'here', 'Omega']) assert.ok(words.includes(w), w + ' is still there: ' + JSON.stringify(got));
+    }, { md: PLACES[place][0] });
+  }
+}
+
 // ── T5: inline formatting ──
 async function selectInSurface(page, text, from, to) {
   const sel = await page.evaluate((t) => {
