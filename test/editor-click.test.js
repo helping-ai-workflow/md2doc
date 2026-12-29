@@ -3922,7 +3922,7 @@ const dragBlock = async (page, srcText, destText) => {
   if (destText === null) {
     y = await page.evaluate(() => { const all = document.querySelectorAll('.content .ed-block'); return all[all.length - 1].getBoundingClientRect().bottom - 2; });
   } else {
-    const dst = destText.startsWith('[') ? destText : await blockByText(page, destText);
+    const dst = destText.startsWith('[data-') ? destText : await blockByText(page, destText);
     y = await page.evaluate((q) => document.querySelector(q).getBoundingClientRect().top + 3, dst);
   }
   await page.mouse.move(h.x, h.y); await page.mouse.down();
