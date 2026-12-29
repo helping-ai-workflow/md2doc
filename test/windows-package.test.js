@@ -109,10 +109,10 @@ assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'ut
 // test/windows-bundle.test.js's job.
 {
     const { folderCensus, censusProblems, ZIP_LIMITS } = require('../windows/package.js');
-    // The ceilings measured in package.js's comment (101 files, 72 characters):
+    // The ceilings measured in package.js's comment (131 files, 72 characters):
     // modest headroom, never so loose that the v3.21.4 pruned folder (3,503
     // files, a 109-character path) fits.
-    assert.strictEqual(ZIP_LIMITS.maxFiles, 130);
+    assert.strictEqual(ZIP_LIMITS.maxFiles, 160);
     assert.strictEqual(ZIP_LIMITS.maxPathLength, 90);
     assert.ok(ZIP_LIMITS.maxFiles < 3503 && ZIP_LIMITS.maxPathLength < 109, 'the pruned v3.21.4 folder would not pass');
     assert.ok(ZIP_LIMITS.maxPathLength + 120 <= 260, 'a 120-character extract prefix still fits in MAX_PATH');
@@ -128,9 +128,9 @@ assert.match(fs.readFileSync(path.join(REPO, 'windows', 'node-version.txt'), 'ut
         assert.deepStrictEqual(censusProblems(c), []);
         const over = censusProblems({ files: 14848, longestPath: 'md2doc/' + 'a'.repeat(140) });
         assert.strictEqual(over.length, 2);
-        assert.match(over[0], /^14848 files, over the 130 ceiling/);
+        assert.match(over[0], /^14848 files, over the 160 ceiling/);
         assert.match(over[1], /^a 147-character path, over the 90 ceiling/);
-        assert.deepStrictEqual(censusProblems({ files: 130, longestPath: 'm'.repeat(90) }), [], 'the ceilings are inclusive');
+        assert.deepStrictEqual(censusProblems({ files: 160, longestPath: 'm'.repeat(90) }), [], 'the ceilings are inclusive');
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }

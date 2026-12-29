@@ -4950,12 +4950,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       console.log('wysiwyg: bold shows <strong> while editing, Esc reverts exactly — OK');
     }
 
-    // ── Migrated + Phase 3 Task 2 RED scenario "degrade block click ->
-    //    textarea": a paragraph containing an image (not WYSIWYG-eligible)
-    //    is a DEGRADED block — clicking it opens the raw-edit textarea
-    //    IMMEDIATELY, no ⠿ menu / MD step needed at all (brief: "click
-    //    swaps in the in-place monospace textarea immediately") ───────────
-    if (seg.scenario('degrade block click->textarea: image paragraph opens raw-edit immediately on click')) {
+    // ── A paragraph that is one image takes no caret: a click beside the
+    //    picture selects the block, its source is on ⠿ → MD 原始碼 ─────────
+    if (seg.scenario('degrade block: a click beside a picture selects it, MD 原始碼 opens the raw box')) {
       const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
@@ -4974,22 +4971,20 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         'sanity: a degraded (image-containing) block must NOT be armed contenteditable'
       );
 
-      // Dispatch the click on the block itself (bubbles to the delegated
-      // document listener) rather than a coordinate-based page.click(), which
-      // could land ON the <img> — a lightbox target excluded from selection.
+      // A click on the block itself, beside the picture, selects it (D14); a
+      // coordinate click could land ON the <img>, a lightbox target.
       await page.evaluate((s) => {
         document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true }));
       }, selImg);
+      await page.waitForSelector(selImg + '.ed-selected');
+      assert.strictEqual(await page.evaluate(() => document.querySelectorAll('textarea.ed-raw').length), 0,
+        'a click beside a picture must not open its source');
+      await clickGutterMenuItem(page, selImg, 'MD 原始碼');
       await page.waitForSelector(selImg + ' textarea.ed-raw');
-      assert.strictEqual(
-        await page.evaluate((s) => !!document.querySelector(s + ' textarea.ed-raw'), selImg),
-        true,
-        'a degraded block (image-containing paragraph) must open the raw-edit textarea on a SINGLE click, no menu step'
-      );
 
       await page.keyboard.press('Escape');
       await page.close();
-      console.log('degrade block click->textarea: image paragraph opens raw-edit immediately on click — OK');
+      console.log('degrade block: a click beside a picture selects it, MD 原始碼 opens the raw box — OK');
     }
 
     // ── §5.4 fallout, migrated from "⠿ menu heading ±": §3.5 moved the ±
@@ -5787,10 +5782,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const selDegraded = '.ed-block[data-block-id="' + blockId + '"]';
       const otherSel = await paragraphSelByText(page, 'Third paragraph');
 
-      // click swaps in the textarea immediately — no menu step.
-      await page.evaluate((s) => {
-        document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      }, selDegraded);
+      // a picture's raw box opens from its ⠿ menu.
+      await clickGutterMenuItem(page, selDegraded, 'MD 原始碼');
       await page.waitForSelector(selDegraded + ' textarea.ed-raw');
 
       // Unchanged -> blur restores (no textarea left, no server round trip).
@@ -5799,9 +5792,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await page.keyboard.press('Escape'); // end otherSel's own burst, never committed
 
       // Changed -> blur commits.
-      await page.evaluate((s) => {
-        document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      }, selDegraded);
+      await clickGutterMenuItem(page, selDegraded, 'MD 原始碼');
       await page.waitForSelector(selDegraded + ' textarea.ed-raw');
       await page.evaluate((s) => {
         const ta = document.querySelector(s + ' textarea.ed-raw');
@@ -12282,8 +12273,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
         // 8) Ctrl+Z #2: local history exhausted -> commits the (now no-op)
         // burst -> cascades to the document-level undo stack, reverting the
-        // column-insert commit (the topmost entry, pushed in step 5) — the
-        // burst ends entirely (rerenderAll() nulls currentBurst).
+        // column-insert commit (the topmost entry, pushed in step 5); the
+        // caret lands in the redrawn table (D11).
         await page.keyboard.down('Control');
         await page.keyboard.press('KeyZ');
         await page.keyboard.up('Control');
@@ -12292,8 +12283,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           {}, table0
         );
         assert.strictEqual(
-          await page.evaluate(() => document.activeElement === document.body),
-          true, 'Ctrl+Z #2 must cascade to the document-level undo and end the burst entirely'
+          await page.evaluate((s) => document.querySelector(s).contains(document.activeElement), table0),
+          true, 'Ctrl+Z #2 must cascade to the document-level undo and leave the caret in the table it changed'
         );
         assert.strictEqual(
           await page.evaluate((s) =>

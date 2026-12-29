@@ -320,6 +320,57 @@ function pdfCaptionChecks(tmp) {
   console.log('cli-pdf: 14 figure and 14 table captions each on their figure\'s / table\'s page (' + pages.length + ' pages) — OK');
 }
 
+// Nothing the page scrolls to on screen may be cut off on paper: long code
+// lines, a table of long unspaced Chinese cells, a table of too many columns, a
+// long display formula. Each ends in a marker that must be on the PDF page,
+// inside its right margin. And a print leaves the page as it found it.
+async function pdfNothingCutOff(tmp, browser) {
+  const cell = (m) => '接收端準備好時拉高否則一直保持低電位直到下一次' + m;
+  const cols = Array.from({ length: 16 }, (_, i) => i);
+  const md = path.join(tmp, 'cut.md');
+  fs.writeFileSync(md, ['# Cut', '', '```c', 'int a = ' + 'signal_name + '.repeat(20) + 'CODEEND;', '```', '',
+    '| A | B | C | D |', '|---|---|---|---|', '| tx | ' + ['CELLA', 'CELLB', 'CELLC'].map(cell).join(' | ') + ' |', '',
+    '|' + cols.map((i) => 'column' + i).join('|') + '|', '|' + '---|'.repeat(16), '|' + cols.map((i) => '`W' + i + 'E`').join('|') + '|', '',
+    '| short | table |', '|---|---|', '| 1 | 2 |', '',
+    '$$ ' + Array.from({ length: 40 }, (_, i) => 'x_{' + i + '}').join(' + ') + ' + \\text{ZEND} $$', '',
+    '> | A | B | C |', '> |---|---|---|', '> | ' + ['NESTA', 'NESTB', 'NESTC'].map(cell).join(' | ') + ' |', '',
+    'note[^n]', '', '[^n]: text', ''].join('\n'), 'utf8');
+  const out = path.join(tmp, 'cut') + path.sep;
+  run([md, '--html', '--pdf', '--out', out]);
+  const r = spawnSync('pdftotext', ['-bbox', path.join(out, 'cut.pdf'), '-'], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const words = [...r.stdout.matchAll(/<word xMin="[\d.]+" yMin="([\d.]+)" xMax="([\d.]+)"[^>]*>([^<]*)</g)]
+    .map((m) => ({ top: Number(m[1]), right: Number(m[2]), text: m[3] }))
+    // The footer is not the document: its page number is flush with the margin,
+    // and rounds past it by a hair in some fonts (CI's, 0.005 pt).
+    .filter((w) => w.top < 841.89 - 15 * 72 / 25.4);
+  const right = 595.28 - 15 * 72 / 25.4 + 1;   // A4's right margin, in points
+  const all = words.map((w) => w.text).join('');
+  for (const mark of ['CODEEND', 'CELLA', 'CELLB', 'CELLC', 'NESTA', 'NESTB', 'NESTC', 'ZEND', ...cols.map((i) => 'W' + i + 'E')]) {
+    assert.ok(all.includes(mark), mark + ' is in the PDF');
+  }
+  assert.deepStrictEqual(words.filter((w) => w.right > right).map((w) => w.text), [], 'no word past the right margin');
+
+  const page = await browser.newPage();
+  try {
+    await page.goto('file://' + path.join(out, 'cut.html'), { waitUntil: 'load' });
+    const seen = await page.evaluate(() => {
+      const main = document.querySelector('main.content');
+      const before = main.innerHTML;
+      window.dispatchEvent(new Event('beforeprint'));
+      const during = Array.from(main.querySelectorAll('table')).map((t) => t.className);
+      window.dispatchEvent(new Event('beforeprint'));   // twice: no afterprint between
+      window.dispatchEvent(new Event('afterprint'));
+      return { same: main.innerHTML === before, during };
+    });
+    assert.deepStrictEqual(seen.during, ['print-fit', 'print-fit print-break', '', 'print-fit'], 'only a table that does not fit is touched');
+    assert.ok(seen.same, 'after a print the page is as it was');
+  } finally {
+    await page.close();
+  }
+  console.log('cli-pdf: long code, wide tables and long formulas are whole on the page — OK');
+}
+
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cli-pdf-'));
   const puppeteer = require('puppeteer');
@@ -380,6 +431,7 @@ function pdfCaptionChecks(tmp) {
     await pdfLayoutChecks(tmp);
     pdfStructureChecks(tmp);
     pdfCaptionChecks(tmp);
+    await pdfNothingCutOff(tmp, browser);
   } finally {
     await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });

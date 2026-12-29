@@ -1,5 +1,8 @@
 'use strict';
 const assert = require('assert');
+// The page has the browser's DOMParser; here it is turndown's own.
+const domino = require(require.resolve('@mixmark-io/domino', { paths: [require.resolve('turndown')] }));
+global.DOMParser = class { parseFromString(html) { return domino.createDocument(html); } };
 const pm = require('../lib/editor/paste-md.js');
 
 let checks = 0;
@@ -374,6 +377,97 @@ eq(
   const { marked } = require('marked');
   const html = marked.parse(pm.plainTextAsMarkdown('a|x\tb\\|y\nc\td'));
   ok(html.includes('<th>a|x</th>') && html.includes('<th>b\\|y</th>'), 'v3240 paste: escaped TSV cells read back: ' + html);
+}
+
+// --- the clipboard's HTML holds more than its content (D02) ----------------
+// Payloads written from knowledge of what each program puts in text/html, not
+// captured; each keeps the parts that used to land in the document.
+const OFFICE_STYLE = '<style>\r\n<!--table\r\n\t{mso-displayed-decimal-separator:"\\.";}\r\n.xl65\r\n\t{text-align:left;}\r\n-->\r\n</style>';
+eq(pm.htmlToMarkdown('<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta name=Generator content="Microsoft Excel 15"><title>Book1</title>' +
+  '<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:Name>Sheet1</x:Name></x:ExcelWorkbook></xml><![endif]-->' + OFFICE_STYLE + '</head><body><table><!--StartFragment-->' +
+  '<col width=64><tr><td>Name</td><td>Bits</td></tr><tr><td>EN</td><td>1</td></tr><tr height=0 style=\'display:none\'><td>gone</td><td></td></tr><!--EndFragment-->' +
+  '<![if supportMisalignedColumns]><tr height=0 style=\'display:none\'><td width=64></td></tr><![endif]></table></body></html>'),
+'| Name | Bits |\n| --- | --- |\n| EN | 1 |', 'Excel: no style sheet, comment, XML, title or hidden row');
+eq(pm.htmlToMarkdown('<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #ccc;}--></style><table><colgroup><col width="100"/></colgroup><tbody><tr><td>A</td><td>B</td></tr></tbody></table>'),
+  '| A | B |\n| --- | --- |', 'Google Sheets: the style sheet in the body is dropped');
+eq(pm.htmlToMarkdown('<html xmlns:w="urn:schemas-microsoft-com:office:word"><head><!--[if gte mso 9]><xml><w:View>Normal</w:View></xml><![endif]-->' + OFFICE_STYLE +
+  '</head><body lang=ZH-TW><!--StartFragment--><h1>Title<o:p></o:p></h1><p class=MsoNormal><b style=\'mso-bidi-font-weight:normal\'>Bold</b> text' +
+  '<span style=\'display:none;mso-hide:all\'>secret</span><o:p></o:p></p><p class=MsoNormal><o:p>&nbsp;</o:p></p><!--EndFragment--></body></html>'),
+'# Title\n\n**Bold** text', 'Word, Outlook: style sheet, hidden text and empty paragraphs are dropped, bold stays');
+const wordItem = (level, mark, text) => '<p class=MsoListParagraph style=\'margin-left:24.0pt;mso-list:l0 level' + level + ' lfo1\'><![if !supportLists]>' +
+  '<span style=\'font-family:Wingdings;mso-list:Ignore\'>' + mark + '<span style=\'font:7.0pt "Times New Roman"\'>&nbsp;&nbsp; </span></span><![endif]>' + text + '<o:p></o:p></p>\r\n';
+const items = (md) => md.split('\n').filter((l) => l.trim());
+eq(items(pm.htmlToMarkdown(wordItem(1, 'l', 'a') + wordItem(2, 'n', 'a1') + wordItem(1, 'l', 'b') + '<p>x</p>' + wordItem(1, '3.', 'c') + wordItem(2, '3.1.', 'c1') + wordItem(1, '4.', 'd'))),
+  ['-   a', '    -   a1', '-   b', 'x', '3.  c', '    1.  c1', '4.  d'], 'Word lists: the drawn bullet is not text, levels and numbers are kept');
+eq(pm.htmlToMarkdown('<p>a<script>var x = "<b>";</script><template>t</template><svg><title>icon</title><style>.a{}</style></svg>b<span hidden>h</span></p><style>p{color:red}</style>'),
+  'ab', 'web page: script, template, svg title and hidden nodes are dropped');
+eq(pm.htmlToMarkdown('<style>p{}</style><!-- only -->'), '', 'nothing but a style sheet is nothing');
+
+// --- merged cells (D03) ----------------------------------------------------
+// Ruling: every value stays in its own column; what a merge covers is empty.
+const rowsOf = (html) => pm.htmlToMarkdown(html).split('\n').filter((l, i) => i !== 1).map((l) => l.replace(/^\| | \|$/g, '').split('|').map((c) => c.trim()));
+const MERGED = [
+  ['two rows, first column', '<tr><td>Reg</td><td>Field</td></tr><tr><td rowspan=2>CTRL</td><td>EN</td></tr><tr><td>MODE</td></tr><tr><td>S</td><td>T</td></tr>',
+    [['Reg', 'Field'], ['CTRL', 'EN'], ['', 'MODE'], ['S', 'T']]],
+  ['two rows, last column', '<tr><td>a</td><td rowspan=2>b</td></tr><tr><td>c</td></tr>', [['a', 'b'], ['c', '']]],
+  ['two merges side by side', '<tr><td rowspan=2>a</td><td rowspan=3>b</td><td>c</td></tr><tr><td>d</td></tr><tr><td>e</td><td>f</td></tr>',
+    [['a', 'b', 'c'], ['', '', 'd'], ['e', '', 'f']]],
+  ['a 2 x 2 block', '<tr><td>1</td><td colspan=2 rowspan=2>B</td><td>2</td></tr><tr><td>3</td><td>4</td></tr><tr><td>5</td><td>6</td><td>7</td><td>8</td></tr>',
+    [['1', 'B', '', '2'], ['3', '', '', '4'], ['5', '6', '7', '8']]],
+  ['a two-line header', '<thead><tr><th rowspan=2>Sig</th><th colspan=2>Bits</th></tr><tr><th>hi</th><th>lo</th></tr></thead><tbody><tr><td>x</td><td>1</td><td>0</td></tr></tbody>',
+    [['Sig', 'Bits', ''], ['', 'hi', 'lo'], ['x', '1', '0']]],
+  ['rowspan ends with its group', '<thead><tr><th rowspan=5>A</th><th>B</th></tr></thead><tbody><tr><td rowspan=0>c</td><td>d</td></tr><tr><td>e</td></tr></tbody>',
+    [['A', 'B'], ['c', 'd'], ['', 'e']]],
+  ['a hidden row under the merge', '<tr><td rowspan=3>a</td><td>b</td></tr><tr style="display:none"><td>gone</td></tr><tr><td>c</td></tr>', [['a', 'b'], ['', 'c']]],
+];
+MERGED.forEach(([what, html, want]) => {
+  eq(rowsOf('<table>' + html + '</table>'), want, 'merged cells: ' + what);
+  eq(pm.htmlTableGrid('<style>td{}</style><table>' + html + '</table>', (c) => c.textContent), want, 'the same into cells: ' + what);
+});
+eq(pm.htmlTableGrid('<p>x</p>', String), null, 'no table, no grid');
+
+// --- weight and style as the CSS says (D13) --------------------------------
+const GDOC = '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1">';
+eq(pm.htmlToMarkdown(GDOC + '<h1 dir="ltr"><span style="font-weight:700">Head</span></h1><p dir="ltr"><span style="font-weight:700;font-style:normal;text-decoration:none">bold</span>' +
+  '<span style="font-weight:400"> text </span><span style="font-weight:400;font-style:italic">it</span><span style="font-weight:700;font-style:italic">both</span> ' +
+  '<span style="text-decoration:line-through">old</span></p></b><br class="Apple-interchange-newline">'),
+'# Head\n\n**bold** text *it**both*** ~~old~~', 'Google Docs: the wrapping <b> is not bold, the spans are what they say');
+eq(items(pm.htmlToMarkdown(GDOC + '<p><span>x</span></p><br><ul><li dir="ltr"><p><span>a</span></p></li><ul><li><p><span style="font-weight:700">a1</span></p></li></ul><li><p>b</p></li></ul></b>')),
+  ['x', '-   a', '    -   **a1**', '-   b'], 'Google Docs: a nested list stays nested, an empty line between blocks adds nothing');
+[
+  ['a word taken out of bold', '<p><strong>a <span style="font-weight:normal">plain</span> b</strong></p>', '**a** plain **b**'],
+  ['bold given twice', '<p><strong><span style="font-weight:700">x</span></strong></p>', '**x**'],
+  ['two bold runs side by side', '<p><b>x</b><b>y</b></p>', '**xy**'],
+  ['bold around blocks', '<b><p>one</p><p>two <i>t</i></p></b>', '**one**\n\n**two *t***'],
+  ['bold inside code', '<p>k <code><b>x</b>y</code></p>', 'k `xy`'],
+  ['code inside CSS bold', '<p><span style="font-weight:bold">see <code>x</code></span> y</p>', '**see `x`** y'],
+  ['a link inside CSS bold', '<p><span style="font-weight:bold">see <a href="https://e.x/">it</a></span></p>', '**see [it](https://e.x/)**'],
+  ['a bold paragraph by CSS (Outlook)', '<p style="font-weight:bold">From:</p>', '**From:**'],
+  ['Word\'s mso-bidi-font-weight is not a weight', '<p><b style=\'mso-bidi-font-weight:normal\'>x</b> y</p>', '**x** y'],
+  ['what Chrome writes on a plain copy', '<meta charset=\'utf-8\'><span style="font-weight: 400; font-style: normal; text-decoration-style: initial; display: inline !important;">hello</span>', 'hello'],
+  ['medium weight is not bold', '<p style="font-weight:500">x</p>', 'x'],
+  ['CJK bold beside punctuation', '<p>前面<span style="font-weight:700">「引號」</span>後面</p>', '前面<!-- -->**「引號」**<!-- -->後面'],
+  ['header cells are bold already (Sheets)', '<table><tr><td style="font-weight:bold">N</td></tr><tr><td style="font-weight:bold">v</td></tr></table>', '| N |\n| --- |\n| **v** |'],
+].forEach(([what, html, want]) => eq(pm.htmlToMarkdown(html), want, 'marks: ' + what));
+
+// --- what a cell shows, and what is only a number -----------------------------
+// Excel hides the part of a text that its column is too narrow for (from
+// knowledge, not captured); mso-hide is what a hidden text has.
+const CUT = '<table><tr><td>N</td></tr><tr><td>Quarterly rev<span style=\'display:none\'>enue total</span></td></tr></table>';
+eq(rowsOf(CUT), [['N'], ['Quarterly revenue total']], 'Excel: a text cut by a narrow column is whole');
+eq(pm.htmlTableGrid(CUT, (c) => c.textContent), [['N'], ['Quarterly revenue total']], 'the same into cells');
+eq(rowsOf('<table><tr><td>N</td></tr><tr><td>a<span style=\'display:none;mso-hide:all\'>secret</span></td></tr></table>'), [['N'], ['a']], 'hidden text in a cell stays out');
+eq(pm.htmlToMarkdown('<p>a<span style="display:none">secret</span></p>'), 'a', 'outside a table display:none is hidden');
+const wordCells = (cells) => '<table>' + cells.map((c) => '<tr><td>' + c + '</td><td><p class=MsoNormal>v</p></td></tr>').join('') + '</table>';
+eq(rowsOf(wordCells(['<p>No.</p>', wordItem(1, '1.', ''), wordItem(1, '2.', '')])), [['No.', 'v'], ['1\\.', 'v'], ['2\\.', 'v']].map((r) => [r[0].replace('\\', ''), r[1]]), 'Word: a numbered column keeps its numbers');
+eq(rowsOf(wordCells(['<p>x</p>', wordItem(1, '1.', 'one') + wordItem(1, '2.', 'two'), wordItem(1, 'l', 'dot')])).map((r) => r[0].replace(/\s+/g, ' ')), ['x', '1\\. one 2\\. two', '• dot'], 'Word: a list in a cell is text, its bullet a bullet');
+eq(items(pm.htmlToMarkdown(wordItem(1, '1.', 'a') + wordItem(1, '2.', '') + wordItem(1, '3.', 'c'))), ['1.  a', '2.', '3.  c'], 'Word: a paragraph that is only a number keeps it');
+{
+  let deep = 'x'; for (let i = 0; i < 1000; i++) deep = '<span style="font-weight:700">' + deep + '</span>';
+  const t = process.hrtime.bigint();
+  eq(pm.htmlToMarkdown('<p>' + deep + '</p>'), '**x**', '1000 spans deep');
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  ok(ms < 2000, '1000 spans deep took ' + ms + ' ms (it grew with the cube of the depth)');
 }
 
 console.log('paste-md.test.js: ' + checks + ' checks passed');

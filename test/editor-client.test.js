@@ -1051,15 +1051,15 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
 // means some site got the assignment but not the try/finally).
 {
   const setTrueSites = src.match(/suppressTableFocusout = true;/g) || [];
-  assert.strictEqual(setTrueSites.length, 5,
-    'expected exactly 5 suppressTableFocusout = true sites: tableBurstUndo and tableBurstRedo ' +
-    '(each guarding `tableEl.innerHTML = state`), performRowDrop\'s rebuildTableSections() ' +
+  assert.strictEqual(setTrueSites.length, 4,
+    'expected exactly 4 suppressTableFocusout = true sites: stepTableHistory ' +
+    '(guarding `tableEl.innerHTML = state`), performRowDrop\'s rebuildTableSections() ' +
     'call (Task 6 — a row drop is a pure move, so the thead/tbody rebuild detaches the cell that ' +
     'currently holds focus and Chromium fires a synchronous focusout mid-mutation, exactly the ' +
-    'quirk the other two guard), performColDrop\'s per-row cell-reorder loop (Task 8 — a ' +
+    'quirk the other one guards), performColDrop\'s per-row cell-reorder loop (Task 8 — a ' +
     'column drop appends every row\'s moved cell back via appendChild(), which detaches the ' +
     'currently-focused cell the same way), plus restoreDiscardedBurst\'s table branch (T21 item ' +
-    '1 — putting an Escaped table burst back is the same whole-table innerHTML swap tableBurstUndo ' +
+    '1 — putting an Escaped table burst back is the same whole-table innerHTML swap stepTableHistory ' +
     'does, and it was DRIVEN: activeElement went TD.ed-wys-cell -> BODY with a blur and a focusout ' +
     'fired synchronously inside the assignment, with the burst deliberately still live) — if a new ' +
     'site is ever added, update this count deliberately and audit it for the same guard');
@@ -2709,7 +2709,7 @@ function countInCode(source, needle) {
   // commit replaces `lines`, so typing still sitting in a raw editor expires
   // the offer instead of being outranked by it. It is spent whether or not it
   // held. redo(): the matching Ctrl+Y offer, same order.
-  const undoFn = src.slice(src.indexOf('async function undo() {'), src.indexOf('async function redo() {'));
+  const undoFn = src.slice(src.indexOf('async function undo(held) {'), src.indexOf('async function redo(held) {'));
   const offerAt = undoFn.indexOf('waveUndoOfferValid()');
   const switchAt = undoFn.indexOf('if (!(await switchAwayFrom())) return;');
   assert.ok(offerAt !== -1, 'undo() asks the whole-session offer');
@@ -2719,7 +2719,7 @@ function countInCode(source, needle) {
   assert.ok(undoFn.includes('waveUndoOffer = null;'), 'and the offer is spent by the Ctrl+Z that asks it');
   assert.ok(undoFn.includes("if (done !== 'missing') return;"),
     'a block that can no longer be found falls through to an ordinary undo');
-  const redoAt = src.indexOf('async function redo() {');
+  const redoAt = src.indexOf('async function redo(held) {');
   const redoFn = src.slice(redoAt, src.indexOf('\n  }\n', redoAt));
   const redoOfferAt = redoFn.indexOf('waveRedoOfferValid()');
   const redoSwitchAt = redoFn.indexOf('if (!(await switchAwayFrom())) return;');

@@ -44,7 +44,15 @@ npm install -g @helping-ai-workflow/md2doc
 或用 nvm：`nvm install 22 && nvm alias default 22`，再重新執行上面的 `npm install -g`。
 在舊版 Node.js 上執行 `md2doc` 會直接印出這段說明並結束。**Windows 免安裝版不受影響**：它自帶 Node.js。
 
-第一次安裝會下載 Chromium（約 170 MB），轉檔時畫 Mermaid 圖、轉 PDF、畫 `.drawio`、`.vsdx` 圖會用到。
+第一次安裝會下載 Chromium（兩個檔案，解開後約 700 MB），轉檔時畫 Mermaid 圖、轉 PDF、畫 `.drawio`、`.vsdx` 圖會用到。
+**npm 12 以上**預設不執行套件的安裝腳本，Chromium 不會下載，改用這一行安裝：
+
+```bash
+npm install -g --allow-scripts=@helping-ai-workflow/md2doc,puppeteer @helping-ai-workflow/md2doc
+```
+
+（`npm -v` 看版本；已經裝好、只缺 Chromium 時不用重裝，見下方[常見問題](#轉-pdf-時出現-pdf-export-needs-a-browser-and-none-could-be-started)。）
+
 還沒有 Node.js，或安裝時出現 `EACCES`，見下方[常見問題](#安裝時出現-eacces-permission-denied)。
 
 **2. 轉檔**
@@ -375,6 +383,7 @@ WaveDrom 不需要 Chromium，只有寫法 md2doc 讀不懂時才改在瀏覽器
 一段只有一張圖、而且圖有標題（`![方塊圖](block.png "圖 1：頂層方塊圖")`）時，標題就是圖說，顯示在圖下方。
 表格正上方以「表 N：」（或 `Table N:`）開頭的一段是表名，圖片或圖表正下方以「圖 N：」（或 `Figure N:`）開頭的一段是圖說，
 兩者都以小字顯示，圖說置中、表名對齊表格左緣；PDF 裡說明一定和它的圖或表在同一頁。
+比紙寬的表格在 PDF 與列印時會換行，還放不下才縮小；太長的程式碼行會換行。
 `<details><summary>…</summary>…</details>` 折疊區塊在 PDF 與列印時一律展開。
 
 行內公式寫 `$…$`。`$` 外側要接空格、行首行尾、標點，或中日韓文字與全形標點，所以 `寬度$W$為`、`$x$的值` 不用加空格也是公式；
@@ -421,9 +430,10 @@ date: 2026-12-16
 | `--new <file.md>` | 用設計規格書範本建一個新檔（修訂紀錄、概述、名詞定義、介面訊號、功能描述、時序、暫存器、驗證計畫、待決事項，日期填今天），接著用編輯模式打開；檔案已存在時拒絕，不會覆蓋 |
 | `--bake-svg` | 圖表平常就在轉檔時畫好，用不到這個參數。只有某張圖退回在瀏覽器裡畫時（見[圖表與公式怎麼寫](#圖表與公式怎麼寫)），用 Chromium 把它也畫成 SVG，輸出不帶任何圖表 JavaScript；只對 HTML 有效，需要 Chromium |
 | `--lang <tag>` | 指定 `<html lang>`；不指定時依內容自動判斷（`zh-Hant`、`ja`、`ko`、`en`） |
-| `--quiet` | 不印進度 |
+| `--quiet` | 不印進度（警告與錯誤照樣印） |
+| `--no-open` | 轉完不打開；加在 `--edit` 時只印出網址 |
 
-`md2doc *.md --out ./build/` 一次轉整個資料夾。完整說明：`md2doc --help`。
+`md2doc *.md --out ./build/` 一次轉整個資料夾。兩個檔案同名（`a/spec.md` 和 `b/spec.md`）會寫到同一個輸出檔時，md2doc 不轉檔並說明原因，請分開轉到不同資料夾。完整說明：`md2doc --help`。
 
 ---
 
@@ -465,8 +475,9 @@ Markdown 裡的 HTML 會原樣放進轉出的 HTML（這是 Markdown 的規則�
 
 ### 轉 PDF 時出現 `PDF export needs a browser and none could be started`
 
-PDF 要用 Chromium（或 Chrome、Edge）來印。裝 Google Chrome 或 Chromium，再把環境變數 `PUPPETEER_EXECUTABLE_PATH` 設成它的執行檔；
-或執行 `npx puppeteer browsers install chrome`。Windows 可以直接指向內建的 Edge（`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`）；
+PDF 要用 Chromium（或 Chrome、Edge）來印；draw.io 與 Visio 圖也是。用 npm 12 以上安裝時，常見的原因是安裝腳本被擋下、Chromium 沒有下載。
+執行錯誤訊息裡的那一行 `npx puppeteer browsers install chrome@<版本>`（版本號要照訊息寫的，別的版本 md2doc 不會用），
+或把環境變數 `PUPPETEER_EXECUTABLE_PATH` 設成電腦上已有的 Chrome 或 Chromium 執行檔。Windows 可以直接指向內建的 Edge（`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`）；
 Windows 免安裝版會自己找 Edge，不用設定。
 
 md2doc 啟動 Chromium（PDF、Mermaid、draw.io）時開著 Chromium 的沙箱。以 root 執行，或 Linux 不允許沙箱（Ubuntu 23.10 以後的預設、許多容器）時，
@@ -490,12 +501,13 @@ md2doc 啟動 Chromium（PDF、Mermaid、draw.io）時開著 Chromium 的沙箱�
 | `lib/md2doc.js` | 轉檔主程式（閱讀頁的 HTML、CSS、JavaScript 都在這裡） |
 | `lib/editor/` | `--edit` 的本機伺服器與編輯器 |
 | `lib/theme/` | 深色模式的配色表與切換 |
+| `windows/` | Windows 免安裝版的啟動程式與打包（不在 npm 套件裡） |
 | `vendor/drawio/` | 內附的 draw.io viewer 與 Visio 匯入程式（Apache-2.0） |
 | `test/` | 測試 |
 
 ```bash
 npm test                 # 轉檔與編輯器的測試
-npm run test:parallel    # 同一批測試，兩個長的編輯器套件各開一個行程並行
+npm run test:parallel    # 同一批測試，兩個長的編輯器套件各拆成 3 份並行
 npm run test:browser     # 在 Chromium 與 WebKit 實際點過閱讀頁和編輯頁
                          # （第一次先跑 npx playwright install chromium webkit）
                          # 點擊檢查預設每個 CPU 核心一個行程並行，最多 4 個（MD2DOC_WORKERS 可改）
