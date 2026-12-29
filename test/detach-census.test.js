@@ -34,7 +34,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8')
+// client.js 與從它搬出去的 lib/editor/page/ 各檔：站點跟著功能搬家，表照樣查得到。
+const SRC = require('./tools/client-source.js').clientSource()
   .split('\n');
 
 // { fn, needle, disposition, why }
