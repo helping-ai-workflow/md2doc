@@ -671,6 +671,15 @@ check('desktop: search — Enter, step, pick a result, clear', DESKTOP, async (p
   const after = await page.evaluate(() => ({ value: document.getElementById('doc-search-input').value, hidden: document.getElementById('search-results').hidden, matches: document.querySelectorAll('.toc a.is-match').length, marks: document.querySelectorAll('mark.search-hit').length }));
   assert.deepStrictEqual(after, { value: '', hidden: true, matches: 0, marks: 0 });
 });
+check('desktop: each heading link names its section', DESKTOP, async (page) => {
+  const rows = await page.evaluate(() => [...document.querySelectorAll('main .heading-anchor')].map((a) => {
+    const h = a.parentElement.cloneNode(true);
+    h.querySelectorAll('.heading-anchor, button').forEach((x) => x.remove());
+    return [a.getAttribute('aria-label'), '連到「' + h.textContent.trim() + '」'];
+  }));
+  assert.ok(rows.length > 5, 'guard: the fixture has headings');
+  for (const [got, want] of rows) assert.strictEqual(got, want);
+});
 check('desktop: Tab through the sidebar — every control shows a full blue ring', DESKTOP, async (page) => {
   await page.focus('#doc-search-input');
   let r = await focusRing(page);

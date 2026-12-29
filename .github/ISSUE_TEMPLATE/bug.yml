@@ -1,0 +1,54 @@
+name: 回報問題
+description: 畫面不對、轉檔失敗、存檔不正確，或結果和說明不一樣
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        這裡是公開的。貼上內容前，請先拿掉公司文件、帳號名稱與電腦上的路徑。
+        安全問題請改用[不公開回報](https://github.com/helping-ai-workflow/md2doc/security/advisories/new)。
+  - type: textarea
+    id: what
+    attributes:
+      label: 發生什麼事
+      description: 你做了什麼、看到什麼、原本以為會怎樣。有截圖可以直接拖進來。
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: 能重現的 Markdown
+      description: 越短越好，幾行就夠。和文件內容無關時可以留空。
+      render: markdown
+  - type: dropdown
+    id: where
+    attributes:
+      label: 在哪裡發生
+      options:
+        - 產生的 HTML（閱讀頁）
+        - PDF 或列印
+        - 編輯頁（--edit）
+        - Windows 免安裝版（雙擊、右鍵選單、更新）
+        - 命令列
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: md2doc 版本
+      description: 執行 `md2doc --version`；編輯頁的鍵盤快捷鍵（⌨）視窗底部也有。
+      placeholder: 例如 3.44.1
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 作業系統與瀏覽器
+      placeholder: 例如 Windows 11、Chrome 143
+  - type: textarea
+    id: log
+    attributes:
+      label: 錯誤訊息
+      description: 終端機或對話框上的文字，原樣貼上。
+      render: text

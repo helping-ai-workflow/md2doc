@@ -485,7 +485,7 @@ console.log('Task 9 — inference guardrails OK');
     const tpl = specTemplate('2026-12-16');
     // The approved content: the bold-key metadata (not front matter), the
     // nine sections in order, the two diagrams as real fences.
-    assert.ok(tpl.startsWith('# <模組名稱>設計規格書\n\n**版本:** 0.1\n**作者:** <姓名>\n**狀態:** 草稿\n**日期:** 2026-12-16\n'),
+    assert.ok(tpl.startsWith('# <模組名稱>設計規格書\n\n**版本:** 0.1\\\n**作者:** <姓名>\\\n**狀態:** 草稿\\\n**日期:** 2026-12-16\n'),
         'template head');
     assert.ok(!tpl.startsWith('---'), 'metadata are bold-key lines, not front matter');
     const heads = tpl.split('\n').filter((l) => /^#{2,3} /.test(l));
@@ -518,14 +518,15 @@ console.log('Task 9 — inference guardrails OK');
     assert.ok(/class="wavedrom[^"]*"[^>]*>\s*<svg|<svg[^>]*id="svgcontent_0/.test(html) || /WaveDrom_Display_0/.test(html), 'wavedrom drawn');
     assert.ok(!/data-md2doc-diagram-engine="wavedrom"/.test(html), 'no wavedrom engine left to draw it in the browser');
     assert.ok(!/data-md2doc-diagram-engine="mermaid"/.test(html), 'mermaid drawn at render time (no engine shipped)');
-    assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd>/, 'the metadata grid');
+    assert.match(html, /<dl class="doc-meta"><dt>版本<\/dt><dd>0\.1<\/dd><dt>作者<\/dt><dd>&lt;姓名&gt;<\/dd><dt>狀態<\/dt><dd>草稿<\/dd><dt>日期<\/dt><dd>[\d-]+<\/dd><\/dl>/,
+        'the metadata grid, one row per line');
     console.log('v3.28.0 --new: template content, refusals and render OK');
 
     // --new writes the file and serves it in the editor like --edit.
     const fresh = path.join(dir, 'fresh.md');
     const { spawn } = require('child_process');
     const http = require('http');
-    const child = spawn(process.execPath, [BIN, '--new', fresh, '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [BIN, '--new=' + fresh, '--port=0', '--no-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (c) => { out += c; });
     const deadline = Date.now() + 20000;
@@ -538,6 +539,8 @@ console.log('Task 9 — inference guardrails OK');
         }
         try {
             assert.ok(url, '--new printed an edit URL: ' + out);
+            while (!/Ctrl\+C/.test(out) && Date.now() < deadline) await new Promise((res) => setTimeout(res, 50));
+            assert.match(out, /\/edit\/0\?t=[0-9a-f]+\nmd2doc: editing in the browser; press Ctrl\+C here to stop\.\n/, 'and, after it, how to stop');
             assert.strictEqual(fs.readFileSync(fresh, 'utf8').split('\n')[0], '# <模組名稱>設計規格書', 'the template was written');
             const body = await new Promise((resolve, reject) => {
                 const u = new URL(url);
@@ -546,6 +549,9 @@ console.log('Task 9 — inference guardrails OK');
             });
             assert.ok(body.includes('window.__ED__'), 'the edit page is served');
             assert.ok(body.includes('設計規格書'), 'for the new file');
+            const meta = /<p[^>]*>(<strong>版本:[\s\S]*?)<\/p>/.exec(body);
+            assert.deepStrictEqual(meta && meta[1].split(/<br[^>]*>/).map((l) => l.replace(/<[^>]+>/g, '').trim().replace(/ .*/, '')),
+                ['版本:', '作者:', '狀態:', '日期:'], 'the edit page shows one metadata line per line');
             console.log('v3.28.0 --new: opens the editor on the new file OK');
         } finally {
             child.kill('SIGTERM');
@@ -608,10 +614,24 @@ console.log('Task 9 — inference guardrails OK');
         bad(['one.md', '--out', 'none/x.html'], 1, /^error: cannot write none\/x\.html: its folder does not exist/);
         bad(['one.md', '--out', 'none/x.pdf'], 1, /^error: cannot write none\/x\.pdf: its folder does not exist/);
         bad(['one.md', '--out', 'page.html/'], 1, /^error: cannot create the folder page\.html\/: part of that path is a file/);
-        bad(['one.md', '--out=o/'], 2, /unknown flag --out=o\/; write it as --out o\//);
+        bad(['one.md', '--out='], 2, /--out requires a value/);
+        bad(['--edit', 'one.md', '--port=x'], 2, /--port must be/);
+        bad(['one.md', '--html=1'], 2, /unknown flag --html=1/);
         bad(['--edit', 'one.md', '--port', '70000'], 2, /up to 65535/);
         bad(['x*.md'], 1, /^error: no file matches x\*\.md/);
         // cmd.exe passes a wildcard on as written; .markdown is a Markdown name too.
+        const eq = run(['one.md', '--out=eq=1/x.html', '--lang=ja'], { cwd: (fs.mkdirSync(p('eq=1')), dir) });
+        assert.strictEqual(eq.status, 0, eq.stderr);
+        assert.ok(fs.readFileSync(p('eq=1', 'x.html'), 'utf8').includes('<html lang="ja"'), '--out=x and --lang=x are read, up to the first = only');
+        // The shell leaves the ~ of --out=~/x alone, so a folder named ~ was made.
+        const home = { cwd: dir, env: Object.assign({}, process.env, { HOME: p('home'), USERPROFILE: p('home') }) };
+        fs.mkdirSync(p('home'));
+        const tilde = run(['one.md', '--out=~/build/'], home);
+        assert.strictEqual(tilde.status, 0, tilde.stderr);
+        assert.ok(fs.existsSync(p('home', 'build', 'one.html')) && !fs.existsSync(p('~')), '--out=~/ is the home folder');
+        fs.writeFileSync(p('home', 'old.md'), '# Old\n');
+        assert.match(run(['--new=~/old.md'], home).stderr, /old\.md/, '--new=~/ too');
+        assert.ok(!fs.existsSync(p('~')), 'no folder named ~');
         const r = run(['*.m*', '--out', 'w/'], { cwd: dir });
         assert.strictEqual(r.status, 0, r.stderr);
         assert.deepStrictEqual(fs.readdirSync(p('w')).sort(), ['one.html', 'two.html']);

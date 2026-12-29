@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { replaceLines, insertLines, shiftBlocks, UndoStack } =
+const { replaceLines, insertLines, shiftBlocks, UndoStack, followSpan } =
   require('../lib/editor/lineops.js');
 // The wave editor's own discard predicate, for the agreement sweep at the end
 // of this file: a wave session is the one path in the product that replaces the
@@ -671,6 +671,38 @@ assert.strictEqual(st.dirtyDepth, -1, 'undo past save point re-dirties');
     coarse.settledUnder + ', shortest: ' + coarse.under);
   assert.strictEqual(coarse.under, 'send > edit > send > undo > replyLIFO > replyFIFO',
     'and it needs two sends with nothing between them but the edit. Got ' + coarse.under);
+}
+
+// Where a span is after the edits made since it was seen.
+{
+  const op = (startLine, endLine, after) => ({ startLine, endLine, before: [], after });
+  assert.deepStrictEqual(followSpan([], 5, 6), { startLine: 5, endLine: 6 });
+  assert.deepStrictEqual(followSpan([op(2, 2, ['a', 'b', 'c'])], 5, 6), { startLine: 7, endLine: 8 }, 'an edit above moves it');
+  assert.deepStrictEqual(followSpan([op(5, 4, ['new', ''])], 5, 6), { startLine: 7, endLine: 8 }, 'lines put right above it move it');
+  assert.deepStrictEqual(followSpan([op(7, 6, ['', 'new'])], 5, 6), { startLine: 5, endLine: 6 }, 'right below it do not');
+  assert.deepStrictEqual(followSpan([op(1, 3, []), op(4, 9, ['x'])], 5, 6), { startLine: 2, endLine: 3 }, 'each edit is read where the ones before left it');
+  for (const hit of [op(5, 5, ['x']), op(4, 5, ['x']), op(6, 8, ['x']), op(1, 9, []), op(6, 5, ['x'])]) {
+    assert.strictEqual(followSpan([hit], 5, 6), null, 'one that wrote into it: not known');
+  }
+  const stack = new UndoStack();
+  const edit = (lines, startLine, endLine, after) => {
+    stack.push({ startLine, endLine, before: lines.slice(startLine - 1, endLine), after });
+    return replaceLines(lines, startLine, endLine, after).lines;
+  };
+  const l0 = ['a', '', 'b'];
+  const isL = (want) => (l) => l.join('\n') === want.join('\n');
+  const m0 = stack.markOf(l0, isL(l0));
+  const l1 = edit(l0, 1, 1, ['a1', 'a2']);
+  const l2 = edit(l1, 4, 4, ['b', '', 'c']);
+  assert.strictEqual(stack.since(m0).length, 2);
+  assert.strictEqual(stack.since(stack.markOf(l2, isL(l1))).length, 1, 'the screen one edit behind');
+  assert.strictEqual(stack.markOf(l2, isL(['other'])), null, 'a document the history does not lead through');
+  const m2 = stack.markOf(l2, isL(l2));
+  const back = stack.undo(l2).lines;
+  assert.strictEqual(stack.since(m2), null, 'undone below the mark');
+  edit(back, 4, 4, ['B']);
+  assert.strictEqual(stack.since(m2), null, 'and regrown to the same depth');
+  assert.strictEqual(stack.since(m0).length, 2, 'an earlier mark still stands');
 }
 
 console.log('lineops.test.js OK');
