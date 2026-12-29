@@ -36,7 +36,8 @@ the browser test, which compares the draft with what Ctrl+S writes, byte for byt
 **Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work. Never applied by itself. The
 restored draft stays on disk until its text is saved (`saved()`) or it is discarded: undone, the page is clean and closes without a
 question, so the draft is on offer again (`followRestore()`), and a redo takes it again. Whether it is in the page's text is asked of
-the undo stack (`stack.has(op)`), never remembered. Meanwhile the page's own draft names it (`from`): `list` offers only the later
+the undo stack (`standing()`), never remembered: with two drafts restored one over the other, the newest restore that still
+stands decides, and the other draft is on offer. Meanwhile the page's own draft names it (`from`): `list` offers only the later
 one, and `removeAll()` removes both.
 
 **The file changed since the draft began** (`changedOnDisk`, by content hash): `read` compares again at the moment of the restore,
@@ -50,7 +51,8 @@ rule; not tested.
 
 **Not kept.** A waveform gesture the source cannot express (`waveUnwrittenEdit`); typing in a block holding markup the page cannot
 write back (a save drops it too); an empty line an Enter opened; a picture still uploading; a file renamed or moved since. The last
-0.8 to 3 s of typing before a kill.
+0.8 to 3 s of typing before a kill. A symbolic link pointed at another document while md2doc has it open: the drafts stay under the
+document it was started on.
 
 **Measured** (2026-12-29, 4-core cloud container, Chromium, a generated 3,453-block / 692 KB document, 180 keys in rounds of 60,
 drafts off and on in turn): key to painted frame, median 25.0 / 24.4 ms and 95th percentile 32.9 / 30.1 ms in a paragraph, 28.1

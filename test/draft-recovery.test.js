@@ -471,6 +471,72 @@ check('a conflict answered with 仍要覆寫 writes the restored draft', reopene
   assert.strictEqual(res.status(), 200);
   assert.strictEqual(read(t), text);
 }));
+check('two drafts restored one over the other: each undo and redo has its own base', async (engine, browser) => {
+  const t = temp();
+  const srv = await boot(t);
+  try {
+    for (const typed of ['first draft', 'second draft']) {
+      const page = await open(browser, srv.urlFor(t.file));
+      await SURFACES['a paragraph'].open(page);
+      await page.keyboard.type(typed);
+      await draftSettled(page);
+      await page.context().close();
+    }
+    change(t);
+    const page = await open(browser, srv.urlFor(t.file));
+    const [second, first] = await offered(page, 2);
+    const has = (typed) => until(() => textNow(page), (x) => x.includes(typed)).then((x) => assert.ok(x.includes(typed), x));
+    const ids = async () => (await offers(page)).map((o) => o.id);
+    assert.strictEqual(await restore(page, first.id), true);
+    assert.strictEqual(await restore(page, second.id), true);
+    await has('second draft');
+    assert.deepStrictEqual(await until(ids, (x) => x.length === 1), [first.id], 'the one that is not on the page is on offer');
+    await page.keyboard.press('Control+z');
+    await has('first draft');
+    assert.deepStrictEqual(await until(ids, (x) => x[0] === second.id), [second.id]);
+    const own = () => draftFiles(t).map((n) => JSON.parse(fs.readFileSync(path.join(t.drafts, n), 'utf8'))).find((d) => d.id !== first.id && d.id !== second.id);
+    const kept = await until(own, (d) => d && d.text.includes('first draft'));
+    assert.deepStrictEqual([kept.from, kept.baseMtimeMs], [first.id, first.baseMtimeMs], 'its own draft says what it began from');
+    assert.strictEqual(await save(page), 409, 'back to the first');
+    assert.strictEqual(read(t), THEIRS);
+    await page.keyboard.press('Control+y');
+    await has('second draft');
+    assert.strictEqual(await save(page), 409, 'the second again');
+    assert.strictEqual(read(t), THEIRS);
+    await page.getByText('仍要覆寫').last().click();
+    await page.getByText('再按一次確認覆寫').click();
+    await until(() => read(t), (x) => x.includes('second draft'));
+    assert.ok(read(t).includes('second draft'), 'written when told to');
+    await SURFACES['a heading'].open(page);
+    await page.keyboard.type(' new');
+    assert.strictEqual(await save(page), 200, 'and then saved as any document is');
+    const mine = read(t);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await has('first draft');
+    assert.strictEqual(await save(page), 409, 'the first was never in the file');
+    assert.strictEqual(read(t), mine);
+    assert.deepStrictEqual(page.errs, []);
+    await page.context().close();
+  } finally { srv.close(); }
+});
+check('a draft that says what the page says already is not a step of its own', reopened(() => {}, async (page, t, offer, text) => {
+  const [name] = draftFiles(t);
+  const rec = JSON.parse(fs.readFileSync(path.join(t.drafts, name), 'utf8'));
+  const twin = '0123456789abcdef01234567';
+  fs.writeFileSync(path.join(t.drafts, name.replace(rec.id, twin)), JSON.stringify({ ...rec, id: twin }));
+  await page.reload({ waitUntil: 'load' });
+  await offered(page, 2);
+  assert.strictEqual(await restore(page, offer.id), true);
+  assert.strictEqual(await restore(page, twin), true);
+  assert.deepStrictEqual(await offers(page), []);
+  await draftSettled(page);
+  const own = draftFiles(t).map((n) => JSON.parse(fs.readFileSync(path.join(t.drafts, n), 'utf8'))).find((d) => d.from);
+  assert.strictEqual(own && own.from, offer.id, 'the page is still the first one restored');
+  await page.keyboard.press('Control+z');
+  assert.strictEqual(await clean(page), true, 'one undo');
+  assert.strictEqual((await offered(page, 2)).length, 2, 'both on offer again');
+}));
 check('edited and saved with the offer open, then restored: the save is a conflict', reopened(() => {}, async (page, t, offer, text) => {
   await SURFACES['a heading'].open(page);
   await page.keyboard.type(' new');
