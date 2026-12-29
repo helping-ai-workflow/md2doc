@@ -11754,6 +11754,7 @@ check('v3173 B3: a second Enter after the failed one: two Enters, two empty line
   await page.keyboard.type('X');
   await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.waitForFunction(() => !document.querySelector('[data-ed-transient]'), null, { timeout: 5000 }).catch(() => {});
   assert.deepStrictEqual({ list: await blockList(page), caret: await caretNow(page) },
     { list: ['heading:D', 'paragraph:Alpha.X', 'paragraph:', 'paragraph:', 'paragraph:Omega.'], caret: { text: '', offset: 0, transient: false } });
   await page.keyboard.type('x');

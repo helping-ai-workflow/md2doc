@@ -22,6 +22,7 @@ function req(port, method, p, body, opts = {}) {
       { host: '127.0.0.1', port, method, path: p, headers },
       (res) => {
         let buf = '';
+        res.setEncoding('utf8'); // a character cut in two by a chunk's end stays whole
         res.on('data', (c) => (buf += c));
         res.on('end', () => resolve({ status: res.statusCode, body: buf, headers: res.headers }));
       });
