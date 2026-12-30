@@ -26,7 +26,7 @@ const { createEditorServer } = require('../lib/editor/server.js');
 const listRandom = require('./tools/list-random.js');
 const { createDraftStore } = require('../lib/editor/draft-store.js');
 
-const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('./tools/frozen-client.js');
 const BIN = path.join(__dirname, '..', 'bin', 'md2doc.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const only = process.argv[2] || '';
@@ -39,6 +39,7 @@ GIF.writeUInt16LE(160, 6); GIF.writeUInt16LE(100, 8);
 const DOC = [
   '---', 'status: draft', 'owner: MAC', '---', '',
   '# Title', '', 'First paragraph with **bold** text.', '',
+  'Pic ![p](p.png) and H~2~O tail.', '',
   '- one', '- two', '  - deep', '', '  Under two.', '', '- three', '',
   '1. first', '2. second', '',
   '| Signal | Width |', '|---|---|', '| clk | 1 |', '| rst | 2 |', '',
@@ -113,6 +114,7 @@ async function rawBox(page, text) {
 }
 const SURFACES = {
   'a paragraph': { open: clickEnd('.content p', 'First paragraph') },
+  'a line with a picture': { open: clickEnd('.content p', 'tail.') },
   'a table cell': { open: clickEnd('.content td', 'clk') },
   'a code block': { open: async (page) => {
     await page.locator('.content pre').filter({ hasText: 'let a' }).click();
@@ -151,10 +153,10 @@ const SURFACES = {
   'the alternative text of a picture': { typed: 'zq7', open: async (page) => {
     // The toolbar hides on a scroll, so the scroll comes first.
     await page.evaluate(() => new Promise((r) => {
-      document.querySelector('.content img').scrollIntoView({ block: 'center' });
+      document.querySelector('.content img[alt="old"]').scrollIntoView({ block: 'center' });
       requestAnimationFrame(() => requestAnimationFrame(r));
     }));
-    await page.locator('.content img').hover();
+    await page.locator('.content img[alt="old"]').hover();
     await page.locator('.ed-imgtb-btn', { hasText: '替代文字' }).click();
     await page.waitForSelector('.ed-imgtb-input');
   }, commit: 'Enter' },
@@ -437,7 +439,8 @@ check('a restored draft is unsaved work, one undo from the file', reopened(() =>
   await page.keyboard.press('Control+z');
   const back = await until(() => page.evaluate(() => window.__md2docDrafts.textNow()), (x) => x === DOC);
   assert.strictEqual(back, DOC);
-  assert.strictEqual(await page.evaluate(() => document.title.startsWith('● ')), false);
+  // The text goes back at once, the title when the page has been drawn.
+  assert.strictEqual(await until(() => page.evaluate(() => document.title.startsWith('● ')), (x) => x === false), false);
 }));
 check('discarding removes the draft and leaves the file', reopened(() => {}, async (page, t, offer) => {
   await page.evaluate((id) => window.__md2docDrafts.discard(id), offer.id);
@@ -707,6 +710,89 @@ for (const [what, sel, text, html, want] of [
     assert.strictEqual(read(t), draft);
   }));
 }
+// The same in a paragraph not written yet, below an item (its text is judged, not how the engine drew it).
+for (const [what, before, after] of [
+  ['the last item', '- one\n- two\n\n  Under.\n', '\nEnd.\n'],
+  ['an item with one below it', '- one\n\n  Under.\n', '\n- two\n\nEnd.\n'],
+  ['a nested item', '1. one\n   - kid\n\n     Under.\n', '2. two\n\nEnd.\n'],
+]) {
+  for (const [how, html] of [['a code look', LOOK], ['an un-bold', BOLD]]) {
+    check('the draft is the save: ' + how + ' in a new paragraph under ' + what, random(0, before + after, async (page, t) => {
+      await clickEnd('.content p', 'Under.')(page);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-ed-transient][data-list-para]');
+      await quiet(page);
+      await page.evaluate((h) => { document.activeElement.innerHTML = h; }, html);
+      const draft = await textNow(page);
+      assert.ok(/zq7/.test(draft), draft);
+      await sameAsSaved(page, t, what);
+      assert.strictEqual(read(t), draft);
+    }));
+  }
+}
+// Blocks left while the server draws nothing: all of them are in the draft (page/held-writes.js).
+check('the draft is the save: blocks whose write could not be drawn', random(0, 'Alpha\n\n- one\n- two\n\n| h |\n|---|\n| cell |\n\nEnd\n', async (page, t) => {
+  await page.route('**/api/render', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+  for (const text of ['two', 'Alpha', 'cell', 'one', 'End']) {
+    await page.locator('.ed-wys-armed, .ed-wys-cell').filter({ hasText: text }).last().click();
+    await quiet(page);
+    await page.keyboard.press('End');
+    await page.keyboard.type('7');
+  }
+  const want = 'Alpha7\n\n- one7\n- two7\n\n| h |\n|---|\n| cell7 |\n\nEnd7\n';
+  assert.strictEqual(await textNow(page), want);
+  await page.unroute('**/api/render');
+  await sameAsSaved(page, t, 'held');
+  assert.strictEqual(read(t), want);
+}));
+// Blocks held on both sides of the one typed in, with fewer lines than before.
+const TALL = '# Head\n\n' + 'Filler.\n\n'.repeat(6);
+for (const order of [['Alpha', 'End', 'cell'], ['End', 'Alpha', 'two', 'cell'], ['one', 'End', 'Alpha', 'two']]) {
+  check('the draft is the save: ' + order.join(', ') + ' held, Alpha emptied', random(0, TALL + 'Alpha\n\n- one\n- two\n\n| h |\n|---|\n| cell |\n\nEnd\n', async (page, t) => {
+    await page.route('**/api/render', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+    let want = TALL + '\n- one\n- two\n\n| h |\n|---|\n| cell |\n\nEnd\n';
+    for (const text of order) {
+      await page.locator('.ed-wys-armed, .ed-wys-cell').filter({ hasText: text }).last().click();
+      await quiet(page);
+      if (text === 'Alpha') { await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); continue; }
+      await page.keyboard.press('End');
+      await page.keyboard.type('7');
+      want = want.replace(text, text + '7');
+    }
+    const draft = await textNow(page);
+    await page.unroute('**/api/render');
+    await sameAsSaved(page, t, 'held');
+    assert.strictEqual(read(t), draft);
+    assert.strictEqual(draft, want);
+  }));
+}
+// A real composition: what is being composed is typed text to a draft, wherever it is typed.
+for (const [what, sel, text, want] of [
+  ['a paragraph', '.content p', 'Para _it_ en', 'Para _it_ en你好x'], ['an item', '.ed-li-text', 'item', '- item你好x'],
+  ['a heading', 'h1', 'Head', '# Head你好x'], ['a quote', '.ed-quote-body', 'Quote', '> Quote你好x'], ['a cell', 'td', 'cell', '| cell你好x |'],
+]) {
+  check('the draft is the save: an input method composing in ' + what, async (engine, browser) => {
+    if (engine !== 'chromium') return;
+    await random(0, '# Head\n\nPara _it_ en\n\n- item\n\n> Quote\n\n| h |\n|---|\n| cell |\n\nEnd\n', async (page, t) => {
+      await page.locator(sel).filter({ hasText: text.split(' ')[0] }).first().click();
+      await quiet(page);
+      await page.keyboard.press('End');
+      const cdp = await page.context().newCDPSession(page);
+      for (const part of ['ㄋ', 'ㄋㄧ', '你']) await cdp.send('Input.imeSetComposition', { text: part, selectionStart: part.length, selectionEnd: part.length });
+      const composing = await textNow(page);
+      assert.strictEqual(composing, read(t).replace(text, text + '你'), 'while it is open');
+      assert.strictEqual(await page.evaluate(() => document.activeElement.textContent.includes('你')), true, 'reading it did not end it');
+      await cdp.send('Input.insertText', { text: '你好' });
+      await page.keyboard.type('x');
+      await draftSettled(page);
+      const [file] = draftFiles(t);
+      const draft = await textNow(page);
+      assert.ok(file && draft.includes(want), draft);
+      await sameAsSaved(page, t, what);
+      assert.strictEqual(read(t), draft);
+    })(engine, browser);
+  });
+}
 // Lines of a list that no item owns, and an emptied paragraph between two lists.
 for (const [what, md, text, keys] of [
   ['an item of a list with a definition no item owns', '- a\n  - b\n\n  [d]: http://x.y/d\n\n- c\n\nSee [d].\n', 'c', ['End', 'x']],
@@ -942,6 +1028,21 @@ check('the bar: 捨棄 with the server not answering says that, not that an edit
   assert.deepStrictEqual(await until(() => card(page), Boolean), ['error', '編輯伺服器已停止，變更尚未儲存。']);
   assert.strictEqual(draftFiles(t).length, 1);
   assert.strictEqual(await page.locator('.ed-draft-go').isEnabled(), true);
+}));
+check('the bar: 捨棄 that the server refuses says why, and keeps the draft and the bar', reopened(() => {}, async (page, t) => {
+  await barThere(page);
+  const refuse = async (json, want) => {
+    await page.unroute('**/api/draft/discard');
+    await page.route('**/api/draft/discard', (route) => route.fulfill({ status: 507, json }));
+    await wait(MEANT);
+    await press(page, '再按一次確認捨棄');   // still asked after a refusal: one press tries again
+    assert.deepStrictEqual(await until(async () => { const c = await card(page); return c && c[1] === want ? c : null; }, Boolean).catch(() => card(page)), ['error', want]);
+    assert.strictEqual(draftFiles(t).length, 1);
+    assert.strictEqual(await page.locator('.ed-draft-go').isEnabled(), true);
+  };
+  await press(page, '捨棄');
+  await refuse({ error: 'draft-failed', code: 'EACCES', reason: '沒有權限刪除 ~/.md2doc/drafts 裡的檔案' }, '無法捨棄：沒有權限刪除 ~/.md2doc/drafts 裡的檔案。');
+  await refuse({ error: 'unknown file' }, '無法捨棄：編輯伺服器回報錯誤（unknown file）。');
 }));
 check('the bar leaves the focus in the document, and the page where it was', reopened(() => {}, async (page) => {
   const at = () => page.evaluate(() => {

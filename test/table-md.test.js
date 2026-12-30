@@ -489,13 +489,13 @@ f1Row('F1-5c column moved', () => {
   assert.deepStrictEqual(unsupported, []);
   assertTableRoundTrips(md, { header: ['b', 'a'], rows: [['y [2]', 'x [1]'], ['W', 'z']] }, 'column moved');
 });
-// Reuse never hides an unsupported cell: a SUB in an untouched-looking cell
+// Reuse never hides an unsupported cell: a KBD in an untouched-looking cell
 // still reports, so the table falls back to raw-edit as before.
 f1Row('F1 unsupported still reported', () => {
-  const orig = L('| a | b |', '|---|---|', '| H~2~O | k |');
+  const orig = L('| a | b |', '|---|---|', '| H<kbd>2</kbd>O | k |');
   const res = serializeTable(table(tr(th({}, 'a'), th({}, 'b')),
-    [tr(td({}, 'H', el('sub', {}, '2'), 'O'), td({}, 'K'))]), orig);
-  assert.deepStrictEqual(res.unsupported, ['SUB']);
+    [tr(td({}, 'H', el('kbd', {}, '2'), 'O'), td({}, 'K'))]), orig);
+  assert.deepStrictEqual(res.unsupported, ['KBD']);
 });
 // An HTML comment in an untouched cell (paperwork's hwe1 tables carry
 // `<!-- [[source, Cl.x]] -->` citation anchors) is invisible, so the DOM walk

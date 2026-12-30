@@ -5,13 +5,13 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
-const { CLIENT_ONLY, PAGE_PARTS } = require('./tools/client-source.js');
+const { CLIENT_ONLY, PAGE_PARTS, clientSource } = require('./tools/client-source.js');
 
 // ── client.js only shrinks ────────────────────────────────────────────────
 // The line count `wc -l` prints. A batch that moves code out lowers this to
 // the new count. It is never raised: new code for the edit page goes in a file
 // under lib/editor/page/ (or a pure module beside client.js).
-const CLIENT_MAX_LINES = 29550;
+const CLIENT_MAX_LINES = 29344;
 {
   const n = CLIENT_ONLY.split('\n').length - 1;
   assert.ok(n <= CLIENT_MAX_LINES, 'client.js has ' + n + ' lines, over the limit of ' + CLIENT_MAX_LINES +
@@ -99,6 +99,9 @@ for (const { name, src } of PAGE_PARTS) {
     assert.ok(new RegExp('\\b' + n.replace(/\$/g, '\\$') + '\\b').test(body.slice(body.indexOf('} = page;'))), name + ' asks for ' + n + ' and never uses it');
   }
   const code = body.replace(/^\s*\/\/.*$/gm, '');
+  const doc = [...new Set([...code.matchAll(/\bdocState\.(\w+)/g)].map((m) => m[1]))].sort();
+  assert.deepStrictEqual(doc.length ? said(head, 'Document') : [], doc, name + ': "Document:" in its header, what it uses of docState');
+  assert.ok(doc.length || !/^\/\/ Document:/m.test(head), name + ' says it uses docState and does not');
   const state = [...new Set([...code.matchAll(/\bpageState\.(\w+)/g)].map((m) => m[1]))].sort();
   const writes = [...new Set([...code.matchAll(/\bpageState\.(\w+)\s*(?:=(?!=)|\+\+|--|[-+|&]=)/g)].map((m) => m[1]))].sort();
   assert.deepStrictEqual(said(head, 'State written'), writes, name + ': "State written:" in its header');
@@ -115,5 +118,63 @@ for (const { name, src } of PAGE_PARTS) {
 }
 assert.deepStrictEqual(getters.slice().sort(), [...usedState].sort(), 'pageState holds only what a page file reads');
 assert.deepStrictEqual(setters.slice().sort(), [...writtenState].sort(), 'pageState has a setter only where a page file writes');
+
+// ── the document changes only inside lib/editor/doc-state.js ──────────────
+// docState is frozen, so an assignment throws when its line runs; this finds it
+// before that, and a second undo stack, and a question the stack does not answer.
+// Of the ways to write in one of its arrays it finds the plain spellings only: a
+// record found in the map and changed, or an array taken out by destructuring,
+// goes past it. Those throw in the browser suites, which serve the document
+// frozen (test/tools/frozen-client.js), when a scenario runs the line.
+const { create: createDocState } = require('../lib/editor/doc-state.js');
+const MUTATES = '(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\\(|length\\s*=(?!=)';
+const WRITES = '(?:=(?!=|>)|\\+\\+|--|(?:[-+*/%&|^]|\\*\\*|&&|\\|\\||\\?\\?|<<|>>>?)=)';
+function documentWrites(src) {
+  const code = src.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
+  const found = [];
+  const look = (re) => { for (const m of code.matchAll(re)) found.push(m[0].trim()); };
+  look(new RegExp('\\bdocState(?:\\.\\w+|\\[[^\\]\\n]*\\])+\\s*' + WRITES, 'g'));
+  look(new RegExp('(?:\\+\\+|--)\\s*docState\\b[^\\n]*', 'g'));
+  look(new RegExp('\\bdocState\\s*\\.\\s*(?:lines|blocks)(?:\\[[^\\]\\n]*\\])?\\s*\\.\\s*(?:' + MUTATES + ')', 'g'));
+  look(/\bnew [\w.]*UndoStack\b|\bObject\.assign\(docState\b/g);
+  // The same through a name given to one of its arrays, in the function that names it.
+  for (const m of code.matchAll(/^( *)(?:const|let) (\w+) = docState\.(?:lines|blocks);/gm)) {
+    const rest = code.slice(m.index + m[0].length);
+    const end = rest.search(new RegExp('^ {0,' + Math.max(m[1].length - 1, 0) + '}\\S', 'm'));
+    const scope = end === -1 ? rest : rest.slice(0, end);
+    for (const w of scope.matchAll(new RegExp('(?<![.\\w])' + m[2] + '(?:\\[[^\\]\\n]*\\])?(?:\\.(?:' + MUTATES + ')|(?<=\\])\\s*' + WRITES + ')', 'g'))) found.push(m[2] + ' is docState\'s own array: ' + w[0]);
+  }
+  const answers = Object.keys(createDocState({ lines: [], blocks: [], mtimeMs: 0 }).stack);
+  for (const m of code.matchAll(/\bdocState\.stack\.(\w+)/g)) if (!answers.includes(m[1])) found.push(m[0]);
+  return found;
+}
+{
+  // Each of these must be found, or the check below checks nothing.
+  for (const bad of ['docState.lines = x;', 'docState.blocks=x;', 'docState.mtimeMs += 1;', 'docState.lines[3] = "";', 'docState.lines.push("");', 'docState.lines\n    .push("");',
+    'docState.blocks[0].startLine = 4;', 'docState.blocks[i].startLine++;', 'docState.lines.length = 0;', 'docState.stack.push(op);', 'docState.stack.undo(l);',
+    'const s = new ops.UndoStack();', '  const all = docState.lines;\n  all.splice(1, 1);', '  const all = docState.blocks;\n  if (x) {\n    all[2] = null;\n  }']) {
+    assert.notDeepStrictEqual(documentWrites(bad), [], 'the check must find: ' + bad);
+  }
+  for (const good of ['if (docState.lines === x) y();', 'const f = docState.lines.length === n;', '// docState.lines = x', 'x = docState.lines.slice(); x.push(1);',
+    'docState.commit((st) => commitEdit(st, 1, t));', 'const n = docState.blocks.map((b) => b.id).sort();', '  const all = docState.lines;\n  if (all[1] === "") b();\n}\nfunction g(all) {\n  all.push(1);\n}',
+    'if (docState.lines.length >= n || docState.stack.depth <= d) y();']) {
+    assert.deepStrictEqual(documentWrites(good), [], 'the check must let through: ' + good);
+  }
+  for (const { name, src } of [{ name: 'client.js', src: CLIENT_ONLY }].concat(PAGE_PARTS)) {
+    assert.deepStrictEqual(documentWrites(src), [], name + ' changes the document from outside. Give the change a name in lib/editor/doc-state.js, with its test');
+  }
+  assert.strictEqual(CLIENT_ONLY.split('md2docDocState').length - 1, 1, 'one document on the page');
+  assert.ok(PAGE_PARTS.every((p) => !p.src.includes('md2docDocState')), 'a feature file is handed it');
+  assert.strictEqual(clientSource().split('cutForTest').length - 1, 1, 'cutForTest() is called by window.__edTestTruncateTo and nothing else');
+}
+// Every test that serves the page serves it frozen; a timing suite serves what ships.
+{
+  const UNFROZEN = ['editor-layout-perf.test.js', 'editor-render-perf.test.js', 'wave-canvas.test.js'];
+  const served = fs.readdirSync(__dirname, { recursive: true }).filter((f) => f.endsWith('.js'))
+    .map((f) => ({ f, src: fs.readFileSync(path.join(__dirname, f), 'utf8') })).filter(({ src }) => /clientJs: CLIENT_SRC\b/.test(src) && !src.includes('const UNFROZEN ='));
+  const frozen = served.filter(({ src }) => /const \{ CLIENT_SRC \} = require\('\.{1,2}\/(?:tools\/)?frozen-client\.js'\);/.test(src)).map(({ f }) => f);
+  assert.ok(frozen.length >= 9, 'found the suites: ' + frozen.join(', '));
+  assert.deepStrictEqual(served.map(({ f }) => f).filter((f) => !frozen.includes(f)).sort(), UNFROZEN, 'serve CLIENT_SRC from test/tools/frozen-client.js');
+}
 
 console.log('editor modules OK (' + PAGE_PARTS.length + ' files; client.js ' + (CLIENT_ONLY.split('\n').length - 1) + ' lines)');

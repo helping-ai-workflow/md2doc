@@ -19,7 +19,7 @@ const waveStore = require('../lib/editor/wave-store.js');
 // The dot roster check asks the product's own transition rule, not a copy.
 const waveGeometry = require('../lib/editor/wave-geometry.js');
 
-const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('./tools/frozen-client.js');
 
 let browser;
 

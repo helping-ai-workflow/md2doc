@@ -45,7 +45,7 @@ const { Marked } = require('marked');
 const plainMarked = new Marked();
 
 const REPO = path.resolve(__dirname, '..');
-const CLIENT_SRC = fs.readFileSync(path.join(REPO, 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('./tools/frozen-client.js');
 
 // 1x1 transparent PNG (same fixture image as test/images.test.js) — used by
 // the click-bar tests below to exercise the "lightbox targets stay excluded
@@ -6752,7 +6752,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| Col |',
         '|---|',
-        '| H<sub>2</sub>O |',
+        '| H<kbd>2</kbd>O |',
         '',
       ]);
       try {
@@ -6770,7 +6770,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         await page.waitForSelector(table0 + ' textarea.ed-raw');
         const rawValue = await page.evaluate(
           (s) => document.querySelector(s + ' textarea.ed-raw').value, table0);
-        assert.ok(rawValue.includes('H<sub>2</sub>O'),
+        assert.ok(rawValue.includes('H<kbd>2</kbd>O'),
           'a click on an unsupported table must degrade straight to raw-edit prefilled with its source, got:\n' + rawValue);
 
         await page.close();
@@ -6798,7 +6798,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // updateTableInsertBubbles() gates on exactly that class.
     if (seg.scenario('table hover-insert: an unsupported table shows no insert bubble')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
-        '| Col |', '|---|', '| H<sub>2</sub>O |', '',
+        '| Col |', '|---|', '| H<kbd>2</kbd>O |', '',
       ]);
       try {
         const page = await newPageStubbingRemote(browser);

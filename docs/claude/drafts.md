@@ -53,6 +53,8 @@ after an update). Its `role="status"` element is on the page, empty, from the st
 it is `.ed-update` only while it says something. 捨棄 wants a second press of its own: not a double click, not within 500 ms, not a held
 Enter, and anything done elsewhere takes the question back. The focus goes back to where it was, or to `.content`, never to `<body>`. A bar
 that comes or goes keeps the text in place by scrolling, except at the very top. A draft that is gone by the time 還原 is pressed only leaves the bar: 「草稿仍保留」 would be false.
+A 捨棄 the server refuses says 「無法捨棄：<原因>。」 with the cause the system gave (`discardReason()` in the store; owner decision, 2026-12-30, after nano and
+VS Code), never "try again later"; the bar and the draft stay.
 
 **Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work. Never applied by itself. The
 restored draft stays on disk until its text is saved (`saved()`) or it is discarded: undone, the page is clean and closes without a

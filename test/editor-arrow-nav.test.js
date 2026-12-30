@@ -12,7 +12,7 @@ const os = require('os');
 const puppeteer = require('puppeteer');
 const { createEditorServer } = require('../lib/editor/server.js');
 
-const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('./tools/frozen-client.js');
 
 let browser;
 
