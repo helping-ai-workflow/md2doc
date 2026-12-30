@@ -1710,7 +1710,7 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
   assert.deepStrictEqual([same.unsupported, same.refusing], [['PRE'], []]);
   // From `10. ` to `2. `, one column out: tabs and spaces of the code stay.
   assert.strictEqual(run('10. two\n\n    ```\n    \tx\n      \n      y\n    ```').md, '1. new\n2. two\n\n   ```\n   \tx\n     \n     y\n   ```');
-  assert.deepStrictEqual(run('9. two\n\n\t```\n\tx\n\t```').refusing, ['PRE'], 'a tab in the item\'s own indent refuses');
+  assert.deepStrictEqual(run('9. two\n\n\t```\n\tx\n\t```').refusing, [], 'a tab in the item\'s own indent moves too');
   assert.deepStrictEqual(run(null).refusing, ['PRE'], 'nothing replayed: everything refuses');
   assert.deepStrictEqual(serializeBlocks([code('0'), liBlock({ id: '1' }, 'b')], { carryOver: { 1: ['- b'] } }).refusing, ['PRE'],
     'another item\'s replay does not clear it');
@@ -1742,10 +1742,11 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
     { id: 2, type: 'li', indent: 0, startLine: 8, endLine: 8 }, { id: 3, listPara: true, held: true, indent: 1, startLine: 9, endLine: 11 },
     { id: 4, type: 'li', indent: 0, startLine: 12, endLine: 12 }, { id: 5, listPara: true, held: true, indent: 1, startLine: 13, endLine: 14 }];
   const at = (n) => heldSource(src, blocks, blocks[n]);
-  assert.deepStrictEqual(at(1), { lines: src.slice(2, 7), col: 3, gap: ['   '] });
+  assert.deepStrictEqual(at(1), { lines: src.slice(2, 7), lead: '', col: 3, gap: ['   '] });
   assert.deepStrictEqual(heldBody(src, blocks, blocks[1]), { src: ['```', '  x', '', '\ty ', '```'], prefix: '   ' });
   assert.strictEqual(heldBody(src, blocks, blocks[3]), null, 'a line left of the item text: edited as source');
-  assert.strictEqual(at(5).col, null, 'a tab before the text');
+  assert.strictEqual(at(5).col, 4, 'a tab before the text');
+  assert.strictEqual(heldBody(src, blocks, blocks[5]), null, 'and edited as source there');
   const write = (n, item) => serializeBlocks([item, held(1)], { heldOf: () => at(n) });
   assert.strictEqual(write(1, liBlock({ id: '0', type: 'ol' }, 'oneX')).md, ['1. oneX'].concat(src.slice(1, 7)).join('\n'));
   assert.strictEqual(write(1, liBlock({ id: '0' }, 'one')).md, '- one\n   \n  ```\n    x\n\n  \ty \n  ```', 'one column out');
