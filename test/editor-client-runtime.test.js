@@ -25365,10 +25365,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
       // And the thing the user actually wanted: indent it.
       //
-      // It landed beside the child it was pasted below, at that child's depth.
+      // It went in beside the child the caret was in (at indent 1), so Tab
+      // puts it under that child.
       const pastedSel = await liBlockSelByText(page, 'sop and tlast are preserved');
-      assert.strictEqual(await page.evaluate((sel) => document.querySelector(sel).getAttribute('data-indent'), pastedSel), '1',
-        'the pasted item stands beside the child above it');
+      assert.strictEqual(await page.$eval(pastedSel, (el) => el.getAttribute('data-indent')), '1',
+        'pasted beside the nested child');
       await placeCaretInListText(page, pastedSel, 'sop and tlast', true);
       await page.keyboard.press('Tab');
       await page.waitForFunction(
@@ -25385,12 +25386,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         '2', 'Tab must actually indent the pasted item — this is the reported symptom');
 
       const out = await saveAndRead(page, mdPath);
-      assert.ok(!/\n\n\s*-\s+sop/.test(out),
-        'no blank line may separate the pasted item from the run it joined, got: ' +
-        JSON.stringify(out));
-      assert.ok(/nested child\n     -\s+sop and tlast are preserved\n2\. Bravo item/.test(out),
-        'the pasted item must sit tight between the child it followed and the item ' +
-        'that followed it, got: ' + JSON.stringify(out));
+      assert.strictEqual(out,
+        '# List doc\n\n1. Alpha item\n   - nested child\n     - sop and tlast are preserved\n2. Bravo item\n',
+        'the pasted item sits tight between the child it followed and the item that followed it');
 
       await page.close();
       console.log('v3.4.2: a pasted list item joins the run tight, stays editable, and indents — OK');
