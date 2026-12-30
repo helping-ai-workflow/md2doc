@@ -448,13 +448,11 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   const body = src.slice(src.indexOf('function writeWaveGestureBack'),
                          src.indexOf('function bodyNow'));
   assert.ok(body.length > 0, 'writeWaveGestureBack() must exist');
-  assert.ok(body.includes('commitRangeEdit(docState,'),
+  assert.ok(body.includes('docState.commit((st) => commitRangeEdit(st,'),
     'the wave write-back must commit through commitRangeEdit() like every other ' +
     'structural gesture — never by assigning `lines` itself');
   const assigns = body.match(/^\s*(?:docState\.)?lines = .*$/gm) || [];
-  assert.deepStrictEqual(assigns.map((l) => l.trim()), ['docState.lines = result.lines;'],
-    'the only `lines =` in the wave write-back must be commitRangeEdit()\'s own ' +
-    'result. Got ' + JSON.stringify(assigns));
+  assert.deepStrictEqual(assigns, [], 'the wave write-back assigns `lines` nowhere itself');
 
   // The one OTHER place in the wave path that writes `lines`, and the pairing
   // that makes it legitimate: it is a restore BY VALUE of the snapshot taken at

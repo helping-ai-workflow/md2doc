@@ -23,21 +23,43 @@ const opened = () => ({
   assert.strictEqual(doc.stack.isDirty(), false);
 }
 
+// ── commit(): one write ───────────────────────────────────────────────────
+{
+  const doc = create(opened());
+  const was = doc.lines, blocks = doc.blocks;
+  let seen = null;
+  const r = doc.commit((st) => {
+    const out = commitRangeEdit(st, 3, 3, 'ONE\nmore');
+    seen = { lines: doc.lines, depth: doc.stack.depth };
+    return out;
+  });
+  assert.strictEqual(seen.lines, was, 'while the write is worked out the document reads as it was');
+  assert.deepStrictEqual(doc.lines, ['# T', '', 'ONE', 'more', '', 'two']);
+  assert.strictEqual(doc.lines, r.lines, 'the very array the write answered');
+  assert.deepStrictEqual(was, ['# T', '', 'one', '', 'two'], 'the old array is not written in');
+  assert.strictEqual(doc.stack.top(), r.op);
+  assert.strictEqual(doc.stack.isDirty(), true);
+  assert.strictEqual(doc.blocks, blocks, 'the block map waits for the render');
+
+  // nothing to write: the same array, no step
+  const now = doc.lines;
+  assert.strictEqual(doc.commit((st) => commitRangeEdit(st, 1, 1, '# T')).op, null);
+  assert.strictEqual(doc.commit(() => null), null, 'a plan that is refused outright');
+  assert.strictEqual(doc.commit(() => ({ lines: ['x'], blocks: [], op: null })).op, null, 'nothing pushed, nothing written');
+  assert.strictEqual(doc.lines, now);
+  assert.strictEqual(doc.stack.depth, 1);
+}
+
 // ── rollback(): a write whose render failed ───────────────────────────────
 // `one` → `ONE`, then what the case does before the render's failure arrives.
 {
-  const write = (doc, line, text) => {
-    const r = commitRangeEdit(doc, line, line, text);
-    doc.lines = r.lines;
-    return r;
-  };
+  const write = (doc, line, text) => doc.commit((st) => commitRangeEdit(st, line, line, text));
   // the failed write goes, and only that one
   {
     const doc = create(opened());
     write(doc, 5, 'TWO');
-    const before = doc.lines;
     const failed = write(doc, 3, 'ONE');
-    doc.rollback(failed, before);
+    doc.rollback(failed);
     assert.deepStrictEqual(doc.lines, ['# T', '', 'one', '', 'TWO'], 'the failed write is gone, the one before it stays');
     assert.strictEqual(doc.stack.depth, 1);
     assert.deepStrictEqual(doc.stack.redoTail(), [failed.op], 'and a redo can bring it back');
@@ -48,20 +70,19 @@ const opened = () => ({
     const doc = create(opened());
     write(doc, 5, 'TWO');
     const before = doc.lines;
-    const same = commitRangeEdit(doc, 3, 3, 'one');
+    const same = write(doc, 3, 'one');
     assert.strictEqual(same.op, null, 'guard: unchanged text pushes nothing');
-    doc.rollback(same, before);
+    doc.rollback(same);
     assert.strictEqual(doc.lines, before);
     assert.strictEqual(doc.stack.depth, 1, 'the earlier edit stands');
   }
   // D21: something newer on top, or the write already undone: nothing moves
   {
     const doc = create(opened());
-    const before = doc.lines;
     const failed = write(doc, 3, 'ONE');
     write(doc, 5, 'TWO');
     const now = doc.lines;
-    doc.rollback(failed, before);
+    doc.rollback(failed);
     assert.strictEqual(doc.lines, now, 'a newer write on top: the same array');
     assert.strictEqual(doc.stack.depth, 2);
     assert.deepStrictEqual(doc.stack.redoTail(), []);
@@ -72,17 +93,16 @@ const opened = () => ({
     const before = doc.lines;
     const failed = write(doc, 3, 'ONE');
     doc.lines = doc.stack.undo(doc.lines).lines;
-    doc.rollback(failed, before);
+    doc.rollback(failed);
     assert.strictEqual(doc.lines, before);
   }
   // two steps (a Markdown shortcut) go together, newest first
   {
     const doc = create(opened());
     const before = doc.lines;
-    const r = commitShortcut(doc, { blockId: 1 }, ['\\# one'], ['# one'], null, null);
-    doc.lines = r.lines;
+    const r = doc.commit((st) => commitShortcut(st, { blockId: 1 }, ['\\# one'], ['# one'], null, null));
     assert.strictEqual(doc.stack.depth, 2, 'guard: the literal and the conversion');
-    doc.rollback(r, before);
+    doc.rollback(r);
     assert.deepStrictEqual(doc.lines, before);
     assert.strictEqual(doc.stack.depth, 0);
   }
