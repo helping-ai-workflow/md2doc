@@ -93,7 +93,7 @@ function read(md) {
     if (b.type === 'li') {
       open.length = Math.min(open.length, b.indent);
       const word = (/\b(item\d+|New\w+)/.exec(raw.join('\n').replace(/\u200b/g, '')) || [])[1] || '';
-      const it = { word, raw, depth: b.indent, parent: open.length ? open[open.length - 1].word : null, code: [], paras: [], no: (/^[ \t]*(\d+)/.exec(raw[0]) || [])[1] || '' };
+      const it = { word, raw, line: b.startLine, depth: b.indent, parent: open.length ? open[open.length - 1].word : null, code: [], paras: [], no: (/^[ \t]*(\d+)/.exec(raw[0]) || [])[1] || '' };
       open.push(it);
       order.push(it);
       (items[word] = items[word] || []).push(it);
@@ -120,7 +120,7 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
     const now = is.items[it.word] || [];
     if (gone.includes(it.word)) { if (now.length && was.items[it.word].length === 1) return it.word + ' was deleted, and is still there'; continue; }
     const n = was.items[it.word].length;
-    if (now.length !== n + (copied.includes(it.word) ? 1 : 0)) return it.word + ' is there ' + now.length + ' times';
+    if (now.length !== n + copied.filter((w) => w === it.word).length) return it.word + ' is there ' + now.length + ' times';
     if (n > 1) continue; // copied before: which is which is not known
     for (const x of now) {
       if (textOf(x) !== textOf(it)) return 'the text of ' + it.word + ' changed: ' + JSON.stringify(x.raw);
@@ -145,11 +145,13 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
       for (let a = it, b = x; a && !moved;) {
         moved = a.no.length !== b.no.length || (a !== it && touched.includes(a.word));
         const pa = a.parent; const pb = b.parent;
-        if (pa !== pb) moved = true;
+        if (pa !== pb || (pa !== null && was.items[pa].length > 1)) moved = true;
         a = pa === null ? null : was.items[pa][0];
         b = pb === null ? null : is.items[pb][0];
         if (!b) break;
       }
+      // Below another block than it was, a list at the top cannot stand set in.
+      if (it.depth === 0 && (was.order[was.order.indexOf(it) - 1] || {}).word !== (is.order[is.order.indexOf(x) - 1] || {}).word) continue;
       if (!moved && numberless(x.raw) !== numberless(it.raw)) return 'an item nobody touched changed: ' + JSON.stringify(it.raw) + ' is now ' + JSON.stringify(x.raw);
     }
   }
@@ -182,6 +184,7 @@ async function runWritten(hand, seed, steps, random) {
     if (edit === 'delete') edit = 'copy';
     const typed = 'New' + seed + 'x' + i;
     let touched = [word];
+    let picked = [word];
     await hand.dismiss();
     let place = '';
     const kids = (w) => order.slice(order.findIndex((x) => x.word === w) + 1);
@@ -189,10 +192,13 @@ async function runWritten(hand, seed, steps, random) {
     if (/selection$/.test(edit)) {
       const a = order.findIndex((x) => x.word === word);
       const b = order.findIndex((x) => x.word === to);
-      touched = order.slice(a, b + 1).map((x) => x.word);
       // Now and then the code or the paragraph the last one holds is the end of it.
       const end = r.chance(0.5) ? r.pick([].concat(order[b].code, order[b].paras).map((c) => /(?:held|para)\d+/.exec(c)[0]).concat(to)) : to;
       place = ' to ' + end;
+      // (Below its child items, what it holds takes them into the selection.)
+      const till = now.split('\n').findIndex((l) => new RegExp('\\b' + end + '(?!\\d)').test(l)) + 1;
+      touched = order.slice(a).filter((x) => x.line <= till).map((x) => x.word);
+      picked = touched;
       await hand.select(word, end);
     } else if (edit !== 'drop') { await hand.click(word); await hand.put(word); }
     const kind = edit.replace(' selection', '');
@@ -227,8 +233,8 @@ async function runWritten(hand, seed, steps, random) {
         lines[last] += typed;
         if (lines.join('\n') !== after) fail('typing changed more than the line typed in', after);
       } else {
-        const gone = kind === 'delete' ? selected(order, word, to) : [];
-        const copied = kind === 'copy' ? (/selection/.test(edit) ? selected(order, word, to) : [word]) : [];
+        const gone = kind === 'delete' ? picked : [];
+        const copied = kind === 'copy' ? picked : [];
         const bad = wrongWritten(now, after, { edit, touched, gone, copied });
         if (bad) fail(bad, after);
         if (kind === 'enter' && !after.includes(typed)) fail('what was typed is not in the file', after);
@@ -249,9 +255,6 @@ async function runWritten(hand, seed, steps, random) {
   }
   for (let k = 0; k < 40 && now !== first; k++) { await hand.key('Control+z'); now = await hand.save(); }
   if (now !== first) fail('undo does not lead back to the file as it was:\n' + first, now);
-}
-function selected(order, a, b) {
-  return order.slice(order.findIndex((x) => x.word === a), order.findIndex((x) => x.word === b) + 1).map((x) => x.word);
 }
 const run = { count: { edits: 0, refused: 0 } };
 
