@@ -2,7 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { transientCommitMd, pasteIsAllListLines, LIST_LINE_RE, extractBlockSource, commitEdit, commitListBlockRemoval, commitBlockInsertion, commitInsertionAt, commitSplit, commitShortcut, growOverBlanks, commitTightInsert, planBlockMove, commitBlockMove, reorderSpanRange, spanMoveRange, blockMoveSeamRefusal, withHeadingDepth, commitRangeEdit, commitRangeRemoval, shiftBlocksAfterBodyEdit, waveDiscardIsSafe, waveOfferHolds, waveRedoHolds, commitListParaRemoval } = require('../lib/editor/client.js');
+const { transientCommitMd, pasteIsAllListLines, LIST_LINE_RE, extractBlockSource, commitEdit, commitListBlockRemoval, commitBlockInsertion, commitInsertionAt, commitSplit, commitShortcut, growOverBlanks, commitTightInsert, planBlockMove, commitBlockMove, reorderSpanRange, spanMoveRange, blockMoveSeamRefusal, withHeadingDepth, commitRangeEdit, commitRangeRemoval, waveDiscardIsSafe, waveOfferHolds, waveRedoHolds, commitListParaRemoval } = require('../lib/editor/client.js');
+const { shiftBlocksAfterBodyEdit } = require('../lib/editor/doc-state.js');
 const { UndoStack } = require('../lib/editor/lineops.js');
 const { marked } = require('marked');
 
@@ -454,25 +455,14 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   const assigns = body.match(/^\s*(?:docState\.)?lines = .*$/gm) || [];
   assert.deepStrictEqual(assigns, [], 'the wave write-back assigns `lines` nowhere itself');
 
-  // The one OTHER place in the wave path that writes `lines`, and the pairing
-  // that makes it legitimate: it is a restore BY VALUE of the snapshot taken at
-  // session open, and it only ever runs alongside the pops that take the same
-  // ops off the stack. A `lines =` here without the discardTop() beside it
-  // would be a document rewind the history never heard about. (Since wave
-  // redesign Task 11 its only caller is the net-zero unwind in
-  // writeWaveGestureBack(): a session whose drawing has come back to the bytes
-  // it opened over takes its own ops off again. Closing never unwinds.)
+  // The net-zero unwind: a session whose drawing has come back to the bytes it
+  // opened over takes its own steps off again. docState.returnTo() pops them and
+  // puts back the checkpoint of the session's open, the redo branch included (F3)
+  // (test/doc-state.test.js). Closing never unwinds.
   const unwind = src.slice(src.indexOf('function unwindWaveOps'),
                            src.indexOf('function settleWaveBlocks'));
   assert.ok(unwind.length > 0, 'unwindWaveOps() must exist');
-  const unwindAssigns = (unwind.match(/^\s*(?:docState\.)?lines = .*$/gm) || []).map((l) => l.trim());
-  assert.deepStrictEqual(unwindAssigns, ['docState.lines = seam.baseLines;'],
-    'the unwind may only put back the snapshot it took. Got ' +
-    JSON.stringify(unwindAssigns));
-  assert.ok(unwind.includes('docState.stack.discardTop(docState.lines)'),
-    'and it must pop the ops it is reversing');
-  assert.ok(unwind.includes('docState.stack.setRedoTail(seam.baseRedoTail)'),
-    'and hand back the redo branch its own first commit cleared (F3)');
+  assert.ok(unwind.includes('docState.returnTo(seam.base, seam.ops);'), 'the unwind goes back to the checkpoint of its own open');
   // fix 2 / R6: this used to pin the SPELLING of the predicate
   // (`stack.dirtyDepth !== seam.baseDirtyDepth + seam.ops`), and a semantically
   // wrong predicate keeping that spelling passed — which is exactly how
@@ -508,6 +498,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   // that branch is gone with the discard it implemented, so the close writes
   // no `lines` at all — everything the session drew is already in the
   // document, gesture by gesture, and the close only renders it.
+  assert.ok(!finish.includes('docState.returnTo('), 'and it takes nothing back');
   const finishAssigns = (finish.match(/^\s*(?:if \(.*\) )?(?:docState\.)?lines = .*$/gm) || [])
     .map((l) => l.trim());
   assert.deepStrictEqual(finishAssigns, [],

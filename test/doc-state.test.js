@@ -258,4 +258,29 @@ const opened = () => ({
   assert.strictEqual(doc.stack.isDirty(), false, 'only the time the next save is based on');
 }
 
+// ── checkpoint() / returnTo() / settleBlocks(): a waveform session ────────
+{
+  const doc = create({ lines: ['# W', '', '```wavedrom', 'A', '```', '', 'end'],
+    blocks: [block(0, 1, 1, 'heading'), block(1, 3, 5, 'code'), block(2, 7)], mtimeMs: 1 });
+  const edit = doc.commit((st) => commitRangeEdit(st, 7, 7, 'END'));
+  doc.undo();                                  // one step on the redo branch
+  const { lines, blocks } = doc;
+  const mark = doc.checkpoint();
+  doc.commit((st) => commitRangeEdit(st, 4, 4, 'B\nC'));
+  doc.commit((st) => commitRangeEdit(st, 4, 5, 'A'));
+  assert.deepStrictEqual(doc.stack.redoTail(), [], 'guard: the first write cleared the redo branch');
+  doc.returnTo(mark, 2);
+  assert.strictEqual(doc.lines, lines, 'the same arrays, not equal ones');
+  assert.strictEqual(doc.blocks, blocks);
+  assert.strictEqual(doc.stack.depth, 0);
+  assert.deepStrictEqual(doc.stack.redoTail(), [edit.op]);
+
+  // kept: the fence grew by two lines, everything below it moved by two
+  doc.commit((st) => commitRangeEdit(st, 4, 4, 'B\nC\nD'));
+  assert.strictEqual(doc.blocks, blocks, 'not while the session runs');
+  doc.settleBlocks(mark, 1);
+  assert.deepStrictEqual(doc.blocks.map((b) => [b.startLine, b.endLine]), [[1, 1], [3, 7], [9, 9]]);
+  assert.throws(() => doc.returnTo({ lines: ['x'], blocks: [], redoTail: [] }, 0), TypeError, 'only a checkpoint it made');
+}
+
 console.log('doc-state OK');
