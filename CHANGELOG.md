@@ -5,6 +5,10 @@ All notable changes to this project will be documented here. This project adhere
 
 ## Unreleased
 
+### Added
+
+- 用鍵盤看文件：開頁後按一次 Tab 會出現「跳到內容」，按 Enter 直接到內文，不必先走完整個目錄。平常看不到它。
+
 ### Fixed
 
 - 折疊區塊裡的清單後面緊接 `</details>`（中間沒有空行）時，刪除、建立副本、移動或編輯最後一個項目，只會動到那個項目。之前 `</details>` 會跟著被刪掉、多出一個，或被帶到別的地方。`</div>` 這類結尾標籤也一樣。
