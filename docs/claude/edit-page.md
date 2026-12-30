@@ -77,6 +77,15 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   where the blocks among several held ones are; one retry runs at a time (`structureRetry`). `held writes:` in editor-click; `test/tools/held-random.js`
   makes the same random edits with a server that draws nothing and with one that does and asks for the same file: run
   `node test/tools/held-random.js <first seed> <how many>` after any change here.
+  **An open editor** (code, source box, diagram panel, formula, caption, a 文件資訊 field) is held too, still open: `holdOpenEditor(` makes it a part of the
+  pending structure when another surface starts to be typed in or a retry starts, the part reads its `snapshot()`, and `pendingLanded(` ends it (`end()`) once
+  written. A new kind of editor gives `snapshot` and `end`. `failed render:` in editor-click.
+- **An action whose render failed leaves the caret where it was**: the gesture's code returns before it places a caret, and puts a list's attributes back
+  (`listAsItStood(`, page/step-render.js). A list run held for a retry is every member's own run (`setPendingListRun(`): an item converted to another kind
+  of list ends the run above it, and a retry that read one run deleted the items below from the file. Keys pressed while a move is out go through
+  `typeAhead(`. `strike(` in held-random.js plays random actions that fail and types a word after each: the word is in the file behind the text the caret stood behind.
+- **A heading is one line**: `onOneLine(` (convert-md.js) writes a meant break as `<br>` and any other line end as a space, for a commit, a conversion, the
+  `# ` shortcut and a paste.
 - **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the
   caret adds 1/1024. Whoever does arithmetic on an offset floors it. `picture caret:` in editor-click.
 - **A subscript or a superscript pasted** is written `~x~` / `^x^`, or as the tag where that cannot be (`addScriptRule(`, paste-md.js). An empty

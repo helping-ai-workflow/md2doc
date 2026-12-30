@@ -128,9 +128,10 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `side-scroll.js` | A table or code block scrolled sideways stays there across a render, and the page itself where it was while its pictures and diagrams grow back (WebKit has no scroll anchoring) |
 | `press-keep.js` | The first press after typing: the pressed control found again after the commit's redraw, the caret kept across a render, keys typed before a field is open |
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
+| `step-render.js` | What a gesture of several writes draws (`editRangeOf(`), and a list put back as it stood when its write could not be drawn (`listAsItStood(`) |
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
-| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. |
+| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
 | `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |
 | `caret-keep.js` | The caret kept across the render of a save, a toolbar press or a history step: a block id and an offset into the text shown |
@@ -180,6 +181,6 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
 | `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
 | `burst-write.js` | What the block being typed in writes to the file, as a plan: `resolveBurst()` commits it, a draft reads it |
-| `held-writes.js` | Blocks left while their write could not be drawn: held as a pending structure, so the caret stays where the user went and the next write takes them along |
+| `held-writes.js` | Text whose write could not be drawn: blocks left for another one, and the open editor (code, source box, diagram, formula, caption, 文件資訊), held as a pending structure, so the caret stays where the user went and the next write takes them along |
 | `drafts.js` | Unsaved work kept against a crash ([drafts.md](drafts.md)) |
 | `draft-bar.js` | The bar under the toolbar that offers it back: 還原, 捨棄, ✕ |
