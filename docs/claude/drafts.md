@@ -1,13 +1,14 @@
 # Unsaved work that survives a crash (drafts)
 
 What is typed on the edit page and not saved is kept by the local server, so a browser crash, a killed md2doc, a power cut or a
-tab closed by mistake does not lose it. **Nothing is drawn yet**: the notice that offers a draft waits for the owner's preview
-(CLAUDE.md "UI Changes Are Previewed First"). The plumbing is complete; the page's API is `window.__md2docDrafts`.
+tab closed by mistake does not lose it. A bar under the toolbar offers it back the next time
+the file is opened. The page's API, for tests: `window.__md2docDrafts`.
 
 | Where | What |
 |---|---|
 | `lib/editor/draft-store.js` | The files, the leases, the clean-up, and `handleDraftRequest()` for `POST /api/draft/write`, `list`, `read`, `discard` |
 | `lib/editor/page/drafts.js` | `textNow()`, what the file would hold if everything were committed now, and when it is written |
+| `lib/editor/page/draft-bar.js` | The bar: 還原, 捨棄, ✕, the time when there are several |
 | `lib/editor/client.js` | The hooks: `draftSession` in `setDirty()` and `sendSave()`, and its `create()` at the end of the file |
 | `lib/editor/server.js` | The routes, and `drafts.hold` / `release` in `registerAliveConnection()` |
 | `test/draft-store.test.js` (`npm test`), `test/draft-recovery.test.js` (`npm run test:browser`) | The store and the routes; SIGKILL and everything else in real browsers |
@@ -37,6 +38,12 @@ the browser test, which compares the draft with what Ctrl+S writes, byte for byt
 is read from its field (`mathText`). An inline one is put in its chip while the text is read (`textNow()`), so every serializer writes it
 where it stands; the surface's dirty watcher is emptied after, or each read would ask for the next. Restored, it is the text as typed.
 A paragraph, a heading and a quote go through `typedAsWritten()`, a table gets the link definitions: a draft has the spelling a save keeps.
+
+**The bar** (`lib/editor/page/draft-bar.js`; owner's choice A, 2026-12-30) draws what `offers()` returns, each time `md2doc-draft-offer`
+says it changed. It is a `.ed-update` bar, so screenshot mode, printing and the Markdown views hide it as they hide that one. ✕ is remembered
+by the page only. It is **sticky**, unlike 「有新版本」: a page a browser opens again after a crash is at its old scroll position, where a bar
+above the text would not be seen. `--ed-draft-h` is its height, for what has to keep clear of it (the outline, a heading jumped to, the pinned note
+after an update). A draft that is gone by the time 還原 is pressed only leaves the bar: 「草稿仍保留」 would be false.
 
 **Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work. Never applied by itself. The
 restored draft stays on disk until its text is saved (`saved()`) or it is discarded: undone, the page is clean and closes without a

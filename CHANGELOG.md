@@ -3,6 +3,15 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- 編輯頁沒存檔的內容會自動留一份草稿，瀏覽器當機、md2doc 被關掉、斷電或誤關分頁後都找得回來。下次打開檔案時，
+  工具列下方的橫幅寫出最後修改時間，可以「還原」「捨棄」或按 ✕ 下次再決定；有好幾份時可以選時間。
+  還原不會直接寫進檔案，按 Ctrl+Z 可以退回；檔案在那之後被別處改過時，橫幅會提醒，存檔時也會先問。
+  草稿只留在這台電腦的 `~/.md2doc/drafts/`，存檔後刪除，最多留 30 天。
+
 ## v3.45.0 — 2026-12-30
 
 ### Added

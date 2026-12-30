@@ -78,8 +78,8 @@ async function draftSettled(page) {
 }
 const offers = (page) => page.evaluate(() => window.__md2docDrafts.offers());
 const offered = (page, n) => until(() => offers(page), (o) => o.length >= n, 6000);
-async function open(browser, url) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+async function open(browser, url, viewport) {
+  const context = await browser.newContext({ viewport: viewport || { width: 1280, height: 900 } });
   const page = await context.newPage();
   page.errs = [];
   page.on('pageerror', (e) => page.errs.push(String(e)));
@@ -622,6 +622,199 @@ check('a folder that cannot be written disturbs nothing', withPage(undefined, as
   assert.strictEqual(await save(page), 200);
   assert.ok(read(t).includes('still typing on'));
 }));
+
+// ── the bar that offers it (lib/editor/page/draft-bar.js) ──
+const bar = (page) => page.evaluate(() => {
+  const el = document.querySelector('.ed-draft');
+  if (!el) return null;
+  const note = el.querySelector('.ed-draft-note');
+  const pick = el.querySelector('select');
+  return { text: el.querySelector('.ed-update-text > span').textContent, note: note.hidden ? null : note.textContent,
+    warn: el.querySelector('.ed-update-bar').classList.contains('warn'),
+    buttons: [...el.querySelectorAll('button')].map((b) => b.textContent || b.getAttribute('aria-label')),
+    times: pick && [...pick.options].map((o) => o.textContent) };
+});
+const barThere = (page) => until(() => bar(page), Boolean);
+const barGone = async (page) => assert.strictEqual(await until(() => bar(page), (b) => b === null), null);
+const card = (page) => page.evaluate(() => { const c = document.querySelector('.ed-conflict'); return c && [c.getAttribute('data-level'), c.querySelector('.ed-msg-text').textContent]; });
+const timeOf = (ms) => { const d = new Date(ms); const two = (n) => String(n).padStart(2, '0');
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + two(d.getHours()) + ':' + two(d.getMinutes()); };
+const FOUND = (ms) => '找到上次沒有儲存的內容，最後修改時間是 ' + timeOf(ms) + '。';
+const CHANGED = '這個檔案在那之後已在別處被修改。還原不會直接覆寫檔案，儲存時會再請你選擇。';
+const FAILED = ['error', '無法還原這份內容，草稿仍保留。請稍後再試。'];
+const LATER = '稍後再決定，草稿會保留';
+const press = (page, name) => page.locator('.ed-draft').getByRole('button', { name, exact: true }).click();
+
+check('the bar, by hand: typed, not saved, the browser killed, opened again, 還原, Ctrl+Z, 還原 again, saved', async (engine) => {
+  const t = temp();
+  const cli = startCli(t);
+  const host = await playwright[engine].launchServer();
+  let expected;
+  try {
+    const page = await open(await playwright[engine].connect(host.wsEndpoint()), await cli.url);
+    await SURFACES['a paragraph'].open(page);
+    await page.keyboard.type(TYPED);
+    await draftSettled(page);
+    expected = await textNow(page);
+    assert.strictEqual(await bar(page), null, 'its own draft is not offered to it');
+  } finally { await Promise.all([host.kill(), killed(cli.child)]); }
+  const again = startCli(t);
+  const browser = await playwright[engine].launch();
+  try {
+    const page = await open(browser, await again.url);
+    const b = await barThere(page);
+    const [offer] = await offers(page);
+    assert.deepStrictEqual(b, { text: FOUND(offer.savedAt), note: null, warn: false, buttons: ['還原', '捨棄', LATER], times: null });
+    assert.strictEqual(await textNow(page), DOC, 'the page shows the file');
+    const saveStatus = () => page.evaluate(() => document.querySelector('.ed-toolbar').textContent.includes('有未儲存的變更'));
+    assert.strictEqual(await saveStatus(), false);
+    await press(page, '還原');
+    await barGone(page);
+    assert.deepStrictEqual(await until(() => card(page), Boolean), ['notice', '已還原 ' + timeOf(offer.savedAt) + ' 的內容，尚未儲存。按 Ctrl+Z 可以回到檔案目前的內容。']);
+    assert.strictEqual(await textNow(page), expected);
+    assert.strictEqual(await saveStatus(), true, 'the toolbar says so');
+    assert.strictEqual(read(t), DOC);
+    await page.keyboard.press('Control+z');
+    assert.strictEqual(await until(() => textNow(page), (x) => x === DOC), DOC);
+    assert.strictEqual((await barThere(page)).text, FOUND(offer.savedAt), 'undone: offered again');
+    await press(page, '還原');
+    await barGone(page);
+    assert.strictEqual(await save(page), 200);
+    assert.strictEqual(read(t), expected);
+    assert.deepStrictEqual(await until(() => draftFiles(t), (n) => n.length === 0), []);
+    assert.deepStrictEqual(page.errs, []);
+  } finally {
+    await browser.close();
+    await killed(again.child);
+  }
+});
+check('the bar: 捨棄 asks once more, and leaves the file', reopened(() => {}, async (page, t) => {
+  await barThere(page);
+  await press(page, '捨棄');
+  assert.deepStrictEqual((await bar(page)).buttons, ['還原', '再按一次確認捨棄', LATER]);
+  assert.strictEqual(draftFiles(t).length, 1, 'not yet');
+  await press(page, '再按一次確認捨棄');
+  await barGone(page);
+  assert.deepStrictEqual(draftFiles(t), []);
+  assert.strictEqual(read(t), DOC);
+}));
+check('the bar: ✕ puts it away and keeps the draft for the next opening', reopened(() => {}, async (page, t) => {
+  await barThere(page);
+  assert.strictEqual(await page.locator('.ed-draft .ed-update-close').getAttribute('title'), LATER);
+  await press(page, LATER);
+  await barGone(page);
+  assert.strictEqual(draftFiles(t).length, 1);
+  await page.reload({ waitUntil: 'load' });
+  assert.ok(await barThere(page));
+}));
+check('the bar over a changed file warns, and the save asks', reopened(change, async (page, t, offer) => {
+  const b = await barThere(page);
+  assert.deepStrictEqual([b.text, b.note, b.warn], [FOUND(offer.savedAt), CHANGED, true]);
+  await press(page, '還原');
+  await barGone(page);
+  assert.strictEqual(await save(page), 409);
+  assert.strictEqual(read(t), THEIRS);
+}));
+check('the bar says when it could not restore, and stays; a draft gone meanwhile only leaves', reopened(() => {}, async (page, t, offer) => {
+  await barThere(page);
+  await page.route('**/api/draft/read', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+  await press(page, '還原');
+  assert.deepStrictEqual(await until(() => card(page), Boolean), FAILED);
+  assert.strictEqual(await page.locator('.ed-draft-go').isEnabled(), true, 'it can be pressed again');
+  assert.strictEqual(draftFiles(t).length, 1);
+  await page.unroute('**/api/draft/read');
+  await page.locator('.ed-conflict .ed-msg-x').click();
+  for (const n of draftFiles(t)) fs.unlinkSync(path.join(t.drafts, n));
+  await press(page, '還原');
+  await barGone(page);
+  assert.strictEqual(await card(page), null, 'nothing is said to be kept: ' + offer.id);
+}));
+check('the bar with two drafts: the one chosen is restored, the other stays on offer', reopened(() => {}, async (page, t, offer) => {
+  const [name] = draftFiles(t);
+  const rec = JSON.parse(fs.readFileSync(path.join(t.drafts, name), 'utf8'));
+  const old = { ...rec, id: '0123456789abcdef01234567', savedAt: rec.savedAt - 3600e3, text: DOC + '\nOlder.\n', baseHash: 'f'.repeat(64) };
+  fs.writeFileSync(path.join(t.drafts, name.replace(rec.id, old.id)), JSON.stringify(old));
+  await page.reload({ waitUntil: 'load' });
+  const b = await barThere(page);
+  assert.deepStrictEqual(b, { text: '找到 2 份沒有儲存的內容。請選擇要還原的時間。', note: null, warn: false,
+    buttons: ['還原', '捨棄', LATER], times: [timeOf(offer.savedAt), timeOf(old.savedAt)] });
+  const pick = page.getByLabel('草稿時間');
+  await press(page, '捨棄');
+  await pick.selectOption(old.id);
+  const c = await bar(page);
+  assert.deepStrictEqual([c.note, c.warn, c.buttons[1]], [CHANGED, true, '捨棄'], 'what is said is about the one chosen, and it is asked anew');
+  await press(page, '還原');
+  assert.strictEqual(await until(() => textNow(page), (x) => x === old.text), old.text);
+  assert.strictEqual((await until(() => bar(page), (x) => x && x.times === null)).text, FOUND(offer.savedAt));
+  await page.keyboard.press('Control+z');
+  assert.deepStrictEqual((await until(() => bar(page), (x) => x && x.times)).times, b.times, 'the newest first again');
+}));
+check('the bar is seen on a page opened again where it was scrolled to', reopened(() => {}, async (page) => {
+  await barThere(page);
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.evaluate(() => window.scrollTo(0, 500));
+  await until(() => page.evaluate(() => window.scrollY), (y) => y > 300);
+  await page.reload({ waitUntil: 'load' });
+  await barThere(page);
+  const at = await until(() => page.evaluate(() => {
+    const top = (s) => Math.round(document.querySelector(s).getBoundingClientRect().top);
+    const bottom = (s) => Math.round(document.querySelector(s).getBoundingClientRect().bottom);
+    return { y: window.scrollY, bar: top('.ed-draft'), below: bottom('.ed-draft'), tb: bottom('.ed-toolbar'), side: top('.reader-sidebar') };
+  }), (a) => a.y > 300 && a.bar === a.tb && a.side >= a.below);
+  assert.ok(at.y > 300, 'the browser scrolled back: ' + JSON.stringify(at));
+  assert.strictEqual(at.bar, at.tb, 'under the toolbar');
+  assert.ok(at.side >= at.below, 'the outline is not under it: ' + JSON.stringify(at));
+}));
+check('the bar from the keyboard: Tab, Enter, and Ctrl+Z after it', reopened(() => {}, async (page, t, offer, text) => {
+  await barThere(page);
+  await page.locator('.ed-draft-go').focus();
+  await page.keyboard.press('Enter');
+  await barGone(page);
+  assert.strictEqual(await textNow(page), text);
+  await page.keyboard.press('Control+z');
+  assert.strictEqual(await until(() => textNow(page), (x) => x === DOC), DOC);
+}));
+// Each of the two is wholly on the screen and is what a press there reaches.
+const UPDATE = { current: '3.31.0' };
+for (const [what, width, pinned] of [['', 1280, false], [' at 390px', 390, false], [' at 390px, the pinned note after an update', 390, true]]) {
+  check('the bar and 「有新版本」 together' + what, async (engine, browser) => {
+    const t = temp();
+    fs.mkdirSync(t.cfg, { recursive: true });
+    fs.writeFileSync(path.join(t.cfg, 'settings.json'), JSON.stringify({ update: { latest: '3.32.0', lastCheck: Date.now() } }));
+    const srv = await boot(t, { updateCheck: UPDATE });
+    try {
+      const first = await open(browser, srv.urlFor(t.file));
+      await SURFACES['a paragraph'].open(first);
+      await first.keyboard.type('mine');
+      await draftSettled(first);
+      await first.context().close();
+      const page = await open(browser, srv.urlFor(t.file), { width, height: 500 });
+      await barThere(page);
+      await page.waitForSelector('.ed-update:not(.ed-draft)');
+      if (pinned) await page.evaluate(() => document.querySelector('.ed-update:not(.ed-draft)').classList.add('ed-update-pinned'));
+      const seen = await page.evaluate(() => {
+        const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; };
+        const hits = [...document.querySelectorAll('.ed-update button:not([hidden]), .ed-update a, .ed-update-text')].filter((e) => e.getClientRects().length).map((e) => {
+          const r = e.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return !!at && (e.contains(at) || at.contains(e) && at.closest('.ed-update') === e.closest('.ed-update')) && r.left >= 0 && r.right <= innerWidth;
+        });
+        return { tb: box('.ed-toolbar'), draft: box('.ed-draft'), update: box('.ed-update:not(.ed-draft)'), layout: box('.page-layout')[0], hits, wide: document.documentElement.scrollWidth <= innerWidth };
+      });
+      assert.strictEqual(seen.draft[0], seen.tb[1], 'right under the toolbar: ' + JSON.stringify(seen));
+      assert.strictEqual(seen.update[0], seen.draft[1], 'the other below it');
+      assert.ok(seen.layout >= seen.update[1] && seen.layout - seen.update[1] <= 24, 'then the page: ' + JSON.stringify(seen));
+      assert.ok(seen.hits.length >= 6 && seen.hits.every(Boolean), JSON.stringify(seen));
+      assert.ok(seen.wide, 'no sideways scroll');
+      // Scrolled, it stays; so does the pinned note, below it.
+      await page.evaluate(() => window.scrollTo(0, 400));
+      const [draft, update] = await until(() => page.evaluate(() => ['.ed-draft', '.ed-update:not(.ed-draft)'].map((s) => document.querySelector(s).getBoundingClientRect()).map((r) => [Math.round(r.top), Math.round(r.bottom)])), (x) => pinned || x[1][0] < 0);
+      assert.strictEqual(draft[0], seen.tb[1], 'still under the toolbar');
+      if (pinned) assert.strictEqual(update[0], draft[1], 'the note is not covered');
+      assert.deepStrictEqual(page.errs, []);
+      await page.context().close();
+    } finally { srv.close(); }
+  });
+}
 
 (async () => {
   let failed = 0; let ran = 0;
