@@ -448,7 +448,11 @@ function main() {
         const childArgs = [LIB, input, ...outs, '--list-outputs'];
         if (args.bakeSvg) childArgs.push('--bake-svg');
         if (args.lang) childArgs.push('--lang=' + args.lang);
-        const r = spawnSync(process.execPath, childArgs, { stdio });
+        const r = spawnSync(process.execPath, childArgs, {
+            stdio,
+            // The portable app's node has no console: without this its child opens one.
+            windowsHide: !!process.env.MD2DOC_PORTABLE,
+        });
         if (r.status === EXIT_FILE) process.exit(1);   // the child said which file and why
         if (r.status !== 0) {
             process.stderr.write('error: render failed for ' + input + ' (exit ' + r.status + ')\n');

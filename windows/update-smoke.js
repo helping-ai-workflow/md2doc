@@ -410,12 +410,16 @@ async function main([pkgDir, testExe]) {
     });
 
     await scenario('edit-page', async (t) => {
-        const env = Object.assign({}, t.env, { MD2DOC_PORTABLE: t.root });
-        const srv = spawn(path.join(t.root, 'runtime', 'node.exe'), [path.join(t.root, 'app', 'bin', 'md2doc.js'), '--edit', t.doc, '--no-open'],
-            { env, stdio: ['ignore', 'pipe', 'inherit'] });
-        let out = '';
-        srv.stdout.on('data', (c) => (out += c));
-        const url = await until('the edit URL', () => (/http:\/\/127\.0\.0\.1:(\d+)\/edit\/0\?t=\S+/.exec(out) || [])[0], 60000);
+        // Opened by md2doc.exe, with a draw.io picture: ending the session for
+        // the update also closes the headless browser that drew it, without a
+        // window (windows/quiet-smoke.js watches, v3.48.1).
+        fs.copyFileSync(path.join(__dirname, 'fixtures', 'single.drawio'), path.join(path.dirname(t.doc), 'single.drawio'));
+        fs.appendFileSync(t.doc, '\n![diagram](single.drawio)\n');
+        const logs = () => fs.readdirSync(path.join(t.root, 'logs')).map((n) => fs.readFileSync(path.join(t.root, 'logs', n), 'utf8')).join('\n');
+        expectCode(await run(t.exe, [t.doc], t.env), 0, 'opening the document');
+        const url = await until('the edit URL', () => (/http:\/\/127\.0\.0\.1:(\d+)\/edit\/0\?t=\S+/.exec(logs()) || [])[0], 60000);
+        const pid = Number(/child pid: (\d+)/.exec(logs())[1]);
+        const alive = () => { try { process.kill(pid, 0); return true; } catch (e) { return false; } };
         const sport = Number(/:(\d+)\//.exec(url)[1]);
         const first = await request(sport, 'GET', url.slice(url.indexOf('/edit')));
         const cookie = String(first.headers['set-cookie'] || '').split(';')[0];
@@ -426,11 +430,13 @@ async function main([pkgDir, testExe]) {
         expect((await request(sport, 'POST', '/api/update/start', { cookie, body: {} })).status === 200, 'start');
         await until('ready', () => t.progress().phase === 'ready' || t.progress().phase === 'error', 120000);
         expect(t.progress().phase === 'ready', JSON.stringify(t.progress()));
-        const exited = new Promise((r) => srv.on('exit', r));
+        const drew = spawnSync('powershell', ['-NoProfile', '-Command',
+            `(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.CommandLine -match '--headless' }).ProcessId`], { encoding: 'utf8' });
+        expect(/\d/.test(drew.stdout), 'no headless browser drew the draw.io picture');
         expect((await request(sport, 'POST', '/api/update/apply', { cookie, body: {} })).status === 200, 'apply');
-        await Promise.race([exited, wait(15000).then(() => { throw new Error('the edit server did not end'); })]);
+        await until('the edit server to end', () => !alive(), 15000);
         await until('the swap', () => t.isNew() && t.settings().installed, 120000);
-        expect(out.includes('closing this editor session for the update'), 'its closing line: ' + out);
+        expect(logs().includes('closing this editor session for the update'), 'its closing line: ' + logs());
         // v3.36.0 batch 2: the launcher started the session again from its
         // resume note, with the new version, on the SAME port and token: the
         // waiting tab's cookie opens it, and the page gets its place.
