@@ -11,8 +11,9 @@
 const assert = require('assert');
 const { random } = require('./list-random.js');
 
-const DOC = '# Head\n\nAlpha _one_.\n\nBeta two.\n\n- aaa\n- bbb\n  - kkk\n\nGamma three.\n\n```js\nlet x;\n```\n\nEnd.\n';
+const DOC = '---\nauth: Vgn\n---\n\n# Head\n\nAlpha _one_.\n\nBeta two.\n\n| h |\n|---|\n| cel |\n\nIn $m$ line.\n\n- aaa\n- bbb\n  - kkk\n\nGamma three.\n\n```js\nlet x;\n```\n\nEnd.\n';
 const WORDS = ['Head', 'Alpha', 'Beta', 'aaa', 'bbb', 'kkk', 'Gamma', 'End.'];
+const OPENED = { field: '.ed-fm-field[data-fm-key="auth"]', caption: '.ed-block[data-block-type="table"] .ed-cap-slot', formula: '.content .ed-math' };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const GONE = { ms: 0, bad: true };
@@ -25,13 +26,13 @@ function script(seed) {
   const history = seed % 3 !== 0;
   const steps = [];
   for (let i = 0, n = 6 + r.int(8); i < n; i++) {
-    const op = r.pick(['type', 'type', 'line', 'back', 'save', 'flip', 'flip', 'lines'].concat(pane ? [] : ['code', 'code']).concat(history ? ['undo', 'undo', 'redo', 'late', 'late'] : []));
+    const op = r.pick(['type', 'type', 'line', 'back', 'save', 'flip', 'flip', 'lines'].concat(pane ? [] : ['code', 'code', 'field', 'caption', 'formula', 'paras']).concat(history ? ['undo', 'undo', 'redo', 'late', 'late'] : []));
     steps.push({ op, word: r.pick(WORDS), text: 'w' + i, wait: r.pick([0, 0, 60, 450, 700]), key: r.pick(['Control+z', 'Control+z', 'Control+y']) });
   }
   if (pane && r.chance(0.5)) steps.push({ op: 'lines', wait: 0, answers: [GONE, GONE, GONE, GONE] });
   // How each answer comes: after how long, and whether it is a failure.
   const answers = [];
-  for (let i = 0; i < 60; i++) answers.push({ ms: r.pick([0, 0, 40, 300, 900, 2500]), bad: r.chance(0.4) });
+  for (let i = 0; i < 60; i++) answers.push({ ms: r.pick([0, 0, 40, 150, 300, 500, 900, 2500]), bad: r.chance(0.4) });
   return { pane, history, steps, answers };
 }
 
@@ -93,6 +94,19 @@ async function play(hand, seed, bad) {
         if (!bad) await quiet(page);
         await page.keyboard.press('End');
         await page.keyboard.type(s.text);
+      } else if (OPENED[s.op]) {
+        // Opened by the press: what is typed at once waits for it.
+        const at = page.locator(OPENED[s.op]).first();
+        if (!(await at.count())) { said.push('(gone)'); continue; }
+        await at.click({ force: true, timeout: 5000 });
+        await page.keyboard.type(s.text);
+      } else if (s.op === 'paras') {
+        const at = page.locator('.content .ed-wys-armed').filter({ hasText: s.word }).last();
+        if (!(await at.count())) { said.push('(gone)'); continue; }
+        await at.click({ force: true, timeout: 5000 });
+        if (!bad) await quiet(page);
+        await page.keyboard.press('End');
+        await page.evaluate((t) => { const dt = new DataTransfer(); dt.setData('text/plain', t); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, s.text + 'p\n\n' + s.text + 'q');
       } else if (s.op === 'line') { await page.keyboard.type('n'); } else await page.keyboard.press('Backspace');
     }
     if (s.wait) await pause(s.wait);
@@ -146,8 +160,8 @@ async function run(hand, seed, plain) {
     await play(plain, seed, false);
     assert.strictEqual(file, plain.disk(), at + ' | not what a good server leaves');
   }
-  if (await hand.page.evaluate(() => !!document.activeElement.closest('pre'))) {
-    // An open code block keeps Ctrl+Z to itself: out of it first.
+  if (await hand.page.evaluate(() => !!document.activeElement.closest('pre, .ed-fm-field, .ed-mathpop'))) {
+    // An open code block, 文件資訊 field or formula keeps Ctrl+Z to itself: out of it first.
     await hand.page.locator('.content .ed-wys-armed').last().click();
     await hand.quiet(hand.page);
   }
