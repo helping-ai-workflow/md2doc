@@ -2182,6 +2182,12 @@ async function main() {
       if (st.enabled <= 4) return shown + '（必需答案 caret：工具列塌成 ' + st.enabled + ' 顆）';
       return null;
     }
+    // 分隔線沒有文字可以放游標：新的那一條必須被選取、焦點在它身上（和點一下
+    // 分隔線相同），再由 bar-only 證明工具列還瞄著它。
+    if (answer === 'selected') {
+      if (!/\bed-selected\b/.test(st.activeClass)) return shown + '（必需答案 selected：新的區塊必須被選取）';
+      answer = 'bar-only';
+    }
     if (answer === 'bar-only') {
       if (st.enabled <= 4) return shown + '（必需答案 bar-only：工具列塌成 ' + st.enabled + ' 顆）';
       // 證明「工具列還瞄著」不是計數好看而已：再按一次「在下方插入區塊」，
@@ -2417,10 +2423,9 @@ async function main() {
           : (a.text !== 'H | Alpha bravo charlie delta. |  | Bravo paragraph.'
             ? '新段落必須落在游標那個 block 【後面】，got ' + a.text
             : (a.transient === '2' ? null : '新段落必須是暫存段落（transient），got ' + JSON.stringify(a.transient))) },
-      // Task 9 review M4: bar-only → caret. insertBlockBelow()'s own
-      // `kind === 'line'` branch now opens the new hr's raw editor — same
-      // MEASURED shape as quote/code above.
-      { id: 'line',         state: 'sel',  answer: 'caret',
+      // Task 9 review M4: bar-only → caret → selected. insertBlockBelow()'s own
+      // `kind === 'line'` branch leaves the new hr selected, with the focus on it.
+      { id: 'line',         state: 'sel',  answer: 'selected',
         effect: (b, a) => a.types === 'heading,paragraph,hr,paragraph' ? null
           : '必須在游標那個 block 後面長出一條分隔線，got ' + a.types },
       // 圖片按鈕開的是一顆 hidden 的 input[type=file]（pickAndInsertImage()
@@ -3421,6 +3426,9 @@ async function main() {
     // v3.28.0：閱讀頁「複製此節」的提示。只在閱讀頁出現（編輯頁用 .ed-conflict
     // 的 notice），4 秒後自己移除；由 reader-click.test.js 的 複製此節 檢查斷言。
     { sel: '.md2doc-toast',            after: 'reader-only' },
+    // 「跳到內容」連結。只在閱讀頁輸出，平常在視窗外，拿到鍵盤焦點才移進左上角；
+    // 由 reader-click.test.js 的 skip link 檢查斷言。
+    { sel: '.skip-link',               after: 'reader-only' },
     // v3.17.0 T3：程式碼區塊的語言／複製 chip 與語言選單。chip 的座標是從
     // 區塊的 getBoundingClientRect() 算出的視窗座標，所以捲動後：沒有開著的
     // 編輯就收掉，開著的編輯則重新定位（由 editor-click 的 code-chips 檢查
@@ -9247,8 +9255,8 @@ async function main() {
       const tag = await c.page.evaluate(() => document.activeElement.tagName);
       assert.notStrictEqual(tag, 'BODY',
         'T9-6 (' + id + ')：按完不得把 caret 留在 BODY，got ' + JSON.stringify({ tag }));
-      // The raw editor is quote/code/line's real (only) editing surface —
-      // prove it actually took the caret, not merely SOME element.
+      // Prove the new block's own editing surface took the caret, not merely
+      // SOME element.
       // v3.17.0 T2 (found by the T3 batch-end EJ run): a fenced code block's
       // editing surface is the in-place edit now, the pre itself, not a box.
       if (id === 'code') {
@@ -9263,8 +9271,11 @@ async function main() {
         assert.strictEqual(inPlace, true,
           'T9-6 (quote)：caret 必須落在該引用自己的內文（.ed-quote-body）裡，got ' + JSON.stringify({ tag }));
       } else {
-        assert.strictEqual(tag, 'TEXTAREA',
-          'T9-6 (' + id + ')：caret 必須落在該 block 自己的 raw editor 裡，got ' + JSON.stringify({ tag }));
+        // A divider holds no text: it is selected, as a press on one leaves it.
+        const selected = await c.page.evaluate(() => document.activeElement.matches('.ed-block.ed-selected[data-block-type="hr"]') &&
+          document.querySelectorAll('textarea.ed-raw').length === 0);
+        assert.strictEqual(selected, true,
+          'T9-6 (line)：新的分隔線必須被選取，不得打開 raw editor，got ' + JSON.stringify({ tag }));
       }
       assert.strictEqual(c.errs.length, 0, 'T9-6 (' + id + ')：不得有 pageerror: ' + c.errs.join(' | '));
       await c.page.close(); c.srv.close();

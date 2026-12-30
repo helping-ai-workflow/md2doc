@@ -27,7 +27,34 @@ Typed inline Markdown: `inline-md.js`'s pure `typedInlineMark(` decides, `wireIn
 swaps the characters between two burst snapshots and moves the next input out of the new mark
 (`moveTypedOutOfMark(`). Block keys: `blockKeysKeydown(` (Ctrl+Shift+↑/↓ through `performBlockDrop`,
 Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
-`paste-md.js`'s `plainTextAsMarkdown(`.
+`paste-md.js`'s `plainTextAsMarkdown(`. Plain text with an empty line in it is several paragraphs:
+`pasteParagraphs(` (page/paste.js) puts each in a block of its own through Enter's own commits (`splitBlockAtCaret(`,
+`splitItem(`, a transient's one insertion, a quote's split inside its surface); `paste text:` in editor-click. Enter, Tab and
+such a paste in a list beside an item that holds code, a table or a picture: `listRunSupportsStructuralEdit(…, { carriesOthers })`
+asks list-md.js for `refusing` (names of what the replay of the other items' own lines does not cover), not `unsupported`.
+- **No list is written anew over a line nobody owns.** What an item holds after its child items is in no block's range
+  (`pushListItemBlocks` in `blockmap.js`), so `everyLineOwned(` in `list-md.js` looks for such a line in the run's range, and the
+  indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
+- **What a list edit may write beside other content** (`list-md.js`): an item under one that ends in an html block gets an empty line first
+  (`openHtmlCol`); an empty numbered item right below a quote or a table gets U+200B; an empty to-do with a line of its own keeps
+  that line over a child item (`childBelow`); five spaces after a marker are one, and code. An item that ends in a closing tag nothing
+  in it opened has `closer` on its record (`endsInStrayCloser(` in `task-items.js`): the page does not show the tag, so typing writes the line
+  back as it is and ⠿ 刪除 on that item is refused.
+  `test/tools/list-random.js` makes random lists with content before and after child items, edits them, and asks after each edit that what
+  was not touched is there byte for byte. `editor-click` runs 32 fixed seeds (`random list edits`); run others with
+  `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written.
+- **Lines a block ends with and the page does not show** (`unseen` on its record, `markUnseen(` in `blockmap.js`): a closing tag, link and
+  footnote definitions in an item or a quote. Typing writes them back as they are (`unseenIn(` in `client.js`). A definition anywhere else in
+  the block (`hidden`) means it is not typed in on the page. A key that would move such an item is refused.
+- **Nothing typed is dropped** (`keepUnwritten(` in `client.js`): text that cannot be written stays on the page, open, with the notice; it
+  never goes back to the old text. What the browser wraps typed words in is taken off first (`page/engine-marks.js`).
+- **Whose clipboard** (`data-md2doc-key`): each load has a random key on all it copies. Markdown in the attributes of a copy without it
+  is anybody's: pictures are written anew (`pictureAnew(`), blocks only when nothing in them could be HTML (`isTameMarkdown(`).
+- **Cells on the clipboard** (`page/cell-clipboard.js`): copy and cut mark their HTML (`data-md2doc-cells`, `data-md2doc-cell`), and a
+  paste into a cell rebuilds what a cell can hold from a list (`cleanInline(`), never the HTML as it came. One spreadsheet cell with a link or a
+  mark goes in at the caret the same way (`loneInline(` in `paste-md.js`).
+- **A picture in a table cell** carries its source (`data-md2doc-img`, `withSource(` in `lib/md2doc.js`, edit mode, cells only), because
+  the page shows an embedded copy of the file; `inline-md.js` writes it back. `table: typing` in editor-click.
 
 **TOC chevrons (v3.38.0, approved preview 9RzX26q77iiYbrDGmsgiYd, option A).** `renderTocNodes(` writes every parent row as
 `<li class="toc-item … toc-parent"><div class="toc-row"><button class="toc-twisty" aria-expanded aria-controls="toc-sub-<id>"
@@ -271,8 +298,9 @@ What one ⠿ action takes along and how far one step goes is decided by the pure
 - **An html element with blank lines in it** (`<details>`, `<div align="center">`) is several blocks. `htmlPairs(` matches its
   tags across blocks; `resolveGutterOperands(…, { whole: true })` (move, drag, 刪除, 建立副本, MD 原始碼; Ctrl+X's text through
   `blockSelectionSource()`) grows the set to both ends and marks it `verbatim`: one range of lines, whatever is inside. A tag that
-  never closes makes no pair. Only container tags opened in an html block count, and marked leaves a closing tag right below a list in
-  the last item, so items are read for closers too. Pressing that item alone still acts on the item, its closing tag included. The blocks inside stay blocks of their own; 轉換成 and Tab do not grow the set.
+  never closes makes no pair. Only container tags opened in an html block count; items are read for closers too (`- two</details>`). A
+  closing tag on the line right below a list is a block of its own: `closerBelowList(` in `lib/task-items.js` ends the list there, as
+  CommonMark does (marked reads it into the last item), for the reader and the edit page alike. The blocks inside stay blocks of their own; 轉換成 and Tab do not grow the set.
 - **A list item moves with everything under it**, children and second paragraphs, in every gesture (⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓,
   drag, a selection). Until 2026-12-29 a drag inside the item's own list left them behind for the next item to adopt.
   ⠿ 刪除 still leaves them, re-anchored.

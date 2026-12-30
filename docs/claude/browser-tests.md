@@ -18,6 +18,9 @@ view (sidebar, TOC, search, mobile bar, tables, focus, lightbox) adds or updates
 check in the same change and runs this suite before it is called done — the user should
 never be the one who finds a reader UI bug. One-time setup: `npx playwright install chromium webkit`.
 
+**Draft recovery** — `test/draft-recovery.test.js` (part of `test:browser`; in CI a step of each engine's first `click-checks` shard)
+kills the browser and md2doc mid-typing and gets the text back; see [drafts.md](drafts.md). It is not sharded: four checks run side by side.
+
 **Wait for the state, not for a time (deterministic waits, PR #136 and batches 2-3).** A fixed sleep
 before an assertion is too long on an idle machine and too short on a loaded runner, and a wrong
 guess hidden behind it fails as a timeout. `test/reader-click.test.js` has none left: `settle(page)`
@@ -132,3 +135,12 @@ the `perf` runner.
 Playwright then reports no request for it at all, so `renderIdle` counts nothing and a check that means to fail a render gets a real
 one (CI Chromium, PR #158; 14 of 40 runs at 12x CPU throttling). A check whose very next gesture depends on the route first asks
 through it until it answers (`blank rows: a failed render writes nothing and keeps the caret`) and asserts the hit.
+
+**The check before a release: `npm run test:journeys`** (`test/tools/journeys/`, about 3 min, Chromium; not in `npm test`, not in
+CI). The edit page worked the way a writer works it, on real files: `defects.js` (one check per defect found by hand, `D01`…),
+`block-actions.js` (every block type × drag, 上移 / 下移, 建立副本, 刪除, each undone, redone and reopened, the exact file
+asserted), `first-press-after-typing.js` (every control pressed with and without unsaved typing before it) and
+`spec-from-template.js` (the `--new` template filled in). `npm run test:journeys -- defects` runs one of them;
+`node test/tools/journeys/defects.js "D24"` one check. A defect found by hand gets its check there first (red), and a row in
+`editor-click` with the fix. `lib.js` aims every press where `elementFromPoint` says the target is, so a miss is an error of the
+script (`script: …`), never reported as a defect.

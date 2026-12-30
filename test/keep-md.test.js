@@ -80,4 +80,6 @@ assert.strictEqual(defs, '[r]: http://r.r', 'link definitions only');
     ...['~(?=\\S)([^~\\s\\n]+)~', '\\^(?=\\S)([^^\\s\\n]+)\\^'].map((r) => { assert.ok(fs.readFileSync(require.resolve('../lib/md2doc.js'), 'utf8').includes('/^' + r + '/'), r); return '/^' + r + '/'; }),
     rule('marked-katex-extension', /const blockRule = [^\n]*/)]) assert.ok(own.includes(r), 'the page\'s own rule: ' + r);
 }
+assert.strictEqual(keepSpelling('bbb [r]', 'bbb [r](http://x.y)Z', '[r]: http://x.y'), 'bbb [r]Z', 'a letter right after a link by reference');
+assert.strictEqual(require('../lib/editor/keep-md.js').linkDefs(['> [r]: http://x.y', '  [q]: http://q', '[^1]: n']), '[r]: http://x.y\n[q]: http://q');
 console.log('keep-md.test.js OK');

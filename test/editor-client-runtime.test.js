@@ -5298,7 +5298,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    path other than our own plain-text paste handler) must degrade to
     //    raw-edit prefilled with the ORIGINAL source on commit, never
     //    corrupt it — degrade-never-lose ─────────────────────────────────
-    if (seg.scenario('wysiwyg: unsupported mid-session content degrades to raw-edit with original source')) {
+    if (seg.scenario('wysiwyg: unsupported mid-session content keeps what was typed on the page')) {
       const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
@@ -5318,28 +5318,25 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await openWysiwyg(page, sel);
 
       // Simulate content our own paste handler would never itself produce
-      // (a styled <span>) landing directly in the DOM — a real drag-drop
+      // (a <video>) landing directly in the DOM — a real drag-drop
       // takes exactly this kind of uncontrolled path.
       await page.evaluate((s) => {
-        document.querySelector(s).innerHTML += '<span style="color:red">unsupported</span>';
+        document.querySelector(s).innerHTML += ' more<video></video>';
       }, editEl);
       await page.evaluate((s) => document.querySelector(s).focus(), editEl);
       await page.keyboard.press('Enter'); // commit
 
-      await page.waitForSelector(sel + ' textarea.ed-raw', { timeout: 5000 });
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' textarea.ed-raw').value, sel),
-        'Third paragraph.',
-        'unsupported commit must open raw-edit prefilled with the ORIGINAL source, not the corrupted DOM'
-      );
+      // MIGRATED (second review 1b): it opened the raw box with the OLD source,
+      // and what was typed was gone. It stays on the page now, with the notice.
       await page.waitForSelector('.ed-conflict');
       const bannerText = await page.evaluate(() => document.querySelector('.ed-conflict').textContent);
       assert.ok(bannerText.includes('不支援'), 'unsupported commit must show the fallback banner');
 
       await dismissBanner(page);
-      await page.click(sel + ' .ed-cancel');
+      assert.deepStrictEqual(await page.evaluate((s) => [document.querySelector(s).textContent, document.querySelectorAll('textarea.ed-raw').length], editEl),
+        ['Third paragraph. more', 0], 'what was typed is still on the page');
       await page.close();
-      console.log('wysiwyg: unsupported mid-session content degrades to raw-edit with original source — OK');
+      console.log('wysiwyg: unsupported mid-session content keeps what was typed on the page — OK');
     }
 
     // ── Migrated regression (CRITICAL): originally proved that
@@ -5455,7 +5452,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // scenario above, but this time triggered via a focus switch instead
       // of a direct Enter.
       await page.evaluate((s) => {
-        document.querySelector(s).innerHTML += 'EXTRA<span style="color:red">unsupported</span>';
+        document.querySelector(s).innerHTML += 'EXTRA<video></video>';
       }, editElA);
 
       // Click block C while A is modified: A's focusout resolves via
@@ -5463,26 +5460,13 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // raw-edit — independently of C's own focusin starting its own burst.
       await page.click(selC);
 
-      await page.waitForSelector(selA + ' textarea.ed-raw', { timeout: 5000 });
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' textarea.ed-raw').value, selA),
-        'Third paragraph.',
-        'IMPORTANT regression: A must degrade to raw-edit prefilled with its ORIGINAL source'
-      );
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' > *').getAttribute('contenteditable'), selC),
-        'true',
-        'C\'s own burst must start cleanly (native focus is independent of A\'s degrade)'
-      );
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' textarea.ed-raw').value, selA),
-        'Third paragraph.',
-        'A\'s degraded raw-edit content must stay exactly as degraded — unaffected by C\'s independent burst'
-      );
+      // MIGRATED (second review 1b): A keeps what was typed, and says so; it
+      // opened the raw box with the ORIGINAL source before, the typing gone.
+      await page.waitForSelector('.ed-conflict');
+      assert.deepStrictEqual(await page.evaluate((a, c) => [document.querySelector(a).textContent, document.querySelectorAll('textarea.ed-raw').length,
+        document.querySelector(c + ' > *').getAttribute('contenteditable')], editElA, selC), ['Third paragraph.EXTRA', 0, 'true'], 'A as typed, C still editable');
 
       await dismissBanner(page);
-      await page.click(selA + ' .ed-cancel');
-      await page.keyboard.press('Escape'); // end C's burst too
       await page.close();
       console.log('wysiwyg: unsupported-degrade on A and C\'s independent burst coexist cleanly (no shared-state split) — OK');
     }
@@ -6768,7 +6752,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       const { srv: tsrv, url: turl } = await setupTableDoc([
         '| Col |',
         '|---|',
-        '| ![img](https://example.com/x.png) |',
+        '| H<sub>2</sub>O |',
         '',
       ]);
       try {
@@ -6786,7 +6770,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         await page.waitForSelector(table0 + ' textarea.ed-raw');
         const rawValue = await page.evaluate(
           (s) => document.querySelector(s + ' textarea.ed-raw').value, table0);
-        assert.ok(rawValue.includes('![img](https://example.com/x.png)'),
+        assert.ok(rawValue.includes('H<sub>2</sub>O'),
           'a click on an unsupported table must degrade straight to raw-edit prefilled with its source, got:\n' + rawValue);
 
         await page.close();
@@ -6814,7 +6798,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // updateTableInsertBubbles() gates on exactly that class.
     if (seg.scenario('table hover-insert: an unsupported table shows no insert bubble')) {
       const { srv: tsrv, url: turl } = await setupTableDoc([
-        '| Col |', '|---|', '| ![img](https://example.com/x.png) |', '',
+        '| Col |', '|---|', '| H<sub>2</sub>O |', '',
       ]);
       try {
         const page = await newPageStubbingRemote(browser);
@@ -10523,17 +10507,18 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       }
     }
 
-    // RULING F-R: a structural key is refused RUN-WIDE when any li in the run is
-    // unsupported, because spec §3 makes the commit unit the whole run (an
-    // indent rewrites other lines' indent prefixes and ordinals) and
-    // re-serializing a run that holds an unsupported li strips that li's
-    // content. Spec §8's per-li narrowing applies to TYPING, not to this.
+    // RULING F-R: the commit unit of a structural key is the whole run (spec
+    // §3), and an li beside the one worked on is replayed from its own source
+    // lines. So an li holding something the serializer cannot write refuses the
+    // key RUN-WIDE only when those lines cannot be replayed (here: code set in
+    // by tabs); a <video> li does not, and keeps its bytes. (Until the fix for
+    // lists holding code or tables, any such li refused.)
     if (seg.scenario('list WYSIWYG (F-R): a structural key inside a run holding an unsupported li is')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
           '- ok item',
-          '- bad <video src="x"></video>',
+          '- bad <video src="x"></video>', '', '\t```', '\tcode', '\t```',
           '- also ok',
           '',
         ]);
@@ -10564,6 +10549,15 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.strictEqual(fileText, lorig,
           'the refused key must leave the file byte-identical — including the <video> li\'s own ' +
           'source line, got:\n' + JSON.stringify(fileText));
+
+        // The same key beside a <video> li whose lines can be replayed.
+        fs.writeFileSync(lmdPath, lorig.replace('\n\n\t```\n\tcode\n\t```', ''), 'utf8');
+        await page.goto(lurl, { waitUntil: 'networkidle2' });
+        await openWysiwyg(page, await liBlockSelByText(page, 'also ok'));
+        await page.keyboard.press('Tab');
+        await settleEditor(page);
+        assert.strictEqual(await saveAndRead(page, lmdPath),
+          '# List doc\n\n- ok item\n- bad <video src="x"></video>\n  - also ok\n');
 
         await page.close();
         console.log('list WYSIWYG (F-R): a structural key inside a run holding an unsupported li is ' +
@@ -17620,16 +17614,14 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         }
         // (f) a Tab refused RUN-WIDE by listRunSupportsStructuralEdit().
         {
+          // `one` holds code set in by tabs: its lines cannot be replayed at
+          // another column, so the run still refuses. (An item beside the
+          // target whose own lines can be replayed no longer does.)
           const page = await newPage(browser);
-          resetTnr();
+          fs.writeFileSync(tnrMdPath, tnrOriginal.replace('- one\n', '- one\n\n\t```\n\tx\n\t```\n'), 'utf8');
           await page.goto(tnrUrl, { waitUntil: 'networkidle2' });
           await armKeyRecorder(page);
-          const one = await liBlockSelByText(page, 'one');
           const bravo = await liBlockSelByText(page, 'bravo');
-          await page.evaluate((s) => {
-            document.querySelector(s + ' > .ed-li-text').innerHTML +=
-              '<span style="color:red">unsupported</span>';
-          }, one);
           await openWysiwyg(page, bravo);
           const before = fs.readFileSync(tnrMdPath, 'utf8');
           const t = await pressRecorded(page, 'Tab');

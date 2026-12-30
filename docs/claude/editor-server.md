@@ -54,11 +54,12 @@ end. Code wraps and drawings shrink in the reader's `@media print`; tables and `
 `fitForPrint(` in the reader runtime, at `beforeprint` (Ctrl+P and `page.pdf()` both fire it), and put back at
 `afterprint`: long cells wrap (`print-fit` / `print-long`), then the table shrinks (`zoom`, not under
 `PRINT_MIN_ZOOM`), then words break (`print-break`). The width measured against is A4's, `PRINT_COL_PX`: change it
-with `printPdf(`'s margins. `pdfNothingCutOff(` in cli-pdf holds a marker at the end of each. Still small or cut
-in two: a very wide diagram, and one taller than a page.
+with `printPdf(`'s margins. `pdfNothingCutOff(` in cli-pdf holds a marker at the end of each. A diagram taller
+than a page and a waveform wider than one are laid out by `lib/diagram-page.js` ([its notes](diagram-page.md)); still
+small: any other very wide diagram.
 
 **What the PDF leaves out or adds.** Every page of a multi-page `.drawio` / Visio picture is printed, each under its name
-(`data-page-name`, print CSS), and shrinks to share one sheet of paper with it; a relative, `//`, `file:` or drive link is plain text on paper (`linkSurvivesPrint(` in the
+(`data-page-name`, print CSS), and shrinks to share one sheet of paper with it, or is cut over pages when that would put its type under 6pt; a relative, `//`, `file:` or drive link is plain text on paper (`linkSurvivesPrint(` in the
 reader runtime, undone on `afterprint`), so no `file:///` path of the author's machine gets in; the Author property comes
 from the document's own metadata (`withPdfAuthor(`). `test/cli-pdf.test.js` reads each from a real PDF.
 

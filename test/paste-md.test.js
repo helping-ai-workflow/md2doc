@@ -330,6 +330,18 @@ eq(
   const html = '<div data-md2doc-source="' + encodeURIComponent(md) + '"><p>Alpha <strong>one</strong>.</p></div>';
   eq(JSON.stringify(pm.pickPayload({ 'text/html': html, 'text/plain': md }, false)), JSON.stringify({ kind: 'markdown', value: md }), 'v3187 F1: the source lines are pasted');
   eq(pm.pickPayload({ 'text/html': html, 'text/plain': md }, true).kind, 'text', 'v3187 F1: Ctrl+Shift+V still pastes the plain flavour');
+  const say = (src, key) => pm.pickPayload({ 'text/html': '<div data-md2doc-key="k1" data-md2doc-source="' + encodeURIComponent(src) + '"><p>shown</p></div>' }, false, [], key).value;
+  const evil = 'x <img src=x onerror=alert(1)>';
+  eq(say(evil, 'k1'), evil, 'this page\'s own copy is taken as it is');
+  for (const src of [evil, '$`a$ <img src=x onerror=alert(1)> `b', '[a](javascript:alert(1))', '[a](java&#115;cript:alert(1))', '[a][r]\n\n[r]: javascript:alert(1)']) {
+    eq(say(src, 'k2'), 'shown', 'nobody vouches for it: ' + src);
+    eq(say(src), 'shown', 'nor without a key: ' + src);
+  }
+  eq(say('# T\n\n[^1] ![p](a.png)', 'k2'), '# T\n\n[^1] ![p](a.png)', 'another tab\'s ordinary blocks stay as they were written');
+  eq(pm.isOnePicture('![<img src=x onerror=alert(1)>]', ['x']), false, 'a reference nothing defines');
+  eq(pm.isOnePicture('![`](a "` <img src=x onerror=alert(1)> ")'), false, 'what marked does not read as one picture');
+  eq(pm.pictureAnew('![a](javascript:alert(1))'), null, 'a picture that is no picture');
+  eq(pm.pictureAnew('![a<b](<my p.png> "t")').md, '![a\\<b](<my p.png> "t")', 'a picture written anew');
   eq(pm.pickPayload({ 'text/html': '<div data-md2doc-source="%E0%A4%A"><p><b>x</b></p></div>' }, false).value, '**x**', 'v3187 F1: a broken source falls back to the HTML');
 }
 
@@ -434,6 +446,31 @@ eq(pm.htmlToMarkdown(GDOC + '<h1 dir="ltr"><span style="font-weight:700">Head</s
 '# Head\n\n**bold** text *it**both*** ~~old~~', 'Google Docs: the wrapping <b> is not bold, the spans are what they say');
 eq(items(pm.htmlToMarkdown(GDOC + '<p><span>x</span></p><br><ul><li dir="ltr"><p><span>a</span></p></li><ul><li><p><span style="font-weight:700">a1</span></p></li></ul><li><p>b</p></li></ul></b>')),
   ['x', '-   a', '    -   **a1**', '-   b'], 'Google Docs: a nested list stays nested, an empty line between blocks adds nothing');
+eq(pm.htmlToMarkdown(GDOC + '<ol><li dir="ltr" aria-level="1"><p dir="ltr" role="presentation"><span>a</span></p></li><li><p><span>b</span></p></li><ul><li><p>b1</p></li><li><p>b2</p></li></ul><li><p>c</p></li></ol></b>'),
+  '1.  a\n2.  b\n    -   b1\n    -   b2\n3.  c', 'Google Docs: no empty line between a list\'s items');
+ok(/a\n\s*\n-/.test(pm.htmlToMarkdown('<ul><li><p>a</p></li><li><p>b</p></li></ul>')), 'a list a page draws loose stays loose');
+
+// --- code told by its looks (VS Code, JetBrains) ---------------------------
+const VSC = (body) => '<meta charset=\'utf-8\'><div style="color: #cccccc;background-color: #1f1f1f;font-family: Consolas, \'Courier New\', monospace;font-weight: normal;font-size: 14px;line-height: 19px;white-space: pre;">' + body + '</div>';
+const VLINE = (...spans) => '<div>' + spans.map((t) => '<span style="color: #c586c0;font-weight: bold;">' + t + '</span>').join('') + '</div>';
+eq(pm.htmlToMarkdown(VSC(VLINE('def', ' f(a):') + '<br>' + VLINE('    # 註解 *x*') + '<br><br>' + VLINE('    ', 'return', ' a &lt; 1  ') + VLINE('```'))),
+  '````\ndef f(a):\n\n    # 註解 *x*\n\n\n    return a < 1  \n```\n````', 'VS Code: every line, empty line and indent');
+eq(pm.htmlToMarkdown('<p>a</p>' + VSC(VLINE('  x') + VLINE('\u00a0\u00a0y')) + '<p>b</p>'), 'a\n\n```\n  x\n  y\n```\n\nb', 'the same between paragraphs');
+eq(pm.htmlToMarkdown('<html><body><pre style="font-family:\'JetBrains Mono\',monospace;"><span>if</span> x:<br>    y()<br><br>z</pre></body></html>'),
+  '```\nif x:\n    y()\n\nz\n```', 'JetBrains: a <pre> with no <code> in it');
+eq(pm.htmlToMarkdown('<p><span style="font-family:Consolas,monospace;white-space:pre-wrap">a</span></p><div style="white-space:pre-wrap">b</div>'), 'a\n\nb', 'a font alone, or white space alone, is not code');
+
+// --- one cell, one line of code: words for the sentence --------------------
+const lone = (html, text) => pm.pickPayload({ 'text/html': html, 'text/plain': text || '' }, false);
+eq(lone('<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head>' + OFFICE_STYLE + '</head><body><table border=0><!--StartFragment--><col width=64><tr height=20><td height=20 class=xl65>EN_*x* <br>\r\n  二</td></tr><!--EndFragment--></table></body></html>', '"EN\n二"\r\n'),
+  { kind: 'text', value: 'EN_*x*\n二' }, 'one Excel cell is its words');
+eq(lone('<table><tr><td></td></tr></table>', '\r\n'), { kind: 'text', value: '' }, 'an empty cell is nothing');
+eq(lone('<table><tr><td>a</td><td></td></tr></table>').kind, 'markdown', 'two cells are a table');
+eq(lone('<table><tr><td>a</td></tr><tr><td>b</td></tr></table>').kind, 'markdown', 'two rows are a table');
+eq(lone('<p>x</p><table><tr><td>a</td></tr></table>').kind, 'markdown', 'a cell beside a paragraph is a table');
+eq(lone('<table><tr><td><p>a</p><p>b</p></td></tr></table>').kind, 'markdown', 'a cell holding blocks is not words');
+eq(lone(VSC(VLINE('  foo_', 'bar()')), '  foo_bar()'), { kind: 'text', value: 'foo_bar()' }, 'one line of VS Code is words');
+eq(lone(VSC(VLINE('a') + VLINE('b'))).kind, 'markdown', 'two lines are code');
 [
   ['a word taken out of bold', '<p><strong>a <span style="font-weight:normal">plain</span> b</strong></p>', '**a** plain **b**'],
   ['bold given twice', '<p><strong><span style="font-weight:700">x</span></strong></p>', '**x**'],
@@ -468,6 +505,25 @@ eq(items(pm.htmlToMarkdown(wordItem(1, '1.', 'a') + wordItem(1, '2.', '') + word
   eq(pm.htmlToMarkdown('<p>' + deep + '</p>'), '**x**', '1000 spans deep');
   const ms = Number(process.hrtime.bigint() - t) / 1e6;
   ok(ms < 2000, '1000 spans deep took ' + ms + ' ms (it grew with the cube of the depth)');
+}
+
+// A picture copied out of a table cell of the edit page keeps its own source.
+eq(pm.htmlToMarkdown('<p>a <img src="data:image/png;base64,AA" alt="x" data-md2doc-img="![x](a.png)"> b</p>'), 'a ![x](a.png) b', 'own picture');
+for (const raw of ['<b>x</b>', '![x](a.png) # H', '![x][r]']) {
+  eq(pm.htmlToMarkdown('<p><img src="u.png" alt="x" data-md2doc-img="' + raw.replace(/</g, '&lt;') + '"></p>'), '![x](u.png)', 'only one picture is taken as source: ' + raw);
+}
+
+for (const raw of ['![x\\|y](<my p.png> "t")', '![a [b]](c.png)', '![x](b(1).png)', "![x](a.png 't')", '![x]( a.png )', '![](a.png)', '<img src="a.png" width="3">']) ok(pm.isOnePicture(raw), 'one picture: ' + raw);
+for (const raw of ['', 'x', '![x](a b.png)', '![x](a.png) ![y](b.png)', '![x](<a> b)', '[x](a.png)', '![x](a.png)\n# H', '<img src=x onerror=alert(1)>', '<img src="a.png"><b>']) ok(!pm.isOnePicture(raw), 'not one picture: ' + raw);
+eq([['[ R  s]: a.png'], ['x'], ['    [r s]: a.png']].map((l) => pm.isOnePicture('![x][r s]', l)), [true, false, false], 'a reference counts where the document defines it');
+eq(pm.htmlToMarkdown('<p><img src="u.png" alt="x" data-md2doc-img="![x][r]"></p>', ['[r]: a.png']), '![x][r]', 'own picture by reference');
+{
+  const cell = (inner, style) => pm.pickPayload({ 'text/plain': 'go', 'text/html': '<table><tr><td' + (style ? ' style="' + style + '"' : '') + '>' + inner + '</td></tr></table>' });
+  eq(cell('go'), { kind: 'text', value: 'go' }, 'one plain cell is words');
+  eq(cell('<span style="color:red">go</span>'), { kind: 'text', value: 'go' }, 'a colour is no format to keep');
+  eq(cell('<a href="http://u.v">go</a>'), { kind: 'inline', value: '<a href="http://u.v">go</a>' }, 'one cell with a link keeps it');
+  eq(cell('go', 'font-weight:700'), { kind: 'inline', value: '<strong>go</strong>' }, 'bold set on the cell');
+  ok(/http:\/\/u\.v/.test(pm.pickPayload({ 'text/html': '<pre>go <a href="http://u.v">b</a></pre>' }).value), 'one linked line in a <pre> keeps its link');
 }
 
 console.log('paste-md.test.js: ' + checks + ' checks passed');

@@ -215,14 +215,18 @@ async function buildApp(cacheDir, appDir) {
 // (md2doc/app/node_modules/katex/dist/fonts/KaTeX_Caligraphic-Regular.woff2),
 // the same 101 files on the GitHub Windows runner. After v3.44.0, with
 // lib/editor/client.js being split into files, measured on the GitHub Windows
-// runner (v3.44.1): 131 files in 29 folders, longest path unchanged. So
-// the file ceiling went from 130 to 160: the split adds more files, and 160 is
-// still far under v3.21.4's 3,503. An installed md2doc can still update itself to
+// runner (v3.44.1): 131 files in 29 folders, longest path unchanged, and
+// the file ceiling went from 130 to 160. With the split at 33 feature files and
+// the drafts of unsaved work (commit 4d4f382, on Linux): 162 files, 158 of them
+// in app/ as packApp() makes it, 72 characters. So 200 (2026-12-30): this
+// ceiling is against a return to thousands of files, not against the split, and
+// 200 is still far under v3.21.4's 3,503. What catches bundling that stopped
+// working is the node_modules budget of test/windows-bundle.test.js. An installed md2doc can still update itself to
 // such a zip: its unzip.rs takes 1,000 entries (MAX_ENTRIES, since v3.36.0).
 // 90 characters, so a folder extracted under a 120-character prefix such
 // as C:\Users\<name>\Downloads\md2doc-win-x64-v<version>\ stays well under 260.
-// Raise one only with a new measurement and a reason in CHANGELOG.md.
-const ZIP_LIMITS = { maxFiles: 160, maxPathLength: 90 };
+// Raise one only with a new measurement and a reason, written here.
+const ZIP_LIMITS = { maxFiles: 200, maxPathLength: 90 };
 
 // Files, folders, bytes and the longest relative path (with the folder's own
 // name, '/'-separated) of the folder that goes into the zip.

@@ -102,6 +102,8 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `image-insert.js` | A picture, a draw.io or a Visio file put into the page: the file dialog, the upload, files dropped from outside |
 | `text-drag.js` | Selected text dragged to another place in the page |
 | `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
+| `cell-clipboard.js` | A table's cells on the clipboard: copy, cut and paste of several cells or of part of one, with their pictures, marks and links, and formatted words put at the caret |
+| `engine-marks.js` | What the browser wraps typed text in on its own (a weight, a font), taken off again |
 | `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
 | `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
 | `math-edit.js` | Formulas edited in place: a `$$` block, and the field over a formula inside a line |
@@ -113,3 +115,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
+| `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
+| `burst-write.js` | What the block being typed in writes to the file, as a plan: `resolveBurst()` commits it, a draft reads it |
+| `drafts.js` | Unsaved work kept against a crash ([drafts.md](drafts.md)) |
+| `draft-bar.js` | The bar under the toolbar that offers it back: 還原, 捨棄, ✕ |
