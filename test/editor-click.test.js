@@ -4869,7 +4869,7 @@ check('paste html: the same into a table\'s cells, with no tab-separated text be
 check('paste html: a copy from Google Docs is bold where its CSS says, with no ** around the whole', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await clipboardEvent(page, 'paste', 'bold text\na\na1', '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:700">bold</span><span> text</span></p><ul><li dir="ltr"><p dir="ltr"><span>a</span></p></li><ul><li dir="ltr"><p dir="ltr"><span>a1</span></p></li></ul></ul></b>');
-  assert.deepStrictEqual((await commitAndRead(page, boot)).split('\n').filter((l) => l.trim()), ['# D', 'Alpha.**bold** text', '-   a', '    -   a1', 'Omega.']);
+  assert.deepStrictEqual((await commitAndRead(page, boot)).split('\n').filter((l) => l.trim()), ['# D', 'Alpha.**bold** text', '- a', '  - a1', 'Omega.']);
   assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.includes('**')), false);
 }, { md: BASE_MD });
 
@@ -23852,6 +23852,7 @@ for (let seed = 1; seed <= 24; seed++) {
 for (const [what, src, one] of [
   ['a wrapped line', '- aa **k**\n  bb', 'aa **k** bb'], ['a line break', '- aa **k**  \n  bb', 'aa **k**<br>bb'], ['a line break written with a backslash', '- aa **k**\\\n  bb', 'aa **k**<br>bb'],
   ['a <br>', '- aa **k**<br>bb', 'aa **k**<br>bb'], ['a wrapped line of a quote', '> aa **k**\n> bb', 'aa **k** bb'], ['a line break in a paragraph', 'aa **k**  \nbb', 'aa **k**<br>bb'],
+  ['code over two lines', 'aa `x  \ny` bb `p\\\nq` cc', 'aa `x   y` bb `p\\ q` cc'],
 ]) {
   for (const emptied of [false, true]) {
     check('paste in a heading: ' + what + (emptied ? ', the heading emptied' : ''), DESKTOP, async (page, boot) => {
@@ -23890,8 +23891,8 @@ for (const [what, src, at, html, want] of [
   ['three paragraphs in a heading', '## Alpha beta.', 6, '<p>o<b>n</b>e</p><p>mid</p><p>t<i>w</i>o</p>', '## Alpha o**n**e\n\nmid\n\nt*w*oNbeta.'],
   ['two paragraphs in an item', '- Alpha beta.\n- two', 6, TWO_RICH, '- Alpha o**n**e\n- t*w*oNbeta.\n- two'],
   ['two paragraphs in a quote', '> Alpha beta.', 6, TWO_RICH, '> Alpha o**n**e\n>\n> t*w*oNbeta.'],
-  ['a list between two paragraphs', 'Alpha beta.', 6, MIXED, 'Alpha o**n**e\n\n-   a\n-   b\n\nt*w*oNbeta.'],
-  ['a list between two paragraphs, in a heading', '## Alpha beta.', 6, MIXED, '## Alpha o**n**e\n\n-   a\n-   b\n\nt*w*oNbeta.'],
+  ['a list between two paragraphs', 'Alpha beta.', 6, MIXED, 'Alpha o**n**e\n\n- a\n- b\n\nt*w*oNbeta.'],
+  ['a list between two paragraphs, in a heading', '## Alpha beta.', 6, MIXED, '## Alpha o**n**e\n\n- a\n- b\n\nt*w*oNbeta.'],
   ['a paragraph and a list', 'Alpha beta.', 6, '<p>o<b>n</b>e</p><ul><li>a</li><li>b</li></ul>', 'Alpha o**n**e\n\n- a\n- bN\n\nbeta.'],
   ['a heading and a paragraph', 'Alpha beta.', 6, '<h2>h</h2><p>o<b>n</b>e</p>', 'Alpha\n\n## h\n\no**n**eNbeta.'],
   ['a heading and a paragraph at the end', 'Alpha beta.', 11, '<h2>h</h2><p>o<b>n</b>e</p>', 'Alpha beta.\n\n## h\n\no**n**eN'],
@@ -24006,3 +24007,34 @@ check('wave field: Escape still leaves a signal name as it was', DESKTOP, async 
   await page.keyboard.press('Escape'); await page.click('.ed-wave-close'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), FIELD_MD);
 }, { md: FIELD_MD });
+
+// A list pasted in a list is written like the item above it, and stands at its depth.
+const LIST_COPY = '<ul><li>a<ul><li>a1</li></ul></li><li>b</li></ul>';
+for (const [what, src, at, html, want] of [
+  ['stars and wide markers', '*   one\n*   two', 'one', LIST_COPY, '*   one\n*   a\n    - a1\n*   bN\n*   two'],
+  ['plain markers', '- one\n- two', 'two', LIST_COPY, '- one\n- two\n- a\n  - a1\n- bN'],
+  ['a nested item with one below it', '- one\n  - x\n  - y\n- two', 'x', LIST_COPY, '- one\n  - x\n  - a\n    - a1\n  - bN\n  - y\n- two'],
+  ['numbers', '8) one\n9) two', 'two', '<ol><li>a<ul><li>a1</li></ul></li><li>b</li></ol>', '8) one\n9) two\n10) a\n    - a1\n11) bN'],
+  ['bullets below a number', '1. one\n   - x', 'x', '<ol><li>a</li><li>b</li></ol>', '1. one\n   - x\n   1. a\n   2. bN'],
+]) {
+  check('paste a list in a list: ' + what, DESKTOP, async (page, boot) => {
+    const md = '# D\n\n' + src + '\n\nOmega.\n';
+    await focusSurface(page, at, at.length);
+    await clipboardEvent(page, 'paste', 'a', html); await renderIdle(page);
+    await page.keyboard.type('N');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+
+for (const how of ['Ctrl+Alt+2', '# typed in front']) {
+  check('to a heading: code over two lines stays code, ' + how, DESKTOP, async (page, boot) => {
+    await page.click('.content .ed-block[data-block-type="paragraph"] .ed-wys-armed'); await quiet(page);
+    if (how === 'Ctrl+Alt+2') await page.keyboard.press('Control+Alt+Digit2');
+    else { await page.keyboard.press('Control+Home'); await page.evaluate(() => { const e = document.activeElement; getSelection().collapse(e.firstChild, 0); }); await page.keyboard.type('## '); }
+    await renderIdle(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n## aa `' + (how === 'Ctrl+Alt+2' ? 'x y' : 'x   y') + '` bb `p\\ q`<br>cc\n\nOmega.\n'); // the page writes a line end in code as a space
+  }, { md: '# D\n\naa `x  \ny` bb `p\\\nq`  \ncc\n\nOmega.\n' });
+}
