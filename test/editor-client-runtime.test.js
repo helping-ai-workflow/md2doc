@@ -5298,7 +5298,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    path other than our own plain-text paste handler) must degrade to
     //    raw-edit prefilled with the ORIGINAL source on commit, never
     //    corrupt it — degrade-never-lose ─────────────────────────────────
-    if (seg.scenario('wysiwyg: unsupported mid-session content degrades to raw-edit with original source')) {
+    if (seg.scenario('wysiwyg: unsupported mid-session content keeps what was typed on the page')) {
       const { url, mdPath } = await sharedDoc();
       const page = await newPage(browser);
       await page.goto(url, { waitUntil: 'networkidle2' });
@@ -5318,28 +5318,25 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       await openWysiwyg(page, sel);
 
       // Simulate content our own paste handler would never itself produce
-      // (a styled <span>) landing directly in the DOM — a real drag-drop
+      // (a <video>) landing directly in the DOM — a real drag-drop
       // takes exactly this kind of uncontrolled path.
       await page.evaluate((s) => {
-        document.querySelector(s).innerHTML += '<span style="color:red">unsupported</span>';
+        document.querySelector(s).innerHTML += ' more<video></video>';
       }, editEl);
       await page.evaluate((s) => document.querySelector(s).focus(), editEl);
       await page.keyboard.press('Enter'); // commit
 
-      await page.waitForSelector(sel + ' textarea.ed-raw', { timeout: 5000 });
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' textarea.ed-raw').value, sel),
-        'Third paragraph.',
-        'unsupported commit must open raw-edit prefilled with the ORIGINAL source, not the corrupted DOM'
-      );
+      // MIGRATED (second review 1b): it opened the raw box with the OLD source,
+      // and what was typed was gone. It stays on the page now, with the notice.
       await page.waitForSelector('.ed-conflict');
       const bannerText = await page.evaluate(() => document.querySelector('.ed-conflict').textContent);
       assert.ok(bannerText.includes('不支援'), 'unsupported commit must show the fallback banner');
 
       await dismissBanner(page);
-      await page.click(sel + ' .ed-cancel');
+      assert.deepStrictEqual(await page.evaluate((s) => [document.querySelector(s).textContent, document.querySelectorAll('textarea.ed-raw').length], editEl),
+        ['Third paragraph. more', 0], 'what was typed is still on the page');
       await page.close();
-      console.log('wysiwyg: unsupported mid-session content degrades to raw-edit with original source — OK');
+      console.log('wysiwyg: unsupported mid-session content keeps what was typed on the page — OK');
     }
 
     // ── Migrated regression (CRITICAL): originally proved that
@@ -5455,7 +5452,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // scenario above, but this time triggered via a focus switch instead
       // of a direct Enter.
       await page.evaluate((s) => {
-        document.querySelector(s).innerHTML += 'EXTRA<span style="color:red">unsupported</span>';
+        document.querySelector(s).innerHTML += 'EXTRA<video></video>';
       }, editElA);
 
       // Click block C while A is modified: A's focusout resolves via
@@ -5463,26 +5460,13 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // raw-edit — independently of C's own focusin starting its own burst.
       await page.click(selC);
 
-      await page.waitForSelector(selA + ' textarea.ed-raw', { timeout: 5000 });
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' textarea.ed-raw').value, selA),
-        'Third paragraph.',
-        'IMPORTANT regression: A must degrade to raw-edit prefilled with its ORIGINAL source'
-      );
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' > *').getAttribute('contenteditable'), selC),
-        'true',
-        'C\'s own burst must start cleanly (native focus is independent of A\'s degrade)'
-      );
-      assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s + ' textarea.ed-raw').value, selA),
-        'Third paragraph.',
-        'A\'s degraded raw-edit content must stay exactly as degraded — unaffected by C\'s independent burst'
-      );
+      // MIGRATED (second review 1b): A keeps what was typed, and says so; it
+      // opened the raw box with the ORIGINAL source before, the typing gone.
+      await page.waitForSelector('.ed-conflict');
+      assert.deepStrictEqual(await page.evaluate((a, c) => [document.querySelector(a).textContent, document.querySelectorAll('textarea.ed-raw').length,
+        document.querySelector(c + ' > *').getAttribute('contenteditable')], editElA, selC), ['Third paragraph.EXTRA', 0, 'true'], 'A as typed, C still editable');
 
       await dismissBanner(page);
-      await page.click(selA + ' .ed-cancel');
-      await page.keyboard.press('Escape'); // end C's burst too
       await page.close();
       console.log('wysiwyg: unsupported-degrade on A and C\'s independent burst coexist cleanly (no shared-state split) — OK');
     }
