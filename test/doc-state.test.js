@@ -209,4 +209,21 @@ const opened = () => ({
   assert.strictEqual(doc.lines, at);
 }
 
+// ── discardNewest() / putBack() ───────────────────────────────────────────
+{
+  const doc = create(opened());
+  assert.strictEqual(doc.discardNewest(), null);
+  const first = doc.lines;
+  const r = doc.commit((st) => commitRangeEdit(st, 3, 3, 'ONE'));
+  const written = doc.lines;
+  const gone = doc.discardNewest();
+  assert.strictEqual(gone.op, r.op);
+  assert.deepStrictEqual(doc.lines, first);
+  assert.strictEqual(doc.stack.isDirty(), false);
+  assert.deepStrictEqual(doc.stack.redoTail(), [], 'nothing to redo: it was never made');
+  doc.putBack(gone);
+  assert.strictEqual(doc.lines, written);
+  assert.strictEqual(doc.stack.top(), r.op);
+}
+
 console.log('doc-state OK');
