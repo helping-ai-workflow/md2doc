@@ -23540,6 +23540,7 @@ for (const [what, src, at, keys, want] of [
   const drop = (text, dest) => (page) => dragBlock(page, text, dest);
   const pick = (a, b, n) => async (page) => { assert.strictEqual(await selectBlocks(page, a, b), n, 'guard: selected'); };
   const N = 't:N';
+  const SEEN = '-\tbb\n\t-\tkk\n\t\t-\tzz\n-\tcc';
   for (const [what, src, steps, want, said] of [
     ['typed in, set in by tabs', TABS, [at('bb cc'), N], TABS.replace('bb cc', 'bb ccN')],
     ['typed in, a tab after the marker', '-\tone\n-\tbb cc\n\n\t    x\n-\ttwo', [at('bb cc'), N], '-\tone\n-\tbb ccN\n\n\t    x\n-\ttwo'],
@@ -23567,6 +23568,16 @@ for (const [what, src, at, keys, want] of [
     ['Enter and Tab on the new empty item', '- one\n- bb\n- c', [at('bb'), 'Enter', 'Tab'], '- one\n- bb\n  - \u200b\n- c'],
     ['an empty item left right below its parent', '- one\n  - k\n  -\n- c', [(page) => blockByText(page, 'k').then((b) => gutterMenu(page, b, '刪除'))], '- one\n  - \u200b\n- c'],
     ['the item a list hangs under deleted: the rest is not set in', '- one\n  - k\n  - l', [(page) => blockByText(page, 'one').then((b) => gutterMenu(page, b, '刪除'))], '- k\n- l'],
+    ...['-', '*', '1.'].map((m) => ['Enter below a child set in by a tab, under ' + m, m + '\tbb\n\t- kk\n' + m.replace('1', '2') + '\tcc', [at('kk'), 'Enter', N], m + '\tbb\n\t- kk\n\t- N\n' + m.replace('1', '2') + '\tcc']),
+    ['an emptied item brought in under a tab', '-\tbb\n\t- kk\n-\tcc', [at('cc'), 'Backspace', 'Backspace', 'Tab'], '-\tbb\n\t- kk\n\t-\t\u200b'],
+    ['a number brought in under a tab', '1.\tbb\n\t- kk\n\t- ll\n2.\tcc\n3.\tdd', [at('dd'), 'Tab'], '1.\tbb\n\t- kk\n\t- ll\n2.\tcc\n\t1.\tdd'],
+    ['a number moved over the next, children set in by tabs', '1.\tbb\n\t- kk\n\t- ll\n2.\tcc\n3.\tdd', [at('dd'), 'Control+Shift+ArrowUp'], '1.\tbb\n\t- kk\n\t- ll\n2.\tdd\n3.\tcc'],
+    ...['Shift+Tab', 'Control+Shift+ArrowUp', 'menu'].map((k) => ['a line that is code by its tabs, below an item: ' + k, SEEN, [at('kk'), k === 'menu' ? (page) => blockByText(page, 'kk').then((b) => gutterMenu(page, b, '刪除')) : k], SEEN, '此清單含不支援的格式，無法調整結構']),
+    ['copies that would go into code that is not closed', '- aa\n  - kk\n- bb\n  ' + F + '\n  x9\n- cc', [pick('kk', 'bb', 2), 'Control+d'], '- aa\n  - kk\n- bb\n  ' + F + '\n  x9\n- cc', OPEN],
+    ['items of two lists brought in under a third, with what they hold', '- one\n1. bb\n* cc\n  ' + F + '\n  x\n  ' + F + '\n  para', [pick('bb', 'cc', 2), 'Tab'], '- one\n  1. bb\n  * cc\n    ' + F + '\n    x\n    ' + F + '\n    para'],
+    ['two items brought in, the paragraph of one too', '- one\n- bb\n- cc\n\n  para', [pick('bb', 'cc', 2), 'Tab'], '- one\n  - bb\n  - cc\n\n    para'],
+    ['an item brought in, its paragraph too', '- one\n- bb\n\n  para\n- c', [at('bb'), 'Tab'], '- one\n  - bb\n\n    para\n- c'],
+    ['numbers with a zero, in and out', '01. one\n02. bb\n03. c', [at('bb'), 'Tab', 'Shift+Tab'], '01. one\n02. bb\n03. c'],
     ['two items dropped between text and code', '- a\n- b\n' + HELD, [pick('a', 'b', 2), drop('a', '[data-held]')], '- one\n- bb cc\n' + code('  ') + '\n- a\n- b\n- two'],
     ['typed in beside code with a paragraph right below', PARA, [at('one'), N], PARA.replace('one', 'oneN')],
     ['Tab below code that is not closed', LEFT, [at('two'), 'Tab'], LEFT, OPEN],

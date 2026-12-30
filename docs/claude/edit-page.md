@@ -40,6 +40,9 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   item's text or after its children). The item's text is typed in place, and the code is edited in place like any other code block, with the
   item's column as its prefix (`heldBody(`). A list write never reads it off the page: `heldSource(` (list-md.js) takes its lines from the
   file and moves them with the item's column; one that cannot be moved (a line left of the column) refuses.
+  Tab and Shift+Tab take an item's paragraphs along too (`withOwnText(`). A line that is code by its indent alone, right below
+  text (three levels of tabs), cannot move: the edit is refused (`heldMoves(`). Behind a top-level marker marked does not count a
+  tab (`baseOf(` in list-md.js): what is set in by one tab below stands past the item's text.
   Code right below the text goes where the item goes: Tab, ⠿ 刪除, 建立副本 (`withOwnCode(`, page/list-para-plan.js); code after a child stays, as the
   child does (it is then the item's above it), unless the child is in the selection too. A selection that holds code or a paragraph of an item is
   deleted, set in, copied, moved and converted like one of items (`listRunHolding(`); without its item it can only be deleted, and the rest says so.

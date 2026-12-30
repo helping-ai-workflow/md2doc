@@ -117,6 +117,7 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
   const is = read(after);
   const loose = /^(?:enter|shift tab|drop|delete)/.test(edit); // a neighbour may get another parent
   for (const it of was.order) {
+    if (!it.word) continue; // empty items: which is which is not known
     const now = is.items[it.word] || [];
     if (gone.includes(it.word)) { if (now.length && was.items[it.word].length === 1) return it.word + ' was deleted, and is still there'; continue; }
     const n = was.items[it.word].length;
@@ -134,7 +135,7 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
       if (copied.includes(it.word) && x !== now[0] && !more.length) continue; // one item copied: what stands below its child items stays
       if (lost.length || more.length) return 'the code of ' + it.word + ' is not what it was: ' + JSON.stringify(it.code) + ' is now ' + JSON.stringify(code);
       if (copied.includes(it.word) && !x.paras.length) continue; // the copy of one item is without its paragraphs
-      if (!stray && JSON.stringify(x.paras) !== JSON.stringify(it.paras)) return 'the paragraphs of ' + it.word + ' are not what they were';
+      if ((!stray || (/^tab/.test(edit) && touched.includes(it.word))) && JSON.stringify(x.paras) !== JSON.stringify(it.paras)) return 'the paragraphs of ' + it.word + ' are not what they were';
       if (x.depth === 0 && it.depth !== 0 && /^[ \t]/.test(x.raw[0])) return it.word + ' came out to the top and is still set in';
       if (touched.includes(it.word)) continue;
       const stayed = !loose && !touched.includes(it.parent) && !gone.includes(it.parent);
