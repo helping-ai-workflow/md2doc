@@ -10,7 +10,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { createDraftStore, pathKey, fileKey, EXPIRE_MS } = require('../lib/editor/draft-store.js');
+const { createDraftStore, pathKey, fileKey, discardReason, EXPIRE_MS } = require('../lib/editor/draft-store.js');
 const { createEditorServer } = require('../lib/editor/server.js');
 
 const POSIX = process.platform !== 'win32';
@@ -342,6 +342,31 @@ check('a folder that cannot be written answers 507 and the server goes on', asyn
     assert.deepStrictEqual((await call(srv, '/api/draft/list', { fileId: 0, id: B })).json.drafts, []);
     const saved = await call(srv, '/api/save', { fileId: 0, content: '# Saved\n', baseMtimeMs: base(t.file) });
     assert.strictEqual(saved.status, 200, 'saving is untouched');
+  } finally { srv.close(); }
+});
+
+check('a draft that cannot be deleted: the answer says why', async () => {
+  const dir = path.join(path.sep, 'home', 'u', '.md2doc', 'drafts');
+  const shown = '~' + dir.slice(path.join(path.sep, 'home', 'u').length);
+  const why = (code, platform) => discardReason({ code }, dir, { platform: platform || 'linux', home: path.join(path.sep, 'home', 'u') });
+  assert.strictEqual(why('EACCES'), '沒有權限刪除 ' + shown + ' 裡的檔案');
+  assert.strictEqual(why('EPERM', 'win32'), '草稿檔正被其他程式使用，或沒有權限刪除 ' + shown + ' 裡的檔案');
+  assert.strictEqual(why('EBUSY'), '草稿檔正被其他程式使用');
+  assert.strictEqual(why('EROFS'), shown + ' 所在的磁碟是唯讀的');
+  assert.strictEqual(why('EIO'), '刪除 ' + shown + ' 裡的檔案時發生錯誤（EIO）');
+  assert.strictEqual(discardReason({ code: 'EROFS' }, dir, { home: path.join(path.sep, 'home', 'other') }), dir + ' 所在的磁碟是唯讀的', 'outside the home folder: the whole path');
+  const t = temp();
+  const srv = await createEditorServer({ files: [t.file], configDir: t.cfg });
+  try {
+    assert.strictEqual((await call(srv, '/api/draft/write', { fileId: 0, id: A, text: 'x', baseMtimeMs: 1 })).status, 200);
+    // A folder where the draft was: unlink refuses it, for root too.
+    const drafts = path.join(t.cfg, 'drafts');
+    const name = fs.readdirSync(drafts).find((n) => n.endsWith('.json'));
+    fs.unlinkSync(path.join(drafts, name));
+    fs.mkdirSync(path.join(drafts, name));
+    const r = await call(srv, '/api/draft/discard', { fileId: 0, id: A });
+    assert.strictEqual(r.status, 507);
+    assert.ok(r.json.reason.includes(drafts), r.json.reason);
   } finally { srv.close(); }
 });
 

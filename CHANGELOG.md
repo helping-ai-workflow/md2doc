@@ -3,6 +3,13 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- 找回內容的橫幅按「捨棄」但草稿刪不掉時，會寫出原因，例如「無法捨棄：沒有權限刪除 ~/.md2doc/drafts 裡的檔案。」。
+  以前寫的是「這次修改沒有套用：發生未預期的錯誤」，像是文件的修改失敗。
+
 ## v3.46.0 — 2026-12-30
 
 ### Added

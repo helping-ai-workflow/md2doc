@@ -943,6 +943,21 @@ check('the bar: 捨棄 with the server not answering says that, not that an edit
   assert.strictEqual(draftFiles(t).length, 1);
   assert.strictEqual(await page.locator('.ed-draft-go').isEnabled(), true);
 }));
+check('the bar: 捨棄 that the server refuses says why, and keeps the draft and the bar', reopened(() => {}, async (page, t) => {
+  await barThere(page);
+  const refuse = async (json, want) => {
+    await page.unroute('**/api/draft/discard');
+    await page.route('**/api/draft/discard', (route) => route.fulfill({ status: 507, json }));
+    await wait(MEANT);
+    await press(page, '再按一次確認捨棄');   // still asked after a refusal: one press tries again
+    assert.deepStrictEqual(await until(async () => { const c = await card(page); return c && c[1] === want ? c : null; }, Boolean).catch(() => card(page)), ['error', want]);
+    assert.strictEqual(draftFiles(t).length, 1);
+    assert.strictEqual(await page.locator('.ed-draft-go').isEnabled(), true);
+  };
+  await press(page, '捨棄');
+  await refuse({ error: 'draft-failed', code: 'EACCES', reason: '沒有權限刪除 ~/.md2doc/drafts 裡的檔案' }, '無法捨棄：沒有權限刪除 ~/.md2doc/drafts 裡的檔案。');
+  await refuse({ error: 'unknown file' }, '無法捨棄：編輯伺服器回報錯誤（unknown file）。');
+}));
 check('the bar leaves the focus in the document, and the page where it was', reopened(() => {}, async (page) => {
   const at = () => page.evaluate(() => {
     const a = document.activeElement;
