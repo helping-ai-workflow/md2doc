@@ -32,6 +32,12 @@ Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV pa
 `splitItem(`, a transient's one insertion, a quote's split inside its surface); `paste text:` in editor-click. Enter, Tab and
 such a paste in a list beside an item that holds code, a table or a picture: `listRunSupportsStructuralEdit(…, { carriesOthers })`
 asks list-md.js for `refusing` (names of what the replay of the other items' own lines does not cover), not `unsupported`.
+- **No list is written anew over a line nobody owns.** What an item holds after its child items is in no block's range
+  (`pushListItemBlocks` in `blockmap.js`), so `everyLineOwned(` in `list-md.js` looks for such a line in the run's range, and the
+  indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
+- **Cells on the clipboard** (`page/cell-clipboard.js`): copy and cut mark their HTML (`data-md2doc-cells`, `data-md2doc-cell`), and a
+  paste into a cell rebuilds what a cell can hold from a list (`cleanInline(`), never the HTML as it came. One spreadsheet cell with a link or a
+  mark goes in at the caret the same way (`loneInline(` in `paste-md.js`).
 - **A picture in a table cell** carries its source (`data-md2doc-img`, `withSource(` in `lib/md2doc.js`, edit mode, cells only), because
   the page shows an embedded copy of the file; `inline-md.js` writes it back. `table: typing` in editor-click.
 
