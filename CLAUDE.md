@@ -10,6 +10,7 @@ Per-feature implementation notes live in `docs/claude/`, one file per topic. **W
 - [The edit page's feature files](docs/claude/editor-modules.md): How `lib/editor/client.js` is split into `lib/editor/page/*.js`, how a file gets shared state and functions, and the line limit on `client.js` (it only shrinks: new edit-page code goes in its own file).
 - [Windows app, updates and Node floor](docs/claude/windows.md): The Windows portable app, in-place update, code signing (not done), the Node.js 22.12 floor and the zip user journey rule.
 - [Edit server and export](docs/claude/editor-server.md): The edit server's session token and CSP, the 匯出 button, and how `/api/preview` differs from `/api/render`.
+- [Unsaved work that survives a crash](docs/claude/drafts.md): The drafts the server keeps while the page is edited, how they are read off the page, and what a new kind of editor owes them.
 - [Browser click checks and sharding](docs/claude/browser-tests.md): The reader and editor click-through checks and how test runs are sharded and run in parallel.
 
 ## CI Minutes Are Paid (2026-12-16)

@@ -2846,6 +2846,8 @@ function countInCode(source, needle) {
     // serialize()'s two-end text (the lines between the ends sliced verbatim) and its commit
     moveDroppedText: 2,
     pullListItemUp: 2, retryPendingStructure: 1, tabSpanAcrossLists: 1,
+    // page/drafts.js: retryPendingStructure()'s write, read for a draft, with the same serializer's answer
+    withPending: 1,
   }, 'v3173 N2b: the callers allowed to say their text carries the gap (a new one needs its reason and a row here)');
   // v3174 D5 (R8): the same census for `replayedLines`, the per-line form of the
   // flag. Its one caller names the gaps it slices from `lines`; the other hits

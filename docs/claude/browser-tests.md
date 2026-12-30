@@ -18,6 +18,9 @@ view (sidebar, TOC, search, mobile bar, tables, focus, lightbox) adds or updates
 check in the same change and runs this suite before it is called done — the user should
 never be the one who finds a reader UI bug. One-time setup: `npx playwright install chromium webkit`.
 
+**Draft recovery** — `test/draft-recovery.test.js` (part of `test:browser`; in CI a step of each engine's first `click-checks` shard)
+kills the browser and md2doc mid-typing and gets the text back; see [drafts.md](drafts.md). It is not sharded: four checks run side by side.
+
 **Wait for the state, not for a time (deterministic waits, PR #136 and batches 2-3).** A fixed sleep
 before an assertion is too long on an idle machine and too short on a loaded runner, and a wrong
 guess hidden behind it fails as a timeout. `test/reader-click.test.js` has none left: `settle(page)`
