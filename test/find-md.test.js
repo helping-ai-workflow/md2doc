@@ -63,4 +63,16 @@ assert.strictEqual(f.sourceRange([0, 1, 2], { start: 0, end: 3 }).end, 3);
 assert.strictEqual(f.sourceRange([0, 2], { start: 0, end: 2 }), null);
 assert.strictEqual(f.sourceRange([-1, 1], { start: 0, end: 2 }), null);
 
+// The names a document defines are not words: a picture's label, a link's, a
+// footnote's. The words that are a link's name too are found, not written over.
+const DOC = ['[r]: a.png', '[^r]: note'];
+const repIn = (src, kind) => { const v = f.visibleText(src, kind, DOC); return f.replaceMatches(src, v.map, f.findAll(v.text, 'r', {}), 'Q'); };
+assert.deepStrictEqual(repIn('r ![alt r][r] [word][r] [r] [r][] ![r] [^r]', 'paragraph'),
+  { src: 'Q ![alt r][r] [woQd][r] [r] [r][] ![r] [^r]', replaced: 2, skipped: 2 });
+assert.deepStrictEqual(repIn('- a r ![][r]\n  [r]: u', 'li'), { src: '- a Q ![][r]\n  [r]: u', replaced: 1, skipped: 0 });
+assert.deepStrictEqual(repIn('> r ![][r]\n> [r]: u', 'blockquote'), { src: '> Q ![][r]\n> [r]: u', replaced: 1, skipped: 0 });
+assert.deepStrictEqual(repIn('| r ![x][r] |\n|---|\n| [no][z] r |', 'table'), { src: '| Q ![x][r] |\n|---|\n| [no][z] Q |', replaced: 2, skipped: 0 });
+// A name nobody defines is text, as it is on the page.
+assert.strictEqual(repIn('![alt][zr]', 'paragraph').src, '![alt][zQ]');
+
 console.log('find-md.test.js OK');

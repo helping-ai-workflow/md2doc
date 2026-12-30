@@ -23097,3 +23097,27 @@ check('code after child items: a new line above the block below the list does no
   await page.keyboard.type('N');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\n- two\n' + AFTER_CHILD(2) + '\nN\n\nOmega.\n');
 }, { md: '# D\n\n- two\n' + AFTER_CHILD(2) + '\nOmega.\n' });
+
+check('find: 全部取代 leaves the names of pictures, links and footnotes alone', DESKTOP, async (page, boot) => {
+  await page.keyboard.press('Control+h'); await quiet(page);
+  await page.fill('.ed-find-input', 'logo'); await page.dispatchEvent('.ed-find-input', 'input'); await quiet(page);
+  await page.fill('.ed-find-replace', 'mark');
+  await page.click('[data-ed-find="replace-all"]'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot),
+    '# D\n\nThe mark ![logo x][logo] and [the mark][logo] note[^logo].\n\n- mark ![][logo]\n\n[logo]: a.png\n\n[^logo]: Note.\n');
+  assert.strictEqual(await page.locator('.content img').count(), 2, 'both pictures are still drawn');
+}, { md: '# D\n\nThe logo ![logo x][logo] and [the logo][logo] note[^logo].\n\n- logo ![][logo]\n\n[logo]: a.png\n\n[^logo]: Note.\n', assets: PART_PNG });
+
+for (const [what, src] of [['numbered', '1. one\n2. two\n3. three'], ['loose numbered', '1. one\n\n2. two\n\n3. three'], ['bullet', '- one\n- two\n- three'], ['to-do', '- [ ] one\n- [ ] two\n- [ ] three']]) {
+  check('undo caret: Enter in a ' + what + ' list, then Ctrl+Z, is back where Enter was pressed', DESKTOP, async (page, boot) => {
+    for (const at of [3, 1, 0]) {
+      await focusSurface(page, 'two', at);
+      await page.keyboard.press('Enter'); await quiet(page);
+      await page.keyboard.press('Control+z'); await quiet(page);
+      const got = await page.evaluate(() => { const s = getSelection(); const a = document.activeElement; const r = document.createRange(); r.setStart(a, 0); r.setEnd(s.focusNode, s.focusOffset); return [a.textContent.trim(), r.toString().trim().length]; });
+      assert.deepStrictEqual(got, ['two', at]);
+    }
+    await page.keyboard.type('N');
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + src.replace('two', 'Ntwo') + '\n\nOmega.\n');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
