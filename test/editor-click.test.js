@@ -23490,13 +23490,18 @@ for (const [what, src, at, keys, want] of [
       assert.strictEqual(await saveAndRead(page, boot), wide('bbN', typed[1] ? 'twoN' : 'two'));
     }, { md: wide('bb', 'two') });
   }
-  // Set in by tabs it cannot follow the item to another column: refused, and nothing is lost.
-  for (const key of ['Tab', 'Control+Alt+0', 'Control+d', 'Control+Shift+ArrowUp']) {
-    check('an item with code: set in by tabs, ' + key + ' is refused', DESKTOP, async (page, boot) => {
+  // Set in by tabs it follows its item too.
+  for (const [key, want] of [
+    ['Tab', '- one\n  - bbN\n\n  \t' + F + '\n  \tx\n  \t' + F + '\n- two'],
+    ['Control+Alt+0', '- one\n\nbbN\n\n  ' + F + '\n  x\n  ' + F + '\n\n- two'],
+    ['Control+d', '- one\n- bbN\n\n\t' + F + '\n\tx\n\t' + F + '\n- bb\n\n\t' + F + '\n\tx\n\t' + F + '\n- two'],
+    ['Control+Shift+ArrowUp', '- bbN\n\n\t' + F + '\n\tx\n\t' + F + '\n- one\n- two'],
+  ]) {
+    check('an item with code: set in by tabs, ' + key + ' takes it along', DESKTOP, async (page, boot) => {
       await partSurface(page, 'bb'); await page.keyboard.press(key); await quiet(page);
-      assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
+      assert.strictEqual(await noticeText(page), null);
       await page.keyboard.type('N');
-      assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- one\n- bbN\n\n\t' + F + '\n\tx\n\t' + F + '\n- two\n\nOmega.\n');
+      assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
     }, { md: '# D\n\n- one\n- bb\n\n\t' + F + '\n\tx\n\t' + F + '\n- two\n\nOmega.\n' });
   }
   check('an item with code: the code is typed in where it is shown', DESKTOP, async (page, boot) => {
@@ -23504,6 +23509,75 @@ for (const [what, src, at, keys, want] of [
     await page.keyboard.press('Control+End'); await page.keyboard.type('N');
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- bb\n' + CODE.replace('deep  ', 'deep  N') + '\n- two\n\nOmega.\n');
   }, { md: '# D\n\n- bb\n' + CODE + '\n- two\n\nOmega.\n' });
+}
+// A list is written the way the file has it: an item typed in keeps its marker, indent and
+// line breaks, no other item changes, and what an item holds stays with it.
+{
+  const F = '```';
+  const code = (p) => p + F + '\n' + p + 'x\n' + p + F;
+  const OPEN = '這道 ``` 圍欄沒有閉合，它後面的內容全部被吃進同一個程式碼區塊裡了。把收尾的圍欄補回去就會復原。';
+  const BATCH = '選取範圍含清單內的段落，目前無法整批操作';
+  const TABS = '- one\n\t- bb cc\n' + code('\t\t') + '\n\t- sib\n- two';
+  const HELD = '- one\n- bb cc\n' + code('  ') + '\n- two';
+  const PARA = '- one\n- bb cc\n' + code('  ') + '\n  para\n- two';
+  const PARTED = '- one\n- bb cc\n\n  para\n- two';
+  const LEFT = '- one\n- bb cc\n  ' + F + '\n  x\n- two';
+  const TEXT = '- one\n\nbb cc\n\n' + code('') + '\n\n- two';
+  const at = (text) => (page) => partSurface(page, text);
+  const drop = (text, dest) => (page) => dragBlock(page, text, dest);
+  const pick = (a, b, n) => async (page) => { assert.strictEqual(await selectBlocks(page, a, b), n, 'guard: selected'); };
+  const N = 't:N';
+  for (const [what, src, steps, want, said] of [
+    ['typed in, set in by tabs', TABS, [at('bb cc'), N], TABS.replace('bb cc', 'bb ccN')],
+    ['typed in, a tab after the marker', '-\tone\n-\tbb cc\n\n\t    x\n-\ttwo', [at('bb cc'), N], '-\tone\n-\tbb ccN\n\n\t    x\n-\ttwo'],
+    ['typed in, code under a child, set in by tabs', '- one\n\t- bb cc\n\t\t- kid\n\n' + code('\t\t\t') + '\n- two', [at('bb cc'), N], '- one\n\t- bb ccN\n\t\t- kid\n\n' + code('\t\t\t') + '\n- two'],
+    ['paragraphs pasted over the text, set in by tabs', '- one\n\t- bb cc\n' + code('\t\t') + '\n- two', [at('bb cc'), 'Control+a', 'Backspace', 'p:p1\n\np2'], '- one\n\t- p1\n\t- p2\n' + code('\t\t') + '\n- two'],
+    ['Enter, set in by tabs', TABS, [at('sib'), 'Enter', N], TABS.replace('sib', 'sib\n\t- N')],
+    ['Shift+Tab, set in by tabs', TABS, [at('bb cc'), 'Shift+Tab'], '- one\n- bb cc\n' + code('\t') + '\n\t- sib\n- two'],
+    ['typed in, wide markers', '-   a\n-   bb\n-   c', [at('bb'), N], '-   a\n-   bbN\n-   c'],
+    ['Enter, wide markers', '*   a\n*   bb\n*   c', [at('bb'), 'Enter', N], '*   a\n*   bb\n*   N\n*   c'],
+    ['Enter where the numbers grow', '9.  a\n10. b\n11. c', [at('a'), 'Enter', N], '9.  a\n10. N\n11. b\n12. c'],
+    ['Enter where every number is 1', '1. a\n1. bb\n1. c', [at('bb'), 'Enter', N], '1. a\n1. bb\n1. N\n1. c'],
+    ['typed in, odd numbers', '3) a\n7) bb\n1) c', [at('bb'), N], '3) a\n7) bbN\n1) c'],
+    ['typed in, a line of the text at the margin', '- one\naaa bb\n- c', [at('bb'), N], '- one\naaa bbN\n- c'],
+    ['Enter, four columns a level', '- one\n    - k\n    - bb\n- c', [at('bb'), 'Enter', N], '- one\n    - k\n    - bb\n    - N\n- c'],
+    ['a paragraph dropped between text and code', '9. one\n10. bb cc\n' + code('    ') + '\n11. two', [drop('Omega.', '[data-held]')], '9. one\n10. bb cc\n' + code('    ') + '\n\nOmega.\n\n11. two\n'],
+    ['an item dropped between text and code', HELD, [drop('two', '[data-held]')], HELD],
+    ['the item above dropped between text and code', HELD, [drop('one', '[data-held]')], '- bb cc\n' + code('  ') + '\n- one\n- two'],
+    ['an item dropped between text and paragraph', PARTED, [drop('one', 'para')], '- bb cc\n\n  para\n- one\n- two'],
+    ['moved by keys over an item with code', HELD, [at('one'), 'Control+Shift+ArrowDown'], '- bb cc\n' + code('  ') + '\n- one\n- two'],
+    ['moved up by keys over an item with code', HELD, [at('two'), 'Control+Shift+ArrowUp'], '- one\n- two\n- bb cc\n' + code('  ')],
+    ['two items dropped between text and code', '- a\n- b\n' + HELD, [pick('a', 'b', 2), drop('a', '[data-held]')], '- one\n- bb cc\n' + code('  ') + '\n- a\n- b\n- two'],
+    ['typed in beside code with a paragraph right below', PARA, [at('one'), N], PARA.replace('one', 'oneN')],
+    ['Tab below code that is not closed', LEFT, [at('two'), 'Tab'], LEFT, OPEN],
+    ['Tab of two items below code that is not closed', LEFT + '\n- end', [pick('two', 'end', 2), 'Tab'], LEFT + '\n- end', OPEN],
+    ['Shift+Tab and typing below code that is not closed', LEFT + '\n  - kid', [at('kid'), 'Shift+Tab', N], LEFT + '\n- kidN'],
+    ['the item between code that is not closed and a child deleted', LEFT + '\n  - kid', [(page) => blockByText(page, 'two').then((b) => gutterMenu(page, b, '刪除'))], '- one\n- bb cc\n  ' + F + '\n  x\n- kid'],
+    ['an item with code that is not closed made a heading', LEFT, [at('bb cc'), 'Control+Alt+1'], LEFT, OPEN],
+    ['selected with its code, Delete', HELD, [pick('one', 'x', 3), 'Delete'], '- two'],
+    ['selected with its code, Tab', HELD, [pick('bb cc', 'two', 3), 'Tab'], '- one\n  - bb cc\n' + code('    ') + '\n  - two'],
+    ['selected with its code, copied', HELD, [pick('bb cc', 'x', 2), 'Control+d'], HELD.replace('- two', '- bb cc\n' + code('  ') + '\n- two')],
+    ['selected with its code, moved', HELD, [pick('bb cc', 'x', 2), 'Control+Shift+ArrowUp'], '- bb cc\n' + code('  ') + '\n- one\n- two'],
+    ['selected with its code, made text', HELD, [pick('bb cc', 'x', 2), 'Control+Alt+0'], TEXT],
+    ['selected with its code and more, made text', HELD, [pick('one', 'two', 4), 'Control+Alt+0'], 'one\n\nbb cc\n\n' + code('') + '\n\ntwo'],
+    ['code selected with the next item, Delete', HELD + '\n- end', [pick('x', 'two', 2), 'Delete'], '- one\n- bb cc\n- end'],
+    ...['Tab', 'Control+d', 'Control+Shift+ArrowUp', 'Control+Alt+0'].map((k) => ['code selected with the next item, ' + k, HELD, [pick('x', 'two', 2), k], HELD, BATCH]),
+  ]) {
+    const md = '# D\n\n' + src + '\n\nOmega.\n';
+    check('as written: ' + what, DESKTOP, async (page, boot) => {
+      for (const k of steps) {
+        if (typeof k === 'function') await k(page);
+        else if (k.startsWith('t:')) await page.keyboard.type(k.slice(2));
+        else if (k.startsWith('p:')) await clipboardEvent(page, 'paste', k.slice(2), null);
+        else await page.keyboard.press(k);
+        await quiet(page);
+      }
+      assert.strictEqual(await noticeText(page), said || null);
+      assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + (want.includes('Omega.') ? '' : '\n\nOmega.\n'));
+      if (steps.includes(N) && steps.some((k) => k === 'Enter' || k === 'Shift+Tab')) { await page.keyboard.press('Control+z'); await quiet(page); } // the typing, a step of its own
+      if (want !== src) await structUndone(page, boot, md);
+    }, { md });
+  }
 }
 // The whole text cut and pasted back is what it was, whatever the line holds.
 for (const [what, src] of [
