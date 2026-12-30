@@ -11,7 +11,7 @@ const { CLIENT_ONLY, PAGE_PARTS, clientSource } = require('./tools/client-source
 // The line count `wc -l` prints. A batch that moves code out lowers this to
 // the new count. It is never raised: new code for the edit page goes in a file
 // under lib/editor/page/ (or a pure module beside client.js).
-const CLIENT_MAX_LINES = 18830;
+const CLIENT_MAX_LINES = 18825;
 {
   const n = CLIENT_ONLY.split('\n').length - 1;
   assert.ok(n <= CLIENT_MAX_LINES, 'client.js has ' + n + ' lines, over the limit of ' + CLIENT_MAX_LINES +
@@ -38,7 +38,7 @@ const BROWSER_NAMES = new Set((
   'Array Object String Number Boolean Math JSON Date RegExp Map Set WeakMap WeakSet Symbol Promise Error TypeError ' +
   'Uint8Array Infinity NaN undefined isNaN isFinite parseInt parseFloat encodeURIComponent decodeURIComponent ' +
   'setTimeout clearTimeout crypto setInterval clearInterval requestAnimationFrame cancelAnimationFrame queueMicrotask ' +
-  'getComputedStyle fetch alert confirm URL Blob File FileReader Image DataTransfer EventSource AbortController ' +
+  'getComputedStyle fetch alert confirm URL Blob File FileReader Image DataTransfer ClipboardEvent EventSource AbortController ' +
   'Node NodeFilter Element HTMLElement Range Event InputEvent KeyboardEvent MouseEvent CustomEvent ClipboardItem ' +
   'MutationObserver ResizeObserver IntersectionObserver DOMParser XMLSerializer CSS performance ' +
   'atob scrollY scrollTo TextDecoder ' +

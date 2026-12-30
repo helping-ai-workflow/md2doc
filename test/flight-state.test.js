@@ -222,4 +222,25 @@ const shown = (fs) => fs.held.map((en) => (en.data || en.key || en.kind) + (en.p
   assert.strictEqual(fs.takeLineMap(10), null, 'and not trusted');
 }
 
+// ── whose the next key is, and a press nobody typed after ─────────────────
+{
+  const fs = create();
+  const A = { id: 'A' };
+  const f = fs.opens(true);
+  assert.deepStrictEqual([fs.forField, fs.opening], [true, true], 'a field opens');
+  fs.press();
+  assert.strictEqual(fs.forField, false, 'a text was pressed since');
+  fs.drop(f);
+  assert.strictEqual(fs.takePress(), false, 'nothing held, nothing out: no press is remembered');
+  fs.begins(); fs.press(); fs.rested();
+  assert.strictEqual(fs.takePress(), true, 'a write is out: it is');
+  fs.press(); fs.ends(); fs.rested();
+  assert.strictEqual(fs.takePress(), false);
+  fs.opens();
+  assert.strictEqual(fs.forField, false, 'an action on a block');
+  fs.dropRun(); fs.take();
+  fs.add({ kind: 'focus', turn: true, pos: { surface: A } });
+  assert.deepStrictEqual([fs.opening, fs.forField], [true, false], 'a text that waits for its turn');
+}
+
 console.log('flight-state.test.js OK');
