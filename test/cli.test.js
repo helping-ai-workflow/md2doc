@@ -447,7 +447,7 @@ console.log('Task 9 — inference guardrails OK');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
-    const { sandboxOff, launchArgs, launchChromium, installedBrowsers, noBrowserMessage } = require(path.join(REPO, 'lib', 'chromium.js'));
+    const { sandboxOff, launchArgs, launchChromium, hideKillWindow, installedBrowsers, noBrowserMessage } = require(path.join(REPO, 'lib', 'chromium.js'));
     // The sandbox stays on unless root on Linux or MD2DOC_NO_SANDBOX=1.
     assert.strictEqual(sandboxOff({ env: {}, platform: 'linux', uid: 1000 }), false);
     assert.strictEqual(sandboxOff({ env: {}, platform: 'linux', uid: 0 }), true);
@@ -477,6 +477,18 @@ console.log('Task 9 — inference guardrails OK');
         const winEnv = { __Compat_Layer: 'DetectorsAppHealth', Path: 'C:\\x' };
         await launchChromium({ launch: async (o) => { seen = o.env; } }, { env: winEnv, platform: 'win32', uid: -1 });
         assert.deepStrictEqual(seen, { Path: 'C:\\x' });
+        // The command puppeteer closes the browser with shows no window; other commands are as they were.
+        const ran = [];
+        const processes = { execSync: (command, options) => { ran.push([command, options]); return 'out'; } };
+        hideKillWindow(processes);
+        hideKillWindow(processes);
+        assert.strictEqual(processes.execSync('taskkill /pid 12 /T /F'), 'out');
+        processes.execSync('dir', { cwd: 'x' });
+        assert.deepStrictEqual(ran, [['taskkill /pid 12 /T /F', { windowsHide: true }], ['dir', { cwd: 'x' }]]);
+        // ... which holds as long as puppeteer runs it this way.
+        const launcher = fs.readFileSync(path.join(path.dirname(require.resolve('@puppeteer/browsers')), 'launch.js'), 'utf8');
+        assert.ok(/import childProcess from 'node:child_process';/.test(launcher), 'puppeteer reads execSync off the module object');
+        assert.ok(launcher.includes('childProcess.execSync(`taskkill /pid ${this.#browserProcess.pid} /T /F`)'), 'puppeteer closes the browser with another command');
         // puppeteer's own Chrome is not there: a browser this machine has is started, in order.
         const lacking = (works) => {
             const calls = [];
