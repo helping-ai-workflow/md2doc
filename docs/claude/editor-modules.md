@@ -134,6 +134,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `caret-arrows.js` | ↑ ↓ ← → out of a block or a table cell into the one beside it, at the same x |
 | `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
+| `drawio-refresh.js` | A draw.io / Visio file changed on disk: its drawing on the page replaced by a fresh one, on the page of the file it was on, never under an open editor or a gesture (which page: the pure `resolveDrawioLanding()`) |
 | `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
 | `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
 | `status-slot.js` | The right-hand end of the toolbar: the file's name and whether the disk holds what the page shows (`test/status-slot.test.js`) |

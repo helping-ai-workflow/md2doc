@@ -2028,7 +2028,7 @@ function countInCode(source, needle) {
 // identities: lib/drawio.js's pageNamesOf() returns '' for any <diagram>
 // without a name attribute and nothing de-duplicates the list.
 {
-  const { resolveDrawioLanding } = require('../lib/editor/client.js');
+  const { resolveDrawioLanding } = require('../lib/editor/page/drawio-refresh.js');
 
   // Unique, non-empty names: the name IS the identity, so a reorder resolves
   // exactly and no notice is owed.
@@ -2085,10 +2085,10 @@ function countInCode(source, needle) {
 // ============================================================================
 // v3.4.1 — the .drawio / .xml insert path, asserted on the source text.
 //
-// Counting is done with String.indexOf, never `grep -o`: client.js carries a
-// literal NUL (`DRAWIO_FP_SEP`), so GNU grep classifies it as binary and a
-// piped `grep -o ... | wc -l` answers 0 -- the same answer as "absent", which
-// is exactly the direction that lets a guard rot unnoticed. See CLAUDE.md.
+// Counting is done with String.indexOf, never `grep -o`: a literal NUL in the
+// source makes GNU grep classify it as binary, and a piped `grep -o ... | wc -l`
+// then answers 0 -- the same answer as "absent", which is exactly the direction
+// that lets a guard rot unnoticed. See CLAUDE.md.
 // ============================================================================
 {
   const src = clientSource();

@@ -271,20 +271,16 @@ only the light-lock test uses it.
 
 `test/editor-client.test.js` asserts `lib/editor/client.js` contains none of a list of bare substrings naming retired editor-bar internals (`ed-bar`, `attachGutters`, `dismissBar`, etc., matched with plain `includes`, not word boundaries) — ordinary prose can trip it (a comment mentioning "fixed-bar" once reddened the whole suite via `ed-bar`), so grep that guarded list before committing a new comment into `client.js`.
 
-**But do not count occurrences in `client.js` with `grep`.** The file carries a
-literal NUL byte — `const DRAWIO_FP_SEP = '\u0000';`, line 17608, offset 1010799 —
-so GNU grep (3.11, measured) classifies it as binary and *prints
-`binary file matches` instead of the matches*. The failure is silent when you
-pipe: `grep -o waveEditBtn lib/editor/client.js | wc -l` reports **0**, the same
-answer as "not present"; `grep -ao …| wc -l` and node's `String.indexOf` both
-report **16**. A plain `grep -n` for a pattern that matches line 17608 prints
-nothing either. `grep -c` happens to be unaffected (it counts *lines*, not
-occurrences), which is why this hides for so long.
+**Never write a literal NUL byte in a source file; write `'\u0000'`.** `client.js` carried one until
+`DRAWIO_FP_SEP` moved to `lib/editor/page/drawio-refresh.js`. GNU grep (3.11, measured) classified the file
+as binary and *printed `binary file matches` instead of the matches*, in silence when piped: `grep -o
+waveEditBtn lib/editor/client.js | wc -l` reported **0**, the same answer as "not present", while
+`grep -ao …| wc -l` and node's `String.indexOf` both reported **16**. Git, too, shows no diff for a file with
+a NUL near its start.
 
-So: for any count or absence check in `client.js`, use `String.indexOf` in node
-(what the guard test itself uses) or `grep -a`. A count taken with `grep -o`
-reads as a clean guard — which is exactly the direction that lets a retired name
-ship.
+For any count or absence check over `lib/editor/`, use `String.indexOf` in node over `clientSource()`
+(`client.js` and the feature files, what the guard test itself uses) or `grep -a`: a count that fails reads
+as a clean guard, which is exactly the direction that lets a retired name ship.
 
 ## Counting With Shell Tools — Three Ways The Number Lied
 
