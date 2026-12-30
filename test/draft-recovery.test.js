@@ -437,7 +437,8 @@ check('a restored draft is unsaved work, one undo from the file', reopened(() =>
   await page.keyboard.press('Control+z');
   const back = await until(() => page.evaluate(() => window.__md2docDrafts.textNow()), (x) => x === DOC);
   assert.strictEqual(back, DOC);
-  assert.strictEqual(await page.evaluate(() => document.title.startsWith('● ')), false);
+  // The text goes back at once, the title when the page has been drawn.
+  assert.strictEqual(await until(() => page.evaluate(() => document.title.startsWith('● ')), (x) => x === false), false);
 }));
 check('discarding removes the draft and leaves the file', reopened(() => {}, async (page, t, offer) => {
   await page.evaluate((id) => window.__md2docDrafts.discard(id), offer.id);
