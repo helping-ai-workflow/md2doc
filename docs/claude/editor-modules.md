@@ -129,6 +129,9 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
 | `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
+| `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |
+| `caret-keep.js` | The caret kept across the render of a save, a toolbar press or a history step: a block id and an offset into the text shown |
+| `caret-arrows.js` | ↑ ↓ ← → out of a block or a table cell into the one beside it, at the same x |
 | `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
 | `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
@@ -140,6 +143,11 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `text-drag.js` | Selected text dragged to another place in the page |
 | `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
 | `cell-clipboard.js` | A table's cells on the clipboard: copy, cut and paste of several cells or of part of one, with their pictures, marks and links, and formatted words put at the caret |
+| `table-grid.js` | A table's rows and columns on the page: found, inserted, deleted, a column's alignment. DOM only |
+| `cell-range.js` | Several cells selected at once: dragging, Shift+click, Shift+arrows, emptied, marked. The arithmetic is `lib/editor/cell-range.js` |
+| `table-insert.js` | The ＋ bubbles and bars that insert a row or a column, and the burst a table control writes in (`ensureTableBurstOpen()`) |
+| `table-edge.js` | The grips on a table's edge, for the row and the column under the pointer, and the menu one opens: insert, delete, align |
+| `table-drag.js` | A row or a column dragged by its grip: the line where it would land, the drop, and calling it off |
 | `engine-marks.js` | What the browser wraps typed text in on its own (a weight, a font), taken off again |
 | `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
 | `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
@@ -151,6 +159,8 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
 | `line-parts.js` | What stands in a line of text and is not plain text: typing at the edge of a subscript or superscript goes beside it, and inline code goes around a picture, a formula or a footnote mark |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
+| `quote-body.js` | A quote or a callout edited in place: which ones can be, how its lines are read and written with the `>` column, the code inside it, its task boxes. The line rules are pure (`test/quote-body.test.js`) |
+| `quote-keys.js` | The keys in a quote: its paragraphs, its list items, the quotes nested in it, `> ` typed to nest one, and the quote turned back into paragraphs |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
 | `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |

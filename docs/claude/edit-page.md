@@ -150,7 +150,7 @@ body (`data-ed-list-style`, from inline-md.js's `quoteListStyleOf(`: bullet, `.`
 a list right after a paragraph) and wraps each top-level fenced `<pre>` in a `.ed-qcode` island (contenteditable=false,
 `data-ed-fence` = its lines without `> `, `data-ed-qcode` = its index). `serializeQuoteBody(` writes lists in that style and an
 island verbatim; such a body is armed only when, untouched, it writes back exactly its own lines (`canWysiwygForQuote(`).
-The keys live in `quoteLiKeydown(` / `handleQuoteKeydown(` (DOM in the burst, like the paragraph keys): Enter / Tab / Shift+Tab /
+The keys live in `lib/editor/page/quote-keys.js`, `quoteLiKeydown(` / `handleQuoteKeydown(` (the body itself in `quote-body.js`; DOM in the burst, like the paragraph keys): Enter / Tab / Shift+Tab /
 Backspace / Delete as on a list outside; the empty-item Enter makes a paragraph after the list, and Enter in an empty LAST
 paragraph leaves the box (`settleEnterSource` + `openEdgeParagraph`). An island is the in-place code edit
 (`editCodeInPlace(` on the `.ed-qcode`): `codeBlockRange(` gives its lines (quote start + offset, `> ` prefix), the commit

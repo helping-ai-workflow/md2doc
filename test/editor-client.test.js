@@ -1055,7 +1055,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
     'fired synchronously inside the assignment, with the burst deliberately still live) — if a new ' +
     'site is ever added, update this count deliberately and audit it for the same guard');
   const guardedSites = src.match(
-    /suppressTableFocusout = true;\s*try\s*\{[\s\S]*?\}\s*finally\s*\{\s*suppressTableFocusout = false;\s*\}/g
+    /suppressTableFocusout = true;\s*try\s*\{[\s\S]*?\}\s*finally\s*\{\s*(?:pageState\.)?suppressTableFocusout = false;\s*\}/g
   ) || [];
   assert.strictEqual(guardedSites.length, setTrueSites.length,
     'every `suppressTableFocusout = true` must be immediately wrapped in a try/finally that clears it back to ' +
