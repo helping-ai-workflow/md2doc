@@ -136,6 +136,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
 | `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
 | `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
+| `status-slot.js` | The right-hand end of the toolbar: the file's name and whether the disk holds what the page shows (`test/status-slot.test.js`) |
 | `update-banner.js` | 「有新版本」 and 「更新到 X.Y.Z」 on the Windows zip; its pure core is `lib/editor/update-notice.js` |
 | `capture-mode.js` | Screenshot mode on the edit page: the reader's mode, the page not editable meanwhile, the scroll position and the caret back after Esc |
 | `link-card.js` | The card under a link the caret rests in: its address, 開啟, 編輯, 移除 |
