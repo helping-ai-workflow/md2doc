@@ -160,4 +160,15 @@ eq(stripBlockId('<div data-block-id="0" data-block-id="11">'), '<div>',
   eq(cover(base, [], parts), base, 'nothing in a gap');
 }
 
+// ── syncListStarts(): a kept item says where its list and run start ──
+{
+  const el = (attrs) => ({ a: attrs, getAttribute(n) { return n in this.a ? this.a[n] : null; }, setAttribute(n, v) { this.a[n] = v; }, removeAttribute(n) { delete this.a[n]; } });
+  const els = [el({ 'data-block-type': 'li' }), el({ 'data-block-type': 'li', 'data-list-start': '1', 'data-run-start': '1' }), el({ 'data-block-type': 'paragraph' })];
+  require('../lib/editor/patchmap.js').syncListStarts(els, [
+    '<div class="ed-block" data-block-type="li" data-list-start="1" data-run-start="1"><span>x</span></div>',
+    '<div class="ed-block" data-block-type="li"><span title=\' data-list-start="1"\'>x</span></div>',
+    '<div class="ed-block" data-block-type="paragraph" data-run-start="1"></div>']);
+  eq(JSON.stringify(els.map((e) => Object.keys(e.a).length)), '[3,1,1]', 'set, taken off, and only items');
+}
+
 console.log(`patchmap.test.js OK (${checks} checks)`);

@@ -210,7 +210,7 @@ eq(
   pasted('empty anchor before', '<p>前<a name="_Toc1"></a><b>「x」</b>後</p>', '前<!-- -->**「x」**<!-- -->後', '<strong>「x」</strong>', '前「x」後');
   pasted('empty span after', '<p>前<b>「x」</b><span></span>後</p>', '前<!-- -->**「x」**<!-- -->後', '<strong>「x」</strong>', '前「x」後');
   pasted('through u', '<p><u><b>「x」</b></u>後</p>', '**「x」**<!-- -->後', '<strong>「x」</strong>', '「x」後');
-  pasted('through sup', '<p>前<sup><b>「x」</b></sup></p>', '前<!-- -->**「x」**', '<strong>「x」</strong>', '前「x」');
+  pasted('through sup', '<p>前<sup><b>「x」</b></sup></p>', '前^**「x」**^', '<strong>「x」</strong>', '前「x」');
   // re-review C1 / I1: the separator never lands at the start of a line --
   // marked reads a line opening `<!--` as an HTML block, which ends the
   // paragraph and leaves the stars literal. A <br> inside a skipped wrapper,
@@ -522,8 +522,18 @@ eq(pm.htmlToMarkdown('<p><img src="u.png" alt="x" data-md2doc-img="![x][r]"></p>
   eq(cell('go'), { kind: 'text', value: 'go' }, 'one plain cell is words');
   eq(cell('<span style="color:red">go</span>'), { kind: 'text', value: 'go' }, 'a colour is no format to keep');
   eq(cell('<a href="http://u.v">go</a>'), { kind: 'inline', value: '<a href="http://u.v">go</a>' }, 'one cell with a link keeps it');
+  eq(cell('H<sub>2</sub>O'), { kind: 'inline', value: 'H<sub>2</sub>O' }, 'one cell with a subscript keeps it');
   eq(cell('go', 'font-weight:700'), { kind: 'inline', value: '<strong>go</strong>' }, 'bold set on the cell');
   ok(/http:\/\/u\.v/.test(pm.pickPayload({ 'text/html': '<pre>go <a href="http://u.v">b</a></pre>' }).value), 'one linked line in a <pre> keeps its link');
 }
+
+// A subscript and a superscript are written as the page writes them, or as the tag.
+for (const [html, want] of [
+  ['H<sub>2</sub>O x<sup>2</sup>', 'H~2~O x^2^'],
+  ['a<sub>b c</sub>', 'a<sub>b c</sub>'],
+  ['x<sub>1</sub><sup>2</sup>', 'x<sub>1</sub><sup>2</sup>'],
+  ['<del>x</del><sub>1</sub>', '~~x~~<sub>1</sub>'],
+  ['a<sup> </sup>b', 'a b'],
+]) eq(pm.htmlToMarkdown('<p>' + html + '</p>'), want, html);
 
 console.log('paste-md.test.js: ' + checks + ' checks passed');

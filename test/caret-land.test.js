@@ -15,6 +15,9 @@ for (const [name, now, was, want] of [
   ['an Enter in the middle of one', ['- two'], ['- t', '- wo'], { row: 0, col: 3 }],
   ['that Enter again', ['- t', '- wo'], ['- two'], { row: 1, col: 2 }],
   ['a deleted block brought back with its blank line', ['Alpha.', ''], [], { row: 0, col: 6 }],
+  ['an Enter in a numbered list, the numbers below one less', ['1. one', '2. two', '3. three'], ['1. one', '2. two', '3.', '4. three'], { row: 1, col: 6 }],
+  ['the same, the op starting at the new item', ['2. two'], ['2. ', '3. two'], { row: -1, col: Infinity }],
+  ['in the middle of item 10', ['10. two', '11. three'], ['10. t', '11. wo', '12. three'], { row: 0, col: 5 }],
   ['nothing written', [], ['x'], null],
   ['nothing changed', ['abc'], ['abc'], { row: 0, col: 3 }],
 ]) assert.deepStrictEqual(endOfChange(now, was), want, name);

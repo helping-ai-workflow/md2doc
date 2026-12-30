@@ -1715,4 +1715,20 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
     'another item\'s replay does not clear it');
 }
 
+// Code below an item's children is owned by no item: what goes under that item
+// goes below the code, and an emptied item beside it leaves on its own line.
+{
+  const { lastLineUnder, withoutItem } = require('../lib/editor/list-md.js');
+  const lines = ['# D', '', '1. one', '2. two', '   - kid', '', '   ```', '   x', '   ```', '3. three', '', 'End.'];
+  const at = (id, n, indent) => ({ id, type: 'li', startLine: n, endLine: n, indent });
+  const blocks = [at(0, 3, 0), at(1, 4, 0), at(2, 5, 1), at(3, 10, 0), { id: 4, type: 'paragraph', startLine: 12, endLine: 12 }];
+  assert.strictEqual(lastLineUnder(lines, blocks, blocks[2]), 9);
+  assert.strictEqual(lastLineUnder(lines, blocks, blocks[0]), 3);
+  assert.strictEqual(lastLineUnder(lines, blocks, blocks[4]), 12);
+  const left = withoutItem(lines, blocks, blocks[0]);
+  const out = lines.slice(0, left.startLine - 1).concat(left.md.split('\n'), lines.slice(left.endLine));
+  assert.ok(out.includes('1. two') && out.includes('2. three') && !out.includes('1. one'), JSON.stringify(out));
+  assert.deepStrictEqual(out.filter((l) => /^ /.test(l)), lines.filter((l) => /^ /.test(l)), 'the rest as it was');
+}
+
 console.log('list-md.test.js OK');

@@ -149,10 +149,12 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `heading-tools.js` | 重新編號標題 in a heading's ⠿ menu, and the 複製此節 button beside a heading; the pure cores are `lib/editor/renumber.js` and `lib/section-copy.js` |
 | `outline.js` | The sidebar's outline: a row scrolls to its heading without taking the caret, and the list follows each render |
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
+| `line-parts.js` | What stands in a line of text and is not plain text: typing at the edge of a subscript or superscript goes beside it, and inline code goes around a picture, a formula or a footnote mark |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
 | `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
 | `burst-write.js` | What the block being typed in writes to the file, as a plan: `resolveBurst()` commits it, a draft reads it |
+| `held-writes.js` | Blocks left while their write could not be drawn: held as a pending structure, so the caret stays where the user went and the next write takes them along |
 | `drafts.js` | Unsaved work kept against a crash ([drafts.md](drafts.md)) |
 | `draft-bar.js` | The bar under the toolbar that offers it back: 還原, 捨棄, ✕ |

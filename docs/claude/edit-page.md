@@ -21,6 +21,8 @@ chrome sits beside `.page-layout { padding-top: var(--ed-toolbar-h); }` in `edit
 sections). `lib/editor/page/outline.js`'s `scheduleOutlineRefresh(` (debounced, after a render lands in `rerenderAll`)
 hands it to the reader runtime's `window.__md2docRefreshToc`, which swaps `.toc > .toc-list` in place
 and rebuilds `tocLinks` / `sections` / the rail (`buildTocRail(`); the reader page never calls it.
+A document without a heading has the sidebar in the page, not shown (`body[data-toc-empty]`, which the refresh sets and clears), so a first heading
+brings it (`outline:` in editor-click).
 `wireOutlineJumps(` keeps a TOC press from taking the caret and scrolls the heading itself
 (`.content [id] { scroll-margin-top: calc(var(--ed-toolbar-h) + 12px) }` in `editModeLayoutCss`).
 Typed inline Markdown: `inline-md.js`'s pure `typedInlineMark(` decides, `wireInlineShortcuts(` (`lib/editor/page/typed-marks.js`)
@@ -35,6 +37,28 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
 - **No list is written anew over a line nobody owns.** What an item holds after its child items is in no block's range
   (`pushListItemBlocks` in `blockmap.js`), so `everyLineOwned(` in `list-md.js` looks for such a line in the run's range, and the
   indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
+  An emptied top-level item leaves such a list on its own line (`withoutItem(`, asked by `emptyItemAlone(` in `client.js`), and a new block below an item goes
+  under all it holds (`lastLineUnder(`); `code after child items:` in editor-click.
+- **A paste over a selection** (`pasteOverSelection(`, page/paste.js) takes its place: the words of a one-paragraph copy in the line, blocks between the text
+  before and after it; in an item or a quote blocks still land below. `paste over a selection:` in editor-click.
+- **Names are not words to 尋找與取代**: `visibleText(src, kind, lines)` in `find-md.js` lexes a block with the definitions of the whole document, so `![x][r]`, `[x][r]`
+  and `[^r]` keep `r`; the words of `[r]` are found and skipped.
+  Only what marked takes for a definition is left out (`definitionLines(`): `[TODO]: fix it` in a paragraph is words.
+- **Ctrl+Z after Enter in a list** puts the caret where Enter was pressed: `endOfChange(` (page/caret-land.js) reads a list's numbers as one sign and whole
+  lines taken out as the end of the line above; `op.enterAt` says it for an Enter at an item's start. `undo caret:` in editor-click.
+- **A write whose render failed after the user went to another block** is held as a pending structure (page/held-writes.js), several if the server stays away;
+  the caret stays where the user went. With nothing else focused the block is focused again, as before. `failed-render:` in editor-click.
+  Every reader of what is held (the retry, the draft) asks `pendingText(`: it spells the text as the lines it replaces, or says `refused` when something
+  on the block has no Markdown any more, and then nothing is written and the page says so. A block that was only clicked holds nothing. Its `blocks` say
+  where the blocks among several held ones are; one retry runs at a time (`structureRetry`). `held writes:` in editor-click; `test/tools/held-random.js`
+  makes the same random edits with a server that draws nothing and with one that does and asks for the same file: run
+  `node test/tools/held-random.js <first seed> <how many>` after any change here.
+- **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the
+  caret adds 1/1024. Whoever does arithmetic on an offset floors it. `picture caret:` in editor-click.
+- **A subscript or a superscript pasted** is written `~x~` / `^x^`, or as the tag where that cannot be (`addScriptRule(`, paste-md.js). An empty
+  `<sub></sub>` of the file carries `data-md2doc-mark="empty"`; one without it was left by a deletion and is dropped. `scripts:`, `line parts:` in editor-click.
+- **A block a patch keeps** gets `data-list-start` / `data-run-start` from the new render (`syncListStarts(` in `patchmap.js`): list gestures write both on
+  the page's own elements. `list starts:` in editor-click.
 - **What a list edit may write beside other content** (`list-md.js`): an item under one that ends in an html block gets an empty line first
   (`openHtmlCol`); an empty numbered item right below a quote or a table gets U+200B; an empty to-do with a line of its own keeps
   that line over a child item (`childBelow`); five spaces after a marker are one, and code. An item that ends in a closing tag nothing
@@ -53,8 +77,14 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
 - **Cells on the clipboard** (`page/cell-clipboard.js`): copy and cut mark their HTML (`data-md2doc-cells`, `data-md2doc-cell`), and a
   paste into a cell rebuilds what a cell can hold from a list (`cleanInline(`), never the HTML as it came. One spreadsheet cell with a link or a
   mark goes in at the caret the same way (`loneInline(` in `paste-md.js`).
-- **A picture in a table cell** carries its source (`data-md2doc-img`, `withSource(` in `lib/md2doc.js`, edit mode, cells only), because
-  the page shows an embedded copy of the file; `inline-md.js` writes it back. `table: typing` in editor-click.
+- **A picture in a line of text** (a paragraph with words, an item, a heading, a quote, a table cell) carries its source
+  (`data-md2doc-img`, `withSource(` in `lib/md2doc.js`, edit mode), because the page shows an embedded copy of the file;
+  `inline-md.js` writes it back. A paragraph that is one picture has none: it is a block to select (`pictureBlock`), and a line whose
+  words were deleted becomes one at the next render, with a new empty line below it for the caret (`lineBelowPicture(`). A draw.io
+  drawing in a line of text ends the `<p>`, so such a paragraph is not armed (`canWysiwygForBlock(`).
+- **`~2~` and `^2^`** are drawn with `data-md2doc-mark` in edit mode, and an html `<sub>` / `<sup>` without it: each is written back as it was
+  (`walkChildren(` in `inline-md.js`). Both engines keep the caret inside at an edge; `page/line-parts.js` moves what is typed there
+  beside it. `line parts:` in editor-click.
 
 **TOC chevrons (v3.38.0, approved preview 9RzX26q77iiYbrDGmsgiYd, option A).** `renderTocNodes(` writes every parent row as
 `<li class="toc-item … toc-parent"><div class="toc-row"><button class="toc-twisty" aria-expanded aria-controls="toc-sub-<id>"

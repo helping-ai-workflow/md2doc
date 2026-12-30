@@ -2515,9 +2515,12 @@ function countInCode(source, needle) {
     changeHeadingDepthsInSpan: 1, commitBlockMove: 1, commitRangeRemoval: 1, commitTypingThenStructure: 1,
     // serialize()'s two-end text (the lines between the ends sliced verbatim) and its commit
     moveDroppedText: 2,
-    pullListItemUp: 2, retryPendingStructure: 1, tabSpanAcrossLists: 1,
+    pullListItemUp: 2, retryStructure: 1, tabSpanAcrossLists: 1,
     // page/drafts.js: retryPendingStructure()'s write, read for a draft, with the same serializer's answer
     withPending: 1,
+    // page/held-writes.js: the same write as one of several parts, and all of them sliced from
+    // the lines the parts' own commits left, which kept every definition
+    partOf: 1, setHeld: 1,
   }, 'v3173 N2b: the callers allowed to say their text carries the gap (a new one needs its reason and a row here)');
   // v3174 D5 (R8): the same census for `replayedLines`, the per-line form of the
   // flag. Its one caller names the gaps it slices from `lines`; the other hits
