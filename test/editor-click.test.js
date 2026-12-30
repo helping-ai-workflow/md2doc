@@ -22258,7 +22258,14 @@ for (const [where, focus, on, n, want] of [
 // own source stays as it was written, whatever the page shows of the file.
 const PIC_ROW = '| t1 ![x\\|y](a.png "ti") t2 | b1 |\n| **![z](a.png)** [![q](a.png)](http://q.r) | <img src="a.png" width="20"> 中文 |';
 const PIC_MD = '# D\n\n| A | B |\n|---|---|\n' + PIC_ROW + '\n\nOmega.\n';
-const intoCell = async (page, n, key) => { await page.locator('.content td').nth(n).click({ position: { x: 4, y: 4 } }); await quiet(page); await page.keyboard.press(key); };
+// Pressed at its bottom right: within 10px of a row's left edge the 插入列 ＋ comes up over the cell.
+const intoCell = async (page, n, key) => {
+  const cell = page.locator('.content td').nth(n);
+  await cell.scrollIntoViewIfNeeded();
+  const b = await cell.boundingBox(); const at = [b.x + b.width - 5, b.y + b.height - 5];
+  await page.mouse.move(...at); await quiet(page);
+  await page.mouse.click(...at); await quiet(page); await page.keyboard.press(key);
+};
 for (const [where, act, from, to] of [
   ['after the picture', async (page) => { await intoCell(page, 0, 'End'); await page.keyboard.type('N*'); }, 't2 |', 't2N\\* |'],
   ['before the picture', async (page) => { await intoCell(page, 0, 'Control+Home'); await page.keyboard.type('N'); }, '| t1', '| Nt1'],
