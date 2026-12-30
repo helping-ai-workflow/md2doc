@@ -1,0 +1,110 @@
+name: probe2
+on:
+  push:
+    branches: [claude/win-console-probe2]
+permissions:
+  contents: read
+jobs:
+  windows:
+    # Draft pull requests run nothing here (CLAUDE.md, "CI Minutes Are Paid"):
+    # the checks start when the PR is marked ready for review (the
+    # ready_for_review type above) and on every push after that. ci.yml still
+    # runs on drafts.
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: windows-latest
+    # Measured 2-4 min; Windows minutes bill 2x, so a hang stops at 20.
+    timeout-minutes: 20
+    env:
+      MD2DOC_REG_ROOT: ci-${{ github.run_id }}
+      PUPPETEER_SKIP_DOWNLOAD: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [old, fixed]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: npm install
+
+      - if: matrix.code == 'old'
+        shell: bash
+        run: git fetch -q --depth 1 origin main && git checkout FETCH_HEAD -- lib/chromium.js bin/md2doc.js
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows/launcher/target
+            windows/launcher/target-test
+          key: cargo-${{ runner.os }}-${{ hashFiles('windows/launcher/Cargo.toml', 'windows/launcher/Cargo.lock') }}
+
+
+      - name: Build the launcher
+        working-directory: windows/launcher
+        run: cargo build --release
+
+      # v3.36.0: a second md2doc.exe for the in-place update's tests only
+      # (windows/update-smoke.js, windows/update-dialog-shot.ps1): it reads a
+      # fake GitHub address, a throw-away key and the forced failures from the
+      # environment. Its own target folder; never packaged, never released.
+      - name: Build the test-update launcher (tests only)
+        working-directory: windows/launcher
+        run: cargo build --release --features test-update --target-dir target-test
+
+      # build.rs rasterizes windows/icon/*.svg and embeds two icons: index 0 the
+      # app, index 1 the .md file icon that DefaultIcon names. ExtractIconEx with
+      # index -1 returns how many icons the exe carries.
+      - name: md2doc.exe carries the app and file icons
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Md2doc -Name Shell -MemberDefinition @'
+          [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+          public static extern uint ExtractIconExW(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
+          [DllImport("user32.dll")]
+          public static extern bool DestroyIcon(IntPtr icon);
+          '@
+          $exe = (Resolve-Path 'windows\launcher\target\release\md2doc.exe').Path
+          $n = [Md2doc.Shell]::ExtractIconExW($exe, -1, $null, $null, 0)
+          if ($n -ne 2) { throw "md2doc.exe carries $n icons, expected 2 (app, file)" }
+          foreach ($i in 0, 1) {
+            $large = [IntPtr[]]::new(1); $small = [IntPtr[]]::new(1)
+            $got = [Md2doc.Shell]::ExtractIconExW($exe, $i, $large, $small, 1)
+            if ($got -lt 1 -or $large[0] -eq [IntPtr]::Zero -or $small[0] -eq [IntPtr]::Zero) { throw "icon $i did not load" }
+            [void][Md2doc.Shell]::DestroyIcon($large[0]); [void][Md2doc.Shell]::DestroyIcon($small[0])
+          }
+          Add-Type -AssemblyName System.Drawing
+          $assoc = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+          if ($null -eq $assoc) { throw 'no associated icon' }
+          Write-Host "md2doc.exe: $n icons, associated icon $($assoc.Width)x$($assoc.Height)"
+
+      - name: Package the portable folder
+        shell: bash
+        run: node windows/package.js --launcher windows/launcher/target/release/md2doc.exe --out "$RUNNER_TEMP/pkg"
+
+      # The wsl legs below test this very zip instead of each building their
+      # own (npm install, cargo, package: about 85 s per leg, billed 2x).
+      # Uploaded before anything runs out of the folder, so it is the zip as
+      # built.
+
+
+      # v3.36.0: 「更新到 X.Y.Z」 end to end against a fake GitHub on 127.0.0.1:
+      # download (redirect, resume), checks (signature, digest), the swap and
+      # its rollback (busy, killed mid-swap, a new version that does not
+      # start), antivirus / disk / read-only folder / no-auto-install, the
+      # double-click that swaps a staged update, and the edit page's routes.
+      #
+      # v3.48.1: it runs under quiet-smoke.js, which first opens and closes a
+      # document and writes a PDF as a person does, and fails if a console
+      # window appears at any point (closing the browser used to flash one).
+      - name: No console window; in-place update (fake GitHub, forced failures, rollback)
+        shell: bash
+        env:
+          MD2DOC_LAUNCHER_NO_DIALOG: '1'
+        run: node windows/quiet-smoke.js "$RUNNER_TEMP/pkg/md2doc" -- node windows/update-smoke.js "$RUNNER_TEMP/pkg" windows/launcher/target-test/release/md2doc.exe
