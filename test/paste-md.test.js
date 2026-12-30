@@ -501,4 +501,17 @@ for (const raw of ['<b>x</b>', '![x](a.png) # H', '![x][r]']) {
   eq(pm.htmlToMarkdown('<p><img src="u.png" alt="x" data-md2doc-img="' + raw.replace(/</g, '&lt;') + '"></p>'), '![x](u.png)', 'only one picture is taken as source: ' + raw);
 }
 
+for (const raw of ['![x\\|y](<my p.png> "t")', '![a [b]](c.png)', '![x](b(1).png)', "![x](a.png 't')", '![x]( a.png )', '![](a.png)', '<img src="a.png" width="3">']) ok(pm.isOnePicture(raw), 'one picture: ' + raw);
+for (const raw of ['', 'x', '![x](a b.png)', '![x](a.png) ![y](b.png)', '![x](<a> b)', '[x](a.png)', '![x](a.png)\n# H', '<img src=x onerror=alert(1)>', '<img src="a.png"><b>']) ok(!pm.isOnePicture(raw), 'not one picture: ' + raw);
+eq([['[ R  s]: a.png'], ['x'], ['    [r s]: a.png']].map((l) => pm.isOnePicture('![x][r s]', l)), [true, false, false], 'a reference counts where the document defines it');
+eq(pm.htmlToMarkdown('<p><img src="u.png" alt="x" data-md2doc-img="![x][r]"></p>', ['[r]: a.png']), '![x][r]', 'own picture by reference');
+{
+  const cell = (inner, style) => pm.pickPayload({ 'text/plain': 'go', 'text/html': '<table><tr><td' + (style ? ' style="' + style + '"' : '') + '>' + inner + '</td></tr></table>' });
+  eq(cell('go'), { kind: 'text', value: 'go' }, 'one plain cell is words');
+  eq(cell('<span style="color:red">go</span>'), { kind: 'text', value: 'go' }, 'a colour is no format to keep');
+  eq(cell('<a href="http://u.v">go</a>'), { kind: 'inline', value: '<a href="http://u.v">go</a>' }, 'one cell with a link keeps it');
+  eq(cell('go', 'font-weight:700'), { kind: 'inline', value: '<strong>go</strong>' }, 'bold set on the cell');
+  ok(/http:\/\/u\.v/.test(pm.pickPayload({ 'text/html': '<pre>go <a href="http://u.v">b</a></pre>' }).value), 'one linked line in a <pre> keeps its link');
+}
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');

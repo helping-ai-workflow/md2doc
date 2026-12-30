@@ -102,6 +102,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `image-insert.js` | A picture, a draw.io or a Visio file put into the page: the file dialog, the upload, files dropped from outside |
 | `text-drag.js` | Selected text dragged to another place in the page |
 | `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
+| `cell-clipboard.js` | A table's cells on the clipboard: copy, cut and paste of several cells or of part of one, with their pictures, marks and links, and formatted words put at the caret |
 | `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
 | `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
 | `math-edit.js` | Formulas edited in place: a `$$` block, and the field over a formula inside a line |
