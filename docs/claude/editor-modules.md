@@ -100,7 +100,8 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
 
 | Group | Read | Actions |
 |---|---|---|
-| The writes that are out | `commits`, `active` | `begins` / `ends`, `replay(run)` |
+| The writes that are out | `commits`, `active` | `begins` / `ends`, `replay(run)`, `place(run)` |
+| A press at work (a field that opens, a block that is moved) | `opening`, `holds`, `nested`, `typedAfter(entry)` | `opens` / `opened(entry, tag)` |
 | The keys, in order | `held` | `hold(entry, tagNow)`, `add`, `placeOnSelection`, `take`, `putBack`, `skip`, `drop`, `dropRun`, `dropAll`, `dropTyping`, `dropForStaleScreen`, `rested` |
 | A press between them | | `press` / `takePress`, `pinFirst(tag)` |
 | Offsets through the replay's own edits | `logLength(surface)`, `mapped(tag, offset)` | `logEdit` |
@@ -109,7 +110,10 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
 - **A tag is a place in a text** (its surface, block id, cell and offsets). `repoint` hands out every tag there is; the page gives each its new
   surface, in the tag itself, so a focus change that waits reads the tag it gave `waitAt`.
 - **A write that moves blocks says where** with `setLineMap` before its render is asked for; the next render takes the map, once.
-- Keys held for a field that is not open yet are another list: `typeAhead(` in `page/press-keep.js`. Text whose write failed is `page/held-writes.js`.
+- **One list, one order.** A press with something to do first is an entry in `held` (`typeAhead(` in `page/press-keep.js`); the replay stops there until it is done.
+  It was a second list of letters, Enter and Backspace for a while: arrows, Tab, Ctrl+Z and pastes went the other way round it, and an Enter replayed was kept again,
+  for ever. `active` is false while only a press is at work (it opens bursts itself); `holds` is what an input listener asks.
+- Text whose write failed is `page/held-writes.js`.
 
 ## Shared state
 

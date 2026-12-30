@@ -29,6 +29,46 @@ const shown = (fs) => fs.held.map((en) => (en.data || en.key || en.kind) + (en.p
   assert.strictEqual(fs.active, false);
 }
 
+// ── a press at work is an entry: what is before it goes first, what is behind it waits ──
+{
+  const fs = create();
+  fs.begins(); fs.hold(text('a'), () => tag(A, 0)); fs.ends();
+  const press = fs.opens();
+  assert.deepStrictEqual([fs.active, fs.holds, fs.opening, fs.typedAfter(press)], [false, true, true, false]);
+  fs.hold(text('b'), () => null); fs.add({ kind: 'save' });
+  assert.deepStrictEqual(shown(fs), ['a', 'focus', 'b', 'save']);
+  assert.ok(fs.typedAfter(press));
+  fs.opened(press, tag(B, 3));
+  assert.deepStrictEqual([shown(fs), fs.active, fs.opening], [['a', 'focus@B3', 'b', 'save'], true, true], 'something was before it: it has its place');
+  // One made by a replayed key, and one by the focus a place is given.
+  fs.take();
+  const own = fs.replay(() => { assert.ok(fs.nested && !fs.holds && !fs.opening); return fs.opens(); });
+  assert.strictEqual(fs.held[0], own);
+  fs.opened(own, tag(A, 1));
+  assert.strictEqual(own.pos, null, 'the first goes on where the caret is');
+  fs.take();
+  const behind = fs.place(() => fs.opens());
+  assert.strictEqual(fs.held[1], behind);
+  fs.drop(behind);
+  assert.strictEqual(fs.nested, false);
+}
+// Escape and Ctrl+Z take what was typed, not the press that waits, nor its order.
+{
+  const fs = create();
+  const press = fs.opens();
+  fs.hold(text('a'), () => null);
+  fs.pinFirst(tag(A, 9));
+  assert.strictEqual(press.pos, null, 'a press is no run to pin');
+  fs.dropTyping(typing);
+  assert.deepStrictEqual(shown(fs), ['focus']);
+  fs.hold(text('b'), () => null); fs.dropAll();
+  assert.deepStrictEqual(shown(fs), ['focus']);
+  fs.hold(text('c'), () => null); fs.dropForStaleScreen();
+  assert.deepStrictEqual(shown(fs), ['focus']);
+  fs.dropRun();
+  assert.deepStrictEqual(shown(fs), ['focus'], 'a run ends at a press');
+}
+
 // ── nothing outside can write it ──────────────────────────────────────────
 {
   const fs = create();
