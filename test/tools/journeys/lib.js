@@ -53,7 +53,7 @@ async function open(md, opts) {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, o.assets[rel]);
   }
-  const srv = await createEditorServer({ files: [mdPath], clientJs: CLIENT_SRC });
+  const srv = await createEditorServer(Object.assign({ files: [mdPath], clientJs: CLIENT_SRC }, o.drafts ? { configDir: path.join(dir, 'config') } : {}));
   servers.push(srv);
   const browser = await browserOf(o.engine || 'chromium');
   const context = await browser.newContext(Object.assign({ viewport: DESKTOP }, o.ctx));

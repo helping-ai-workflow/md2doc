@@ -330,4 +330,13 @@ const cont = (indent) => ({ type: 'cont', indent });
     'form. Found ' + becomesSites.length + ':\n  ' + becomesSites.join('\n  '));
 }
 
+{
+  // Below code whose fence is not closed nothing stands at the code's depth: it would be code.
+  const cont = (open) => ({ type: 'cont', indent: 1, open });
+  const item = (indent) => ({ type: 'li', indent, listType: 'ul', listStart: false });
+  const after = (open) => clampIndents([item(0), cont(open), item(0), item(1)], 2, 0, { removed: true }).map((x) => x.indent);
+  assert.deepStrictEqual(after(false), [0, 1, 1], 'closed: the child of the item taken away goes to the one above');
+  assert.deepStrictEqual(after(true), [0, 1, 0], 'not closed: out to the level of the item');
+}
+
 console.log('indent-clamp: spec §3.4 shift-then-clamp — OK');

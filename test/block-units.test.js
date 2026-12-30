@@ -128,6 +128,16 @@ const LIST = [p(), li(0), li(1), li(1), li(0), para(1), li(0), p()];
   ['out of the second of two that touch', [h(D), p(), h('</details>\n' + D), p(), h('</details>')], 3, 3, -1, [2, 0, 2]],
 ].forEach(([what, recs, i, j, dir, want]) => assert.deepStrictEqual(step(recs, i, j, dir), want, what));
 
+// ── landingOf(): a drag's place is past what the item above it holds ─────
+[
+  ['between an item and its code', [li(0), para(1), li(0)], 1, false, 2, undefined],
+  ['an item there: the same', [li(0), para(1), li(0)], 1, true, 2, undefined],
+  ['between the code and the paragraph of one item', [li(0), para(1), para(1), li(0)], 2, true, 3, undefined],
+  ['above a child of it: where it was dropped', [li(0), para(1), li(1)], 2, false, 2, undefined],
+  ['an item below the children, above what stands under them: a child', [li(0), li(1), para(1), li(0)], 2, true, 2, 1],
+  ['a block there goes past it', [li(0), li(1), para(1), li(0)], 2, false, 3, undefined],
+].forEach(([what, recs, at, item, to, base]) => assert.deepStrictEqual(U.landingOf(recs, at, item), { at: to, base }, what));
+
 // ── how the page loads it ────────────────────────────────────────────────
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'block-units.js'), 'utf8');
 assert.ok(!/<\/script/i.test(SRC), 'block-units.js is interpolated into a script tag');

@@ -1756,4 +1756,24 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
   assert.strictEqual(serializeBlocks([liBlock({ id: '0' }, 'a'), liBlock({ id: '1' }, 'b')], { blankBefore: () => true, gapBefore: () => ['', '  '] }).md, '- a\n\n  \n- b');
 }
 
+{
+  const { buildBlockMap } = require('../lib/editor/blockmap.js');
+  const { sourceOf, openFence } = require('../lib/editor/list-md.js');
+  const at = (md, i) => { const { blocks } = buildBlockMap(md); const s = sourceOf(md.split('\n'), blocks, blocks[i]); return [s.lead, s.mark, s.pad, s.box, s.text, s.col]; };
+  assert.deepStrictEqual(at('- a\n\t-   b\n', 1), ['\t', '-', '   ', '', 'b', 8], 'set in by a tab');
+  assert.deepStrictEqual(at('-\ta\n', 0), ['', '-', '\t', '', 'a', 4], 'a tab behind a top-level marker is three columns');
+  assert.deepStrictEqual(at('9)  a\n10) [x]  b\n', 1), ['', '10)', ' ', '[x]  ', 'b', 4], 'a numbered to-do');
+  assert.deepStrictEqual(at('-\t[x] a\n', 0), ['', '-', '\t', '', '[x] a', 4], 'a box behind a tab is text');
+  assert.deepStrictEqual(at('- z\n\t-\t[x] a\n', 1).slice(1, 5), ['-', '\t', '[x] ', 'a'], 'and a box in a nested item');
+  // Written with one changed: every other line as it is, and the changed one in its own way.
+  const md = '*   a\n*   b\n\t+  c\n*   d';
+  const { blocks } = buildBlockMap(md);
+  const lines = md.split('\n');
+  const els = blocks.map((b, i) => liBlock({ id: String(i), indent: b.indent }, 'abcd'[i] + (i === 1 ? 'N' : '')));
+  const carryOver = { 0: [lines[0]], 2: [lines[2]], 3: [lines[3]] };
+  assert.strictEqual(serializeBlocks(els, { carryOver, sourceOf: (el) => sourceOf(lines, blocks, blocks[Number(el.getAttribute('data-block-id'))]) }).md, md.replace('b', 'bN'));
+  [[['```', 'x'], true], [['```', 'x', '```'], false], [['  ~~~js', '```'], true], [['````', '```'], true], [['    x', 'y'], false], [['```', 'x', '  ```  '], false]]
+    .forEach(([ls, want]) => assert.strictEqual(openFence(ls), want, JSON.stringify(ls)));
+}
+
 console.log('list-md.test.js OK');

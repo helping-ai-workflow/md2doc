@@ -39,13 +39,21 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
 - **An item's code is a block of its own** (`held` in `blockmap.js`, `data-held` on the page; a fence or indented code right below the
   item's text or after its children). The item's text is typed in place, and the code is edited in place like any other code block, with the
   item's column as its prefix (`heldBody(`). A list write never reads it off the page: `heldSource(` (list-md.js) takes its lines from the
-  file and moves them with the item's column; one that cannot be moved (a tab before the text, a line left of the column) refuses.
-  Typing keeps the marker's width where a wider one than `- ` would move the code (`besideCode(`). Code right
-  below the text goes where the item goes: Tab, ⠿ 刪除, 建立副本 (`withOwnCode(`, page/list-para-plan.js); code after a child stays, as the
-  child does (it is then the item's above it). An empty item with an empty line above its child is written with U+200B (`childBelow`), or the child
+  file and moves them with the item's column; one that cannot be moved (a line left of the column) refuses.
+  Code right below the text goes where the item goes: Tab, ⠿ 刪除, 建立副本 (`withOwnCode(`, page/list-para-plan.js); code after a child stays, as the
+  child does (it is then the item's above it), unless the child is in the selection too. A selection that holds code or a paragraph of an item is
+  deleted, set in, copied, moved and converted like one of items (`listRunHolding(`); without its item it can only be deleted, and the rest says so.
+  A ⠿ drop between an item and what it holds lands past it (`landingOf(` in block-units.js, `dropPlace(`). Nothing may stand at the depth of
+  code whose fence is not closed (`openFence(`, `openCode(`; `open` in indent-clamp.js): Tab there says so. An empty item with an empty line above its child is written with U+200B (`childBelow`), or the child
   would move out a level. Deleting the selected code takes only the code (`removeOwnCode(`). An item that starts with code (`- ` + a fence) is still one
   raw block. Empty lines between two neighbours of the file are written as they stand (`gapBefore`), and a line of spaces after an item is no
   item's. `an item with code:` in editor-click, `held` rows in `test/blockmap.test.js` and `test/list-md.test.js`.
+- **A list is written the way the file has it.** `sourceOf(` (list-md.js, through page/as-written.js) gives an item's own marker, the
+  spaces or tabs before and behind it, its box, its column and its parent. An item nobody touched is its own lines; one typed in changes its
+  text only (`asFiled`); one that is new is written like the sibling above it. Leads are counted anew only for an item whose depth, parent or
+  marker width above it changed, and what it holds moves with it (`movedLine(`). marked's columns: a tab before a marker is 4, each tab right
+  behind a top-level marker 3; `[ ]` beside a tab is text there and a box in a nested item (`task` on the record says which).
+  `as written:` and `random written lists:` in editor-click.
 - **No list is written anew over a line nobody owns.** What else an item holds after its child items (a quote, a table) is in no block's range
   (`pushListItemBlocks` in `blockmap.js`), so `everyLineOwned(` in `list-md.js` looks for such a line in the run's range, and the
   indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
@@ -82,7 +90,9 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   back as it is and ⠿ 刪除 on that item is refused.
   `test/tools/list-random.js` makes random lists with content before and after child items, edits them, and asks after each edit that what
   was not touched is there byte for byte. `editor-click` runs 32 fixed seeds (`random list edits`); run others with
-  `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written.
+  `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written. `list-written.js` beside it is the other
+  half (`… chromium written`): tabs, wide markers, every marker, code, paragraphs and open fences in items; ⠿ drags, moves by key and selections; and that
+  the draft is what is saved and each edit is one undo step.
 - **Lines a block ends with and the page does not show** (`unseen` on its record, `markUnseen(` in `blockmap.js`): a closing tag, link and
   footnote definitions in an item or a quote. Typing writes them back as they are (`unseenIn(` in `client.js`). A definition anywhere else in
   the block (`hidden`) means it is not typed in on the page. A key that would move such an item is refused.

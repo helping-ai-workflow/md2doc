@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const util = require('util');
 const listRandom = require('./tools/list-random.js');
+const listWritten = require('./tools/list-written.js');
 const heldRandom = require('./tools/held-random.js');
 const renderRandom = require('./tools/render-random.js');
 const assert = require('assert');
@@ -22225,11 +22226,19 @@ for (let seed = 1; seed <= 32; seed++) {
     assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'undone, the file is as it was');
   }, { md });
 }
+// And lists written every way there is, dragged, moved by keys and selected (test/tools/list-written.js).
+for (let seed = 1; seed <= 24; seed++) {
+  check('random written lists: seed ' + seed, { width: 1200, height: 2600 }, async (page, boot) => {
+    const type = async (t) => { await page.keyboard.type(t); await quiet(page); };
+    const key = async (k) => { await page.keyboard.press(k); await quiet(page); };
+    await listWritten.runWritten(listRandom.handOf(page, { quiet: () => quiet(page), key, type, save: () => saveAndRead(page, boot), notice: () => noticeText(page) }), seed, 5, listRandom.random);
+  }, { md: listWritten.makeWritten(seed, listRandom.random), srv: { configDir: path.join(os.tmpdir(), 'md2doc-edclick-cfg-' + process.pid) } });
+}
 const TABBED = '# D\n\n- one\n- two\n\n\t' + F3 + '\n\tx\n\t' + F3 + '\n- three\n';
-check('structure: Enter beside an item whose lines are set in by tabs is refused, and nothing is written', DESKTOP, async (page, boot) => {
-  await intoItem(page, 'one', 3); await page.keyboard.press('Enter'); await quiet(page);
-  assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
-  assert.strictEqual(await saveAndRead(page, boot), TABBED);
+check('structure: Enter beside an item whose lines are set in by tabs leaves those lines alone', DESKTOP, async (page, boot) => {
+  await intoItem(page, 'one', 3); await page.keyboard.press('Enter'); await page.keyboard.type('N'); await quiet(page);
+  assert.strictEqual(await noticeText(page), null);
+  assert.strictEqual(await saveAndRead(page, boot), TABBED.replace('- one\n', '- one\n- N\n'));
 }, { md: TABBED });
 // 分隔線 on the toolbar leaves the new rule selected, as a press on a rule does:
 // no source box, and Delete takes it away again.
@@ -23541,7 +23550,7 @@ for (const [what, src, at, keys, want] of [
     ['typed in, odd numbers', '3) a\n7) bb\n1) c', [at('bb'), N], '3) a\n7) bbN\n1) c'],
     ['typed in, a line of the text at the margin', '- one\naaa bb\n- c', [at('bb'), N], '- one\naaa bbN\n- c'],
     ['Enter, four columns a level', '- one\n    - k\n    - bb\n- c', [at('bb'), 'Enter', N], '- one\n    - k\n    - bb\n    - N\n- c'],
-    ['a paragraph dropped between text and code', '9. one\n10. bb cc\n' + code('    ') + '\n11. two', [drop('Omega.', '[data-held]')], '9. one\n10. bb cc\n' + code('    ') + '\n\nOmega.\n\n11. two\n'],
+    ['a paragraph dropped between text and code', '9. one\n10. bb cc\n' + code('    ') + '\n11. two', [drop('Omega.', '[data-held]')], '9. one\n10. bb cc\n' + code('    ') + '\n\nOmega.\n\n1. two\n'],
     ['an item dropped between text and code', HELD, [drop('two', '[data-held]')], HELD],
     ['the item above dropped between text and code', HELD, [drop('one', '[data-held]')], '- bb cc\n' + code('  ') + '\n- one\n- two'],
     ['an item dropped between text and paragraph', PARTED, [drop('one', 'para')], '- bb cc\n\n  para\n- one\n- two'],
@@ -23560,6 +23569,12 @@ for (const [what, src, at, keys, want] of [
     ['selected with its code, moved', HELD, [pick('bb cc', 'x', 2), 'Control+Shift+ArrowUp'], '- bb cc\n' + code('  ') + '\n- one\n- two'],
     ['selected with its code, made text', HELD, [pick('bb cc', 'x', 2), 'Control+Alt+0'], TEXT],
     ['selected with its code and more, made text', HELD, [pick('one', 'two', 4), 'Control+Alt+0'], 'one\n\nbb cc\n\n' + code('') + '\n\ntwo'],
+    ['selected with its child, the code below it too, Delete', '- one\n- bb cc\n  - kid\n\n' + code('  ') + '\n- two', [pick('bb cc', 'kid', 2), 'Delete'], '- one\n- two'],
+    ['an item moved up over a paragraph, to a list that ends with code not closed', '- one\n- bb cc\n\n  ' + F + '\n  x\n\nMid.\n\n- two\n- c', [at('two'), 'Control+Shift+ArrowUp'], '- one\n- bb cc\n\n  ' + F + '\n  x\n- two\n\nMid.\n\n- c'],
+    ['typed in, its marks as written, set in by tabs', '- one\n\t1. bb __b__ _i_ e\n- c', [at('i e'), N], '- one\n\t1. bb __b__ _i_ eN\n- c'],
+    ['a box that is only text beside a tab, copied', '-\t[ ] a\n- [x]\tbb\n- c', [at('bb'), 'Control+d'], '-\t[ ] a\n- [x]\tbb\n- [x]\tbb\n- c'],
+    ['a block dropped between code and a child item, set in by tabs', '- one\n' + code('\t') + '\n\t8. kid\n\n\t\tpara\n- c', [drop('Omega.', 'kid')], '- one\n' + code('\t') + '\n\nOmega.\n\n8. kid\n\n\tpara\n- c\n'],
+    ['a paragraph typed in, set in by a tab', '- one\n\n\tpara\n- c', [at('para'), N], '- one\n\n\tparaN\n- c'],
     ['code selected with the next item, Delete', HELD + '\n- end', [pick('x', 'two', 2), 'Delete'], '- one\n- bb cc\n- end'],
     ...['Tab', 'Control+d', 'Control+Shift+ArrowUp', 'Control+Alt+0'].map((k) => ['code selected with the next item, ' + k, HELD, [pick('x', 'two', 2), k], HELD, BATCH]),
   ]) {
