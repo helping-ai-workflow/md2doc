@@ -65,6 +65,9 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   paragraphs the first goes on from the text before the caret and the last goes on in the text behind it (`pasteParas(`, the plain-text split). Blocks
   that begin or end with a paragraph join the same way in a paragraph or a heading (`blocksHtml(`, `pasteBetween(…, ends)`). Blocks with neither, and
   mixed blocks in an item or a quote, land below. A heading of another tab takes the place of an emptied heading or item. `paste html at the caret:`.
+- **A list pasted** is written `- a`, `1. a`, all an item holds at its text (`addListItemRule(`, paste-md.js). Put in a list, it stands at the depth of
+  the item above it, with that item's marker, spaces and counting (`writtenBelow(`, list-md.js; `pastedBelow(`, page/as-written.js); the numbers
+  of the items below are left as they are. `paste a list in a list:`.
 - **A cut leaves one space** and no mark around nothing (`takeOut(`, page/cell-clipboard.js), and what is put back joins the equal mark or link it was
   cut from (`joinAlike(`). `cut and pasted back:`.
 - **A line cut or copied on the page** (`copyLine(`, page/cell-clipboard.js: part of one paragraph, item, heading or quote paragraph that
