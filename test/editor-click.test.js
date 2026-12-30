@@ -23848,6 +23848,7 @@ for (let seed = 1; seed <= 24; seed++) {
 for (const [what, src, one] of [
   ['a wrapped line', '- aa **k**\n  bb', 'aa **k** bb'], ['a line break', '- aa **k**  \n  bb', 'aa **k**<br>bb'], ['a line break written with a backslash', '- aa **k**\\\n  bb', 'aa **k**<br>bb'],
   ['a <br>', '- aa **k**<br>bb', 'aa **k**<br>bb'], ['a wrapped line of a quote', '> aa **k**\n> bb', 'aa **k** bb'], ['a line break in a paragraph', 'aa **k**  \nbb', 'aa **k**<br>bb'],
+  ['code over two lines', 'aa `x  \ny` bb `p\\\nq` cc', 'aa `x   y` bb `p\\ q` cc'],
 ]) {
   for (const emptied of [false, true]) {
     check('paste in a heading: ' + what + (emptied ? ', the heading emptied' : ''), DESKTOP, async (page, boot) => {
@@ -24022,4 +24023,14 @@ for (const [what, src, at, html, want] of [
     await page.keyboard.press('Control+z'); await renderIdle(page);
     assert.strictEqual(await saveAndRead(page, boot), md);
   }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+
+for (const how of ['Ctrl+Alt+2', '# typed in front']) {
+  check('to a heading: code over two lines stays code, ' + how, DESKTOP, async (page, boot) => {
+    await page.click('.content .ed-block[data-block-type="paragraph"] .ed-wys-armed'); await quiet(page);
+    if (how === 'Ctrl+Alt+2') await page.keyboard.press('Control+Alt+Digit2');
+    else { await page.keyboard.press('Control+Home'); await page.evaluate(() => { const e = document.activeElement; getSelection().collapse(e.firstChild, 0); }); await page.keyboard.type('## '); }
+    await renderIdle(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n## aa `' + (how === 'Ctrl+Alt+2' ? 'x y' : 'x   y') + '` bb `p\\ q`<br>cc\n\nOmega.\n'); // the page writes a line end in code as a space
+  }, { md: '# D\n\naa `x  \ny` bb `p\\\nq`  \ncc\n\nOmega.\n' });
 }

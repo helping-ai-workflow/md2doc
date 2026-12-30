@@ -52,6 +52,15 @@ eq(cm.stripMarker([], 'paragraph').ok, false, 'no source lines is not strippable
 eq(cm.emitAs(['alpha'], 'text', {}), ['alpha'], 'to text');
 eq(cm.emitAs(['alpha'], 'h1', {}), ['# alpha'], 'to h1');
 eq(cm.emitAs(['alpha'], 'h6', {}), ['###### alpha'], 'to h6');
+for (const [src, want, why] of [
+  ['aa `x  \ny` bb `p\\\nq`', 'aa `x y` bb `p\\ q`', 'no line break is meant in code'],
+  ['aa ``x ` \\\ny``  \ncc', 'aa ``x ` \\ y``<br>cc', 'nor in code between two backticks; one after it is'],
+  ['a \\` b  \nc ` d\\\ne', 'a \\` b<br>c ` d<br>e', 'an escaped backtick and a lone one open no code'],
+  ['a\\\\\nb', 'a\\\\ b', 'an escaped backslash is no line break'],
+  ['a <a title="x  \ny">k</a>\\\nb', 'a <a title="x y">k</a><br>b', 'nor in a tag'],
+  ['a <!-- x\\\ny --> b', 'a <!-- x\\ y --> b', 'nor in a comment'],
+  ['a < b  \nc > d', 'a < b<br>c > d', 'a lone < is no tag'],
+]) eq(cm.onOneLine(src), want, 'on one line: ' + why);
 eq(cm.emitAs(['Use C #'], 'h2', {}), ['## Use C \\#'], 'to h2 keeps a trailing closing-sequence-looking #');
 eq(cm.emitAs(['Use C \\#'], 'h2', {}), ['## Use C \\#'], 'to h2: an already escaped # is not escaped twice');
 eq(cm.emitAs(['C#'], 'h2', {}), ['## C#'], 'to h2: a # glued to a word is text already');
