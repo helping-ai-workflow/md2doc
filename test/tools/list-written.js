@@ -125,7 +125,7 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
     for (const x of now) {
       if (textOf(x) !== textOf(it)) return 'the text of ' + it.word + ' changed: ' + JSON.stringify(x.raw);
       // Enter at the end of an item takes what it holds to the new one.
-      const enter = edit === 'enter' && touched.includes(it.word);
+      const enter = /^enter/.test(edit) && touched.includes(it.word);
       const heir = enter ? (is.order[is.order.indexOf(x) + 1] || x) : x;
       const code = enter ? x.code.concat(heir === x ? [] : heir.code) : x.code;
       const stray = /tab|enter|delete|drop/.test(edit); // text below an item's child items is of the item above it then
@@ -135,6 +135,7 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
       if (lost.length || more.length) return 'the code of ' + it.word + ' is not what it was: ' + JSON.stringify(it.code) + ' is now ' + JSON.stringify(code);
       if (copied.includes(it.word) && !x.paras.length) continue; // the copy of one item is without its paragraphs
       if (!stray && JSON.stringify(x.paras) !== JSON.stringify(it.paras)) return 'the paragraphs of ' + it.word + ' are not what they were';
+      if (x.depth === 0 && it.depth !== 0 && /^[ \t]/.test(x.raw[0])) return it.word + ' came out to the top and is still set in';
       if (touched.includes(it.word)) continue;
       const stayed = !loose && !touched.includes(it.parent) && !gone.includes(it.parent);
       if (stayed && x.depth !== it.depth) return it.word + ' is at another depth';
@@ -160,7 +161,7 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
   return null;
 }
 
-const EDITS = ['type', 'type', 'enter', 'tab', 'shift tab', 'up', 'down', 'drag', 'drag', 'drag', 'drop', 'copy', 'delete',
+const EDITS = ['type', 'type', 'enter', 'enter tab', 'tab', 'shift tab', 'up', 'down', 'drag', 'drag', 'drag', 'drop', 'copy', 'delete',
   'tab selection', 'up selection', 'down selection', 'drag selection', 'copy selection', 'delete selection'];
 const KEY = { tab: 'Tab', 'shift tab': 'Shift+Tab', up: 'Control+Shift+ArrowUp', down: 'Control+Shift+ArrowDown', copy: 'Control+d', delete: 'Delete' };
 
@@ -214,11 +215,11 @@ async function runWritten(hand, seed, steps, random) {
       await hand.drag(from, dest, half);
     } else {
       log.push(edit + ' at ' + word + place);
-      if (kind === 'enter') { await hand.key('Enter'); if (!(await hand.notice())) await hand.type(typed); } else if (kind === 'type') await hand.type(typed);
+      if (kind === 'enter') { await hand.key('Enter'); if (!(await hand.notice())) await hand.type(typed); } else if (kind === 'enter tab') { await hand.key('Enter'); await hand.key('Tab'); } else if (kind === 'type') await hand.type(typed);
       else await hand.key(KEY[kind]);
     }
     run.count.edits++;
-    if (kind !== 'type' && kind !== 'drop' && kind !== 'enter') touched = [...new Set([].concat(...touched.map(under)))];
+    if (!/^(?:type|drop|enter)/.test(kind)) touched = [...new Set([].concat(...touched.map(under)))];
     const said = await hand.notice();
     if (said) run.count.refused++;
     const draft = await hand.draft(now);
@@ -242,7 +243,7 @@ async function runWritten(hand, seed, steps, random) {
       const page = await hand.page();
       const file = buildBlockMap(after).blocks.map((b) => [b.type, b.startLine, b.endLine].join(' ')).join('\n');
       if (page !== file) fail('the page and the file are not the same blocks:\n' + page + '\n--- file\n' + file, after);
-      if (kind !== 'enter') {
+      if (!/^enter/.test(kind)) {
         await hand.key('Control+z');
         const undone = await hand.save();
         if (undone !== now) fail('one Ctrl+Z does not take it back', undone);

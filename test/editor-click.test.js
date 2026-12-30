@@ -23560,6 +23560,9 @@ for (const [what, src, at, keys, want] of [
     ['the last item before another list moved out', '  - one\n  - bb\n    *   kid\n* c\n* d', [at('kid'), 'Control+Shift+ArrowDown'], '  - one\n  - bb\n\n* c\n*   kid\n* d'],
     ['an item moved in a numbered list with tabs', '8.\ta\n\n\tpara\n\n10.\tb\n\t3. kid\n\n11.\tc', [at('c'), 'Control+Shift+ArrowUp'], '8.\ta\n\n\tpara\n\n9.\tc\n\n10.\tb\n\t3. kid'],
     ['items brought out by a delete, to a list of another marker', '- a\n  + k\n- z', [(page) => blockByText(page, 'a').then((b) => gutterMenu(page, b, '刪除'))], '- k\n- z'],
+    ['Enter and Tab on the new empty item', '- one\n- bb\n- c', [at('bb'), 'Enter', 'Tab'], '- one\n- bb\n  - \u200b\n- c'],
+    ['an empty item left right below its parent', '- one\n  - k\n  -\n- c', [(page) => blockByText(page, 'k').then((b) => gutterMenu(page, b, '刪除'))], '- one\n  - \u200b\n- c'],
+    ['the item a list hangs under deleted: the rest is not set in', '- one\n  - k\n  - l', [(page) => blockByText(page, 'one').then((b) => gutterMenu(page, b, '刪除'))], '- k\n- l'],
     ['two items dropped between text and code', '- a\n- b\n' + HELD, [pick('a', 'b', 2), drop('a', '[data-held]')], '- one\n- bb cc\n' + code('  ') + '\n- a\n- b\n- two'],
     ['typed in beside code with a paragraph right below', PARA, [at('one'), N], PARA.replace('one', 'oneN')],
     ['Tab below code that is not closed', LEFT, [at('two'), 'Tab'], LEFT, OPEN],
@@ -23593,7 +23596,7 @@ for (const [what, src, at, keys, want] of [
       }
       assert.strictEqual(await noticeText(page), said || null);
       assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + (want.includes('Omega.') ? '' : '\n\nOmega.\n'));
-      if (steps.includes(N) && steps.some((k) => k === 'Enter' || k === 'Shift+Tab')) { await page.keyboard.press('Control+z'); await quiet(page); } // the typing, a step of its own
+      if (steps.includes(N) && steps.some((k) => k === 'Enter' || k === 'Shift+Tab') || steps.includes('Enter') && steps.includes('Tab')) { await page.keyboard.press('Control+z'); await quiet(page); } // the typing, a step of its own
       if (want !== src) await structUndone(page, boot, md);
     }, { md });
   }
