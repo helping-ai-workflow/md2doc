@@ -128,7 +128,7 @@ const opened = () => ({
     const doc = create(opened());
     const before = doc.lines;
     const failed = write(doc, 3, 'ONE');
-    doc.lines = doc.stack.undo(doc.lines).lines;
+    doc.undo();
     doc.rollback(failed);
     assert.strictEqual(doc.lines, before);
   }
@@ -172,6 +172,41 @@ const opened = () => ({
   assert.strictEqual(doc.blocks, was);
   assert.throws(() => doc.moveBlocks({ blocks: [] }), /not a write of this document/);
   assert.strictEqual(doc.blocks, was);
+}
+
+// ── undo() / redo() ───────────────────────────────────────────────────────
+{
+  const doc = create(opened());
+  assert.strictEqual(doc.undo(), null);
+  assert.strictEqual(doc.redo(), null);
+  const first = doc.lines;
+  const r = doc.commit((st) => commitRangeEdit(st, 3, 3, 'ONE'));
+  const written = doc.lines;
+
+  const u = doc.undo();
+  assert.strictEqual(u.op, r.op, 'the step as it was written');
+  assert.strictEqual(doc.lines, u.lines);
+  assert.deepStrictEqual(doc.lines, first);
+  doc.undoFailed(u);
+  assert.deepStrictEqual(doc.lines, written, 'an undo that was not drawn is redone');
+  assert.strictEqual(doc.stack.depth, 1);
+  assert.deepStrictEqual(doc.stack.redoTail(), []);
+
+  doc.undo();
+  const again = doc.redo();
+  assert.strictEqual(again.op, r.op);
+  assert.deepStrictEqual(doc.lines, written);
+  doc.redoFailed(again);
+  assert.deepStrictEqual(doc.lines, first, 'a redo that was not drawn is undone');
+  assert.deepStrictEqual(doc.stack.redoTail(), [r.op]);
+
+  // The branch is gone by the time the failure arrives: the lines it began from.
+  doc.redo();
+  const at = doc.lines;
+  const lost = doc.undo();
+  doc.commit((st) => commitRangeEdit(st, 5, 5, 'TWO'));
+  doc.undoFailed(lost);
+  assert.strictEqual(doc.lines, at);
 }
 
 console.log('doc-state OK');

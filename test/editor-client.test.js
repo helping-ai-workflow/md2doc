@@ -1531,10 +1531,8 @@ function countInCode(source, needle) {
 // source-text count, not a reachability check: a new commit-then-render site
 // raises it, with its reason in the commit message.
 {
-  const undoCalls = countInCode(src.replace(/\bdocState\./g, ''), 'stack.undo(lines)');
-  // undo() itself, redo()'s failure path, undoWaveSession(), and
-  // redoWaveSession()'s failure path.
-  assert.strictEqual(undoCalls, 4, 'stack.undo(lines) on four code lines; found ' + undoCalls);
+  assert.strictEqual(countInCode(src, 'stack.undo('), 0, 'the undo stack is stepped by docState only');
+  assert.strictEqual(countInCode(src, 'stack.redo('), 0);
   const rollbacks = countInCode(src, 'docState.rollback(');
   assert.strictEqual(rollbacks, 32, 'thirty-two lines take a failed write back; found ' + rollbacks);
 }
@@ -2186,7 +2184,7 @@ function countInCode(source, needle) {
   assert.ok(offerAt !== -1, 'undo() asks the whole-session offer');
   assert.ok(undoFn.indexOf('restoreDiscardedRawEdit()') < offerAt, 'after the raw-editor stash');
   assert.ok(switchAt !== -1 && switchAt < offerAt, 'after switchAwayFrom() has committed any open editor (R25)');
-  assert.ok(offerAt < undoFn.indexOf('const r = docState.stack.undo(docState.lines);'), 'before it undoes a single op');
+  assert.ok(offerAt < undoFn.indexOf('const r = docState.undo();'), 'before it undoes a single op');
   assert.ok(undoFn.includes('waveUndoOffer = null;'), 'and the offer is spent by the Ctrl+Z that asks it');
   assert.ok(undoFn.includes("if (done !== 'missing') return;"),
     'a block that can no longer be found falls through to an ordinary undo');
@@ -2194,7 +2192,7 @@ function countInCode(source, needle) {
   const redoFn = src.slice(redoAt, src.indexOf('\n  }\n', redoAt));
   const redoOfferAt = redoFn.indexOf('waveRedoOfferValid()');
   const redoSwitchAt = redoFn.indexOf('if (!(await switchAwayFrom())) return;');
-  assert.ok(redoOfferAt !== -1 && redoOfferAt < redoFn.indexOf('const r = docState.stack.redo(docState.lines);'),
+  assert.ok(redoOfferAt !== -1 && redoOfferAt < redoFn.indexOf('const r = docState.redo();'),
     'redo() asks the Ctrl+Y offer before it redoes a single op');
   assert.ok(redoSwitchAt !== -1 && redoSwitchAt < redoOfferAt, 'and after switchAwayFrom() (R25)');
   // R24: the pop model never rewrites the redo branch (the first cut's
