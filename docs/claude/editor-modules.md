@@ -158,6 +158,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `outline.js` | The sidebar's outline: a row scrolls to its heading without taking the caret, and the list follows each render |
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
 | `line-parts.js` | What stands in a line of text and is not plain text: typing at the edge of a subscript or superscript goes beside it, and inline code goes around a picture, a formula or a footnote mark |
+| `mark-range.js` | A mark (`<strong>`, `<em>`, `<code>`, `<a>`, …) around a range of the page: found, put on, taken off, the range trimmed to its text. DOM only; no state |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `quote-body.js` | A quote or a callout edited in place: which ones can be, how its lines are read and written with the `>` column, the code inside it, its task boxes. The line rules are pure (`test/quote-body.test.js`) |
 | `quote-keys.js` | The keys in a quote: its paragraphs, its list items, the quotes nested in it, `> ` typed to nest one, and the quote turned back into paragraphs |
