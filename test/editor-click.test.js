@@ -15025,7 +15025,9 @@ for (const op of ['建立副本', '刪除']) {
     await gutterMenu(page, await blockByText(page, 'three'), op); await renderIdle(page);
     await until(() => failed, (n) => n >= 1); await quiet(page);
     assert.strictEqual(failed, 1, 'the structure op\'s render failed');
-    assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-transient]')), true, 'the transient still stood when the render failed');
+    // Deleted, the caret is in the item above, as after a delete that was drawn, and the empty line it left is gone.
+    assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('.ed-block[data-ed-transient]'), document.activeElement.textContent.trim() === 'one']),
+      op === '刪除' ? [false, true] : [true, false], 'the empty line, and the caret in the item above, when the render failed');
     await pressSave(page);
     assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'),
       op === '刪除' ? '# Doc\n\n- one\n\nNext.\n' : '# Doc\n\n- one\n- three\n- three\n\nNext.\n', 'the bytes on disk');
