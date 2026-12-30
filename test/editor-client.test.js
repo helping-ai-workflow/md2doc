@@ -1134,6 +1134,7 @@ assert.ok(/function leaveByKey\(leave\) \{\s*const tail = docState\.lines\.lengt
 const lineopsSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'lineops.js'), 'utf8');
 const docStateSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'doc-state.js'), 'utf8');
 const renderStateSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'render-state.js'), 'utf8');
+const flightStateSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'flight-state.js'), 'utf8');
 const inlineMdSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'inline-md.js'), 'utf8');
 const tableMdSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'table-md.js'), 'utf8');
 // Phase 3 Task 4: list-md.js is now ALSO inlined by server.js (injected
@@ -1150,6 +1151,7 @@ assert.ok(!/<\/script/i.test(src), 'client.js must not contain a literal </scrip
 assert.ok(!/<\/script/i.test(lineopsSrc), 'lineops.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(docStateSrc), 'doc-state.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(renderStateSrc), 'render-state.js must not contain a literal </script sequence');
+assert.ok(!/<\/script/i.test(flightStateSrc), 'flight-state.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(inlineMdSrc), 'inline-md.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(tableMdSrc), 'table-md.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(listMdSrc), 'list-md.js must not contain a literal </script sequence');
@@ -1450,6 +1452,7 @@ function duplicateFunctionDeclarations(source, onlyIndent) {
     'lineops.js': lineopsSrc,
     'doc-state.js': docStateSrc,
     'render-state.js': renderStateSrc,
+    'flight-state.js': flightStateSrc,
     'inline-md.js': inlineMdSrc,
     'table-md.js': tableMdSrc,
     'keep-md.js': fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'keep-md.js'), 'utf8'),

@@ -11,7 +11,7 @@ const { CLIENT_ONLY, PAGE_PARTS, clientSource } = require('./tools/client-source
 // The line count `wc -l` prints. A batch that moves code out lowers this to
 // the new count. It is never raised: new code for the edit page goes in a file
 // under lib/editor/page/ (or a pure module beside client.js).
-const CLIENT_MAX_LINES = 19601;
+const CLIENT_MAX_LINES = 18845;
 {
   const n = CLIENT_ONLY.split('\n').length - 1;
   assert.ok(n <= CLIENT_MAX_LINES, 'client.js has ' + n + ' lines, over the limit of ' + CLIENT_MAX_LINES +
@@ -99,7 +99,7 @@ for (const { name, src } of PAGE_PARTS) {
     assert.ok(new RegExp('\\b' + n.replace(/\$/g, '\\$') + '\\b').test(body.slice(body.indexOf('} = page;'))), name + ' asks for ' + n + ' and never uses it');
   }
   const code = body.replace(/^\s*\/\/.*$/gm, '');
-  for (const [held, label] of [['docState', 'Document'], ['renderState', 'Render state']]) {
+  for (const [held, label] of [['docState', 'Document'], ['renderState', 'Render state'], ['flightState', 'Flight state']]) {
     const uses = [...new Set([...code.matchAll(new RegExp('\\b' + held + '\\.(\\w+)', 'g'))].map((m) => m[1]))].sort();
     assert.deepStrictEqual(uses.length ? said(head, label) : [], uses, name + ': "' + label + ':" in its header, what it uses of ' + held);
     assert.ok(uses.length || !new RegExp('^// ' + label + ':', 'm').test(head), name + ' says it uses ' + held + ' and does not');
@@ -122,16 +122,18 @@ assert.deepStrictEqual(getters.slice().sort(), [...usedState].sort(), 'pageState
 assert.deepStrictEqual(setters.slice().sort(), [...writtenState].sort(), 'pageState has a setter only where a page file writes');
 
 // ── the document changes only inside lib/editor/doc-state.js, and what is on
-//    the screen only inside lib/editor/render-state.js ─────────────────────
-// docState and renderState are frozen, so an assignment throws when its line runs; this finds it
+//    the screen only inside lib/editor/render-state.js, and what is typed during a
+//    write only inside lib/editor/flight-state.js ──────────────────────────
+// docState, renderState and flightState are frozen, so an assignment throws when its line runs; this finds it
 // before that, and a second undo stack, and a question the stack does not answer.
 // Of the ways to write in one of its arrays it finds the plain spellings only: a
 // record found in the map and changed, or an array taken out by destructuring,
-// goes past it. Those throw in the browser suites, which serve both
+// goes past it. Those throw in the browser suites, which serve them
 // frozen (test/tools/frozen-client.js), when a scenario runs the line.
 const { create: createDocState } = require('../lib/editor/doc-state.js');
 const { create: createRenderState } = require('../lib/editor/render-state.js');
-const STATE = '(?:docState|renderState)', ARRAYS = '(?:lines|blocks|drawnParts|drawnLines|base)';
+const { create: createFlightState } = require('../lib/editor/flight-state.js');
+const STATE = '(?:docState|renderState|flightState)', ARRAYS = '(?:lines|blocks|drawnParts|drawnLines|base|held)';
 const MUTATES = '(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\\(|length\\s*=(?!=)';
 const WRITES = '(?:=(?!=|>)|\\+\\+|--|(?:[-+*/%&|^]|\\*\\*|&&|\\|\\||\\?\\?|<<|>>>?)=)';
 function stateWrites(src) {
@@ -141,7 +143,7 @@ function stateWrites(src) {
   look(new RegExp('\\b' + STATE + '(?:\\.\\w+|\\[[^\\]\\n]*\\])+\\s*' + WRITES, 'g'));
   look(new RegExp('(?:\\+\\+|--)\\s*' + STATE + '\\b[^\\n]*', 'g'));
   look(new RegExp('\\b' + STATE + '\\s*\\.\\s*' + ARRAYS + '(?:\\[[^\\]\\n]*\\])?\\s*\\.\\s*(?:' + MUTATES + ')', 'g'));
-  look(/\bnew [\w.]*UndoStack\b|\bObject\.assign\((?:docState|renderState)\b/g);
+  look(/\bnew [\w.]*UndoStack\b|\bObject\.assign\((?:docState|renderState|flightState)\b/g);
   // The same through a name given to one of its arrays, in the function that names it.
   for (const m of code.matchAll(new RegExp('^( *)(?:const|let) (\\w+) = ' + STATE + '\\.' + ARRAYS + ';', 'gm'))) {
     const rest = code.slice(m.index + m[0].length);
@@ -153,6 +155,8 @@ function stateWrites(src) {
   for (const m of code.matchAll(/\bdocState\.stack\.(\w+)/g)) if (!answers.includes(m[1])) found.push(m[0]);
   const screen = Object.keys(createRenderState({ lines: [], parts: [], unclosed: false }));
   for (const m of code.matchAll(/\brenderState\.(\w+)/g)) if (!screen.includes(m[1])) found.push(m[0]);
+  const typed = Object.keys(createFlightState());
+  for (const m of code.matchAll(/\bflightState\.(\w+)/g)) if (!typed.includes(m[1])) found.push(m[0]);
   return found;
 }
 {
@@ -161,7 +165,8 @@ function stateWrites(src) {
     'docState.blocks[0].startLine = 4;', 'docState.blocks[i].startLine++;', 'docState.lines.length = 0;', 'docState.stack.push(op);', 'docState.stack.undo(l);',
     'const s = new ops.UndoStack();', '  const all = docState.lines;\n  all.splice(1, 1);', '  const all = docState.blocks;\n  if (x) {\n    all[2] = null;\n  }',
     'renderState.drawnParts = p;', 'renderState.inFlight++;', '--renderState.inFlight;', 'renderState.drawnParts[i] = html;', 'renderState.drawnLines.push("");',
-    'renderState.base.r = x;', '  const p = renderState.drawnParts;\n  p[2] = "";', 'renderState.lastParts']) {
+    'renderState.base.r = x;', '  const p = renderState.drawnParts;\n  p[2] = "";', 'renderState.lastParts',
+    'flightState.commits--;', 'flightState.held.shift();', 'flightState.held.length = 0;', 'flightState.buffer']) {
     assert.notDeepStrictEqual(stateWrites(bad), [], 'the check must find: ' + bad);
   }
   for (const good of ['if (docState.lines === x) y();', 'const f = docState.lines.length === n;', '// docState.lines = x', 'x = docState.lines.slice(); x.push(1);',
@@ -171,11 +176,12 @@ function stateWrites(src) {
     assert.deepStrictEqual(stateWrites(good), [], 'the check must let through: ' + good);
   }
   for (const { name, src } of [{ name: 'client.js', src: CLIENT_ONLY }].concat(PAGE_PARTS)) {
-    assert.deepStrictEqual(stateWrites(src), [], name + ' changes the document or the drawing state from outside. Give the change a name in doc-state.js or render-state.js, with its test');
+    assert.deepStrictEqual(stateWrites(src), [], name + ' changes the document, the drawing state or the held keys from outside. Give the change a name in doc-state.js, render-state.js or flight-state.js, with its test');
   }
   assert.strictEqual(CLIENT_ONLY.split('md2docDocState').length - 1, 1, 'one document on the page');
   assert.strictEqual(CLIENT_ONLY.split('md2docRenderState').length - 1, 1, 'one drawing state on the page');
-  assert.ok(PAGE_PARTS.every((p) => !/md2docDocState|md2docRenderState/.test(p.src)), 'a feature file is handed both');
+  assert.strictEqual(CLIENT_ONLY.split('md2docFlightState').length - 1, 1, 'one list of held keys on the page');
+  assert.ok(PAGE_PARTS.every((p) => !/md2docDocState|md2docRenderState|md2docFlightState/.test(p.src)), 'a feature file is handed them');
   assert.strictEqual(clientSource().split('cutForTest').length - 1, 1, 'cutForTest() is called by window.__edTestTruncateTo and nothing else');
 }
 // Every test that serves the page serves it frozen; a timing suite serves what ships.

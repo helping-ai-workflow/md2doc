@@ -12,6 +12,7 @@ in a file of its own.**
 | Pure core | `lib/editor/*.js` (`lineops.js`, `inline-md.js`, `find-md.js`, …) | its arguments; loads in node, has its own test |
 | The document | `lib/editor/doc-state.js` | owns the text, the block map, the undo steps and what is on disk; loads in node, has its own test (below) |
 | The screen | `lib/editor/render-state.js` | owns what is drawn, which render requests are out and the redraw that is owed; loads in node, has its own test (below) |
+| What is typed during a write | `lib/editor/flight-state.js` | owns the count of writes that are out and the keys held for them, with their places; loads in node, has its own test (below) |
 | Feature file | `lib/editor/page/*.js` | the DOM, plus exactly what `create(page)` was handed |
 | `client.js` | `lib/editor/client.js` | the rest: the shared variables, and the wiring that hands them out |
 
@@ -23,7 +24,7 @@ neither needs a change for a new file.
 
 - A UMD header (`root.md2docPage<Name> = factory()`), like the pure modules. Nothing runs at load: no DOM read, no listener.
 - A comment that says what the feature is, then the checked parts: `State read:`, `State written:`, `Document:` (what it uses
-  of `docState`, only when it does), `Render state:` (the same for `renderState`), `Gives:` (names of what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
+  of `docState`, only when it does), `Render state:` and `Flight state:` (the same for `renderState` and `flightState`), `Gives:` (names of what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
 - `create(page)` runs once. Its body is the code as it stood in `client.js`, at the same indentation, so `git blame -C`
   and `git diff --color-moved` still follow it.
 - Its own state is `let` inside `create()`. Nobody else sees it, unless `create()` returns an accessor for it.
@@ -90,6 +91,25 @@ Four things that look as if they could be merged or moved, and cannot:
 
 What a render does to variables that are not about drawing (`activeEditor`, `currentBurst`, `transient`, …) is not in it: those belong to
 the features that declare them.
+
+## What is typed during a write: `lib/editor/flight-state.js`
+
+A write asks for a render and then replaces the text it covers, so what is typed meanwhile is held and typed again when it is drawn.
+`flightState` (the form of `renderState`: frozen, no setter, named actions, `held` a new array after every change) knows what is held and
+where it goes; `page/flight.js` reads the events, holds the keys and replays them. The comment at the top of that file is the whole rule.
+
+| Group | Read | Actions |
+|---|---|---|
+| The writes that are out | `commits`, `active` | `begins` / `ends`, `replay(run)` |
+| The keys, in order | `held` | `hold(entry, tagNow)`, `add`, `placeOnSelection`, `take`, `putBack`, `skip`, `drop`, `dropRun`, `dropAll`, `dropTyping`, `dropForStaleScreen`, `rested` |
+| A press between them | | `press` / `takePress`, `pinFirst(tag)` |
+| Offsets through the replay's own edits | `logLength(surface)`, `mapped(tag, offset)` | `logEdit` |
+| A render that replaced the texts | `drawnOver`, `fallback` | `noteDrawnOver`, `fallBackTo`, `repoint(point)`, `waitAt` / `waited`, `setLineMap`, `addLineMap`, `takeLineMap(lineCount)` |
+
+- **A tag is a place in a text** (its surface, block id, cell and offsets). `repoint` hands out every tag there is; the page gives each its new
+  surface, in the tag itself, so a focus change that waits reads the tag it gave `waitAt`.
+- **A write that moves blocks says where** with `setLineMap` before its render is asked for; the next render takes the map, once.
+- Keys held for a field that is not open yet are another list: `typeAhead(` in `page/press-keep.js`. Text whose write failed is `page/held-writes.js`.
 
 ## Shared state
 
@@ -159,6 +179,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `block-keys.js` | The block keys: Ctrl+Shift+↑ / ↓, Ctrl+D, Ctrl+Alt+0 … 4. Presses queue; a paragraph not written yet is written first (`block-move.js`'s `writtenBlock()`) |
 | `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
+| `flight.js` | What is typed while a write is out: held in order, given to the text the render drew (or to the source box a shortcut opened), with the line map that says where a block went |
 | `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |
 | `caret-keep.js` | The caret kept across the render of a save, a toolbar press or a history step: a block id and an offset into the text shown |
 | `caret-arrows.js` | ↑ ↓ ← → out of a block or a table cell into the one beside it, at the same x |
