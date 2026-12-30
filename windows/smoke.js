@@ -33,6 +33,10 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const { spawnSync } = require('child_process');
+
+// What Windows can set on a program Explorer starts, and Edge starts itself
+// anew over (lib/chromium.js): every launch here runs with it.
+const COMPAT = { __COMPAT_LAYER: 'DetectorsAppHealth' };
 const { copyTree, folderCensus, censusProblems } = require('./package.js');
 
 // ── Pure helpers (unit-tested on every platform by test/windows-package.test.js) ──
@@ -172,7 +176,7 @@ async function launchAndSave(folder, file, expectEol, opts = {}) {
     // stdio 'ignore', as Explorer starts it: with pipes, spawnSync also waits
     // for the detached node that inherits them (wsl-smoke.js measured that).
     const r = spawnSync(path.join(folder, 'md2doc.exe'), [file], {
-        env: { ...process.env, MD2DOC_LAUNCHER_NO_OPEN: '1', MD2DOC_LAUNCHER_NO_DIALOG: '1' },
+        env: { ...process.env, ...COMPAT, MD2DOC_LAUNCHER_NO_OPEN: '1', MD2DOC_LAUNCHER_NO_DIALOG: '1' },
         stdio: 'ignore',
         timeout: 60000,
     });
@@ -236,7 +240,7 @@ async function main(argv) {
     const md = path.join(work, 'smoke.md');
     const out = path.join(work, 'smoke.html');
     const r = spawnSync(node, [script, md, '--out', out], {
-        env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: edge },
+        env: { ...process.env, ...COMPAT, PUPPETEER_EXECUTABLE_PATH: edge },
         encoding: 'utf8',
         timeout: 180000,
     });
@@ -247,7 +251,7 @@ async function main(argv) {
 
     const pdf = path.join(work, 'smoke.pdf');
     const rp = spawnSync(node, [script, md, '--pdf', '--out', pdf], {
-        env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: edge },
+        env: { ...process.env, ...COMPAT, PUPPETEER_EXECUTABLE_PATH: edge },
         encoding: 'utf8',
         timeout: 180000,
     });

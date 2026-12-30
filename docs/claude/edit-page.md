@@ -40,6 +40,9 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   item's text or after its children). The item's text is typed in place, and the code is edited in place like any other code block, with the
   item's column as its prefix (`heldBody(`). A list write never reads it off the page: `heldSource(` (list-md.js) takes its lines from the
   file and moves them with the item's column; one that cannot be moved (a line left of the column) refuses.
+  Tab and Shift+Tab take an item's paragraphs along too (`withOwnText(`). A line that is code by its indent alone, right below
+  text (three levels of tabs), cannot move: the edit is refused (`heldMoves(`). Behind a top-level marker marked does not count a
+  tab (`baseOf(` in list-md.js): what is set in by one tab below stands past the item's text.
   Code right below the text goes where the item goes: Tab, ⠿ 刪除, 建立副本 (`withOwnCode(`, page/list-para-plan.js); code after a child stays, as the
   child does (it is then the item's above it), unless the child is in the selection too. A selection that holds code or a paragraph of an item is
   deleted, set in, copied, moved and converted like one of items (`listRunHolding(`); without its item it can only be deleted, and the rest says so.
@@ -65,6 +68,9 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   paragraphs the first goes on from the text before the caret and the last goes on in the text behind it (`pasteParas(`, the plain-text split). Blocks
   that begin or end with a paragraph join the same way in a paragraph or a heading (`blocksHtml(`, `pasteBetween(…, ends)`). Blocks with neither, and
   mixed blocks in an item or a quote, land below. A heading of another tab takes the place of an emptied heading or item. `paste html at the caret:`.
+- **A list pasted** is written `- a`, `1. a`, all an item holds at its text (`addListItemRule(`, paste-md.js). Put in a list, it stands at the depth of
+  the item above it, with that item's marker, spaces and counting (`writtenBelow(`, list-md.js; `pastedBelow(`, page/as-written.js); the numbers
+  of the items below are left as they are. `paste a list in a list:`.
 - **A cut leaves one space** and no mark around nothing (`takeOut(`, page/cell-clipboard.js), and what is put back joins the equal mark or link it was
   cut from (`joinAlike(`). `cut and pasted back:`.
 - **A line cut or copied on the page** (`copyLine(`, page/cell-clipboard.js: part of one paragraph, item, heading or quote paragraph that

@@ -410,7 +410,7 @@ const wordItem = (level, mark, text) => '<p class=MsoListParagraph style=\'margi
   '<span style=\'font-family:Wingdings;mso-list:Ignore\'>' + mark + '<span style=\'font:7.0pt "Times New Roman"\'>&nbsp;&nbsp; </span></span><![endif]>' + text + '<o:p></o:p></p>\r\n';
 const items = (md) => md.split('\n').filter((l) => l.trim());
 eq(items(pm.htmlToMarkdown(wordItem(1, 'l', 'a') + wordItem(2, 'n', 'a1') + wordItem(1, 'l', 'b') + '<p>x</p>' + wordItem(1, '3.', 'c') + wordItem(2, '3.1.', 'c1') + wordItem(1, '4.', 'd'))),
-  ['-   a', '    -   a1', '-   b', 'x', '3.  c', '    1.  c1', '4.  d'], 'Word lists: the drawn bullet is not text, levels and numbers are kept');
+  ['- a', '  - a1', '- b', 'x', '3. c', '   1. c1', '4. d'], 'Word lists: the drawn bullet is not text, levels and numbers are kept');
 eq(pm.htmlToMarkdown('<p>a<script>var x = "<b>";</script><template>t</template><svg><title>icon</title><style>.a{}</style></svg>b<span hidden>h</span></p><style>p{color:red}</style>'),
   'ab', 'web page: script, template, svg title and hidden nodes are dropped');
 eq(pm.htmlToMarkdown('<style>p{}</style><!-- only -->'), '', 'nothing but a style sheet is nothing');
@@ -445,9 +445,11 @@ eq(pm.htmlToMarkdown(GDOC + '<h1 dir="ltr"><span style="font-weight:700">Head</s
   '<span style="text-decoration:line-through">old</span></p></b><br class="Apple-interchange-newline">'),
 '# Head\n\n**bold** text *it**both*** ~~old~~', 'Google Docs: the wrapping <b> is not bold, the spans are what they say');
 eq(items(pm.htmlToMarkdown(GDOC + '<p><span>x</span></p><br><ul><li dir="ltr"><p><span>a</span></p></li><ul><li><p><span style="font-weight:700">a1</span></p></li></ul><li><p>b</p></li></ul></b>')),
-  ['x', '-   a', '    -   **a1**', '-   b'], 'Google Docs: a nested list stays nested, an empty line between blocks adds nothing');
+  ['x', '- a', '  - **a1**', '- b'], 'Google Docs: a nested list stays nested, an empty line between blocks adds nothing');
 eq(pm.htmlToMarkdown(GDOC + '<ol><li dir="ltr" aria-level="1"><p dir="ltr" role="presentation"><span>a</span></p></li><li><p><span>b</span></p></li><ul><li><p>b1</p></li><li><p>b2</p></li></ul><li><p>c</p></li></ol></b>'),
-  '1.  a\n2.  b\n    -   b1\n    -   b2\n3.  c', 'Google Docs: no empty line between a list\'s items');
+  '1. a\n2. b\n   - b1\n   - b2\n3. c', 'Google Docs: no empty line between a list\'s items');
+eq(pm.htmlToMarkdown('<ol start="9"><li>a<ul><li>a1</li></ul></li><li><p>b</p><p>more</p><pre><code>x\n  y</code></pre></li></ol>'),
+  '9. a\n   - a1\n10. b\n\n    more\n\n    \x60\x60\x60\n    x\n      y\n    \x60\x60\x60', 'a list is written as the editor writes one: what an item holds stands at its text');
 ok(/a\n\s*\n-/.test(pm.htmlToMarkdown('<ul><li><p>a</p></li><li><p>b</p></li></ul>')), 'a list a page draws loose stays loose');
 
 // --- code told by its looks (VS Code, JetBrains) ---------------------------
@@ -498,7 +500,7 @@ eq(pm.htmlToMarkdown('<p>a<span style="display:none">secret</span></p>'), 'a', '
 const wordCells = (cells) => '<table>' + cells.map((c) => '<tr><td>' + c + '</td><td><p class=MsoNormal>v</p></td></tr>').join('') + '</table>';
 eq(rowsOf(wordCells(['<p>No.</p>', wordItem(1, '1.', ''), wordItem(1, '2.', '')])), [['No.', 'v'], ['1\\.', 'v'], ['2\\.', 'v']].map((r) => [r[0].replace('\\', ''), r[1]]), 'Word: a numbered column keeps its numbers');
 eq(rowsOf(wordCells(['<p>x</p>', wordItem(1, '1.', 'one') + wordItem(1, '2.', 'two'), wordItem(1, 'l', 'dot')])).map((r) => r[0].replace(/\s+/g, ' ')), ['x', '1\\. one 2\\. two', '• dot'], 'Word: a list in a cell is text, its bullet a bullet');
-eq(items(pm.htmlToMarkdown(wordItem(1, '1.', 'a') + wordItem(1, '2.', '') + wordItem(1, '3.', 'c'))), ['1.  a', '2.', '3.  c'], 'Word: a paragraph that is only a number keeps it');
+eq(items(pm.htmlToMarkdown(wordItem(1, '1.', 'a') + wordItem(1, '2.', '') + wordItem(1, '3.', 'c'))), ['1. a', '2.', '3. c'], 'Word: a paragraph that is only a number keeps it');
 {
   let deep = 'x'; for (let i = 0; i < 1000; i++) deep = '<span style="font-weight:700">' + deep + '</span>';
   const t = process.hrtime.bigint();
