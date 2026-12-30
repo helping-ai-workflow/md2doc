@@ -781,6 +781,12 @@ assert.deepStrictEqual(
     ['- <details>\n  t\n  </details>\n', ''], ['- one </details>\n', ''], ['- one\n  ' + F + '\n  </details>\n  ' + F + '\n', ''], ['- one\n  </b>\n', '']]) {
     assert.strictEqual(closers(md), want, 'an item that ends in a closing tag the page does not show: ' + JSON.stringify(md));
   }
+  const unseen = (md) => buildBlockMap(md).blocks.filter((b) => b.unseen || b.hidden).map((b) => b.startLine + (b.hidden ? 'h' : ':' + b.unseen)).join(' ');
+  for (const [md, want] of [['- a\n- b\n\n  [r]: http://x\n', '2:2'], ['- b\n\n  [r]: http://x\n\n  - k\n', '1:3'], ['- b\n\n  [^1]: n\n', '1:2'], ['- b\n  [r]: http://x\n', ''],
+    ['- [r]: http://x\n\n  b\n', '1h'], ['- b\n\n  </details>\n', '1:2'], ['> b\n>\n> [r]: http://x\n', '1:2'], ['> [!NOTE]\n> b\n>\n> [^1]: n\n', '1:2'],
+    ['> [r]: http://x\n>\n> b\n', '1h'], ['> a\n>\n> [r]: http://x\n>\n> b\n', '1h'], ['> a\n>\n> b\n', ''], ['- a\n- b\n', '']]) {
+    assert.strictEqual(unseen(md), want, 'lines a block ends with and the page does not show: ' + JSON.stringify(md));
+  }
   console.log('a closing tag right below a list OK');
 }
 

@@ -43,6 +43,13 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   `test/tools/list-random.js` makes random lists with content before and after child items, edits them, and asks after each edit that what
   was not touched is there byte for byte. `editor-click` runs 32 fixed seeds (`random list edits`); run others with
   `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written.
+- **Lines a block ends with and the page does not show** (`unseen` on its record, `markUnseen(` in `blockmap.js`): a closing tag, link and
+  footnote definitions in an item or a quote. Typing writes them back as they are (`unseenIn(` in `client.js`). A definition anywhere else in
+  the block (`hidden`) means it is not typed in on the page. A key that would move such an item is refused.
+- **Nothing typed is dropped** (`keepUnwritten(` in `client.js`): text that cannot be written stays on the page, open, with the notice; it
+  never goes back to the old text. What the browser wraps typed words in is taken off first (`page/engine-marks.js`).
+- **Whose clipboard** (`data-md2doc-key`): each load has a random key on all it copies. Markdown in the attributes of a copy without it
+  is anybody's: pictures are written anew (`pictureAnew(`), blocks only when nothing in them could be HTML (`isTameMarkdown(`).
 - **Cells on the clipboard** (`page/cell-clipboard.js`): copy and cut mark their HTML (`data-md2doc-cells`, `data-md2doc-cell`), and a
   paste into a cell rebuilds what a cell can hold from a list (`cleanInline(`), never the HTML as it came. One spreadsheet cell with a link or a
   mark goes in at the caret the same way (`loneInline(` in `paste-md.js`).

@@ -21,6 +21,8 @@ const HELD = {
   heading: (w) => ['### ' + w],
   rule: (w) => ['***', '<!-- ' + w + ' -->'],
   mermaid: (w) => [F + 'mermaid', 'graph TD', '  ' + w + ' --> b', F],
+  def: (w) => ['[' + w + ']: http://x.y/' + w],
+  note: (w) => ['[^' + w + ']: note ' + w],
   para: (w) => ['Text ' + w + ' ~5px and *it*.'],
 };
 
@@ -51,9 +53,9 @@ function makeDoc(seed) {
       if (loose && i) out.push('');
       const shape = box ? 1 : r.int(12);
       if (shape === 0) { out.push(pre + bullet + '    ' + word + ' code', col + '     deeper'); continue; }
-      out.push(pre + bullet + box + word + r.pick(['', '', ' `c`', ' **b** ~t', '  ' + '\n' + col + 'wrapped ' + word]));
+      out.push(pre + bullet + box + word + r.pick(['', '', ' `c`', ' `co de` ff', ' **b** ~t', '  ' + '\n' + col + 'wrapped ' + word]));
       const hold = (kind) => {
-        if (/table|para|heading|rule|fence/.test(kind) || r.chance(0.5)) out.push('');
+        if (/table|para|heading|rule|fence|def|note/.test(kind) || r.chance(0.5)) out.push('');
         put(HELD[kind]('held' + (++n)));
       };
       if (r.chance(0.35)) hold(r.pick(kinds));
@@ -89,7 +91,7 @@ function itemsOf(md) {
 }
 const linesOf = (md) => md.split('\n').map((l) => l.replace(/^(?:[ \t]|(?:[-*]|\d+\.) )*/, '').replace(/^\[[ xX]\] /, '').replace(/\u200b/g, '')).filter((l) => l.trim() && !/^(?:[-*]|\d+\.)\s*$/.test(l));
 
-const EDITS = ['type', 'enter', 'enter before', 'tab', 'shift tab', 'paste', 'backspace', 'empty and backspace'];
+const EDITS = ['type', 'enter', 'enter before', 'tab', 'shift tab', 'paste', 'backspace', 'empty and backspace', 'over code'];
 
 // What is wrong with `after`, one edit of the item `word` away from `before`, or null.
 function wrongWith(before, after, word, edit, typed, notice) {
@@ -112,7 +114,7 @@ function wrongWith(before, after, word, edit, typed, notice) {
   return null;
 }
 
-// `hand`: { items(): the words of the items that can be typed in, put(word, atStart), key(k), type(t), paste(text), save(): the file, notice(), dismiss() it }
+// `hand`: { items(): the words of the items that can be typed in, put(word, atStart, fromCode: selects from the item's code to its end), key(k), type(t), paste(text), save(): the file, notice(), dismiss() it }
 async function run(hand, seed, steps) {
   const r = random(seed + 7919);
   let now = makeDoc(seed);
@@ -126,17 +128,18 @@ async function run(hand, seed, steps) {
     log.push(edit + ' at ' + word);
     run.count.edits++;
     await hand.dismiss();
-    await hand.put(word, /before|^backspace/.test(edit));
+    await hand.put(word, /before|^backspace/.test(edit), edit === 'over code');
     if (/^enter/.test(edit)) await hand.key('Enter');
     else if (edit === 'tab') await hand.key('Tab');
     else if (edit === 'shift tab') await hand.key('Shift+Tab');
     else if (edit === 'paste') await hand.paste('one' + typed + '\n\ntwo' + typed + '\n\nthree' + typed);
     else if (edit === 'backspace') await hand.key('Backspace');
-    else if (edit !== 'type') { await hand.key('Control+a'); await hand.key('Backspace'); await hand.key('Backspace'); }
+    else if (!/^(?:type|over code)$/.test(edit)) { await hand.key('Control+a'); await hand.key('Backspace'); await hand.key('Backspace'); }
     const notice = await hand.notice();
     if (notice) run.count.refused++; else await hand.type(typed);
     const after = await hand.save();
-    const bad = (notice && edit !== 'paste' && !/^empty/.test(edit) && after !== now ? 'refused, and the file changed all the same' : null) || wrongWith(now, after, word, edit, typed, notice);
+    const said = notice || await hand.notice();
+    const bad = (notice && edit !== 'paste' && !/^empty/.test(edit) && after !== now ? 'refused, and the file changed all the same' : null) || wrongWith(now, after, word, edit, typed, said);
     if (bad) throw new Error('seed ' + seed + ', ' + log.join(', then ') + ': ' + bad + '\n--- before\n' + now + '\n--- after\n' + after);
     now = after;
   }
@@ -172,11 +175,13 @@ if (require.main === module) {
 function handOf(page, d) {
   return {
     items: () => page.evaluate(() => [...document.querySelectorAll('.content .ed-li-text[contenteditable="true"]')].map((x) => (/^item\d+/.exec(x.textContent.trim()) || [])[0]).filter(Boolean)),
-    put: async (word, atStart) => {
-      await page.evaluate(([w, start]) => {
+    put: async (word, atStart, fromCode) => {
+      await page.evaluate(([w, start, code]) => {
         const el = [...document.querySelectorAll('.content .ed-li-text[contenteditable="true"]')].find((x) => (/^item\d+/.exec(x.textContent.trim()) || [])[0] === w);
         el.focus(); const s = getSelection(); s.selectAllChildren(el); if (start) s.collapseToStart(); else s.collapseToEnd();
-      }, [word, atStart]);
+        const from = code && el.querySelector('code');
+        if (from) s.setBaseAndExtent(from.firstChild, 0, el.lastChild, el.lastChild.nodeType === 3 ? el.lastChild.data.length : el.lastChild.childNodes.length);
+      }, [word, atStart, fromCode]);
       await d.quiet();
     },
     key: d.key, type: d.type, paste: (t) => d.paste(t), save: d.save, notice: d.notice,

@@ -22341,6 +22341,148 @@ for (const [what, cell, as] of [['a link', '<td><a href="http://u.v/a">go</a></t
     }, { md });
   }
 }
+// Typed over a selection that starts in `code`, the browser gives the new words the
+// code's look (<font>, <span style>): what was typed is saved, in every kind of text.
+const LOOKS = '\x60co de\x60 ff';
+const onText = (page, t, how) => page.evaluate(([w, h]) => {
+  const el = [...document.querySelectorAll('.content [contenteditable="true"]')].filter((x) => x.textContent.includes(w) && !x.querySelector('[contenteditable="true"]')).pop();
+  el.focus(); const s = getSelection(); s.selectAllChildren(el); if (h === 'end') s.collapseToEnd();
+}, [t, how]).then(() => quiet(page));
+for (const [where, body] of [['a paragraph', LOOKS], ['a heading', '## ' + LOOKS], ['an item', '- aa\n- ' + LOOKS], ['a task', '- [ ] ' + LOOKS], ['a quote', '> ' + LOOKS],
+  ['a cell', '| h | i |\n|---|---|\n| ' + LOOKS + ' | b |\n| c | d |']]) {
+  const md = '# D\n\n' + body + '\n\nOmega.\n';
+  for (const how of ['Shift+Home', 'Control+a'].concat(where === 'a cell' ? ['Control+x'] : [])) {
+    check('typed over code and words: ' + how + ' in ' + where + ', and what is typed is saved', DESKTOP, async (page, boot) => {
+      const cell = where === 'a cell';
+      if (cell) { await onText(page, 'd', 'end'); await page.locator('.content td').nth(2).click(); await page.keyboard.press('End'); await page.keyboard.type('Q'); await page.locator('.content td').nth(0).click(); } else await onText(page, 'co de', 'end');
+      await page.keyboard.press('End');
+      await page.keyboard.press(how === 'Control+x' ? 'Control+a' : how); if (how === 'Control+x') await page.keyboard.press(how);
+      await page.keyboard.type('new'); await quiet(page);
+      assert.strictEqual(await saveAndRead(page, boot), cell ? md.replace(LOOKS, 'new').replace('| c |', '| cQ |') : md.replace(LOOKS, 'new'));
+      assert.strictEqual(await noticeText(page), null);
+      for (let i = 0; i < 6 && fs.readFileSync(boot.mdPath, 'utf8') !== md; i++) { await page.keyboard.press('Control+z'); await saveAndRead(page, boot); }
+      assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'undone, the file is as it was');
+    }, { md });
+  }
+}
+// Something Markdown cannot write in the text: nothing typed is dropped. It stays on
+// the page with the notice, whatever is pressed next, and is saved once that is gone.
+for (const [where, body] of [['a paragraph', 'bbb'], ['a heading', '## bbb'], ['an item', '- aaa\n- bbb'], ['a child item', '- aaa\n  - bbb\n- c'], ['a quote', '> bbb'],
+  ['a callout', '> [!NOTE]\n> bbb'], ['a cell', '| h |\n|---|\n| bbb |'], ['a second paragraph of an item', '- a\n\n  bbb'], ['a footnote', 'x[^1]\n\n[^1]: bbb'], ['a new paragraph', null]]) {
+  const md = '# D\n\nFirst.\n\n' + (body || 'bbb') + '\n\nOmega.\n';
+  for (const leave of ['Control+s', 'a press elsewhere']) {
+    check('not writable: ' + leave + ' in ' + where + ' keeps what was typed, and says so', DESKTOP, async (page, boot) => {
+      await onText(page, body ? 'bbb' : 'Omega', 'end');
+      if (!body) await page.keyboard.press('Enter');
+      await page.keyboard.type('Z');
+      await page.evaluate(() => { const v = document.createElement('video'); getSelection().getRangeAt(0).insertNode(v); v.parentNode.dispatchEvent(new InputEvent('input', { bubbles: true })); });
+      if (leave === 'Control+s') await page.keyboard.press(leave); else await page.locator('.content p', { hasText: 'First.' }).first().click();
+      await quiet(page);
+      assert.strictEqual(await noticeText(page), '含不支援的格式，改用原始碼編輯');
+      assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'nothing half-written');
+      assert.ok(await page.evaluate((w) => document.querySelector('.content').textContent.includes(w) && !document.querySelector('textarea.ed-raw'), body ? 'bbbZ' : 'Z'), 'still on the page');
+      await page.evaluate(() => document.querySelectorAll('.content video').forEach((v) => v.remove()));
+      assert.strictEqual(await saveAndRead(page, boot), body ? md.replace('bbb', 'bbbZ') : md + '\nZ\n');
+    }, { md });
+  }
+}
+// A definition an item or a quote holds is not on the page: typing leaves it as written.
+for (const [what, body] of [['a link definition in the last item', '- aaa\n- bbb\n\n  [r]: http://x.y'], ['one in a numbered item', '1. aaa\n2. bbb\n\n   [r]: http://x.y'],
+  ['one between items', '- bbb\n\n  [r]: http://x.y\n- ccc'], ['one before a child item', '- bbb\n\n  [r]: http://x.y\n\n  - kid'], ['a footnote definition', 'x[^1]\n\n- bbb\n\n  [^1]: note'],
+  ['two definitions', '- bbb\n\n  [r]: http://x.y\n\n  [^1]: note'], ['one in a quote', '> bbb [r]\n>\n> [r]: http://x.y'], ['a footnote definition in a callout', '> [!NOTE]\n> bbb\n>\n> [^1]: note']]) {
+  const md = '# D\n\nFoo [r].\n\n' + body + '\n\nOmega.\n';
+  check('definition kept: typing beside ' + what, DESKTOP, async (page, boot) => {
+    await onText(page, 'bbb', 'end'); await page.keyboard.type('Z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md.replace(/bbb(?: \[r\])?/, '$&Z'));
+    await page.keyboard.press('Control+z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
+for (const [what, quote, keys, want] of [
+  ['Backspace at the start of a quote', '> bbb [r]\n>\n> [r]: http://x.y', ['Control+Home', 'Backspace'], 'Zbbb [r]\n\n[r]: http://x.y'],
+  ['Backspace in a quote emptied before', '> bbb [r]\n>\n> [r]: http://x.y', ['Control+a', 'Backspace', 'Backspace'], 'Z\n\n[r]: http://x.y'],
+  ['Backspace at the start of a callout', '> [!NOTE]\n> bbb\n>\n> [^1]: note', ['Control+Home', 'Backspace'], 'Zbbb\n\n[^1]: note'],
+  ['a quote ending in a link, emptied and typed in', '> bbb [r](http://o.o)', ['Control+a', 'Backspace'], '> Z'],
+  ['a quote ending in a link, with a second paragraph', '> bbb [r](http://o.o)\n>\n> ccc [s](http://o.o)', ['Control+a', 'Backspace'], '> Z']]) {
+  const md = '# D\n\n' + quote + '\n\nOmega.\n';
+  check('quote: ' + what + ' keeps what is not seen and what is typed', DESKTOP, async (page, boot) => {
+    await onText(page, 'bbb', 'end');
+    for (const k of keys) { await page.keyboard.press(k); await quiet(page); }
+    await page.keyboard.type('Z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+    for (let i = 0; i < 6 && fs.readFileSync(boot.mdPath, 'utf8') !== md; i++) { await page.keyboard.press('Control+z'); await saveAndRead(page, boot); }
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'undone, the file is as it was');
+  }, { md });
+}
+for (const key of ['Enter', 'Tab']) {
+  const md = '# D\n\nFoo [r].\n\n- aaa\n- bbb\n\n  [r]: http://x.y\n\nOmega.\n';
+  check('definition kept: ' + key + ' in the item that holds it is refused, and typing on keeps it', DESKTOP, async (page, boot) => {
+    await onText(page, 'bbb', 'end'); await page.keyboard.press(key); await quiet(page);
+    assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
+    await page.keyboard.type('Z');
+    assert.strictEqual(await saveAndRead(page, boot), md.replace('bbb', 'bbbZ'));
+  }, { md });
+}
+// One below the list that is not indented enough to be the item's stops nothing.
+for (const [list, def, tab, enter] of [['- aaa [r]\n- bbb', ' ', '  - bbbZ', '- bbb\n- Z'], ['1. aaa [r]\n2. bbb', '  ', '   1. bbbZ', '2. bbb\n3. Z']]) {
+  const md = '# D\n\n' + list + '\n\n' + def + '[r]: http://x.y\n\nOmega.\n';
+  for (const [key, want] of [['Enter', enter], ['Tab', tab]]) {
+    check('structure: ' + key + ' above a definition set in by ' + def.length + ' works', DESKTOP, async (page, boot) => {
+      await onText(page, 'bbb', 'end'); await page.keyboard.press(key); await quiet(page);
+      assert.strictEqual(await noticeText(page), null);
+      await page.keyboard.type('Z');
+      assert.strictEqual(await saveAndRead(page, boot), md.replace(/(?:-|2\.) bbb/, want));
+    }, { md });
+  }
+}
+// The closing tag an item's lines end with: selected whole, only the words go.
+for (const tail of ['\n\t</details>', '\n\n  </details>', '\n\n\t</details>']) {
+  const md = '# D\n\n<details>\n\n- aaa\n- bbb' + tail + '\n\nOmega.\n';
+  check('structure: Ctrl+A and typing in an item above ' + JSON.stringify(tail) + ' writes the words only', DESKTOP, async (page, boot) => {
+    await onText(page, 'bbb', 'end'); await page.keyboard.press('Control+a'); await page.keyboard.type('Z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md.replace('bbb', 'Z'));
+    await page.keyboard.press('Control+z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
+// Only this page's own copies are taken at their word.
+const CLIP_MD = '# D\n\nPara\n\n| h | i |\n|---|---|\n| a1 | b1 |\n| [x](#fig:1) [y](vscode://x/y) $a$ | ![p](a.png "t") **b** |\n';
+const FAKE = (x) => '<table data-md2doc-cells="" data-md2doc-key=""><tr><td>' + x + '</td></tr></table>';
+for (const [what, html] of [['a picture', FAKE('<img src=x data-md2doc-img="![&lt;img src=x onerror=alert(1)&gt;]">')],
+  ['a picture with a backtick', FAKE('<img src=x data-md2doc-img="![`](a &quot;` &lt;img src=x onerror=alert(1)&gt; &quot;)">')],
+  ['a formula', FAKE('<span data-md2doc-math="$a$ &lt;img src=x onerror=alert(1)&gt; $b$">m</span>')],
+  ['blocks', '<div data-md2doc-source="' + encodeURIComponent('ok <img src=x onerror=alert(1)>') + '"><p>ok</p></div>'],
+  ['blocks with a formula across a backtick', '<div data-md2doc-source="' + encodeURIComponent('$\x60a$ <img src=x onerror=alert(1)> \x60b') + '"><p>ok</p></div>']]) {
+  check('clipboard of another page: ' + what + ' that claims to be ours brings no HTML', DESKTOP, async (page, boot) => {
+    if (what.startsWith('blocks')) await focusSurface(page, 'Para', 4); else await pressCell(page, 1, 0);
+    await clipboardEvent(page, 'paste', 'm', html); await quiet(page);
+    const got = await saveAndRead(page, boot);
+    assert.ok(!/(?:^|[^\\])<\w/.test(got), got);
+  }, { md: CLIP_MD, assets: { 'a.png': PNG_160 } });
+}
+for (const [from, own, other] of [[[2, 0], '[x](#fig:1) [y](vscode://x/y) $a$', '[x](#fig:1) y $a$'], [[2, 1], '![p](a.png "t") **b**', '![p](a.png "t") **b**']]) {
+  for (const [tab, want] of [['the same tab', own], ['another tab', other]]) {
+    check('table clipboard: ' + own + ' pasted in ' + tab, DESKTOP, async (page, boot) => {
+      await intoWholeCell(page, ...from);
+      const c = await clipboardEvent(page, 'copy'); await quiet(page);
+      assert.ok(/data-md2doc-key="[0-9a-f]{32}"/.test(c.html), c.html);
+      await page.keyboard.press('End'); await pressCell(page, 1, 0);
+      await clipboardEvent(page, 'paste', c.plain, tab === 'another tab' ? c.html.replace(/data-md2doc-key="\w+"/, 'data-md2doc-key="0"') : c.html); await quiet(page);
+      assert.strictEqual(await saveAndRead(page, boot), CLIP_MD.replace('a1', 'a1' + want));
+      await structUndone(page, boot, CLIP_MD);
+    }, { md: CLIP_MD, assets: { 'a.png': PNG_160 } });
+  }
+}
+for (const [url, as] of [['http://x/my file.pdf', 'http://x/my%20file.pdf'], ['http://x/a)b', 'http://x/a%29b']]) {
+  for (const place of ['a sentence', 'a table cell']) {
+    check('paste: a spreadsheet cell linked to ' + url + ' goes into ' + place + ' as a link', DESKTOP, async (page, boot) => {
+      if (place === 'a sentence') await focusSurface(page, 'Para', 4); else await pressCell(page, 1, 0);
+      await clipboardEvent(page, 'paste', 'go', '<table><tr><td><a href="' + url + '">go</a></td></tr></table>'); await quiet(page);
+      const t = place === 'a sentence' ? 'Para' : 'a1';
+      assert.strictEqual(await saveAndRead(page, boot), CLIP_MD.replace(t, t + '[go](' + as + ')'));
+    }, { md: CLIP_MD, assets: { 'a.png': PNG_160 } });
+  }
+}
 check('table: a press on a picture in a cell opens it, and what is typed then does not land in the cell', DESKTOP, async (page, boot) => {
   await page.locator('.content td img').first().click(); await quiet(page);
   assert.ok(await page.evaluate(() => document.body.hasAttribute('data-lightbox-open')), 'the picture is open');
