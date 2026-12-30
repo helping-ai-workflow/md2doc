@@ -40,6 +40,9 @@ the browser test, which compares the draft with what Ctrl+S writes, byte for byt
 a run of random edits from fixed seeds (`MD2DOC_DRAFT_SEEDS=300 MD2DOC_DRAFT_FIRST=1000` tries others). While a commit's render is out the draft waits
 (up to 2 s, then `lines` alone).
 
+**A field of the waveform editor still being typed in**: the editor says what its text would be (`typedPatch()` in `wave-ui.js`,
+`patchWith(` in `wave-store.js`), and `withWaveTyping(` puts it in the lines. Ctrl+S and closing the editor write it (`settleFields(`).
+
 **A formula held in its field** (LaTeX the file could not read back) is written nowhere by the page, so a kill would lose it. A block one
 is read from its field (`mathText`). An inline one is put in its chip while the text is read (`textNow()`), so every serializer writes it
 where it stands; the surface's dirty watcher is emptied after, or each read would ask for the next. Restored, it is the text as typed.
@@ -72,7 +75,7 @@ holds from the moment the text is in `lines`, before it is drawn, and ends with 
 cannot be resolved, and through a symbolic link it would look like another document. A mapped Windows drive should gain from the same
 rule; not tested.
 
-**Not kept.** A field of the waveform editor still being typed in, before its Enter (a save does not have it either); a waveform gesture the source cannot express (`waveUnwrittenEdit`); typing in a block holding markup the page cannot
+**Not kept.** A waveform gesture the source cannot express (`waveUnwrittenEdit`); typing in a block holding markup the page cannot
 write back (a save drops it too); an empty line an Enter opened; a picture still uploading; a file renamed or moved since. The last
 0.8 to 3 s of typing before a kill. A symbolic link pointed at another document while md2doc has it open: the drafts stay under the
 document it was started on.

@@ -18,14 +18,14 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const GONE = { ms: 0, bad: true };
 const FAST = { ms: 0, bad: false };
 
-// Odd seeds work in the source pane, even ones on the page.
+// Odd seeds work in the source pane, even ones on the page (its code block too).
 function script(seed) {
   const r = random(seed);
   const pane = seed % 2 === 1;
   const history = seed % 3 !== 0;
   const steps = [];
   for (let i = 0, n = 6 + r.int(8); i < n; i++) {
-    const op = r.pick(['type', 'type', 'line', 'back', 'save', 'flip', 'flip', 'lines'].concat(history ? ['undo', 'undo', 'redo', 'late', 'late'] : []));
+    const op = r.pick(['type', 'type', 'line', 'back', 'save', 'flip', 'flip', 'lines'].concat(pane ? [] : ['code', 'code']).concat(history ? ['undo', 'undo', 'redo', 'late', 'late'] : []));
     steps.push({ op, word: r.pick(WORDS), text: 'w' + i, wait: r.pick([0, 0, 60, 450, 700]), key: r.pick(['Control+z', 'Control+z', 'Control+y']) });
   }
   if (pane && r.chance(0.5)) steps.push({ op: 'lines', wait: 0, answers: [GONE, GONE, GONE, GONE] });
@@ -86,6 +86,13 @@ async function play(hand, seed, bad) {
         if (!bad) await quiet(page);
         await page.keyboard.press('End');
         await page.keyboard.type(s.text);
+      } else if (s.op === 'code') {
+        const at = page.locator('.content pre').filter({ hasText: 'let x;' }).last();
+        if (!(await at.count())) { said.push('(gone)'); continue; }
+        await at.click({ force: true, timeout: 5000 });
+        if (!bad) await quiet(page);
+        await page.keyboard.press('End');
+        await page.keyboard.type(s.text);
       } else if (s.op === 'line') { await page.keyboard.type('n'); } else await page.keyboard.press('Backspace');
     }
     if (s.wait) await pause(s.wait);
@@ -138,6 +145,11 @@ async function run(hand, seed, plain) {
   if (!history && pane) {
     await play(plain, seed, false);
     assert.strictEqual(file, plain.disk(), at + ' | not what a good server leaves');
+  }
+  if (await hand.page.evaluate(() => !!document.activeElement.closest('pre'))) {
+    // An open code block keeps Ctrl+Z to itself: out of it first.
+    await hand.page.locator('.content .ed-wys-armed').last().click();
+    await hand.quiet(hand.page);
   }
   assert.strictEqual((await walk(hand, 'Control+z', 6)).pop(), DOC, at + ' | Ctrl+Z to the end');
   const forth = await walk(hand, 'Control+y', 1);

@@ -61,6 +61,15 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   under all it holds (`lastLineUnder(`); `code after child items:` in editor-click.
 - **A paste over a selection** (`pasteOverSelection(`, page/paste.js) takes its place: the words of a one-paragraph copy in the line, blocks between the text
   before and after it; in an item or a quote blocks still land below. `paste over a selection:` in editor-click.
+- **Formatted words from elsewhere** go in at the caret, with their format (`lineHtml(`, paste-md.js; `pasteWords(`, page/paste.js). Of several
+  paragraphs the first goes on from the text before the caret and the last goes on in the text behind it (`pasteParas(`, the plain-text split). Blocks
+  that begin or end with a paragraph join the same way in a paragraph or a heading (`blocksHtml(`, `pasteBetween(…, ends)`). Blocks with neither, and
+  mixed blocks in an item or a quote, land below. A heading of another tab takes the place of an emptied heading or item. `paste html at the caret:`.
+- **A list pasted** is written `- a`, `1. a`, all an item holds at its text (`addListItemRule(`, paste-md.js). Put in a list, it stands at the depth of
+  the item above it, with that item's marker, spaces and counting (`writtenBelow(`, list-md.js; `pastedBelow(`, page/as-written.js); the numbers
+  of the items below are left as they are. `paste a list in a list:`.
+- **A cut leaves one space** and no mark around nothing (`takeOut(`, page/cell-clipboard.js), and what is put back joins the equal mark or link it was
+  cut from (`joinAlike(`). `cut and pasted back:`.
 - **A line cut or copied on the page** (`copyLine(`, page/cell-clipboard.js: part of one paragraph, item, heading or quote paragraph that
   holds more than words, or a whole heading) is kept as its nodes, so the paste puts back every spelling, at the caret. `pasteWords(` takes it, and
   any copy of one paragraph where the text was emptied. A whole heading stays a block, except into an emptied heading or item. A cell takes
@@ -77,6 +86,15 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   where the blocks among several held ones are; one retry runs at a time (`structureRetry`). `held writes:` in editor-click; `test/tools/held-random.js`
   makes the same random edits with a server that draws nothing and with one that does and asks for the same file: run
   `node test/tools/held-random.js <first seed> <how many>` after any change here.
+  **An open editor** (code, source box, diagram panel, formula, caption, a 文件資訊 field) is held too, still open: `holdOpenEditor(` makes it a part of the
+  pending structure when another surface starts to be typed in or a retry starts, the part reads its `snapshot()`, and `pendingLanded(` ends it (`end()`) once
+  written. A new kind of editor gives `snapshot` and `end`. `failed render:` in editor-click.
+- **An action whose render failed leaves the caret where it was**: the gesture's code returns before it places a caret, and puts a list's attributes back
+  (`listAsItStood(`, page/step-render.js). A list run held for a retry is every member's own run (`setPendingListRun(`): an item converted to another kind
+  of list ends the run above it, and a retry that read one run deleted the items below from the file. Keys pressed while a move is out go through
+  `typeAhead(`. `strike(` in held-random.js plays random actions that fail and types a word after each: the word is in the file behind the text the caret stood behind.
+- **A heading is one line**: `onOneLine(` (convert-md.js) writes a meant break as `<br>` and any other line end as a space, for a commit, a conversion, the
+  `# ` shortcut and a paste.
 - **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the
   caret adds 1/1024. Whoever does arithmetic on an offset floors it. `picture caret:` in editor-click.
 - **A subscript or a superscript pasted** is written `~x~` / `^x^`, or as the tag where that cannot be (`addScriptRule(`, paste-md.js). An empty
