@@ -111,7 +111,8 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   A formula's change has a burst from its first key on (`burstForFormula(`): a save reads it with the field still open.
 - **The draft holds an open editor where its block will be** once what is held is written (`withEditor(`, drafts.js), not where it is now.
 - `wander(` in held-random.js presses any kind of place (文件資訊, captions, formulas, cells, pastes) and types a word at once, drawing at 0–500 ms or not at all
-  (`ONLY=wander node test/tools/held-random.js <first seed> <how many>`).
+  (`ONLY=wander node test/tools/held-random.js <first seed> <how many>`). `mix(` does the same random steps without a pause and one at a time and
+  wants one file (the hand that waits is what is right); `keep(` wants every word typed in the file once, in an outage too.
 - **A heading is one line**: `onOneLine(` (convert-md.js) writes a meant break as `<br>` and any other line end as a space, for a commit, a conversion, the
   `# ` shortcut and a paste.
 - **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the
@@ -457,10 +458,12 @@ with the caret, can be gone when the gesture goes on. Rules for a control that o
 - **`typeAhead(open)`** around what opens a field: what is typed, pressed and pasted before it is open goes into it, in order. There is one list of what
   waits (`flightState.held`, editor-modules.md): the press is an entry in it (`flightState.opens()`), what was typed before is replayed before `open()` goes on, what
   comes after when it is done, where it left the caret. So a second press takes its turn, a save is behind the keys before it, and nothing typed is dropped: if nothing
-  opened, the keys go on in the text that was left. With nothing typed yet a press elsewhere ends it (`still()`). Keys in the find bar or a dialog are never held.
-- **`structureGesture(run)`** (`client.js`) around what deletes, copies, converts or moves a block, and `trackToolbarEdit(` for the toolbar's:
+  opened, the keys go on in the text that was left. With nothing typed yet a press elsewhere ends it: ask `still()`
+  after every wait, before `switchAwayFrom()` too, or it closes what the later press opened. Keys in the find bar or a dialog are never held.
+- **`structureGesture(run, blockEl)`** (press-keep.js) around what deletes, copies, converts or moves a block (`blockEl` found again when its turn comes), and `trackToolbarEdit(` for the toolbar's:
   the same for the caret they put back. Typed before that, a key went into the text the drawing took away and was lost (⠿ 刪除 on a server that
-  answers at once lost one). `held order:` (`test/tools/held-order.js`) has the mixed ones: arrows, Enter, Tab, Ctrl+B, Ctrl+Z, Escape, pastes, a save or a second press among the letters. Checks: `typed after:`
+  answers at once lost one). `held order:` (`test/tools/held-order.js`) has the mixed ones: arrows, Enter, Tab, Ctrl+B, Ctrl+Z, Escape, pastes, a save or a second press among the letters.
+  The keys that leave a text or a field (↓, Tab, Enter in a caption, Escape in code, a save of a field) go through `typeAhead(…, true)` for the same reason. Checks: `typed after:`
   (`DONE` in `test/tools/held-cases.js`; a new action on a block gets a line there), and `level` in `wander(`.
 
 A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing

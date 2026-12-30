@@ -38,6 +38,11 @@ bare `wait(N)` is only for a check whose subject is time itself, with a comment 
 conversion under load (5 busy loops, 5 runs, both engines) and once in WebKit with an empty
 `~/.cache/mesa_shader_cache`.
 
+**A check has a time limit** (`CHECK_LIMIT_MS`, or `opts.limit`) in editor-click: a page that hangs fails that check, with a new browser
+for the next one. `held order:` is the check of keys, presses and pastes made while a write is out (`test/tools/held-order.js`: `ORDER`, one
+line a case, with the file wanted when drawn and in an outage). Its presses are verified at the press (`guard(`): a render can
+move the page between the measurement and the click.
+
 **Sharded and parallel test runs.** `test/tools/shard.js` splits `reader-click` and
 `editor-click` by check index, round-robin: `MD2DOC_SHARD=i/N` runs checks `i-1, i-1+N, …`;
 `MD2DOC_WORKERS=K` makes the file fork K such shards of itself and print their output in shard
