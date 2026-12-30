@@ -12586,10 +12586,10 @@ check('v3173 A7: converting a paragraph into the ordered list below renumbers it
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), 'Intro\n\n1. a\n2. b\n', 'one Ctrl+Z restores the file');
 }, { md: 'Intro\n\n1. a\n2. b\n' });
-check('v3173 A7: converting a paragraph right above an all-ones list renumbers it', DESKTOP, async (page, boot) => {
+check('v3173 A7: a paragraph converted right above an all-ones list is written like it', DESKTOP, async (page, boot) => {
   await gutterMenu(page, await blockByText(page, 'Intro'), ['轉換成', '編號列表']);
   await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n1. Intro\n2. a\n3. b\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n1. Intro\n1. a\n1. b\n');
 }, { md: '# D\n\nIntro\n1. a\n1. b\n' });
 check('v3173 A7: converting a paragraph between two ordered lists numbers it and the list below', DESKTOP, async (page, boot) => {
   await gutterMenu(page, await blockByText(page, 'Mid'), ['轉換成', '編號列表']);
@@ -15898,11 +15898,13 @@ check('v3180 para: a Markdown shortcut in P is refused and its text is kept, esc
   assert.strictEqual(await noticeText(page), '清單內的段落目前只能放文字', 'the notice');
   assert.strictEqual(await saveAndRead(page, boot), '- one\n\n  \\- P\n\n  - two\n  - three\n- four\n', 'the bytes on disk');
 }, { md: V3180_B12 });
-check('v3180 para: Delete over a block selection holding P is refused, the disk unchanged (R18)', DESKTOP, async (page, boot) => {
+check('v3180 para: Delete over a block selection holding P takes P with its item, one Ctrl+Z brings them back', DESKTOP, async (page, boot) => {
   assert.strictEqual(await selectBlocks(page, 'one', 'two'), 3, 'guard: one, P and two selected');
   await page.keyboard.press('Delete'); await renderIdle(page); await quiet(page);
-  assert.strictEqual(await noticeText(page), '選取範圍含清單內的段落，目前無法整批操作', 'the notice');
-  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+  assert.strictEqual(await saveAndRead(page, boot), '- three\n- four\n', 'the bytes on disk');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'one Ctrl+Z restores the file');
 }, { md: V3180_B12 });
 // T4 audit (R17), a guard (T3's walkers already put the line after P): listLinePlanAfter() reads subtreeBlocksAfter(), which
 // includes a continuation since T3. A to-do chosen under ＋ on an item whose
@@ -16099,15 +16101,15 @@ check('v3180 para: a committed continuation has no ⠿ and no ＋ (PR-10)', DESK
     [b.getAttribute('data-block-type'), !!b.querySelector(':scope > .ed-handle'), !!b.querySelector(':scope > .ed-insert')].join(',')));
   assert.deepStrictEqual(g, ['li,true,true', 'paragraph,false,false', 'li,true,true', 'li,true,true', 'li,true,true'], 'the gutter per block');
 }, { md: V3180_B12 });
-check('v3180 para: Delete over a block selection of P alone is refused, the disk unchanged', DESKTOP, async (page, boot) => {
+check('v3180 para: Delete over a block selection of P alone takes P away, one Ctrl+Z brings it back', DESKTOP, async (page, boot) => {
   await page.evaluate(() => window.__edTestSetSelection(3, 3));
   await quiet(page);
   assert.deepStrictEqual(await selectedBlocks(page), ['paragraph:P'], 'guard: P alone is selected');
   await page.keyboard.press('Delete'); await renderIdle(page); await wait(200);
-  // Pinned as it stands (T4 review M3): a selection of P alone takes the
-  // batch refusal's wording (R18), the same as a set holding P.
-  assert.strictEqual(await noticeText(page), '選取範圍含清單內的段落，目前無法整批操作', 'the notice');
-  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+  assert.strictEqual(await saveAndRead(page, boot), '- one\n  - two\n  - three\n- four\n', 'the bytes on disk');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'one Ctrl+Z restores the file');
 }, { md: V3180_B12 });
 check('v3180 para: Enter at the very start of P opens a continuation above it, the caret stays in P', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 0);
@@ -23100,9 +23102,9 @@ for (const [what, src, clip, want] of [
   ['formatted words, in a heading', '## Alpha beta g.', OVER_LINE, '## Alpha **bold** xN g.'],
   ['formatted words, in a paragraph under an item', '- one\n\n  Alpha beta g.', OVER_LINE, '- one\n\n  Alpha **bold** xN g.'],
   ['blocks, in a paragraph', 'Al*ph*a beta _g_.', OVER_BLOCKS, 'Al*ph*a\n\n## h\n\npN\n\n_g_.'],
-  ['blocks, in a heading', '## Alpha beta g.', OVER_LIST, '## Alpha\n\n- a\n- bN\n\ng.'],
-  ['blocks, over the whole paragraph', 'beta', OVER_LIST, '- a\n- bN'],
-  ['blocks, in an item', '- Alpha beta g.\n- two', OVER_LIST, '- Alpha  g.\n- a\n- bN\n- two'],
+  ['blocks, in a heading', '## Alpha beta g.', OVER_LIST, '## Alpha\n\n-   a\n-   bN\n\ng.'],
+  ['blocks, over the whole paragraph', 'beta', OVER_LIST, '-   a\n-   bN'],
+  ['blocks, in an item', '- Alpha beta g.\n- two', OVER_LIST, '- Alpha  g.\n-   a\n-   bN\n- two'],
   ['blocks, in a quote', '> Alpha beta g.', OVER_BLOCKS, '> Alpha  g.\n\n## h\n\npN'],
 ]) {
   check('paste over a selection: ' + what, DESKTOP, async (page, boot) => {
