@@ -17781,6 +17781,24 @@ check('v3187 F1: Ctrl+X then Ctrl+Z gives the blocks back', DESKTOP, async (page
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), V3187_MD);
 }, { md: V3187_MD });
+for (const [what, item, last] of [
+  ['an item', '- cc\n  ```\n  x9\n  ```', 'cc'],
+  ['a child item', '- cc\n  - ll\n\n    ```\n    x9\n    ```', 'll'],
+  ['an item, set in', '- cc\n\n      x9', 'cc'],
+]) {
+  const md = '# D\n\n- aa\n- bb\n' + item + '\n- dd\n\nOmega.\n';
+  check('v3187 F1: Ctrl+C and Ctrl+X take the code the last selected block holds, ' + what, DESKTOP, async (page, boot) => {
+    await selectBlocks(page, 'bb', last);
+    const copied = await v3187KeyCopy(page, 'Control+c');
+    assert.strictEqual(copied && copied.plain, '- bb\n' + item, 'copied');
+    const got = await v3187KeyCopy(page, 'Control+x');
+    assert.strictEqual(got && got.plain, '- bb\n' + item, 'cut');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- aa\n- dd\n\nOmega.\n');
+    await focusSurface(page, 'Omega.', 6);
+    await clipboardEvent(page, 'paste', got.plain, got.html);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n- aa\n- dd\n\nOmega.\n\n- bb\n' + item + '\n');
+  }, { md });
+}
 // Guard: a text selection inside a block is the engine's own copy.
 check('v3187 F1 guard: Ctrl+C on text selected inside a paragraph is not taken', DESKTOP, async (page) => {
   await focusSurface(page, 'Bravo two.', 0);
@@ -21877,6 +21895,10 @@ check('drag: a block dropped between an item and its children leaves them side b
   await dragBlock(page, 'Omega.', 'k2');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- two\n\nOmega.\n\n- k2\n  - deep\n- k3\n- three\n');
 }, { md: '# D\n\n- two\n  - k2\n    - deep\n  - k3\n- three\n\nOmega.\n' });
+check('drag: the item between two lists dragged away joins them with no empty line', DESKTOP, async (page, boot) => {
+  await dragBlock(page, 'mid', 'Omega.');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- aa\n- cc\n1. mid\n\nOmega.\n');
+}, { md: '# D\n\n- aa\n1. mid\n- cc\n\nOmega.\n' });
 // ⠿ 上移 / 下移 on one block of a selection moves the selection, whichever it is.
 const STRUCT_SET = '# D\n\nAlpha.\n\nBravo.\n\n- one\n  - kid\n\n  second\n- two\n\nOmega.\n';
 for (const [from, to, on, item, want] of [
@@ -24035,6 +24057,7 @@ for (const [what, src, at, html, want] of [
   ['plain markers', '- one\n- two', 'two', LIST_COPY, '- one\n- two\n- a\n  - a1\n- bN'],
   ['a nested item with one below it', '- one\n  - x\n  - y\n- two', 'x', LIST_COPY, '- one\n  - x\n  - a\n    - a1\n  - bN\n  - y\n- two'],
   ['numbers', '8) one\n9) two', 'two', '<ol><li>a<ul><li>a1</li></ul></li><li>b</li></ol>', '8) one\n9) two\n10) a\n    - a1\n11) bN'],
+  ['the first of a list written all 1.', '1. one\n1. two', 'one', '<ol><li>a</li><li>b</li></ol>', '1. one\n1. a\n1. bN\n1. two'],
   ['bullets below a number', '1. one\n   - x', 'x', '<ol><li>a</li><li>b</li></ol>', '1. one\n   - x\n   1. a\n   2. bN'],
 ]) {
   check('paste a list in a list: ' + what, DESKTOP, async (page, boot) => {
