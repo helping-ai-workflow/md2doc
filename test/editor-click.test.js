@@ -23878,6 +23878,34 @@ for (const [what, press, wanted, first] of heldCases.AHEAD) {
   }
 }
 
+// The same for a block deleted, copied, converted or moved: the first keys were typed into
+// the text the drawing takes away. Enter among them starts a write of its own.
+for (const [what, text, how, wanted] of heldCases.DONE) {
+  for (const ms of [0, 100, 500]) for (const enter of ms === 100 && /刪除|副本|Ctrl/.test(what) ? [false, true] : [false]) {
+    check('typed after: ' + what + ', renders of ' + ms + ' ms' + (enter ? ', with an Enter' : ''), DESKTOP, async (page, boot) => {
+      const d = await heldHand(page);
+      if (Array.isArray(how)) {
+        await d.slow(ms);
+        await gutterMenu(page, await blockByText(page, text), how);
+      } else {
+        await d.end(text);
+        if (!/^Delete/.test(what)) await d.type('X');
+        await d.slow(ms);
+        await how(page);
+      }
+      const word = heldCases.WORD;
+      if (enter) { await page.keyboard.type(word.slice(0, 3), { delay: 30 }); await page.keyboard.press('Enter'); await page.keyboard.type(word.slice(3), { delay: 30 }); }
+      else await page.keyboard.type(word, { delay: 30 });
+      await quiet(page);
+      await d.up();
+      const got = await saveAndRead(page, boot);
+      if (!enter) assert.strictEqual(got, wanted);
+      else assert.strictEqual(got.replace(/\n+(?:- )?(?=defgh)/, ''), wanted);
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: heldCases.DONE_DOC });
+  }
+}
+
 // A key, a menu item or a paste the server does not draw changes nothing: the caret stands
 // where it was, the next key is typed there and is in the file once the server is back.
 const BB = { items: '- one\n- bb cc\n- two\n- tre', code: '- one\n- bb cc\n\n  ```\n  x\n  ```\n- two', nested: '- one\n  - bb cc\n- two', heading: 'one\n\n## bb cc\n\ntwo', quote: 'one\n\n> bb cc\n\ntwo', para: 'one\n\nbb cc\n\ntwo' };

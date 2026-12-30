@@ -180,7 +180,7 @@ async function strike(drive, seed) {
 // ── wander() ───────────────────────────────────────────────────────────────
 // Something pressed and a word typed at once, whatever has to open first (a 文件資訊 field, a
 // caption, a formula, code) and whether the text just left can be written: each step's renders
-// take 0 to 500 ms, or fail. Now and then two paragraphs are pasted first, or Enter is pressed.
+// take 0 to 500 ms, or fail. Now and then two paragraphs are pasted first, Enter is pressed, or the text is made a heading.
 // A word is in the file once, whole: in what was pressed, or, where nothing could be written and
 // that did not open, behind the word before it (and the formula that is in). The draft says the file before it is written.
 const WANDER_DOC = '---\ntitle: Tfm\nauth: Vgn\n---\n\n# Head\n\nAlpha.\n\nBeta.\n\n| hh |\n|---|\n| cel |\n\n```js\nlet x;\n```\n\n$$\nq\n$$\n\nIn $m$ line.\n\n```dot\ndigraph { a -> b }\n```\n\n- aaa\n- bbb\n\n> Quote\n\nNote[^1].\n\nOmega.\n\n[^1]: Foot\n';
@@ -200,7 +200,7 @@ function wanders(seed) {
   const steps = [];
   for (let i = 0, n = 3 + r.int(4); i < n; i++) {
     const at = r.int(PLACES.length);
-    steps.push({ at, op: PLACES[at][3] ? r.pick(['type', 'type', 'paste', 'enter']) : 'type', wait: r.chance(0.3), ms: r.pick([0, 0, 60, 150, 300, 500]), down: r.chance(0.45), word: 'W' + seed + 'x' + i + 'w' });
+    steps.push({ at, op: PLACES[at][3] ? r.pick(['type', 'type', 'paste', 'enter'].concat(/^[AB]/.test(PLACES[at][0]) ? ['level', 'level'] : [])) : 'type', wait: r.chance(0.3), ms: r.pick([0, 0, 60, 150, 300, 500]), down: r.chance(0.45), word: 'W' + seed + 'x' + i + 'w' });
   }
   return steps;
 }
@@ -224,6 +224,7 @@ async function wander(drive, seed) {
     if (s.wait || s.op !== 'type') await quiet(page);
     const behind = what + s.op;
     if (s.op === 'paste') { await drive.paste('P' + s.word + '\n\nQ' + s.word); }
+    if (s.op === 'level') await page.keyboard.press('Control+Alt+' + (1 + (s.at + put.length) % 3));
     if (s.op === 'enter') { await page.keyboard.press('End'); await page.keyboard.press('Enter'); }
     await page.keyboard.type(s.word, { delay: 15 });
     await quiet(page);

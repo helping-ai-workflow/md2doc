@@ -109,7 +109,7 @@ const WORD = 'abcdefgh';
 const inside = (text) => '(' + Array.from({ length: text.length + 1 }, (_, i) => text.slice(0, i) + WORD + text.slice(i)).map((s) => s.replace(/[$^|()[\]{}.*+?\\]/g, '\\$&')).join('|') + ')';
 const line = (front, text, after) => new RegExp('\\n' + front + inside(text) + (after || '') + '\\n');
 const press = (sel, o) => (p) => p.locator(sel).last().click(Object.assign({ force: true }, o));
-const words = (text) => (p) => p.locator('.content .ed-wys-armed, .content .ed-wys-cell').filter({ hasText: text }).last().click({ force: true });
+const words = (text) => (p, o) => p.locator('.content .ed-wys-armed, .content .ed-wys-cell').filter({ hasText: text }).last().click(Object.assign({ force: true }, o));
 const AHEAD = [
   ['a 文件資訊 field', press('.ed-fm-field[data-fm-key="title"]'), line('title: "?', 'Tfm', '"?')],
   ['a 文件資訊 name', (p) => p.locator('dt[data-fm-line]').first().click({ force: true }), line('title: "?', 'Tfm', '"?')],
@@ -129,4 +129,30 @@ const AHEAD = [
   ['a quote', words('Quote'), line('> ', 'Quote')],
 ];
 
-module.exports = { CASES, twice, AHEAD, AHEAD_DOC, WORD };
+// Typed right after a block is deleted, copied, converted or moved, while that is written:
+// the word goes where the caret is put. [name, `menu` (the ⠿ of that block) or a press, the lines after].
+const DONE_DOC = '# Head\n\nAlpha.\n\nBeta.\n\n- aaa\n- bbb\n\nGamma.\n';
+const key = (k) => (p) => p.keyboard.press(k);
+const bar = (id) => press('[data-ed-tb="' + id + '"]');
+const done = (a, b) => put(DONE_DOC, [a, b]);
+const DONE = [
+  ['⠿ 刪除', 'Beta.', ['刪除'], put(DONE_DOC, ['Alpha.\n\nBeta.', 'Alpha.' + WORD])],
+  ['⠿ 刪除 of an item', 'bbb', ['刪除'], done('- aaa\n- bbb', '- aaa' + WORD)],
+  ['⠿ 建立副本', 'Beta.', ['建立副本'], done('Beta.', 'Beta.' + WORD + '\n\nBeta.')],
+  ['⠿ 標題 2', 'Beta.', ['轉換成', '標題 2'], done('Beta.', '## Beta.' + WORD)],
+  ['⠿ 引用', 'Beta.', ['轉換成', '引用'], done('Beta.', '> Beta.' + WORD)],
+  ['⠿ 程式碼', 'Beta.', ['轉換成', '程式碼'], done('Beta.', '```\n' + WORD + 'Beta.\n```')],
+  ['Delete on two selected blocks', 'Alpha.', async (p) => {
+    await words('Beta.')(p, { modifiers: ['Shift'] });
+    await p.waitForSelector('.ed-block.ed-selected');
+    await p.keyboard.press('Delete');
+  }, done('# Head\n\nAlpha.\n\nBeta.', '# Head' + WORD)],
+  ['Ctrl+D', 'Beta.', key('Control+d'), done('Beta.', 'Beta.X' + WORD + '\n\nBeta.X')],
+  ['Ctrl+Alt+2', 'Beta.', key('Control+Alt+2'), done('Beta.', '## Beta.X' + WORD)],
+  ['Ctrl+Shift+↑', 'Beta.', key('Control+Shift+ArrowUp'), put(DONE_DOC, ['Alpha.\n\nBeta.', 'Beta.X' + WORD + '\n\nAlpha.'])],
+  ['the toolbar 引用', 'Beta.', bar('quote'), done('Beta.', '> Beta.X' + WORD)],
+  ['the toolbar 清單', 'bbb', bar('list'), done('- bbb', '\nbbbX' + WORD)],
+  ['the toolbar 表格', 'Beta.', bar('table'), done('Beta.', 'Beta.X\n\n| A | B | C |\n|---|---|---|\n| ' + WORD + ' |  |  |\n|  |  |  |')],
+];
+
+module.exports = { CASES, twice, AHEAD, AHEAD_DOC, WORD, DONE, DONE_DOC };

@@ -451,6 +451,10 @@ with the caret, can be gone when the gesture goes on. Rules for a control that o
 - **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it. A press or a focus elsewhere ends that: the
   field is not opened or focused any more (`still()`), unless keys were kept and the press is on something else in the page that is not a
   text (the next caption): those are written first. Keys whose target is an input, a textarea or a dialog are never held.
+- **`structureGesture(run)`** (`client.js`) around what deletes, copies, converts or moves a block, and `trackToolbarEdit(` for the toolbar's:
+  the same for the caret they put back. Typed before that, a key went into the text the drawing took away and was lost (⠿ 刪除 on a server that
+  answers at once lost one). A key among them that starts a write (Enter) makes the rest wait for it (`typeHeld(`). Checks: `typed after:`
+  (`DONE` in `test/tools/held-cases.js`; a new action on a block gets a line there), and `level` in `wander(`.
 
 A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing
 was typed in, after a first and after a later commit, with the button held 120 ms, and all three have to end the same.
