@@ -26,7 +26,7 @@ const { createEditorServer } = require('../lib/editor/server.js');
 const listRandom = require('./tools/list-random.js');
 const { createDraftStore } = require('../lib/editor/draft-store.js');
 
-const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('./tools/frozen-client.js');
 const BIN = path.join(__dirname, '..', 'bin', 'md2doc.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const only = process.argv[2] || '';

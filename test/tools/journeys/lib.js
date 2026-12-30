@@ -15,7 +15,7 @@ const assert = require('assert');
 const playwright = require('playwright');
 const { createEditorServer } = require('../../../lib/editor/server.js');
 
-const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('../frozen-client.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const DESKTOP = { width: 1440, height: 900 };
 const browsers = {};
