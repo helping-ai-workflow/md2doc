@@ -23629,3 +23629,151 @@ for (const [what, md, moves] of [
     assert.deepStrictEqual(live, await read());
   }, { md: '# D\n\n' + md });
 }
+
+// ── What is typed while the server draws nothing ───────────────────────────
+// An open code block, source box, diagram, formula, caption or 文件資訊 field left for a
+// paragraph while renders fail: its text waits, as a paragraph's does, and is written with
+// the word typed there (page/held-writes.js).
+const failRendersNow = async (page) => {
+  let down = true;
+  await page.route('**/api/render', (r) => (down ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue()));
+  return async () => { down = false; };
+};
+const armedLine = (page, text) => page.locator('.content .ed-wys-armed').filter({ hasText: text }).last();
+const openPre = (word) => async (page) => { await page.locator('.content pre').filter({ hasText: word }).last().click(); await quiet(page); await page.keyboard.press('End'); };
+const openRawOf = (word) => async (page) => { await gutterMenu(page, await blockByText(page, word), 'MD 原始碼'); await quiet(page); await page.keyboard.press('Control+End'); };
+const wrapped = (md) => '# D\n\none\n\n' + md + '\n\ntwo\n\nOmega.\n';
+const OPEN_EDITORS = [
+  ['code', wrapped('```\nx\n```'), openPre('x'), wrapped('```\nxN\n```')],
+  ['code in an item', wrapped('- it\n\n  ```\n  x\n  ```\n- bb'), openPre('x'), wrapped('- it\n\n  ```\n  xN\n  ```\n- bb')],
+  ['code in a quote', wrapped('> qq\n>\n> ```\n> x\n> ```'), openPre('x'), wrapped('> qq\n>\n> ```\n> xN\n> ```')],
+  ['a table cell', wrapped('| h |\n|---|\n| x |'), async (page) => { await page.locator('.content td').click(); await quiet(page); await page.keyboard.press('End'); }, wrapped('| h |\n|---|\n| xN |')],
+  ['the source box', wrapped('x.'), openRawOf('x.'), wrapped('x.N')],
+  ['the source box of an item', wrapped('- x.\n- bb'), openRawOf('x.'), wrapped('- x.N\n- bb')],
+  ['a formula', wrapped('$$\nx\n$$'), async (page) => { await page.click('.content .katex-display'); await quiet(page); await page.keyboard.press('Control+End'); }, wrapped('$$\nxN\n$$')],
+  ['a diagram', wrapped('```dot\ndigraph { a -> x }\n```'), async (page) => {
+    await page.hover('.content .ed-block[data-block-type="code"]'); await quiet(page);
+    await page.click('.ed-diagram-edit-btn'); await quiet(page); await page.keyboard.press('Control+End'); await page.keyboard.type('//');
+  }, wrapped('```dot\ndigraph { a -> x }//N\n```')],
+  ['a new 文件資訊 row', '---\ntitle: T\n---\n\none\n\ntwo\n\nOmega.\n', async (page) => { await page.click('.ed-fm-add', { force: true }); await quiet(page); await page.keyboard.type('k'); }, null],
+];
+for (const [what, md, open, want] of OPEN_EDITORS) {
+  for (const more of [true, false]) {
+    check('failed render: ' + what + ' left for a paragraph' + (more ? ' that is typed in' : '') + ' keeps what was typed', DESKTOP, async (page, boot) => {
+      await open(page);
+      const back = await failRendersNow(page);
+      await page.keyboard.type('N');
+      await armedLine(page, 'two').click(); await quiet(page);
+      assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), 'two', 'the caret is where the click was');
+      if (more) { await page.keyboard.press('End'); await page.keyboard.type('M'); await quiet(page); }
+      await back();
+      await armedLine(page, 'one').click(); await quiet(page);
+      await saveAndRead(page, boot);
+      const got = await saveAndRead(page, boot);
+      const wanted = want === null ? got : more ? want.replace('two', 'twoM') : want;
+      assert.strictEqual(got, wanted);
+      if (want === null) assert.ok(/^---\ntitle: T\nkN:/.test(got) && got.includes(more ? '\ntwoM\n' : '\ntwo\n'), got);
+      assert.strictEqual(await noticeText(page), null);
+      if (more && want !== null) {
+        await armedLine(page, 'Omega.').click(); await quiet(page);
+        for (const step of [want, md]) { await page.keyboard.press('Control+z'); await quiet(page); assert.strictEqual(await saveAndRead(page, boot), step, 'one Ctrl+Z, one change'); }
+      }
+    }, { md });
+  }
+}
+check('failed render: Ctrl+S with a change held above leaves the caret in its own paragraph', DESKTOP, async (page, boot) => {
+  await armedLine(page, 'one').click(); await quiet(page);
+  await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft');
+  const back = await failRendersNow(page);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await armedLine(page, 'Omega.').click(); await quiet(page);
+  await page.keyboard.press('End'); await page.keyboard.type('R'); await quiet(page);
+  await back();
+  await saveAndRead(page, boot);
+  await page.keyboard.type('S');
+  const got = await commitAndRead(page, boot);
+  assert.ok(/\nOmega\.RS\n$/.test(got) && (got.match(/S/g) || []).length === 1, got);
+}, { md: '# D\n\none\n\nx.\n\ntwo\n\nOmega.\n' });
+
+// A key, a menu item or a paste the server does not draw changes nothing: the caret stands
+// where it was, the next key is typed there and is in the file once the server is back.
+const BB = { items: '- one\n- bb cc\n- two\n- tre', code: '- one\n- bb cc\n\n  ```\n  x\n  ```\n- two', nested: '- one\n  - bb cc\n- two', heading: 'one\n\n## bb cc\n\ntwo', quote: 'one\n\n> bb cc\n\ntwo', para: 'one\n\nbb cc\n\ntwo' };
+const press1 = (key) => (page) => page.keyboard.press(key);
+const item1 = (name) => async (page) => gutterMenu(page, await blockByText(page, 'bb cc'), name);
+const STRUCK = [
+  ['items', 'Tab', 2, press1('Tab')], ['code', 'Tab', 2, press1('Tab')], ['nested', 'Shift+Tab', 2, press1('Shift+Tab')],
+  ...Object.keys(BB).filter((k) => k !== 'para').map((k) => [k, 'Backspace at the start', 0, press1('Backspace')]),
+  ...['items', 'code', 'nested', 'para'].flatMap((k) => [[k, 'Ctrl+D', 2, press1('Control+d')],
+    [k, 'Ctrl+Shift+ArrowDown', 2, press1('Control+Shift+ArrowDown')], [k, 'Ctrl+Alt+2', 2, press1('Control+Alt+2')], [k, '⠿ 轉換成 編號列表', 2, item1(['轉換成', '編號列表'])]]),
+  ...['items', 'code', 'heading', 'quote'].map((k) => [k, 'Ctrl+Alt+0', 2, press1('Control+Alt+0')]),
+  ...['items', 'code', 'para'].flatMap((k) => ['建立副本', '上移'].map((m) => [k, '⠿ ' + m, 2, item1(m)])),
+  ['para', '# typed', 0, (page) => page.keyboard.type('# ')], ['para', '- typed', 0, (page) => page.keyboard.type('- ')],
+];
+for (const [doc, what, at, act] of STRUCK) {
+  check('failed render: ' + what + ' (' + doc + '), the next key is typed where the caret stands', DESKTOP, async (page, boot) => {
+    await focusSurface(page, 'bb cc', at);
+    const back = await failRendersNow(page);
+    await act(page); await quiet(page);
+    const stood = await page.evaluate(() => { const a = document.activeElement; const s = getSelection(); const r = document.createRange(); r.setStart(a, 0); if (!a.contains(s.focusNode)) return [a.textContent, null]; r.setEnd(s.focusNode, s.focusOffset); return [a.textContent, r.toString()]; });
+    assert.ok(/bb cc/.test(stood[0]) && stood[1] !== null, 'the caret is still in its own block: ' + JSON.stringify(stood));
+    assert.ok(await noticeText(page), 'the failure is said');
+    await page.keyboard.type('N'); await quiet(page);
+    await back();
+    await armedLine(page, 'Omega.').click(); await quiet(page);
+    await saveAndRead(page, boot);
+    const got = await saveAndRead(page, boot);
+    const lines = got.split('\n').filter((l) => l.includes('N'));
+    assert.strictEqual(lines.length, 1, got);
+    assert.ok(/^[\W\d]*(bb|)N ?(bb )?cc$/.test(lines[0]), got);
+    for (const w of ['one', 'two', 'Omega.']) assert.ok(got.includes(w) || !BB[doc].includes(w), got);
+  }, { md: '# D\n\n' + BB[doc] + '\n\nOmega.\n' });
+}
+for (const down of [true, false]) {
+  for (const key of ['Control+Shift+ArrowUp', 'Control+Shift+ArrowDown']) {
+    check('move: keys pressed at once after ' + key + ' are typed in the moved item' + (down ? ', also when the move is drawn only later' : ''), DESKTOP, async (page, boot) => {
+      await focusSurface(page, 'bb cc', 5);
+      let on = true;
+      await page.route('**/api/render', async (r) => { if (!on) return r.continue(); await wait(200); return down ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue(); }); // the delay is what is tested
+      await page.keyboard.press(key); await page.keyboard.type('N'); await page.keyboard.press('Control+s'); await quiet(page);
+      on = false;
+      const got = await saveAndRead(page, boot);
+      const rows = key.endsWith('Up') ? ['bb ccN', 'one', 'two', 'tre'] : ['one', 'two', 'bb ccN', 'tre'];
+      assert.strictEqual(got, '# D\n\n' + rows.map((x) => '- ' + x).join('\n') + '\n\nOmega.\n');
+    }, { md: '# D\n\n' + BB.items + '\n\nOmega.\n' });
+  }
+}
+for (let seed = 1; seed <= 24; seed++) {
+  check('held writes: an action that is not drawn, then a word, seed ' + seed, DESKTOP, async (page, boot) => {
+    let down = false; let late = 0;
+    await page.route('**/api/render', async (r) => { if (!down) return r.continue(); if (late) await wait(late); return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }); }); // the delay is what is tested
+    await heldRandom.strike({ page, quiet, disk: () => fs.readFileSync(boot.mdPath, 'utf8'), fail: async (on, ms) => { down = on; late = ms || 0; },
+      menu: async (t, item) => gutterMenu(page, await blockByText(page, t), item),
+      plus: async (t) => { const b = await blockByText(page, t); await page.hover(b); await page.click(b + ' > .ed-insert'); await quiet(page); },
+      paste: (t, h) => clipboardEvent(page, 'paste', t, h || undefined) }, seed);
+  }, { md: heldRandom.STRIKE_DOC });
+}
+
+// A heading is one line of the file: copied words with a line break in them go in on it.
+for (const [what, src, one] of [
+  ['a wrapped line', '- aa **k**\n  bb', 'aa **k** bb'], ['a line break', '- aa **k**  \n  bb', 'aa **k**<br>bb'], ['a line break written with a backslash', '- aa **k**\\\n  bb', 'aa **k**<br>bb'],
+  ['a <br>', '- aa **k**<br>bb', 'aa **k**<br>bb'], ['a wrapped line of a quote', '> aa **k**\n> bb', 'aa **k** bb'], ['a line break in a paragraph', 'aa **k**  \nbb', 'aa **k**<br>bb'],
+]) {
+  for (const emptied of [false, true]) {
+    check('paste in a heading: ' + what + (emptied ? ', the heading emptied' : ''), DESKTOP, async (page, boot) => {
+      await armedLine(page, 'aa').click(); await quiet(page);
+      await page.keyboard.press('Control+a'); await quiet(page);
+      const clip = await clipboardEvent(page, 'copy');
+      assert.ok(clip.html, 'guard: copied with its format');
+      await focusSurface(page, 'dd', 2);
+      if (emptied) { await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); await quiet(page); }
+      await clipboardEvent(page, 'paste', clip.plain, clip.html); await quiet(page);
+      await page.keyboard.type('Z');
+      assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + src + '\n\n## ' + (emptied ? '' : 'dd') + one + 'Z\n\nOmega.\n');
+    }, { md: '# D\n\n' + src + '\n\n## dd\n\nOmega.\n' });
+  }
+}
+check('shortcut: # in front of a paragraph with a line break keeps the break in the heading', DESKTOP, async (page, boot) => {
+  await armedLine(page, 'aa').click(); await quiet(page); await page.keyboard.press('Control+Home');
+  await page.keyboard.type('# '); await quiet(page);
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\n# aa **k**<br>bb\n\nOmega.\n');
+}, { md: '# D\n\naa **k**\\\nbb\n\nOmega.\n' });
