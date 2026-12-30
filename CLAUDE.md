@@ -65,8 +65,8 @@ click-checks jobs that ran their tests 418–552 s each, 64 billed with perf; `w
 else, and these three workflows run on pull requests only, so `main` held no cache and the FIRST run
 of every new PR branch started cold: npm, the Playwright browsers (PR #119: no WebKit cache, then a
 slow apt mirror held one job in `playwright install` until its 20 min timeout cancelled it) and
-cargo. `cache-warm.yml` fills them on `main` (when `package.json`, the browsers action or the Cargo
-files change, weekly, and by hand) and does nothing on a hit. A new cache key read by a PR workflow
+cargo. `cache-warm.yml` fills them on `main` (when the browsers action or the Cargo files change, weekly,
+and by hand: do that after a Playwright upgrade) and does nothing on a hit. A new cache key read by a PR workflow
 belongs in it. `npm install` uses `setup-node`'s npm cache keyed on `package.json`
 (`package-lock.json` is gitignored: versions still resolve fresh, only tarballs come from the cache).
 

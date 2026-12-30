@@ -12,15 +12,17 @@ name: cache-warm
 # 19 s warm).
 #
 # Cheap by design: on a hit nothing is installed (system-deps: 'false', and
-# the cargo build only runs on a miss). It runs when a key can change (a
-# package.json change moves the npm and Playwright keys, Cargo files the cargo
-# key), weekly (a cache nobody reads for 7 days is evicted), and by hand.
+# the cargo build only runs on a miss). It runs when the browsers action or the
+# Cargo files change, weekly (a cache nobody reads for 7 days is evicted), and by
+# hand. Not on package.json: every release changes its version, so each one paid
+# about 5 minutes here (57 in three days, 2026-12-30) for nothing. The Playwright
+# key does not move with it, and the npm key moves again with the next version.
+# After a Playwright upgrade reaches main, run this by hand.
 # CLAUDE.md, "CI Minutes Are Paid".
 on:
   push:
     branches: [main]
     paths:
-      - 'package.json'
       - '.github/actions/browsers/**'
       - '.github/workflows/cache-warm.yml'
       - 'windows/launcher/Cargo.toml'
