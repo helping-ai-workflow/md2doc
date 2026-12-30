@@ -1113,8 +1113,9 @@ assert.ok(/cancelBtn\.addEventListener\('click', cancelAndMaybeDiscard\);/.test(
 // v3.17.13 R2 (K2): commitThenSave() resolves first and saves second (Finding
 // 1), and puts the caret back between the two — before the save is sent, so a
 // key typed during the round trip lands in the block. v3.18.9: all of it after
-// the structural key still running (trackStructuralKey()).
-assert.ok(/async function commitThenSave\(\) \{(?:\s*\/\/[^\n]*)*\s*while \(structuralKeyRun\) await structuralKeyRun;\s*markBurstForSave\(\);\s*const caret = captureCaretForSave\(\);\s*const ok = await switchAwayFrom\(\);\s*restoreCaretForSave\(caret\);\s*reopenBurstAtFocus\(\);[^\n]*\s*if \(ok\) return save\(\);\s*\}/.test(src),
+// the structural key still running (trackStructuralKey()). v3.49.0: from an open editor the
+// resolution is an action what is typed next waits for (typeAhead()), in the same place.
+assert.ok(/async function commitThenSave\(\) \{(?:\s*\/\/[^\n]*)*\s*while \(structuralKeyRun\) await structuralKeyRun;\s*markBurstForSave\(\);\s*const caret = captureCaretForSave\(\);\s*const ok = await \(activeEditor \? typeAhead\(resolveForSave, activeEditor\.field \? 'field' : true\) : switchAwayFrom\(\)\);[^\n]*\s*restoreCaretForSave\(caret\);\s*reopenBurstAtFocus\(\);[^\n]*\s*if \(ok\) return save\(\);\s*\}/.test(src),
   'commitThenSave() must capture the caret, resolve, restore the caret, then save only when the resolution held');
 // v3.17.0 T9a (M-f): leaveByKey() runs the leave it is handed, only a leave
 // that resolved (true) hands the caret on, and a throw is reported
@@ -1539,7 +1540,8 @@ function countInCode(source, needle) {
   assert.strictEqual(countInCode(src, 'docState.redo('), 2);
   assert.strictEqual(countInCode(src, 'docState.rollbackNewest('), 1, 'reconcileScreen() only');
   const rollbacks = countInCode(src, 'docState.rollback(');
-  assert.strictEqual(rollbacks, 33, 'thirty-three lines take a failed write back; found ' + rollbacks);
+  // v3.49.0: 33 before; a block move's is landRowCommit()'s now.
+  assert.strictEqual(rollbacks, 32, 'thirty-two lines take a failed write back; found ' + rollbacks);
 }
 
 // -- S4 Task 3: planBlockMove() / commitBlockMove() --------------------------

@@ -102,7 +102,7 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
 |---|---|---|
 | The writes that are out | `commits`, `active` | `begins` / `ends`, `replay(run)`, `place(run)` |
 | A press at work (a field that opens, a block that is moved) | `opening`, `holds`, `nested`, `forField`, `typedAfter(entry)` | `opens(field)` / `opened(entry, tag)` |
-| The keys, in order | `held` | `hold(entry, tagNow)`, `add`, `placeOnSelection`, `take`, `putBack`, `skip`, `drop`, `dropRun`, `dropAll`, `dropTyping`, `dropForStaleScreen`, `rested` |
+| The keys, in order | `held` | `hold(entry, tagNow)`, `add`, `placeOnSelection`, `take`, `putBack`, `skip`, `drop`, `dropRun`, `dropRunBehindFirst`, `dropAll`, `dropTyping`, `dropForStaleScreen`, `rested` |
 | A press between them | | `press` / `takePress`, `pinFirst(tag)` |
 | Offsets through the replay's own edits | `logLength(surface)`, `mapped(tag, offset)` | `logEdit` |
 | A render that replaced the texts | `drawnOver`, `fallback` | `noteDrawnOver`, `fallBackTo`, `repoint(point)`, `waitAt` / `waited`, `setLineMap`, `addLineMap`, `takeLineMap(lineCount)` |
@@ -113,6 +113,9 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
 - **One list, one order.** A press with something to do first is an entry in `held` (`typeAhead(` in `page/press-keep.js`); the replay stops there until it is done.
   It was a second list of letters, Enter and Backspace for a while: arrows, Tab, Ctrl+Z and pastes went the other way round it, and an Enter replayed was kept again,
   for ever. `active` is false while only a press is at work (it opens bursts itself); `holds` is what an input listener asks.
+- **What a press opened keeps the focus.** `work()` in `press-keep.js` gives the caret back for the words behind an action, never where a press comes next.
+- **What opens on a block goes through `openOn(blockEl, run)`**: the block is found again when its turn comes, and refused with the notice when it is gone, never taken for another one.
+- **Words typed for a block that a failed write never made** (分隔線, 表格 out of an open box) go with the notice, not into the box (`dropRunBehindFirst`).
 - **`forField`: what is typed now is for a field a press opens**, so an Escape is that field's own (code and a formula keep their text) and a block's shortcut is not the block's.
 - Text whose write failed is `page/held-writes.js`.
 
