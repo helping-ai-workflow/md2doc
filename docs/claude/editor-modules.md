@@ -151,6 +151,8 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
 | `line-parts.js` | What stands in a line of text and is not plain text: typing at the edge of a subscript or superscript goes beside it, and inline code goes around a picture, a formula or a footnote mark |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
+| `quote-body.js` | A quote or a callout edited in place: which ones can be, how its lines are read and written with the `>` column, the code inside it, its task boxes. The line rules are pure (`test/quote-body.test.js`) |
+| `quote-keys.js` | The keys in a quote: its paragraphs, its list items, the quotes nested in it, `> ` typed to nest one, and the quote turned back into paragraphs |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
 | `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
