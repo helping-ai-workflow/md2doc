@@ -40,7 +40,7 @@ const DOC = [
   '---', 'status: draft', 'owner: MAC', '---', '',
   '# Title', '', 'First paragraph with **bold** text.', '',
   'Pic ![p](p.png) and H~2~O tail.', '',
-  '- one', '- two', '  - deep', '', '  Under two.', '', '- three', '',
+  '- one', '- two', '  - deep', '', '  Under two.', '', '- three', '- held', '  ```js', '  let held = 1;', '  ```', '',
   '1. first', '2. second', '',
   '| Signal | Width |', '|---|---|', '| clk | 1 |', '| rst | 2 |', '',
   F + 'js', 'let a = 1;', F, '',
@@ -118,6 +118,12 @@ const SURFACES = {
   'a table cell': { open: clickEnd('.content td', 'clk') },
   'a code block': { open: async (page) => {
     await page.locator('.content pre').filter({ hasText: 'let a' }).click();
+    await page.waitForSelector('pre[data-ed-code-edit]');
+    await page.keyboard.press('Control+End');
+  } },
+  'an item that holds code': { open: clickEnd('.ed-li-text', 'held') },
+  'the code of an item': { open: async (page) => {
+    await page.locator('.content pre').filter({ hasText: 'let held' }).click();
     await page.waitForSelector('pre[data-ed-code-edit]');
     await page.keyboard.press('Control+End');
   } },

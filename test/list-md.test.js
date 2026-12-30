@@ -1647,8 +1647,9 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
   // continuation. A bare `-` / `1.` starts the item with a blank line, so the
   // item ends at the blank before P and P leaves the list (marked: <li></li>
   // then <p>P</p>). The parent is written `- ` + U+200B instead; the item
-  // serializer takes it back off. Not needed when a child list comes first
-  // (`-\n  - c\n\n  P` stays inside).
+  // serializer takes it back off. The same when a child list comes first:
+  // `-\n  - c\n\n  P` stays inside, but the item has no head to be split
+  // from P by, and took no typing.
   {
     const br = () => el('br', {});
     const r = ser([liBlock({ id: '0' }, br()), paraBlock({ id: '1' }, 'P'), liBlock({ id: '2', indent: 1 }, 'two'),
@@ -1662,8 +1663,8 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
     relex(o.md, '<ol><li><p>' + ZW + '</p><p>P</p><ol><li>two</li></ol></li></ol>', L + 'empty ordered parent');
     const c = ser([liBlock({ id: '0' }, br()), liBlock({ id: '1', indent: 1 }, 'c'), paraBlock({ id: '2' }, 'P')],
       undefined, L + 'empty parent, child first');
-    assert.strictEqual(c.md, '-\n  - c\n\n  P', L + 'empty parent with a child list first: unchanged');
-    relex(c.md, '<ul><li><ul><li>c</li></ul><p>P</p></li></ul>', L + 'empty parent, child first');
+    assert.strictEqual(c.md, '- \u200b\n  - c\n\n  P', L + 'empty parent, a child list and then P: it keeps a head, or it takes no typing');
+    relex(c.md, '<ul><li><p>' + ZW + '</p><ul><li>c</li></ul><p>P</p></li></ul>', L + 'empty parent, child first');
     // An empty TASK parent: `- [ ] \n\n  x` renders inside, but marked's item
     // then has no head token (its tokens start with the blank), so the next
     // load cannot split it (design §2.1: the head must start on the marker
@@ -1729,6 +1730,29 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
   const out = lines.slice(0, left.startLine - 1).concat(left.md.split('\n'), lines.slice(left.endLine));
   assert.ok(out.includes('1. two') && out.includes('2. three') && !out.includes('1. one'), JSON.stringify(out));
   assert.deepStrictEqual(out.filter((l) => /^ /.test(l)), lines.filter((l) => /^ /.test(l)), 'the rest as it was');
+}
+
+// An item's code in a block of its own (data-held) is written from the file, at the
+// item's column now; empty lines between neighbours are written as they stand.
+{
+  const { heldSource, heldBody } = require('../lib/editor/list-md.js');
+  const held = (indent) => el('DIV', { 'data-block-id': '9', 'data-block-type': 'paragraph', 'data-list-para': '1', 'data-held': '1', 'data-indent': String(indent) });
+  const src = ['1. one', '   ', '   ```', '     x', '', '   \ty ', '   ```', '10. ten', '    ```', '  z', '    ```', '-\tt', '\t```', '\t```'];
+  const blocks = [{ id: 0, type: 'li', indent: 0, startLine: 1, endLine: 1 }, { id: 9, listPara: true, held: true, indent: 1, startLine: 3, endLine: 7 },
+    { id: 2, type: 'li', indent: 0, startLine: 8, endLine: 8 }, { id: 3, listPara: true, held: true, indent: 1, startLine: 9, endLine: 11 },
+    { id: 4, type: 'li', indent: 0, startLine: 12, endLine: 12 }, { id: 5, listPara: true, held: true, indent: 1, startLine: 13, endLine: 14 }];
+  const at = (n) => heldSource(src, blocks, blocks[n]);
+  assert.deepStrictEqual(at(1), { lines: src.slice(2, 7), col: 3, gap: ['   '] });
+  assert.deepStrictEqual(heldBody(src, blocks, blocks[1]), { src: ['```', '  x', '', '\ty ', '```'], prefix: '   ' });
+  assert.strictEqual(heldBody(src, blocks, blocks[3]), null, 'a line left of the item text: edited as source');
+  assert.strictEqual(at(5).col, null, 'a tab before the text');
+  const write = (n, item) => serializeBlocks([item, held(1)], { heldOf: () => at(n) });
+  assert.strictEqual(write(1, liBlock({ id: '0', type: 'ol' }, 'oneX')).md, ['1. oneX'].concat(src.slice(1, 7)).join('\n'));
+  assert.strictEqual(write(1, liBlock({ id: '0' }, 'one')).md, '- one\n   \n  ```\n    x\n\n  \ty \n  ```', 'one column out');
+  assert.deepStrictEqual(write(3, liBlock({ id: '0' }, 'one')).refusing, ['LIST-PARA'], 'cannot be moved: said');
+  assert.strictEqual(write(3, liBlock({ id: '0' }, 'one')).md, '- one\n' + src.slice(8, 11).join('\n'), 'and written where it stands, never left out');
+  assert.deepStrictEqual(serializeBlocks([liBlock({ id: '0' }, 'one'), held(1)]).refusing, ['LIST-PARA'], 'no source: refused, never dropped');
+  assert.strictEqual(serializeBlocks([liBlock({ id: '0' }, 'a'), liBlock({ id: '1' }, 'b')], { blankBefore: () => true, gapBefore: () => ['', '  '] }).md, '- a\n\n  \n- b');
 }
 
 console.log('list-md.test.js OK');

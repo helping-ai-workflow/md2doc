@@ -1072,6 +1072,11 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
   eq('x `co de`', { start: 2, tag: 'CODE', text: 'co de' }, 'code');
   eq('x `*not* em`', { start: 2, tag: 'CODE', text: '*not* em' }, 'code holds delimiters');
   eq('see [the site](https://e.com/a?b=1)', { start: 4, tag: 'A', text: 'the site', href: 'https://e.com/a?b=1' }, 'link');
+  eq('see ![a pic](x/p.png)', { start: 4, tag: 'IMG', text: 'a pic', href: 'x/p.png' }, 'picture');
+  eq('![](p.png)', { start: 0, tag: 'IMG', text: '', href: 'p.png' }, 'picture with no words');
+  const { pastedInlineMark } = require('../lib/editor/inline-md.js');
+  assert.deepStrictEqual([' ![k](a.png)', '[k](b.md) ', 'x [k](b.md)', '**b**', '![k](a.png) ![k](b.png)'].map((w) => (pastedInlineMark(w) || {}).tag),
+    ['IMG', 'A', undefined, undefined, undefined], 'a paste that is one link or picture, whole');
   eq('中文**粗體**', { start: 2, tag: 'STRONG', text: '粗體' }, 'CJK with no space before');
   eq('a **「重要」**', { start: 2, tag: 'STRONG', text: '「重要」' }, 'CJK punctuation inside');
   eq('中文*斜*', { start: 2, tag: 'EM', text: '斜' }, 'CJK with no space before, italic');
@@ -1092,7 +1097,8 @@ assert.strictEqual(isPastedUrl('https://x.y a'), false);
     ['```', 'a fence'],
     ['` `', 'a blank code span'],
     ['`a` and `', 'a backtick left open before'],
-    ['![alt](pic.png)', 'an image'],
+    ['[![alt](pic.png)', 'an image inside a link being typed'],
+    ['\\![alt](pic.png)', 'an escaped image'],
     ['[ ](x)', 'blank link text'],
     ['[a](b c)', 'a space in the destination'],
     ['[a]()', 'an empty destination'],

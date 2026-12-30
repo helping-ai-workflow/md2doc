@@ -1528,12 +1528,12 @@ function countInCode(source, needle) {
   assert.strictEqual(countInCode(src, 'stack.undo('), 0, 'the undo stack is stepped by docState only');
   assert.strictEqual(countInCode(src, 'stack.redo('), 0);
   // Undo and redo step the document from two places: Ctrl+Z / Ctrl+Y in
-  // client.js (one line each) and the waveform session's own (the rest).
-  assert.strictEqual(countInCode(src, 'docState.undo('), 3);
-  assert.strictEqual(countInCode(src, 'docState.redo('), 3);
+  // client.js and the waveform session's own, one line each.
+  assert.strictEqual(countInCode(src, 'docState.undo('), 2);
+  assert.strictEqual(countInCode(src, 'docState.redo('), 2);
   assert.strictEqual(countInCode(src, 'docState.rollbackNewest('), 1, 'reconcileScreen() only');
   const rollbacks = countInCode(src, 'docState.rollback(');
-  assert.strictEqual(rollbacks, 32, 'thirty-two lines take a failed write back; found ' + rollbacks);
+  assert.strictEqual(rollbacks, 33, 'thirty-three lines take a failed write back; found ' + rollbacks);
 }
 
 // -- S4 Task 3: planBlockMove() / commitBlockMove() --------------------------

@@ -81,7 +81,10 @@ function itemsOf(md) {
     if (t.type !== 'list') { if (t.type === 'blockquote') walk(t.tokens); return; }
     t.items.forEach((item) => {
       const own = item.tokens.filter((x) => x.type !== 'list' && x.type !== 'space' && x.type !== 'checkbox').map((x) => (x.type === 'text' ? 'paragraph' : x.type) + ':' + plain(x));
+      const kids = item.tokens.findIndex((x) => x.type === 'list');
+      const below = kids < 0 ? '' : item.tokens.slice(kids).filter((x) => x.type === 'code').map(plain).join('\n');
       const word = /^\w+:(?:\[[ xX]\] )?\W*(item\d+)(?!\d)/.exec(own[0] || '');
+      if (word && below) (found.below = found.below || {})[word[1]] = below.match(/held\d+/g) || [];
       if (word) (found[word[1]] = found[word[1]] || []).push((item.task ? (item.checked ? 'x' : 'o') : '') + own.join('\n--\n'));
       walk(item.tokens);
     });
@@ -97,12 +100,13 @@ const EDITS = ['type', 'enter', 'enter before', 'tab', 'shift tab', 'paste', 'ba
 function wrongWith(before, after, word, edit, typed, notice) {
   const was = itemsOf(before);
   const is = itemsOf(after);
-  const other = Object.keys(was).filter((w) => w !== word && !(/backspace|empty/.test(edit)));
-  // A paragraph an item holds stays at its depth when the item moves out or goes,
+  const other = Object.keys(was).filter((w) => w !== word && w !== 'below' && !(/backspace|empty/.test(edit)));
+  // A paragraph an item holds, and any code below child items, stays at its depth when the item moves out or goes,
   // and is then the item's above it.
   const held = String(was[word]).match(/held\d+/g) || [];
-  const kept = (w) => String(is[w]).split('\n--\n').filter((x) => !(x.startsWith('paragraph:Text ') && held.includes(x.split(' ')[1]))).join('\n--\n');
-  for (const w of other) if (JSON.stringify(was[w]) !== JSON.stringify(is[w]) && String(was[w]) !== kept(w)) return 'an item nobody touched changed: ' + JSON.stringify(was[w]) + ' is now ' + JSON.stringify(is[w]);
+  const below = [].concat(...Object.values(was.below || {}));
+  const kept = (w, of) => String(of[w]).split('\n--\n').filter((x) => !(x.startsWith('paragraph:Text ') && held.includes(x.split(' ')[1])) && !(x.startsWith('code:') && (x.match(/held\d+/g) || []).some((h) => below.includes(h)))).join('\n--\n');
+  for (const w of other) if (JSON.stringify(was[w]) !== JSON.stringify(is[w]) && String(was[w]) !== kept(w, is) && kept(w, was) !== kept(w, is)) return 'an item nobody touched changed: ' + JSON.stringify(was[w]) + ' is now ' + JSON.stringify(is[w]);
   const left = linesOf(after);
   for (const l of linesOf(before)) {
     const at = left.indexOf(l);
