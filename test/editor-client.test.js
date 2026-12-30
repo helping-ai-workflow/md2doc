@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { transientCommitMd, pasteIsAllListLines, LIST_LINE_RE, extractBlockSource, commitEdit, commitListBlockRemoval, commitBlockInsertion, commitInsertionAt, commitSplit, commitShortcut, growOverBlanks, commitTightInsert, planBlockMove, commitBlockMove, reorderSpanRange, spanMoveRange, blockMoveSeamRefusal, withHeadingDepth, commitRangeEdit, commitRangeRemoval, rollbackFailedRender, shiftBlocksAfterBodyEdit, waveDiscardIsSafe, waveOfferHolds, waveRedoHolds, commitListParaRemoval } = require('../lib/editor/client.js');
+const { transientCommitMd, pasteIsAllListLines, LIST_LINE_RE, extractBlockSource, commitEdit, commitListBlockRemoval, commitBlockInsertion, commitInsertionAt, commitSplit, commitShortcut, growOverBlanks, commitTightInsert, planBlockMove, commitBlockMove, reorderSpanRange, spanMoveRange, blockMoveSeamRefusal, withHeadingDepth, commitRangeEdit, commitRangeRemoval, shiftBlocksAfterBodyEdit, waveDiscardIsSafe, waveOfferHolds, waveRedoHolds, commitListParaRemoval } = require('../lib/editor/client.js');
 const { UndoStack } = require('../lib/editor/lineops.js');
 const { marked } = require('marked');
 
@@ -569,9 +569,9 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
     'and must not call it for its side effect alone');
 
   // The CALL, not the name: the comment right beside the failure branch says
-  // 「Deliberately NOT rollbackFailedRender()」, and a bare-substring test here
+  // 「Deliberately NOT docState.rollback()」, and a bare-substring test here
   // would be tripped by the sentence that explains the decision.
-  assert.ok(!finish.includes('rollbackFailedRender(docState'),
+  assert.ok(!finish.includes('docState.rollback(result'),
     'the commit close deliberately keeps the work on a failed render (deviation ' +
     '1) — if that ever changes, the settle above stops being what makes it safe');
 
@@ -1257,7 +1257,7 @@ assert.ok(!/<\/script/i.test(historySrc), 'history.js must not contain a literal
     // T8 review LOW-2: `refused` has NO production consumer today, and that is
     // deliberate. Every call site's correct reaction to a refusal is the same
     // as its reaction to "nothing changed" — abort, or (via
-    // rollbackFailedRender) decline to roll back — so branching on the tag
+    // docState.rollback()) decline to roll back — so branching on the tag
     // would add a path with no distinct behaviour behind it. The tag exists so
     // a TEST can tell the two apart, and so console.error has something to
     // name. If a caller ever does need to react differently, this is the hook;
@@ -1499,107 +1499,6 @@ function duplicateFunctionDeclarations(source, onlyIndent) {
     'tableIdentityOf to keep the file text');
 }
 
-// -- T8 review MEDIUM-1: a REFUSED commit must not roll back somebody else --
-// The refusal added above returns `op: null` and pushes nothing. Two of the
-// five call sites — insertBlockBelow() and deleteBlockViaGutter() — never
-// inspected `result.op`; they assigned `lines = result.lines` (harmless, it is
-// the same array back) and, on a render failure, ran `stack.undo(lines)`.
-// UndoStack.undo() pops `_done` UNCONDITIONALLY (lib/editor/lineops.js), and
-// before the refusal existed an op was always pushed, so that rollback was
-// correct. After it, a refusal followed by a failed render pops and reverses
-// the user's PREVIOUS, UNRELATED edit. Latent today only because the
-// blockOwnsNoLine() guard returns before the commit at both sites; S2 gives li
-// blocks a ＋ and it goes live.
-//
-// The fix is one shared helper rather than two `if (result.op === null) return;`
-// lines, because the "optimistically assign, roll back if the render failed"
-// idiom is copy-pasted at six sites and the next one added will not remember
-// either. It lives in the pure core (above the node module.exports) precisely
-// so it can be tested here: the branch is unreachable through a gesture today,
-// which is exactly the situation that produced a source-grep test last round.
-{
-  const mkState = () => {
-    const st = new UndoStack();
-    // the user's previous, unrelated edit — already committed and on the stack
-    const prevOp = { startLine: 1, endLine: 1, before: ['a'], after: ['A'] };
-    const ln = ['A', 'b', 'c'];
-    st.push(prevOp);
-    return { lines: ln, stack: st };
-  };
-  // (a) THE HAZARD, stated as a fact about UndoStack rather than as prose:
-  //     undo() pops whatever is on top, and does not care that the thing that
-  //     just "failed" never pushed anything.
-  {
-    const s0 = mkState();
-    const popped = s0.stack.undo(s0.lines);
-    assert.deepStrictEqual(popped.lines, ['a', 'b', 'c'],
-      "UndoStack.undo() pops unconditionally — this is the user's earlier edit being " +
-      'reversed by a rollback that had nothing of its own to reverse');
-    assert.strictEqual(s0.stack._done.length, 0);
-  }
-  // (b) The helper declines to roll back a commit that pushed nothing.
-  {
-    const s1 = mkState();
-    const prevLines = s1.lines;
-    const refused = { lines: s1.lines, blocks: [], op: null, refused: 'inverted-range' };
-    const out = rollbackFailedRender(s1, refused, prevLines);
-    assert.deepStrictEqual(out, ['A', 'b', 'c'],
-      "a refused commit's failed render must leave the user's earlier edit standing");
-    assert.strictEqual(s1.stack._done.length, 1,
-      'and must leave the undo stack exactly as it found it');
-  }
-  // (c) …and still rolls back a commit that DID push, or it would be a
-  //     regression in the other direction — the optimistic `lines` would keep
-  //     an edit the server never rendered.
-  {
-    const s2 = mkState();
-    const prevLines = s2.lines;
-    const real = commitRangeEdit(
-      { lines: s2.lines, blocks: [{ id: 0, startLine: 2, endLine: 2 }], stack: s2.stack },
-      2, 2, 'B');
-    assert.notStrictEqual(real.op, null, 'sanity: this commit really did push');
-    s2.lines = real.lines;
-    assert.strictEqual(s2.stack._done.length, 2);
-    const out = rollbackFailedRender(s2, real, prevLines);
-    assert.deepStrictEqual(out, ['A', 'b', 'c'], 'the failed render is reversed');
-    assert.strictEqual(s2.stack._done.length, 1,
-      "and only the failed op is popped — the user's earlier edit stays on the stack");
-  }
-  // (d) An exhausted stack falls back to the caller's snapshot, same contract
-  //     the inlined idiom had (`rollback ? rollback.lines : prevLines`).
-  {
-    const s3 = { lines: ['x'], stack: new UndoStack() };
-    assert.deepStrictEqual(
-      rollbackFailedRender(s3, { op: { startLine: 1, endLine: 1 } }, ['snapshot']),
-      ['snapshot'], 'nothing left to undo -> the caller\'s prevLines');
-  }
-  // (e) v3.15.0 T9 (D21): the failed op is not on top of the stack — a later
-  //     commit landed over it, or it was undone already — so the rollback
-  //     leaves both `lines` and the stack exactly as they are.
-  {
-    const s4 = mkState();
-    const before = s4.lines;
-    const failed = { op: { startLine: 2, endLine: 2, before: ['b'], after: ['B'] } };
-    const out = rollbackFailedRender(s4, failed, ['snapshot']);
-    assert.strictEqual(out, before, 'a different op on top: `lines` stays the array it was');
-    assert.strictEqual(s4.stack._done.length, 1, 'the stack keeps the op on top');
-    assert.deepStrictEqual(s4.stack.redoTail(), [], 'and nothing moved to the redo side');
-  }
-  // (f) …and with the failed op on top it undoes exactly that op: the one
-  //     below it stays, and the failed one is what moves to the redo side.
-  {
-    const s5 = mkState();
-    const real = commitRangeEdit(
-      { lines: s5.lines, blocks: [{ id: 0, startLine: 3, endLine: 3 }], stack: s5.stack },
-      3, 3, 'C');
-    s5.lines = real.lines;
-    assert.deepStrictEqual(s5.lines, ['A', 'b', 'C'], 'sanity: the commit pushed');
-    const out = rollbackFailedRender(s5, real, ['snapshot']);
-    assert.deepStrictEqual(out, ['A', 'b', 'c'], 'exactly the failed op is undone');
-    assert.strictEqual(s5.stack._done.length, 1, 'the earlier op stays on the stack');
-    assert.deepStrictEqual(s5.stack.redoTail(), [real.op], 'the failed op is the one undone');
-  }
-}
 // R54 (v3.15.0 T10): transientCommitMd() trims before it escapes: a trailing
 // NBSP (U+00A0, what a browser types for a trailing space) no longer hides a
 // block marker from the escape.
@@ -1612,11 +1511,7 @@ function duplicateFunctionDeclarations(source, onlyIndent) {
   assert.strictEqual(transientCommitMd('a\u00a0b', esc), 'a\u00a0b', 'an inner NBSP stays');
 }
 
-// -- T8 review MEDIUM-1 (mechanical): every rollback goes through the helper --
-// The helper only helps if it is the only route. `stack.undo(lines)` is
-// legitimate in exactly two places — undo() itself, and redo()'s reversal of a
-// failed redo — and nowhere else. A third occurrence means somebody re-inlined
-// the idiom and re-created the hazard above.
+// -- every rollback goes through docState ------------------------------------
 // `codeLines()` drops comment-only lines before any source-level count. A
 // mechanical check that counts its OWN explanatory comment is a check whose
 // failure message asserts a defect that is not there — which is precisely the
@@ -1632,241 +1527,18 @@ function codeLines(source) {
 function countInCode(source, needle) {
   return codeLines(source).filter((l) => l.indexOf(needle) !== -1).length;
 }
-// WHAT THE TWO COUNTS BELOW PROVE, AND WHAT THEY DO NOT. Both are
-// SOURCE-TEXT PRESENCE checks over client.js, never REACHABILITY checks:
-// they prove the helper is still WRITTEN at N places, not that any of those
-// places is still on a live path. MEASURED 2026-08-30 - delete the
-// `await convertListItemAway(liveBlockEl, liRun, rec, target);` dispatch
-// inside convertBlockViaMenu() and that function, together with the
-// rollbackFailedRender() site it owns, is unreachable; this block still
-// counts 12 and passes. The runtime scenarios in
-// test/editor-client-runtime.test.js are what catch that, because they drive
-// the real gesture. Read these two numbers as "nobody re-inlined the idiom
-// or grew an unreviewed commit site", and nothing more.
+// Every write that waits for a render takes itself back when that render fails,
+// through docState.rollback() (lib/editor/doc-state.js), which declines when the
+// write pushed nothing or something else is on top (test/doc-state.test.js). A
+// source-text count, not a reachability check: a new commit-then-render site
+// raises it, with its reason in the commit message.
 {
-  // Written `docState.stack.undo(docState.lines)`.
   const undoCalls = countInCode(src.replace(/\bdocState\./g, ''), 'stack.undo(lines)');
-  // MIGRATED by wave redesign Task 11 (2 -> 3), then by its fix round 1 /
-  // Ruling R24 (3 -> 4), with the reasons. Neither new line rolls back a
-  // COMMIT; both are the whole-session undo after closing the wave editor,
-  // which is an UNDO (pop) rather than a commit since R24:
-  //   * undoWaveSession() — the gesture itself: it pops the session's
-  //     `count` entries, as undo() pops one. Its failure path re-applies them
-  //     with stack.redo(), the mirror of undo()'s.
-  //   * redoWaveSession() — its failure path, reversing the `count` redos it
-  //     made, the mirror of redo()'s.
-  // Rollbacks of a COMMIT still go through rollbackFailedRender() only.
-  assert.strictEqual(undoCalls, 4,
-    'stack.undo(lines) may appear on exactly four CODE lines in client.js — inside ' +
-    'undo() (the gesture itself), inside redo()\'s failure path (reversing a ' +
-    'redo), inside undoWaveSession() (the whole-session undo popping the session) and ' +
-    'inside redoWaveSession()\'s failure path (reversing its redos). Every OTHER ' +
-    'rollback must go through rollbackFailedRender(), which declines when the ' +
-    'commit pushed nothing; found ' + undoCalls);
-  const helperCalls = countInCode(src, 'rollbackFailedRender(');
-  // S2 Task 2 added the seventh commit-then-render site (convertBlockViaMenu),
-  // S2 Task 4 the eighth (convertListItemAway, which commits its own spliced
-  // range instead of going through commitListStructure), S2 Task 5 the ninth
-  // (convertBlockIntoList, which commits the block's own range widened over
-  // the §4.3 rule 2 separator) and S2 Task 6 the tenth
-  // (duplicateBlockViaMenu's NON-li path, which commits through
-  // commitBlockInsertion() — the li path goes through commitListStructure()
-  // and reuses ITS site, so 建立副本 adds exactly one). The expected total is
-  // therefore DECLARED once + EXPORTED once + 10 uses = 12.
-  //
-  // S2 Task 7 (li ＋) adds NONE, and that was checked rather than assumed:
-  // its 清單 path splices the new item into the run and commits through
-  // commitListStructure() — the same site 建立副本's li path already reuses —
-  // and every other kind goes down insertBlockBelow()'s existing
-  // commitBlockInsertion() tail, which was already one of the ten. If a
-  // future task grows an eleventh, migrate this number WITH the reason;
-  // never relax the assertion.
-  //
-  // MIGRATED by S3 Task 7 (12 -> 13), with the reason: §3.5's batch Tab over a
-  // span of NON-list blocks (changeHeadingDepthsInSpan()) is a genuinely NEW
-  // commit-then-render site — it rewrites the heading lines inside the span's
-  // own range with commitRangeEdit() and renders, which is neither
-  // commitListStructure()'s site nor commitBlockInsertion()'s. S3 Tasks 1-6
-  // added NONE, and that was checked rather than assumed: Task 6 generalized
-  // every batch operation IN PLACE (Task 6 carry 12), and Task 7's LIST half
-  // reuses commitListStructure()'s existing site the way every other list
-  // structural edit does. The expected total is therefore DECLARED once +
-  // EXPORTED once + 11 uses = 13.
-  //
-  // MIGRATED by S4 Task 3 (13 -> 14), with the reason: performBlockDrop() —
-  // the ⠿ drag's drop — is a genuinely NEW commit-then-render site. It commits
-  // ONE relocated line range through commitBlockMove()/commitRangeEdit() and
-  // renders, which is neither commitListStructure()'s site nor
-  // commitBlockInsertion()'s nor changeHeadingDepthsInSpan()'s. S4 Tasks 1, 2
-  // and 2b added NONE and that was checked rather than assumed: Task 1 is
-  // geometry, and Tasks 2/2b are chrome that deliberately write no bytes at
-  // all. The expected total is therefore DECLARED once + EXPORTED once +
-  // 12 uses = 14.
-  //
-  // ⚠ THE ACCOUNTING SENTENCE ABOVE WAS WRONG FOR SEVERAL VERSIONS, and is
-  // corrected here rather than carried forward again. The probe is
-  // countInCode(src, 'rollbackFailedRender(') — WITH the open paren — so the
-  // `module.exports = { …, rollbackFailedRender, … }` line CANNOT match it:
-  // that name appears there bare. The real breakdown has always been
-  // 1 DECLARATION + N CALL SITES, never "declared + exported + N". Every
-  // "+ EXPORTED once" in the migration notes above is off by one in the
-  // narrative only; the numbers themselves were, and are, correct.
-  //
-  // MIGRATED by v3.1.0 Task E (14 -> 16). TWO genuinely new
-  // commit-then-render sites, both of which own their range outright and so
-  // cannot borrow another site's rollback:
-  //   * leaveSourceMode() — 追加 4's whole-document source escape hatch.
-  //     Replaces the ENTIRE document through one commitRangeEdit(1,
-  //     lines.length, …). Its rollback matters more than most: the range is
-  //     the whole file, so a failed render that left `lines` holding the new
-  //     text while the server still had the old would desynchronise every
-  //     later edit.
-  //   * insertParagraphAtTop() — the toolbar's ⬆ on the document's FIRST
-  //     block, which has no predecessor to insert below. It splices
-  //     [skeleton, '', line] over that block's own first line with
-  //     commitRangeEdit(), so it is neither commitBlockInsertion()'s site nor
-  //     any of the others.
-  // The rest of v3.1.0 adds NONE, and that was checked rather than assumed:
-  // indentCaretLi() commits through commitListStructure()'s existing site,
-  // the toolbar's convert/heading buttons call functions that already owned
-  // theirs, and the image/paste paths go through insertBlockBelow()'s.
-  // MIGRATED by v3.4.0 batch3 Task 7 (16 -> 17). ONE genuinely new
-  // commit-then-render site:
-  //   * restoreDiscardedWaveEdit() — the Ctrl+Z that puts an Escaped wave
-  //     session back. It commits the stashed drawing over the block's body
-  //     range with its own commitRangeEdit(), so it owns that range outright
-  //     and cannot borrow another site's rollback.
-  // The REST of Task 7 adds none, and that was checked rather than assumed:
-  // writeWaveGestureBack() commits per gesture but deliberately does not
-  // render at all (the overlay covers `.content`; see its own comment), and
-  // finishWaveSession()'s commit-close render deliberately does NOT roll back
-  // — a failed /api/render there would throw away a whole drawing session
-  // rather than one keystroke, so the work stays in `lines` and the banner is
-  // corrected instead. That exception is recorded at the call site.
-  // The expected total is therefore 1 declaration + 16 call sites = 17.
-  // MIGRATED by v3.10.0 (17 -> 16): leaveSourceMode() is gone with the
-  // whole-document source mode, so 1 declaration + 15 call sites = 16.
-  // MIGRATED by v3.11.0 (16 -> 21). FIVE genuinely new commit-then-render
-  // sites, one per gesture that used to refuse a span crossing a list
-  // boundary. Each rewrites a region it computes itself (from the first
-  // touched list's first line to the last one's last line) with ONE
-  // commitRangeEdit(), so each owns that range and its rollback outright:
-  //   * deleteSpanAcrossLists()    — 刪除 / Delete over part of a list
-  //   * duplicateSpanAcrossLists() — 建立副本 over a mixed / two-list span
-  //   * convertSpanAcrossLists()   — 轉換成 over a mixed / two-list span, or
-  //                                  one holding a table / hr / html block
-  //   * tabSpanAcrossLists()       — Tab / Shift+Tab over the same shapes
-  //   * moveSpanAcrossLists()      — the ⠿ drops the seam gates refused
-  // 1 declaration + 20 call sites = 21.
-  // MIGRATED by wave redesign Task 11 (21 -> 21), and checked rather than
-  // assumed, because the total hides a swap: restoreDiscardedWaveEdit() is
-  // gone with the Escape discard it reversed (-1), and undoWaveSession() — the
-  // first Ctrl+Z after closing the wave editor, which commits the opening body
-  // over the block's CURRENT range and renders — is a genuinely new
-  // commit-then-render site that owns that range and its rollback outright
-  // (+1). redoWaveSession() adds none: it commits nothing (it takes that
-  // commit back off with stack.undo(), counted above). 1 declaration + 20
-  // call sites = 21.
-  // MIGRATED by Task 11 fix round 1 / Ruling R24 (21 -> 20): undoWaveSession()
-  // no longer commits — it pops the session's own entries with stack.undo()
-  // (counted above) and re-applies them with stack.redo() if its render
-  // fails — so it is not a commit-then-render site any more (-1). Nothing else
-  // changed. 1 declaration + 19 call sites = 20.
-  // MIGRATED by v3.14.0 T1 (20 -> 20), checked rather than assumed, because
-  // the total hides a swap: insertParagraphAtTop() is gone with the ZWSP
-  // paragraph skeleton (-1), and commitLinesAtTransient() — the commit of a
-  // transient paragraph, one commitInsertionAt() over a range it computes
-  // itself — is a genuinely new commit-then-render site that owns its
-  // rollback (+1). 1 declaration + 19 call sites = 20.
-  // MIGRATED by v3.14.0 T2 (20 -> 23). Two genuinely new commit-then-render
-  // sites, one of which rolls back two ops:
-  //   * splitBlockAtCaret() — Enter mid-paragraph / mid-heading commits the
-  //     pending typing over the unsplit block (D4) and then commitSplit(),
-  //     and renders once. A failed render rolls back BOTH, newest first: two
-  //     lines (+2).
-  //   * retryPendingStructure() — re-commits a structure whose render failed
-  //     (D7) over the range it records, so it owns that rollback (+1).
-  // 1 declaration + 22 call sites = 23.
-  // MIGRATED by v3.14.0 T3 (23 -> 25). ONE genuinely new
-  // commit-then-render site that rolls back two ops: commitEdgeStructure(),
-  // the shared tail of every Backspace / Delete join, the heading ->
-  // paragraph conversion and the empty-block removal — the pending typing of
-  // the block (D4) and the structure, rolled back newest first (+2).
-  // 1 declaration + 24 call sites = 25.
-  // MIGRATED by v3.14.0 T2+T3 fix round 1 (25 -> 23): splitBlockAtCaret()
-  // no longer owns a rollback — the Enter split commits through
-  // commitTypingThenStructure() (the old commitEdgeStructure(), renamed),
-  // which was already counted (-2). 1 declaration + 22 call sites = 23.
-  // MIGRATED by v3.15.0 T1 (23 -> 24). ONE genuinely new commit-then-render
-  // site: replaceParagraphWithItem() — a "/" menu item chosen in a real
-  // paragraph that holds nothing but the "/query" becomes that item through
-  // one commitRangeEdit() over the paragraph's own lines, and owns its
-  // rollback (+1). The menu's other insertion paths go through
-  // commitLinesAtTransient(), already counted. 1 declaration + 23 call sites = 24.
-  // MIGRATED by v3.15.0 B1 fix round 1 (24 -> 25), checked rather than
-  // assumed: replaceParagraphWithItem()'s site moved into
-  // replaceParagraphWithLines() (shared with the 圖片 replacement; 0), and
-  // insertTaskSiblingAfter() — 待辦清單 written tight under a bullet item —
-  // is a genuinely new commit-then-render site that owns its rollback (+1).
-  // (B1 fix round 2 renamed it insertListLineAfter(), which also writes R47's
-  // nested cross-type item; still one site.)
-  // 1 declaration + 24 call sites = 25.
-  // MIGRATED by v3.15.0 T3 (25 -> 27). ONE genuinely new commit-then-render
-  // site that rolls back two ops: commitShortcutAt() — a Markdown shortcut
-  // writes the literal and the conversion (commitShortcut(), D1) and renders
-  // once; a failed render rolls back both, op 2 first (R35): two lines (+2).
-  // 1 declaration + 26 call sites = 27.
-  // MIGRATED by v3.15.0 B2 fix round 1 (27 -> 28). ONE genuinely new
-  // commit-then-render site: insertJoinedAtTransient() — a "/" list item on a
-  // transient next to a list of its own family joins it tight (R58) through
-  // one commitTightInsert() and owns its rollback (+1). The shortcut's join
-  // goes through commitShortcutAt() and the real-paragraph one through
-  // replaceParagraphWithLines(), both already counted.
-  // 1 declaration + 27 call sites = 28.
-  // MIGRATED by v3.15.0 T10 (28 -> 29). No new commit-then-render site:
-  // retryPendingStructure() now writes a failed commit's typing and its
-  // structure as two ops again (M3), so its rollback undoes both, newest
-  // first (R32): one more line at an existing site (+1).
-  // 1 declaration + 28 call lines = 29.
-  // MIGRATED by v3.15.0 B5 fix round 1 (29 -> 30, R77). No new commit site:
-  // settleAfterFailedRender() rolls back, through the helper, the ops whose
-  // superseded render failed once the newer render failed too (+1).
-  // 1 declaration + 29 call lines = 30.
-  // MIGRATED by the v3.15.0 final fix wave (30 -> 31, R95). ONE genuinely new
-  // commit-then-render site: removeEmptiedParagraph() — a real paragraph left
-  // with no text and no image is removed by one commitRangeRemoval() and owns
-  // its rollback (+1). 1 declaration + 30 call lines = 31.
-  // MIGRATED by v3.17.0 T2 (31 -> 32, R30). ONE genuinely new
-  // commit-then-render site: commitCodeEditBody() — the in-place code edit
-  // commits the whole fenced block through one commitRangeEdit() and renders,
-  // and a failed render rolls that op back with the helper while the edit
-  // stays open on its text (R27 (3)) (+1). Its language pick
-  // (commitCodeEditWithLang()) goes through the same body, not a site of its
-  // own. 1 declaration + 31 call lines = 32.
-  // v3.17.0 T5 (R27): no new site, the count stays 32. That rollback line
-  // moved out of commitCodeEditBody() into commitFencedRangeAndRender(), the
-  // commit-and-render helper the in-place code edit and the diagram panel
-  // (commitDiagramPanelBody()) now share. The panel adds no line of its own.
-  // MIGRATED by v3.18.0 T4 (32 -> 33). ONE genuinely new commit-then-render
-  // site: commitTransientAsListPara() — a depth transient (a continuation
-  // paragraph) commits by one commitRangeEdit() over its item's list span and
-  // owns its rollback (+1). 1 declaration + 32 call lines = 33.
-  // MIGRATED by v3.27.0 (33 -> 34). ONE genuinely new commit-then-render
-  // site: findReplace() — 取代 / 全部取代 write every replaced block through
-  // one commitRangeEdit() over the lines from the first to the last and own
-  // its rollback (+1). 1 declaration + 33 call lines = 34.
-  // MIGRATED by v3.42.0 (34 -> 35). ONE genuinely new commit-then-render
-  // site: commitMdText() — what is typed in the Markdown pane is written by one
-  // commitSourceText() and owns its rollback (+1). 1 declaration + 34 = 35.
-  // MIGRATED by v3.43.0 (35 -> 36). ONE genuinely new commit-then-render
-  // site: landRowCommit() — every commit that writes blank rows goes through
-  // it and it owns their rollback (+1). 1 declaration + 35 = 36.
-  // MIGRATED (36 -> 35): resolveBurst() has one commit-then-render line for
-  // every kind of block, a list item's included; what it writes is planned in
-  // lib/editor/page/burst-write.js (-1). 1 declaration + 34 = 35.
-  assert.strictEqual(helperCalls, 35,
-    'the helper must be DECLARED once and used on all thirty-four ' +
-    'commit-then-render call lines; found ' + helperCalls + ' code lines mentioning it');
+  // undo() itself, redo()'s failure path, undoWaveSession(), and
+  // redoWaveSession()'s failure path.
+  assert.strictEqual(undoCalls, 4, 'stack.undo(lines) on four code lines; found ' + undoCalls);
+  const rollbacks = countInCode(src, 'docState.rollback(');
+  assert.strictEqual(rollbacks, 32, 'thirty-two lines take a failed write back; found ' + rollbacks);
 }
 
 // -- S4 Task 3: planBlockMove() / commitBlockMove() --------------------------
