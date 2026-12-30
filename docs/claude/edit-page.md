@@ -90,6 +90,15 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   (`listAsItStood(`, page/step-render.js). A list run held for a retry is every member's own run (`setPendingListRun(`): an item converted to another kind
   of list ends the run above it, and a retry that read one run deleted the items below from the file. Keys pressed while a move is out go through
   `typeAhead(`. `strike(` in held-random.js plays random actions that fail and types a word after each: the word is in the file behind the text the caret stood behind.
+- **A structure made while another is held** (a paste of several paragraphs, a run of list items) is not sent: `holdStructure(` puts its part with the others,
+  in one undo step. Two parts of one list run write it once, up to the last line either covers (`endNow(`). A paste goes where the page cannot split
+  (text held already, an empty line): its words go in with `<br>`; whole blocks are not pasted, and the error card says so.
+- **A caption is a paragraph beside its block** (`beside` in its editor, page/captions.js): held, it is written as a line above or below the block as that is
+  by then, so a cell of the same table can be typed in meanwhile.
+- **An editor of its own (code, a 文件資訊 field, a formula, a diagram) does not open over text that cannot be written yet**: `switchAwayFrom()` fails, and
+  `caretBack()` (press-keep.js) gives the caret back to the text it left, so the keys go on there.
+- `test/tools/held-cases.js` lists these, one case a line, with the file wanted: the checks `held cases:` (the draft, the file, Ctrl+Z, Ctrl+Y) and
+  `typed ahead:` (press something, type at once, slow or no renders). A new thing that opens on a press gets a line in `AHEAD`.
 - **A heading is one line**: `onOneLine(` (convert-md.js) writes a meant break as `<br>` and any other line end as a space, for a commit, a conversion, the
   `# ` shortcut and a paste.
 - **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the

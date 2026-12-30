@@ -156,6 +156,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `step-render.js` | What a gesture of several writes draws (`editRangeOf(`), and a list put back as it stood when its write could not be drawn (`listAsItStood(`) |
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
+| `block-keys.js` | The block keys: Ctrl+Shift+↑ / ↓, Ctrl+D, Ctrl+Alt+0 … 4. Presses queue; a paragraph not written yet is written first (`block-move.js`'s `writtenBlock()`) |
 | `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
 | `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |

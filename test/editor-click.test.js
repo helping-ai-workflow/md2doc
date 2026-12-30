@@ -19,6 +19,7 @@ const listRandom = require('./tools/list-random.js');
 const listWritten = require('./tools/list-written.js');
 const heldRandom = require('./tools/held-random.js');
 const renderRandom = require('./tools/render-random.js');
+const heldCases = require('./tools/held-cases.js');
 const assert = require('assert');
 const playwright = require('playwright');
 const shard = require('./tools/shard.js');
@@ -23785,6 +23786,73 @@ check('failed render: Ctrl+S with a change held above leaves the caret in its ow
   const got = await commitAndRead(page, boot);
   assert.ok(/\nOmega\.RS\n$/.test(got) && (got.match(/S/g) || []).length === 1, got);
 }, { md: '# D\n\none\n\nx.\n\ntwo\n\nOmega.\n' });
+
+// What is typed while nothing is drawn, and then something else done (test/tools/held-cases.js):
+// all of it is in the draft at once, and in the file once the server is back; Ctrl+Z to the end
+// is the document as it was, Ctrl+Y brings the file back.
+const heldHand = async (page) => {
+  let down = false; let ms = 0;
+  await page.route('**/api/render', async (r) => { if (ms) await wait(ms); return down ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue(); }); // the delay is what is tested
+  const d = {
+    page, quiet: () => quiet(page), down: async () => { down = true; }, up: async () => { down = false; ms = 0; }, slow: async (n) => { ms = n; },
+    click: async (text) => { await page.locator('.content .ed-wys-armed, .content .ed-wys-cell').filter({ hasText: text }).last().click(); await quiet(page); },
+    end: async (text) => { await d.click(text); await page.keyboard.press('End'); },
+    key: (k) => page.keyboard.press(k), type: (text) => page.keyboard.type(text),
+    paste: async (text, html) => { await clipboardEvent(page, 'paste', text, html); await quiet(page); },
+    plus: async (text) => { const b = await blockByText(page, text); await page.hover(b); await page.click(b + ' > .ed-insert'); await quiet(page); await page.keyboard.press('Escape'); await quiet(page); },
+  };
+  return d;
+};
+const typeInOnce = async (page, text, word) => { await focusSurface(page, text, text.length - 1); await page.keyboard.type(word); await page.keyboard.press('Control+s'); await quiet(page); };
+const everyStep = async (page, boot, key) => {
+  let last = null;
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press(key); await quiet(page);
+    const now = await saveAndRead(page, boot);
+    if (now === last) break;
+    last = now;
+  }
+  return last;
+};
+for (const c of heldCases.CASES) {
+  check('held cases: ' + c.name, DESKTOP, async (page, boot) => {
+    const d = await heldHand(page);
+    await c.steps(d); await quiet(page);
+    if (!c.moves) assert.strictEqual(await page.evaluate(() => window.__md2docDrafts.textNow()), c.want, 'the draft, nothing drawn yet');
+    await d.up();
+    if (!c.moves) { await d.click('Omega.'); }
+    await saveAndRead(page, boot);
+    assert.strictEqual(await saveAndRead(page, boot), c.want);
+    assert.strictEqual(await noticeText(page), null, 'written: nothing left to say');
+    assert.strictEqual(await everyStep(page, boot, 'Control+z'), c.md, 'Ctrl+Z to the end');
+    assert.strictEqual(await everyStep(page, boot, 'Control+y'), c.want, 'Ctrl+Y to the end');
+  }, { md: c.md, srv: { configDir: path.join(os.tmpdir(), 'md2doc-edclick-cfg-' + process.pid) } });
+}
+// A press on something else, and keys at once: while the server is slow they wait for what was
+// pressed and go in there; while it draws nothing they go on where the caret was.
+for (const [what, press, wanted, first] of heldCases.AHEAD) {
+  for (const ms of [100, 500].concat(/資訊 field|^code|in a line/.test(what) ? [1500] : [], [null])) {
+    check('typed ahead: ' + what + (ms === null ? ', nothing drawn' : ', renders of ' + ms + ' ms'), DESKTOP, async (page, boot) => {
+      const d = await heldHand(page);
+      await typeInOnce(page, 'Omega.', 'Q'); // the first render of a page is a whole one, the next is not
+      await d.end('Alpha.');
+      if (first) { await first(page); await quiet(page); }
+      await d.type('X');
+      if (ms === null) await d.down(); else await d.slow(ms);
+      await press(page);
+      await page.keyboard.type(heldCases.WORD, { delay: 50 }); // a quick typist: the keys come before, during and after the render
+      await quiet(page);
+      await d.up();
+      if (ms === null) await d.click('OmegaQ.');
+      await saveAndRead(page, boot);
+      const got = await saveAndRead(page, boot);
+      assert.strictEqual(got.split(heldCases.WORD).length, 2, 'every key once and together: ' + got);
+      if (ms === null && !/cell|footnote|paragraph|item|quote/.test(what)) assert.ok(got.includes('\nAlpha.X' + heldCases.WORD + '\n'), got);
+      else assert.ok(got.includes('\nAlpha.X\n') && wanted.test(got), got);
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: heldCases.AHEAD_DOC });
+  }
+}
 
 // A key, a menu item or a paste the server does not draw changes nothing: the caret stands
 // where it was, the next key is typed there and is in the file once the server is back.
