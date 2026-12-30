@@ -5,7 +5,7 @@
 // highlight via IntersectionObserver, breadcrumb tracking, the zoom-resize
 // scroll anchor's heading binary search — all read a `headingNodes` array
 // captured ONCE at initial page load (lib/md2doc.js's reader-runtime
-// <script>). Edit mode's rerenderAll() (lib/editor/client.js) replaces
+// <script>). Edit mode's rerenderAll() (lib/editor/page/render-request.js) replaces
 // .content's innerHTML wholesale on every commit, which detaches every node
 // headingNodes points at; the IntersectionObserver keeps watching those now
 // -permanently-invisible nodes, so TOC highlighting silently stops updating
