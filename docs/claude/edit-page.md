@@ -37,8 +37,9 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
 - **What a list edit may write beside other content** (`list-md.js`): an item under one that ends in an html block gets an empty line first
   (`openHtmlCol`); an empty numbered item right below a quote or a table gets U+200B; an empty to-do with a line of its own keeps
-  that line over a child item (`childBelow`); five spaces after a marker are one, and code. A closing tag nothing in the item opened is
-  left out of its range (`endsInStrayCloser(` in `task-items.js`), so typing keeps it and a structural edit is refused.
+  that line over a child item (`childBelow`); five spaces after a marker are one, and code. An item that ends in a closing tag nothing
+  in it opened has `closer` on its record (`endsInStrayCloser(` in `task-items.js`): the page does not show the tag, so typing writes the line
+  back as it is and ⠿ 刪除 on that item is refused.
   `test/tools/list-random.js` makes random lists with content before and after child items, edits them, and asks after each edit that what
   was not touched is there byte for byte. `editor-click` runs 32 fixed seeds (`random list edits`); run others with
   `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written.

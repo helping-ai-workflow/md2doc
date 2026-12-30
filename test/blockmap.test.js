@@ -766,16 +766,21 @@ assert.deepStrictEqual(
     ['<details>\r\n\r\n- one\r\n</details>\r\n', 'html1-1 li3-3 html4-4'],
     ['<details>\n\n- one\n</details>\ntext\n', 'html1-1 li3-3 html4-5'],
     // not the list's end, or the list's own element
-    ['- one\n</details>\n- two\n', 'li1-1 li3-3'], // the closing tag is no item's
-    ['- one\n\t</details>\n', 'li1-1'],
+    ['- one\n</details>\n- two\n', 'li1-2 li3-3'],
+    ['- one\n\t</details>\n', 'li1-2'],
     ['- <details><summary>s</summary>\n  t\n  </details>\n', 'li1-3'],
-    ['- one\n  <div>\n\n  - two\n  </div>\n', 'li1-3 li4-4'],
+    ['- one\n  <div>\n\n  - two\n  </div>\n', 'li1-3 li4-5'],
     ['- one </details>\n', 'li1-1'],
     ['- one\n  ' + F + '\n  </details>\n  ' + F + '\n', 'li1-4'],
     ['- one\n  </b>\n', 'li1-2'],
     ['> - one\n> </details>\n', 'blockquote1-2'],
     ['- use \x60<details>\x60\n- one\n</details>\n', 'li1-1 li2-2 html3-3'],
   ]) assert.strictEqual(shape(md), want, 'a closing tag below a list: ' + JSON.stringify(md));
+  const closers = (md) => buildBlockMap(md).blocks.filter((b) => b.closer).map((b) => b.startLine).join(' ');
+  for (const [md, want] of [['- one\n</details>\n- two\n', '1'], ['- one\n\t</details>\n', '1'], ['- one\n  <div>\n\n  - two\n  </div>\n', '4'],
+    ['- <details>\n  t\n  </details>\n', ''], ['- one </details>\n', ''], ['- one\n  ' + F + '\n  </details>\n  ' + F + '\n', ''], ['- one\n  </b>\n', '']]) {
+    assert.strictEqual(closers(md), want, 'an item that ends in a closing tag the page does not show: ' + JSON.stringify(md));
+  }
   console.log('a closing tag right below a list OK');
 }
 

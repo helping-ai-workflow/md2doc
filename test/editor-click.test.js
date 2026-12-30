@@ -22136,6 +22136,9 @@ const LIST_EDIT = {
   'enter before': async (page, w) => { await focusSurface(page, w, 0); await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.type('N'); },
   enter: async (page, w) => { await focusSurface(page, w, w.length); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.type('N'); },
   type: async (page, w) => { await focusSurfaceStarting(page, w, w.length); await page.keyboard.press('End'); await page.keyboard.type('N'); },
+  empty: async (page, w) => { await focusSurfaceStarting(page, w, 0); await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); },
+  indent: async (page, w) => { await focusSurfaceStarting(page, w, 0); await page.keyboard.press('Tab'); },
+  duplicate: async (page, w) => { await gutterMenu(page, await blockByText(page, w), '建立副本'); },
   delete: async (page, w) => { await gutterMenu(page, await blockByText(page, w), '刪除'); },
 };
 const ZW = '\u200b';
@@ -22155,6 +22158,9 @@ for (const [what, edit, at, from, to] of [
   ['an item that ends in `code`', 'enter', 'item c', '- item `c`', '- item `c`\n- N'],
   ['an item over a closing tag after a tab', 'type', 'bbb', '<details>\n\n- aaa\n- bbb\n\t</details>', '<details>\n\n- aaa\n- bbbN\n\t</details>'],
   ['an item over a closing tag in the middle of its list', 'type', 'bbb', '<details>\n\n- bbb\n</details>\n- ccc', '<details>\n\n- bbbN\n</details>\n- ccc'],
+  ['a to-do over a closing tag', 'empty', 'bbb', '<details>\n\n- [ ] bbb\n</details>\n- [ ] ccc', '<details>\n\n- [ ] ' + ZW + '\n</details>\n- [ ] ccc'],
+  ['an item over a closing tag after a tab', 'indent', 'bbb', '<details>\n\n- aaa\n- bbb\n\t</details>', null],
+  ['an item over a closing tag after a tab', 'duplicate', 'bbb', '<details>\n\n- aaa\n- bbb\n\t</details>', null],
   ['an item over a closing tag four columns in', 'delete', 'bbb', '<details>\n\n- aaa\n- bbb\n    </details>', null],
   ['an item over a closing tag in the middle of its list', 'delete', 'bbb', '<details>\n\n- bbb\n</details>\n- ccc', null],
 ]) {
