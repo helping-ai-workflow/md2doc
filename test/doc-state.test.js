@@ -23,6 +23,25 @@ const opened = () => ({
   assert.strictEqual(doc.stack.isDirty(), false);
 }
 
+// ── nothing outside can write it ──────────────────────────────────────────
+{
+  const doc = create(opened());
+  const { lines, blocks } = doc;
+  for (const name of ['lines', 'blocks', 'mtimeMs', 'stack', 'more']) {
+    assert.throws(() => { doc[name] = null; }, TypeError, name + ' has no setter');
+  }
+  assert.throws(() => { doc.stack.depth = 3; }, TypeError);
+  for (const name of ['push', 'undo', 'redo', 'discardTop', 'setRedoTail', 'markSaved']) {
+    assert.strictEqual(doc.stack[name], undefined, 'the stack handed out cannot ' + name);
+  }
+  // A commit function run on docState itself, and not inside commit(), is refused.
+  assert.throws(() => commitRangeEdit(doc, 3, 3, 'ONE'), TypeError);
+  doc.stack.redoTail().push({});
+  assert.deepStrictEqual(doc.stack.redoTail(), [], 'a copy');
+  assert.strictEqual(doc.lines, lines);
+  assert.strictEqual(doc.blocks, blocks);
+}
+
 // ── commit(): one write ───────────────────────────────────────────────────
 {
   const doc = create(opened());

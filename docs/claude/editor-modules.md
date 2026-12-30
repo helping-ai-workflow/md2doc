@@ -10,6 +10,7 @@ in a file of its own.**
 | Kind | Where | What it may touch |
 |---|---|---|
 | Pure core | `lib/editor/*.js` (`lineops.js`, `inline-md.js`, `find-md.js`, …) | its arguments; loads in node, has its own test |
+| The document | `lib/editor/doc-state.js` | owns the text, the block map, the undo steps and what is on disk; loads in node, has its own test (below) |
 | Feature file | `lib/editor/page/*.js` | the DOM, plus exactly what `create(page)` was handed |
 | `client.js` | `lib/editor/client.js` | the rest: the shared variables, and the wiring that hands them out |
 
@@ -20,16 +21,45 @@ neither needs a change for a new file.
 ## The shape of a feature file
 
 - A UMD header (`root.md2docPage<Name> = factory()`), like the pure modules. Nothing runs at load: no DOM read, no listener.
-- A comment that says what the feature is, then four checked parts: `State read:`, `State written:`, `Gives:` (names of
-  what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
+- A comment that says what the feature is, then the checked parts: `State read:`, `State written:`, `Document:` (what it uses
+  of `docState`, only when it does), `Gives:` (names of what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
 - `create(page)` runs once. Its body is the code as it stood in `client.js`, at the same indentation, so `git blame -C`
   and `git diff --color-moved` still follow it.
 - Its own state is `let` inside `create()`. Nobody else sees it, unless `create()` returns an accessor for it.
 
+## The document: `lib/editor/doc-state.js`
+
+`docState` (created once at the top of `client.js`, handed to a feature file by name) is the only place that holds the
+document. Everybody reads `docState.lines`, `.blocks`, `.mtimeMs` and `.stack`; nobody can set them. It is frozen, `.stack`
+answers questions (`depth`, `isDirty()`, `top()`, `since(mark)`, …) and has no `push` or `undo`, and a change is a named action:
+
+| Action | What it is |
+|---|---|
+| `commit(plan)` | one write. `plan(state)` is a commit function of the pure core (`commitRangeEdit`, …) and returns `{ lines, blocks, op }`; the answer comes back, the text is changed, the map waits for the render |
+| `commitBoth(plan, …)` | the open typing and the change that cuts it off, as two steps |
+| `moveBlocks(result)` / `putBlocksBack(result)` | the map moved with the write at once, for the paths that need it before the render |
+| `rollback(result)` / `rollbackNewest(…)` | that write taken back, because its render failed |
+| `undo()`, `redo()` / `undoFailed(…)`, `redoFailed(…)` | a step, and the step put back when its render failed |
+| `discardNewest()` / `putBack(…)` | an untouched insert taken away with no redo left, and put back |
+| `drawBlocks(map)` / `undrawBlocks(…)` | the map a render brought, and the one before it when it cannot be drawn |
+| `checkpoint()`, `returnTo(…)`, `settleBlocks(…)` | the waveform window: where it opened, back to there, the map settled from its own arithmetic |
+| `saved(…)` / `overwritesDisk(…)` | the disk holds the text of that receipt; the next save writes over a changed file |
+
+The comment on each action in the file is the contract; this table is the way in.
+
+- **A new kind of change is a new action**, with its section in `test/doc-state.test.js`, never a setter. `documentWrites(` in
+  `test/editor-modules.test.js` finds an assignment, an array of the document written in place and a second undo stack in
+  `client.js` and the feature files.
+- **`lines` is a new array after every write and the same one otherwise.** Code compares it by identity (`as-written.js`'s
+  cache, the waveform redo offer), so an action must not copy it for nothing, and nobody may write in one.
+- **While a plan runs, `docState` still reads as before the write.** A plan works on the `state` it is given.
+- **A draft is not a write.** `page/drafts.js` works out the text a commit would give from copies and reads `docState` only.
+- Nothing in the page reloads the file into `docState`: 載入新版本 reloads the page, and a restored draft is a `commit`.
+
 ## Shared state
 
-The shared variables (`lines`, `blocks`, `activeEditor`, …) are still declared in `client.js`. A feature file reaches one
-as `pageState.lines`: `pageState` (right after `let lines` in `client.js`) is an object of accessors, a getter for each
+The other shared variables (`activeEditor`, …) are declared in `client.js`. A feature file reaches one
+as `pageState.activeEditor`: `pageState` (right below `docState` in `client.js`) is an object of accessors, a getter for each
 variable a feature file reads and a setter only for one it writes. Every feature file is strict, so writing a variable
 that has no setter throws. Read `pageState.x` each time it is needed, as the closure did; do not copy it to a local across an
 `await` where the old code did not.
@@ -53,7 +83,7 @@ A constant cannot be handed over that way. One that a file needs and that is dec
 comment, to right above it (`DROPPED_GESTURE_MESSAGE` over `code-chips.js`), rather than moving `create()` down past other
 listeners.
 
-A source guard in `test/` that reads the moved code by its spelling now sees `pageState.lines` for `lines`. Change the pattern to
+A source guard in `test/` that reads the moved code by its spelling now sees `pageState.x` for `x`, and `docState.lines` for `lines`. Change the pattern to
 match both; one that expects no match (`[]`, `-1`) goes on passing without checking anything, so look for those by hand.
 
 ## Moving a feature

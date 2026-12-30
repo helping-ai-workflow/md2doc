@@ -119,4 +119,49 @@ for (const { name, src } of PAGE_PARTS) {
 assert.deepStrictEqual(getters.slice().sort(), [...usedState].sort(), 'pageState holds only what a page file reads');
 assert.deepStrictEqual(setters.slice().sort(), [...writtenState].sort(), 'pageState has a setter only where a page file writes');
 
+// ── the document changes only inside lib/editor/doc-state.js ──────────────
+// docState is frozen, so an assignment throws when its line runs; this finds it
+// before that, and finds what freezing cannot: an array of it written in place,
+// a second undo stack, a question the stack does not answer.
+const { create: createDocState } = require('../lib/editor/doc-state.js');
+const MUTATES = '(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\\(|length\\s*=(?!=)';
+const WRITES = '(?:=(?!=|>)|\\+\\+|--|(?:[-+*/%&|^]|\\*\\*|&&|\\|\\||\\?\\?|<<|>>>?)=)';
+function documentWrites(src) {
+  const code = src.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
+  const found = [];
+  const look = (re) => { for (const m of code.matchAll(re)) found.push(m[0].trim()); };
+  look(new RegExp('\\bdocState(?:\\.\\w+|\\[[^\\]\\n]*\\])+\\s*' + WRITES, 'g'));
+  look(new RegExp('(?:\\+\\+|--)\\s*docState\\b[^\\n]*', 'g'));
+  look(new RegExp('\\bdocState\\.(?:lines|blocks)(?:\\[[^\\]\\n]*\\])?\\.(?:' + MUTATES + ')', 'g'));
+  look(/\bnew [\w.]*UndoStack\b|\bObject\.assign\(docState\b/g);
+  // The same through a name given to one of its arrays, in the function that names it.
+  for (const m of code.matchAll(/^( *)(?:const|let) (\w+) = docState\.(?:lines|blocks);/gm)) {
+    const rest = code.slice(m.index + m[0].length);
+    const end = rest.search(new RegExp('^ {0,' + Math.max(m[1].length - 1, 0) + '}\\S', 'm'));
+    const scope = end === -1 ? rest : rest.slice(0, end);
+    for (const w of scope.matchAll(new RegExp('(?<![.\\w])' + m[2] + '(?:\\[[^\\]\\n]*\\])?(?:\\.(?:' + MUTATES + ')|(?<=\\])\\s*' + WRITES + ')', 'g'))) found.push(m[2] + ' is docState\'s own array: ' + w[0]);
+  }
+  const answers = Object.keys(createDocState({ lines: [], blocks: [], mtimeMs: 0 }).stack);
+  for (const m of code.matchAll(/\bdocState\.stack\.(\w+)/g)) if (!answers.includes(m[1])) found.push(m[0]);
+  return found;
+}
+{
+  // Each of these must be found, or the check below checks nothing.
+  for (const bad of ['docState.lines = x;', 'docState.blocks=x;', 'docState.mtimeMs += 1;', 'docState.lines[3] = "";', 'docState.lines.push("");',
+    'docState.blocks[0].startLine = 4;', 'docState.blocks[i].startLine++;', 'docState.lines.length = 0;', 'docState.stack.push(op);', 'docState.stack.undo(l);',
+    'const s = new ops.UndoStack();', '  const all = docState.lines;\n  all.splice(1, 1);', '  const all = docState.blocks;\n  if (x) {\n    all[2] = null;\n  }']) {
+    assert.notDeepStrictEqual(documentWrites(bad), [], 'the check must find: ' + bad);
+  }
+  for (const good of ['if (docState.lines === x) y();', 'const f = docState.lines.length === n;', '// docState.lines = x', 'x = docState.lines.slice(); x.push(1);',
+    'docState.commit((st) => commitEdit(st, 1, t));', 'const n = docState.blocks.map((b) => b.id).sort();', '  const all = docState.lines;\n  if (all[1] === "") b();\n}\nfunction g(all) {\n  all.push(1);\n}',
+    'if (docState.lines.length >= n || docState.stack.depth <= d) y();']) {
+    assert.deepStrictEqual(documentWrites(good), [], 'the check must let through: ' + good);
+  }
+  for (const { name, src } of [{ name: 'client.js', src: CLIENT_ONLY }].concat(PAGE_PARTS)) {
+    assert.deepStrictEqual(documentWrites(src), [], name + ' changes the document from outside. Give the change a name in lib/editor/doc-state.js, with its test');
+  }
+  assert.strictEqual(CLIENT_ONLY.split('md2docDocState').length - 1, 1, 'one document on the page');
+  assert.ok(PAGE_PARTS.every((p) => !p.src.includes('md2docDocState')), 'a feature file is handed it');
+}
+
 console.log('editor modules OK (' + PAGE_PARTS.length + ' files; client.js ' + (CLIENT_ONLY.split('\n').length - 1) + ' lines)');
