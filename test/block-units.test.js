@@ -116,6 +116,7 @@ const LIST = [p(), li(0), li(1), li(1), li(0), para(1), li(0), p()];
   ['a paragraph past a whole item, not into it', LIST, 0, 0, 1, [4, 0, 3]],
   ['and up past one', [li(0), li(1), para(2), p()], 3, 3, -1, [0, 0, 0]],
   ['a child past its parent\'s second paragraph', [li(0), li(1), para(1), li(0)], 1, 1, 1, [3, 1, 2]],
+  ['a child under its parent\'s code goes above the parent', [li(0), li(0), Object.assign(para(1), { held: true }), li(1)], 3, 3, -1, [1, 0, 1]],
   ['a selection moves as one', [p(), p(), p()], 0, 1, 1, [3, 0, 1]],
   ['past a whole <details>', [p(), h(D), p(), h('</details>'), p()], 0, 0, 1, [4, 0, 3]],
   ['up past a whole <details>', [p(), h(D), p(), h('</details>'), p()], 4, 4, -1, [1, 0, 1]],
