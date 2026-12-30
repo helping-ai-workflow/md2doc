@@ -1647,8 +1647,9 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
   // continuation. A bare `-` / `1.` starts the item with a blank line, so the
   // item ends at the blank before P and P leaves the list (marked: <li></li>
   // then <p>P</p>). The parent is written `- ` + U+200B instead; the item
-  // serializer takes it back off. Not needed when a child list comes first
-  // (`-\n  - c\n\n  P` stays inside).
+  // serializer takes it back off. The same when a child list comes first:
+  // `-\n  - c\n\n  P` stays inside, but the item has no head to be split
+  // from P by, and took no typing.
   {
     const br = () => el('br', {});
     const r = ser([liBlock({ id: '0' }, br()), paraBlock({ id: '1' }, 'P'), liBlock({ id: '2', indent: 1 }, 'two'),
@@ -1662,8 +1663,8 @@ function assertTaskChildNests(listName, pliChecked, expectedMd, label) {
     relex(o.md, '<ol><li><p>' + ZW + '</p><p>P</p><ol><li>two</li></ol></li></ol>', L + 'empty ordered parent');
     const c = ser([liBlock({ id: '0' }, br()), liBlock({ id: '1', indent: 1 }, 'c'), paraBlock({ id: '2' }, 'P')],
       undefined, L + 'empty parent, child first');
-    assert.strictEqual(c.md, '-\n  - c\n\n  P', L + 'empty parent with a child list first: unchanged');
-    relex(c.md, '<ul><li><ul><li>c</li></ul><p>P</p></li></ul>', L + 'empty parent, child first');
+    assert.strictEqual(c.md, '- \u200b\n  - c\n\n  P', L + 'empty parent, a child list and then P: it keeps a head, or it takes no typing');
+    relex(c.md, '<ul><li><p>' + ZW + '</p><ul><li>c</li></ul><p>P</p></li></ul>', L + 'empty parent, child first');
     // An empty TASK parent: `- [ ] \n\n  x` renders inside, but marked's item
     // then has no head token (its tokens start with the blank), so the next
     // load cannot split it (design §2.1: the head must start on the marker

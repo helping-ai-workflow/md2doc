@@ -22122,6 +22122,8 @@ for (const [what, list, keys, want] of [
   ['Enter, below a line of spaces', '- bb\n  \n  - kid\n', ['End', 'Enter'], '- bb\n\n- N\n  \n  - kid\n'],
   ['Enter in a to-do', '- [ ] bb\n\n  - kid\n', ['End', 'Enter'], '- [ ] bb\n\n- [ ] N\n\n  - kid\n'],
   ['emptied', '- bb\n\n  - kid\n', ['Control+a', 'Backspace'], '- N\n\n  - kid\n'],
+  ['emptied, code after it', '- bb\n  - kid\n\n  ' + F3 + '\n  x\n  ' + F3 + '\n', ['Control+a', 'Backspace'], '- N\n  - kid\n\n  ' + F3 + '\n  x\n  ' + F3 + '\n'],
+  ['emptied, a paragraph after it', '- bb\n  - kid\n\n  P\n', ['Control+a', 'Backspace'], '- N\n  - kid\n\n  P\n'],
 ]) {
   check('structure: a child below an empty line stays a child, ' + what, DESKTOP, async (page, boot) => {
     await onText(page, 'bb', 'end');
