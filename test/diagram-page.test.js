@@ -84,6 +84,19 @@ function pureChecks() {
   let from = 0;
   for (const c of [...cuts, 1000]) { assert.ok(c > from && c - from <= 400, 'a piece fits a page: ' + cuts); from = c; }
 
+  // A page holds a box: no cut under the last one, whatever its height is to the page's
+  // and whatever white space the drawing ends with.
+  for (let n = 10; n <= 24; n++) for (const margin of [0, 8, 60]) for (let pitch = 80; pitch < 120; pitch += 3) {
+    const rows = Array.from({ length: n }, (_, i) => box(8 + i * pitch, 8 + i * pitch + 54));
+    const h = 8 + (n - 1) * pitch + 54 + margin;
+    for (const last of [936, 960]) {
+      const got = cutsOf(rows, { x: 0, y: 0, w: 100, h }, 880, 932, last);
+      const at = n + ' boxes every ' + pitch + ', margin ' + margin + ', ' + last + ': ' + got;
+      [0, ...got].forEach((y, i, all) => assert.ok(rows.some((r) => r.y0 >= y && r.y1 <= (all[i + 1] || Infinity)), 'every page has a box: ' + at));
+      assert.ok(rows[n - 1].y1 - (got.length ? got[got.length - 1] : 0) <= (got.length ? last : 880), 'the last page holds the rest: ' + at);
+    }
+  }
+
   const wave = { width: 800, cycle: 40, whole: [], labels: [] };
   const inside = (folds, s) => folds.every((f) => f <= s.x0 + 1 || f >= s.x1 - 1);
   assert.deepStrictEqual(foldsOf(wave, 10), [0, 400, 800], 'even rows');
@@ -115,6 +128,20 @@ const BROKEN = [
   // The quote that is never closed, not the end of the file where Graphviz stops.
   ['Graphviz', 2, 'digraph {\n  a [label="x]\n  b -> c\n}'],
   ['WaveDrom', 3, '{ signal: [\n  { name: \'a\', wave: \'01\' }\n  { name: \'b\', wave: \'10\' }\n]}'],
+  // Other quotes further down: the text runs up to the next one, and Graphviz stops there.
+  ['Graphviz', 2, 'digraph {\n  a [label="q]\n  b [label="r"]\n  c [label="s"]\n  d -> a\n}'],
+  // A text over two lines is no such quote.
+  ['Graphviz', 4, 'digraph {\n  a [label="x\n  y"]\n  b - > c\n}'],
+  // Read to the end with something open: the line that opened it.
+  ['Mermaid', 4, 'flowchart LR\n  subgraph S\n  A --> B\n  subgraph T\n  C --> D'],
+  ['Mermaid', 2, 'flowchart LR\n  subgraph S\n  A --> B\n  subgraph T\n  C --> D\n  end'],
+  ['Mermaid', 2, 'sequenceDiagram\n  loop x\n  A->>B: hi\n  B->>A: yo'],
+  ['Mermaid', 2, 'classDiagram\n  class A {\n  +int x'],
+  ['Graphviz', 1, 'digraph {\n  a -> b'],
+  ['WaveDrom', 2, '{ signal: [\n  { name: \'a\', wave: \'01\''],
+  ['WaveDrom', null, ''],
+  // Its own end tag, any case, and what String.replace would expand.
+  ['WaveDrom', 1, '{name:"</script><img src=x onerror=window.__ran=1><!--<script>", wave:"01" $& $1 "\\</SCRIPT>" }'],
   // No line, and a source that would run if it were HTML.
   ['Mermaid', null, 'flowchrt LR\n A["<img src=x onerror=window.__ran=1></div><script>window.__ran=1</script>"]'],
 ];
@@ -181,6 +208,23 @@ async function boxChecks(browser, dir) {
       await page.close();
     }
   }
+  // The one it draws: a name that holds the end tag is shown as written.
+  const good = await browser.newPage();
+  const tags = ['x</script><img y', 'a<!--<script>b', 'c</SCRIPT >d'];
+  const tagMd = '# Tags\n\n' + tags.map((t) => fence('wavedrom', JSON.stringify({ signal: [{ name: t, wave: '01=.', data: [t] }] }))).join('') +
+    fence('wavedrom', '{ signal: [{ name: "e\\</script>f", wave: "01" }] }') + 'afterTAGS\n';
+  for (const editMode of [false, true]) {
+    const r = await renderMarkdown(tagMd, path.join(tmp, 'tags.md'), { editMode });
+    const file = path.join(dir, 'tags' + editMode + '.html');
+    fs.writeFileSync(file, r.html || r, 'utf8');
+    await good.goto('file://' + file, { waitUntil: 'load' });
+    await settle(1500);
+    const seen = await good.evaluate(() => ({ svgs: [...document.querySelectorAll('[id^="WaveDrom_Display_"], .wavedrom-diagram')].filter((h) => h.querySelector('svg'))
+      .map((h) => [...h.querySelectorAll('g[id^="wavelane"] text')].map((t) => t.textContent)), boxes: document.querySelectorAll('.diagram-error').length,
+    pics: document.querySelectorAll('main img').length, last: [...document.querySelectorAll('main p')].pop().textContent }));
+    assert.deepStrictEqual(seen, { svgs: [...tags.map((t) => [t, t]), ['e</script>f']], boxes: 0, pics: 0, last: 'afterTAGS' }, 'a waveform whose texts hold script tags, edit page ' + editMode);
+  }
+  await good.close();
   const pages = pdfWords(path.join(dir, 'broken.pdf'));
   BROKEN.forEach((b, i) => {
     const cap = find(pages, 'broken' + pad2(i + 1));
@@ -357,10 +401,10 @@ async function paperInPage(browser, file, what) {
   assert.strictEqual(crossed.rows.length, 0, what + ': not folded through an arrow');
   assert.ok(crossed.svg.w <= p.main.w + 1, what + ': shrunk to the paper as before');
   assert.strictEqual(host('clkD').rows.length, 0, what + ': a waveform that fits is left alone');
-  for (const i of p.imgs) {
-    assert.ok(i.h <= PAGE && i.h > 300, what + ': a picture is whole on one page: ' + i.h);
-    near(i.w / i.h, i.nw / i.nh, 0.01, what + ': in its own proportions');
-  }
+  for (const i of p.imgs) near(i.w / i.h, i.nw / i.nh, 0.01, what + ': a picture in its own proportions');
+  const [long, tall] = p.imgs;
+  near(long.h, 2600, 1, what + ': a picture that would shrink to under half keeps its size');
+  assert.ok(tall.h <= PAGE && tall.h > 800, what + ': one that need not is whole on one page: ' + tall.h);
   console.log('diagram-page: ' + what + ' laid out for paper, and put back — OK');
 }
 
@@ -423,6 +467,114 @@ function paperPdf(pdf) {
   console.log('diagram-page: the printed PDF: tall diagrams over pages, wide waveforms in rows — OK');
 }
 
+// ── 4. what the review of the first version found ──────────────────────────
+const CLASS = [['<|--', 'top'], ['--|>', 'low'], ['*--', 'top'], ['--*', 'low'], ['o--', 'top']];
+const NODES = Array.from({ length: 15 }, (_, i) => i + 10);
+const LONG = 'A very long label that says a lot of things';
+const HUGE = 'words ' + 'and more words '.repeat(16) + 'END';
+const LABELS = { signal: [{ name: 'clkL', wave: dots('p', 60) },
+  { name: 'busL', wave: dots('x3', 22) + dots('4', 6) + dots('5', 32), data: [LONG, 'mid', HUGE] },
+  { name: 'halfL', phase: 0.5, wave: '=....'.repeat(12), data: NODES.slice(0, 12).map((i) => 'VAL_' + i) }] };
+const REVIEW_MD = '# Review\n\n' +
+  NODES.map((n) => fence('mermaid', 'flowchart TD\n' + seq(n - 1, (i) => ' a' + i + '[w' + n + 'x' + i + '] --> a' + (i + 1) + '[w' + n + 'x' + (i + 1) + ']\n')) + '圖 ' + n + '：capt' + n + '\n\n').join('') +
+  CLASS.map(([op], k) => fence('mermaid', 'classDiagram\n' + seq(17, (i) => '  C' + k + 'n' + i + ' ' + op + ' C' + k + 'n' + (i + 1) + '\n'))).join('') +
+  fence('wavedrom', JSON.stringify(LABELS)) +
+  '<table><tr><th>A</th><th>B</th></tr><tr><td>left</td><td>\n\n' + fence('mermaid', 'flowchart TD\n' + seq(24, (i) => ' a' + i + '[tbl' + i + '] --> a' + (i + 1) + '[tbl' + (i + 1) + ']\n')) +
+  '</td></tr></table>\n\n## afterTABLE\n\nparaTABLE\n\n' +
+  '| P | Q |\n|---|---|\n| cellP | ![p](tall.png) |\n\n## afterCELL\n';
+
+async function reviewInPage(browser, file) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 794, height: 1123 });
+  await page.goto('file://' + file, { waitUntil: 'load' });
+  await settle(1500);
+  const shape = await page.evaluate(() => [...document.querySelectorAll('main > .mermaid, main .diagram-scroll')].filter((h) => h.querySelector('svg') && !h.closest('table')).map((h) => {
+    const svg = h.querySelector('svg');
+    const m = svg.getScreenCTM();
+    return { name: (/w\d+x|C\dn/.exec(h.textContent) || [''])[0], boxes: [...svg.querySelectorAll('g.node')].map((e) => e.getBoundingClientRect()).map((r) => ({ y0: (r.top - m.f) / m.d, y1: (r.bottom - m.f) / m.d })) };
+  }).filter((s) => s.name));
+  await page.emulateMediaType('print');
+  const cuts = await page.evaluate(() => {
+    window.dispatchEvent(new Event('beforeprint'));
+    return [...document.querySelectorAll('main .mermaid, main .diagram-scroll')].map((h) => ({ name: (/w\d+x|C\dn/.exec(h.textContent) || [''])[0],
+      at: [...h.querySelectorAll('.print-piece > svg')].slice(1).map((s) => s.viewBox.baseVal.y) }));
+  });
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.print-wave-row > svg')].map((s) => {
+    const v = s.querySelector('svg');
+    const m = v.getScreenCTM();
+    const lane = [...v.querySelectorAll('g[id^="wavelane_draw_"]')];
+    return { from: v.viewBox.baseVal.x / 40, to: (v.viewBox.baseVal.x + v.viewBox.baseVal.width) / 40,
+      texts: lane.map((g) => [...g.querySelectorAll('text')].map((t) => { const r = t.getBoundingClientRect(); return { t: t.textContent, x0: (r.left - m.e) / m.a / 40, x1: (r.right - m.e) / m.a / 40 }; })) };
+  }));
+  await page.close();
+  for (const n of NODES) {
+    const boxes = shape.filter((s) => s.name === 'w' + n + 'x')[0].boxes;
+    const { at } = cuts.filter((c) => c.name === 'w' + n + 'x')[0];
+    assert.strictEqual(boxes.length, n, 'guard: ' + n + ' boxes');
+    for (const y of at) assert.ok(boxes.some((b) => b.y0 > y), n + ' nodes: nothing is left under the cut at ' + y);
+  }
+  // A class diagram's triangle or diamond stands 18 units off its box, beyond the end of the line.
+  CLASS.forEach(([op, side], k) => {
+    const boxes = shape.filter((s) => s.name === 'C' + k + 'n')[0].boxes;
+    const { at } = cuts.filter((c) => c.name === 'C' + k + 'n')[0];
+    assert.ok(at.length >= 1, 'guard: ' + op + ' is cut');
+    for (const y of at) {
+      const gap = side === 'top' ? y - Math.max(...boxes.filter((b) => b.y1 <= y).map((b) => b.y1)) : Math.min(...boxes.filter((b) => b.y0 >= y).map((b) => b.y0)) - y;
+      assert.ok(gap > 16, op + ': the head at its ' + side + ' box is whole: ' + gap);
+    }
+  });
+  // Every label inside its own stretch of bus, and of the row.
+  assert.ok(rows.length >= 3, 'guard: the waveform is folded');
+  const stretch = { [LONG]: [1, 22], mid: [22, 28], [HUGE]: [28, 60] };
+  const seen = {};
+  rows.forEach((r, i) => {
+    r.texts[1].forEach((t) => {
+      const name = Object.keys(stretch).filter((k) => k === t.t || (t.t.endsWith('…') && k.startsWith(t.t.slice(0, -1))))[0];
+      assert.ok(name, 'a label of the author\'s: ' + t.t);
+      const [x0, x1] = stretch[name];
+      assert.ok(t.x0 >= Math.max(x0, r.from) && t.x1 <= Math.min(x1, r.to) + 0.15, 'row ' + i + ': 「' + t.t + '」 ' + t.x0 + '–' + t.x1 + ' stays in ' + [x0, x1] + ' of row ' + [r.from, r.to]);
+      (seen[name] = seen[name] || []).push(t.t);
+    });
+    r.texts[2].forEach((t, k, all) => { assert.ok(!k || t.x0 > all[k - 1].x1, 'row ' + i + ': values side by side'); });
+  });
+  assert.ok(seen[LONG].includes(LONG), 'a label is whole where it has room');
+  assert.ok(seen[HUGE].length === 1 && seen[HUGE][0].length > 20 && seen[HUGE][0].endsWith('…'), 'one that fits no row is shortened, once: ' + seen[HUGE]);
+  for (const v of LABELS.signal[2].data) assert.strictEqual(rows.flatMap((r) => r.texts[2]).filter((t) => t.t === v).length, 1, v + ' once');
+  console.log('diagram-page: no empty last page, whole class arrows, labels in their stretch — OK');
+}
+function reviewPdf(pdf) {
+  const pages = pdfWords(pdf);
+  for (const n of NODES) {
+    const [cap] = pages.flatMap((p, i) => p.filter((w) => w.t.endsWith('capt' + n)).map((w) => ({ ...w, page: i + 1 })));   // 「圖 N：」 may be in the same word
+    assert.ok(cap, 'PDF: caption ' + n);
+    const last = find(pages, 'w' + n + 'x' + (n - 1));
+    assert.strictEqual(last.length, 1, 'PDF: the last box of ' + n + ' once');
+    assert.ok(last[0].page === cap.page && last[0].y1 < cap.y0, 'PDF: ' + n + ' nodes: the last box is over the caption, on its page');
+  }
+  const cells = Array.from({ length: 25 }, (_, i) => find(pages, 'tbl' + i));
+  assert.ok(cells.every((c) => c.length === 1 && c[0].page === cells[0][0].page), 'PDF: a tall diagram in a table is whole, on one page');
+  const [head] = find(pages, 'afterTABLE');
+  const low = cells[24][0];
+  assert.ok(head.page > low.page || head.y0 > low.y1, 'PDF: what follows the table is below it');
+  const [p] = find(pages, 'cellP');
+  const [next] = find(pages, 'afterCELL');
+  assert.ok(next.page === p.page + 1 || (next.page === p.page && next.y0 - p.y0 > 400), 'PDF: a tall picture in a table keeps its place: ' + JSON.stringify([p, next]));
+  console.log('diagram-page: the review\'s documents, printed — OK');
+}
+// The script is for pages that print a drawing or a picture, not for the svg of a
+// heading's button or a callout's icon.
+async function weightChecks() {
+  const has = async (md) => { const r = await renderMarkdown(md, path.join(tmp, 'x.md'), {}); return /<script data-md2doc-diagram-page/.test(r.html || r); };
+  for (const md of ['# T\n\n## S\n\ntext\n', '# T\n\n> [!NOTE]\n> n\n\n> [!WARNING]\n> w\n', '# T\n\n`<img src=x>` and\n\n```html\n<svg><img class="mermaid"></svg>\n```\n']) {
+    assert.strictEqual(await has(md), false, 'no print script for ' + JSON.stringify(md));
+  }
+  const small = { mermaid: 'flowchart LR\n A-->B', dot: 'digraph { a -> b }', wavedrom: '{ signal: [{ name: "a", wave: "01" }] }' };
+  for (const md of [...Object.keys(small).map((k) => fence(k, small[k])), '![p](tall.png)\n', '<svg width="9" height="9"><rect width="9" height="9"/></svg>\n']) {
+    assert.strictEqual(await has('# T\n\n' + md), true, 'the print script for ' + JSON.stringify(md));
+  }
+  console.log('diagram-page: only a page with a drawing carries the print script — OK');
+}
+
 (async () => {
   pureChecks();
   fs.writeFileSync(path.join(tmp, 'box.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="2600" viewBox="0 0 300 2600">' +
@@ -432,15 +584,19 @@ function paperPdf(pdf) {
   fs.mkdirSync(outDir);
   fs.writeFileSync(path.join(tmp, 'broken.md'), BROKEN_MD, 'utf8');
   fs.writeFileSync(path.join(tmp, 'paper.md'), PAPER_MD, 'utf8');
+  fs.writeFileSync(path.join(tmp, 'review.md'), REVIEW_MD, 'utf8');
+  await weightChecks();
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] });
   try {
-    await Promise.all(['broken', 'paper'].map((n) => runCli([path.join(tmp, n + '.md'), '--html', '--pdf', '--out', outDir])));
+    await Promise.all(['broken', 'paper', 'review'].map((n) => runCli([path.join(tmp, n + '.md'), '--html', '--pdf', '--out', outDir])));
     await boxChecks(browser, outDir);
     await paperInPage(browser, path.join(outDir, 'paper.html'), 'reader');
     const edit = path.join(outDir, 'paper-edit.html');
     fs.writeFileSync(edit, (await renderMarkdown(PAPER_MD, path.join(tmp, 'paper.md'), { editMode: true })).html, 'utf8');
     await paperInPage(browser, edit, 'edit page');
     paperPdf(path.join(outDir, 'paper.pdf'));
+    await reviewInPage(browser, path.join(outDir, 'review.html'));
+    reviewPdf(path.join(outDir, 'review.pdf'));
   } finally {
     await browser.close();
     if (!process.env.MD2DOC_KEEP) fs.rmSync(tmp, { recursive: true, force: true }); else console.log(tmp);
