@@ -40,10 +40,21 @@ the top of `client.js` and that `create()` that runs at load must not call what 
 
 What a feature gives comes back by name (`const { drawCaptionSlots } = window.md2docPageCaptions.create({ … })`), so the callers
 in `client.js` do not change. When a caller reads one of the feature's own variables, `create()`'s result is kept in a
-const and the caller reads it there through a getter (`imageTools.imgTbBlock`), never a copy.
+const and the caller reads it there through a getter (`imageTools.imgTbBlock`), never a copy. A setter beside it exists only
+where a caller writes the variable (`banners.activeBannerIsRefusal = true`).
 
 A feature file never reads another one's global. What one needs from another goes through `client.js`: created first,
-handed to the second.
+handed to the second. When each needs the other, or the giver has to be created lower down (its listeners keep their
+place), the giver's `create()` result is kept in a const and the name is a declared function right below it:
+`function isImageBlock(blockEl) { return imageTools.isImageBlock(blockEl); }`. It is hoisted, so a file created above can be
+handed it. It passes every parameter on, the optional ones too, and must not be called before the const exists.
+
+A constant cannot be handed over that way. One that a file needs and that is declared below its `create()` is moved up, with its
+comment, to right above it (`DROPPED_GESTURE_MESSAGE` over `code-chips.js`), rather than moving `create()` down past other
+listeners.
+
+A source guard in `test/` that reads the moved code by its spelling now sees `pageState.lines` for `lines`. Change the pattern to
+match both; one that expects no match (`[]`, `-1`) goes on passing without checking anything, so look for those by hand.
 
 ## Moving a feature
 
@@ -86,5 +97,21 @@ handed to the second.
 | `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
 | `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
 | `update-banner.js` | 「有新版本」 and 「更新到 X.Y.Z」 on the Windows zip; its pure core is `lib/editor/update-notice.js` |
+| `capture-mode.js` | Screenshot mode on the edit page: the reader's mode, the page not editable meanwhile, the scroll position and the caret back after Esc |
+| `link-card.js` | The card under a link the caret rests in: its address, 開啟, 編輯, 移除 |
+| `image-insert.js` | A picture, a draw.io or a Visio file put into the page: the file dialog, the upload, files dropped from outside |
+| `text-drag.js` | Selected text dragged to another place in the page |
+| `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
+| `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
+| `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
+| `math-edit.js` | Formulas edited in place: a `$$` block, and the field over a formula inside a line |
+| `find-bar.js` | 尋找與取代: the bar, its marks on the page, the replacing; the pure core is `lib/editor/find-md.js` |
+| `shortcut-sheet.js` | The keyboard shortcut sheet, and the page-wide chords (Ctrl+F / Ctrl+H, Ctrl+Alt+M, 「?」) |
+| `heading-tools.js` | 重新編號標題 in a heading's ⠿ menu, and the 複製此節 button beside a heading; the pure cores are `lib/editor/renumber.js` and `lib/section-copy.js` |
+| `outline.js` | The sidebar's outline: a row scrolls to its heading without taking the caret, and the list follows each render |
+| `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
+| `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
+| `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
+| `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
 | `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
 | `drafts.js` | Unsaved work kept against a crash ([drafts.md](drafts.md)); draws nothing yet |
