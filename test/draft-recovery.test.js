@@ -729,6 +729,21 @@ for (const [what, before, after] of [
     }));
   }
 }
+// Blocks left while the server draws nothing: all of them are in the draft (page/held-writes.js).
+check('the draft is the save: blocks whose write could not be drawn', random(0, 'Alpha\n\n- one\n- two\n\n| h |\n|---|\n| cell |\n\nEnd\n', async (page, t) => {
+  await page.route('**/api/render', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+  for (const text of ['two', 'Alpha', 'cell', 'one', 'End']) {
+    await page.locator('.ed-wys-armed, .ed-wys-cell').filter({ hasText: text }).last().click();
+    await quiet(page);
+    await page.keyboard.press('End');
+    await page.keyboard.type('7');
+  }
+  const want = 'Alpha7\n\n- one7\n- two7\n\n| h |\n|---|\n| cell7 |\n\nEnd7\n';
+  assert.strictEqual(await textNow(page), want);
+  await page.unroute('**/api/render');
+  await sameAsSaved(page, t, 'held');
+  assert.strictEqual(read(t), want);
+}));
 // Lines of a list that no item owns, and an emptied paragraph between two lists.
 for (const [what, md, text, keys] of [
   ['an item of a list with a definition no item owns', '- a\n  - b\n\n  [d]: http://x.y/d\n\n- c\n\nSee [d].\n', 'c', ['End', 'x']],
