@@ -168,6 +168,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `toolbar-menu.js` | The panels that open under a toolbar button: 標題 1 to 6, and ⋯ 更多 with the buttons that did not fit; the keyboard cursor in a panel, and closing it (匯出's panel is `export-menu.js`) |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `code-edit-session.js` | The in-place edit of a fenced code block: opening it at the click, its keys, its own undo history and colours, its commit, cancel and re-anchor |
+| `reenter-hold.js` | Ctrl+S or a language pick in an open code edit or raw box: commit, open it again at the same caret, and the keys typed meanwhile held and replayed; a new paragraph's gesture claiming those keys; the ``` shortcut's held keys |
 | `quote-body.js` | A quote or a callout edited in place: which ones can be, how its lines are read and written with the `>` column, the code inside it, its task boxes. The line rules are pure (`test/quote-body.test.js`) |
 | `quote-keys.js` | The keys in a quote: its paragraphs, its list items, the quotes nested in it, `> ` typed to nest one, and the quote turned back into paragraphs |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
