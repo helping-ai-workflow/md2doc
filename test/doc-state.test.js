@@ -239,4 +239,23 @@ const opened = () => ({
   assert.strictEqual(doc.stack.top(), r.op);
 }
 
+// ── saved() / overwritesDisk(): the file ──────────────────────────────────
+{
+  const doc = create(opened());
+  doc.commit((st) => commitRangeEdit(st, 3, 3, 'ONE'));
+  const token = doc.stack.saveToken();
+  doc.commit((st) => commitRangeEdit(st, 5, 5, 'TWO'));   // typed while the save was out
+  const lines = doc.lines;
+  doc.saved(token, 200);
+  assert.strictEqual(doc.mtimeMs, 200);
+  assert.strictEqual(doc.stack.isDirty(), true, 'the file holds what was sent, not what is here now');
+  assert.strictEqual(doc.lines, lines);
+  doc.undo();
+  assert.strictEqual(doc.stack.isDirty(), false);
+
+  doc.overwritesDisk(300);
+  assert.strictEqual(doc.mtimeMs, 300);
+  assert.strictEqual(doc.stack.isDirty(), false, 'only the time the next save is based on');
+}
+
 console.log('doc-state OK');

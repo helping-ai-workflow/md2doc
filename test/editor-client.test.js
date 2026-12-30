@@ -852,7 +852,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   assert.ok(save.length > 0, 'save() must exist');
   const tokenAt = save.indexOf('const token = docState.stack.saveToken();');
   const fetchAt = save.indexOf("fetch('/api/save'");
-  const markAt = save.indexOf('docState.stack.markSaved(token);');
+  const markAt = save.indexOf('docState.saved(token, j.mtimeMs);');
   assert.notStrictEqual(tokenAt, -1, 'save() must take a receipt for the bytes it sends');
   assert.notStrictEqual(fetchAt, -1, 'save() must still post');
   assert.notStrictEqual(markAt, -1, 'and mark the receipt, not the moment');
@@ -860,7 +860,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
     'the receipt must be taken BEFORE the request leaves — taking it after the ' +
     'await is the defect: a Ctrl+Z inside the round trip then gets marked as saved');
   assert.ok(fetchAt < markAt, 'and marked after the reply lands');
-  assert.ok(!/stack\.markSaved\(\)/.test(save),
+  assert.ok(!/stack\.markSaved\(|docState\.saved\((?!token\b)/.test(save),
     'save() must never mark "wherever the stack happens to be now"');
 
   // fix 4: and NO supersede guard. `save()` briefly dropped a reply when a newer
