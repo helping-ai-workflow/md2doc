@@ -156,4 +156,22 @@ const opened = () => ({
   }
 }
 
+// ── moveBlocks() / putBlocksBack(): the block map ahead of a render ───────
+{
+  const doc = create(opened());
+  const was = doc.blocks;
+  const r = doc.commit((st) => commitRangeEdit(st, 3, 3, 'ONE\nmore'));
+  doc.moveBlocks(r);
+  assert.strictEqual(doc.blocks, r.blocks);
+  assert.deepStrictEqual(doc.blocks.map((b) => b.startLine), [1, 3, 6]);
+  doc.putBlocksBack(r);
+  assert.strictEqual(doc.blocks, was);
+  // a write that changed nothing leaves the very map that was there
+  const same = doc.commitBoth(null, (st) => commitRangeEdit(st, 1, 1, '# T')).result;
+  doc.moveBlocks(same);
+  assert.strictEqual(doc.blocks, was);
+  assert.throws(() => doc.moveBlocks({ blocks: [] }), /not a write of this document/);
+  assert.strictEqual(doc.blocks, was);
+}
+
 console.log('doc-state OK');
