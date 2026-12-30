@@ -330,6 +330,18 @@ eq(
   const html = '<div data-md2doc-source="' + encodeURIComponent(md) + '"><p>Alpha <strong>one</strong>.</p></div>';
   eq(JSON.stringify(pm.pickPayload({ 'text/html': html, 'text/plain': md }, false)), JSON.stringify({ kind: 'markdown', value: md }), 'v3187 F1: the source lines are pasted');
   eq(pm.pickPayload({ 'text/html': html, 'text/plain': md }, true).kind, 'text', 'v3187 F1: Ctrl+Shift+V still pastes the plain flavour');
+  const say = (src, key) => pm.pickPayload({ 'text/html': '<div data-md2doc-key="k1" data-md2doc-source="' + encodeURIComponent(src) + '"><p>shown</p></div>' }, false, [], key).value;
+  const evil = 'x <img src=x onerror=alert(1)>';
+  eq(say(evil, 'k1'), evil, 'this page\'s own copy is taken as it is');
+  for (const src of [evil, '$`a$ <img src=x onerror=alert(1)> `b', '[a](javascript:alert(1))', '[a](java&#115;cript:alert(1))', '[a][r]\n\n[r]: javascript:alert(1)']) {
+    eq(say(src, 'k2'), 'shown', 'nobody vouches for it: ' + src);
+    eq(say(src), 'shown', 'nor without a key: ' + src);
+  }
+  eq(say('# T\n\n[^1] ![p](a.png)', 'k2'), '# T\n\n[^1] ![p](a.png)', 'another tab\'s ordinary blocks stay as they were written');
+  eq(pm.isOnePicture('![<img src=x onerror=alert(1)>]', ['x']), false, 'a reference nothing defines');
+  eq(pm.isOnePicture('![`](a "` <img src=x onerror=alert(1)> ")'), false, 'what marked does not read as one picture');
+  eq(pm.pictureAnew('![a](javascript:alert(1))'), null, 'a picture that is no picture');
+  eq(pm.pictureAnew('![a<b](<my p.png> "t")').md, '![a\\<b](<my p.png> "t")', 'a picture written anew');
   eq(pm.pickPayload({ 'text/html': '<div data-md2doc-source="%E0%A4%A"><p><b>x</b></p></div>' }, false).value, '**x**', 'v3187 F1: a broken source falls back to the HTML');
 }
 
