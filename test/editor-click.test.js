@@ -20,6 +20,7 @@ const listWritten = require('./tools/list-written.js');
 const heldRandom = require('./tools/held-random.js');
 const renderRandom = require('./tools/render-random.js');
 const heldCases = require('./tools/held-cases.js');
+const heldOrder = require('./tools/held-order.js');
 const assert = require('assert');
 const playwright = require('playwright');
 const shard = require('./tools/shard.js');
@@ -14503,6 +14504,8 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
   assert.deepStrictEqual(lang, ['solid', '2px']);
 }, { md: CODE_MD });
 
+const CHECK_LIMIT_MS = 180000; // far over the slowest check
+const HUNG = 'the check did not end in time: the page hangs, or waits for something that never comes';
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];
@@ -14521,7 +14524,7 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
   }
   let failed = 0; let ran = 0;
   for (const engine of engines) {
-    const browser = await playwright[engine].launch();
+    let browser = await playwright[engine].launch();
     try {
       for (const { c } of shard.selected(checks, engine, only)) {
         ran++;
@@ -14529,6 +14532,7 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
         const context = await browser.newContext(Object.assign({ viewport: c.viewport }, c.opts.ctx));
         const page = await context.newPage();
         const errs = [];
+        let hung = false;
         page.on('pageerror', (e) => errs.push(String(e)));
         trackRenders(page);
         try {
@@ -14538,14 +14542,20 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
           await page.goto(boot.url, { waitUntil: 'load' });
           await page.waitForSelector('.ed-toolbar');
           await quiet(page);
-          await c.fn(page, boot);
+          let timer; // a page that hangs is a failure of this check, not the end of the run
+          const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(HUNG)), c.opts.limit || CHECK_LIMIT_MS); });
+          try { await Promise.race([c.fn(page, boot), late]); } finally { clearTimeout(timer); }
           assert.deepStrictEqual(errs, [], 'page errors');
           console.log('ok   [' + engine + '] ' + c.name);
         } catch (e) {
           failed++;
           console.log('FAIL [' + engine + '] ' + c.name + '\n     ' + (e && e.message));
+          hung = !!e && e.message === HUNG;
         } finally {
-          await context.close();
+          if (hung) { // its page may answer nothing any more, not even a close
+            await Promise.race([browser.close().catch(() => {}), wait(5000)]);
+            browser = await playwright[engine].launch();
+          } else await context.close();
           await boot.srv.close();
         }
       }
@@ -23950,6 +23960,36 @@ for (const [what, text, how, wanted] of heldCases.DONE) {
       assert.strictEqual(await noticeText(page), null);
     }, { md: heldCases.DONE_DOC });
   }
+}
+
+// Anything at all typed and pressed behind an action, in the order it was done.
+for (const c of heldOrder.ORDER) {
+  for (const ms of [0, 10, 100, 500].concat(c.down ? [-1] : [])) {
+    check('held order: ' + c.steps.join(' ') + (ms === -1 ? ', nothing drawn' : ', renders of ' + ms + ' ms'), DESKTOP, async (page, boot) => {
+      const d = await heldHand(page);
+      await heldOrder.play(page, d.quiet, async (n) => { if (n === -1) await d.down(); else { await d.up(); await d.slow(n); } }, c, ms);
+      assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), ms === -1 ? c.down : c.slow);
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 30000 });
+  }
+}
+
+for (let seed = 1; seed <= 16; seed++) {
+  check('held order: random steps without a pause and one at a time, one file, seed ' + seed, DESKTOP, async (page, boot) => {
+    const plain = await page.context().newPage();
+    const other = await bootEditor(heldOrder.DOC);
+    try {
+      await heldOrder.guard(plain);
+      await plain.goto(other.url, { waitUntil: 'load' });
+      await plain.waitForSelector('.ed-toolbar'); await settle(plain);
+      const hand = async (p, file) => Object.assign(await heldHand(p), { disk: () => fs.readFileSync(file, 'utf8') });
+      await heldRandom.mix(await hand(page, boot.mdPath), await hand(plain, other.mdPath), seed);
+    } finally { await plain.close(); await other.srv.close(); }
+  }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 60000 });
+  check('held order: random steps, every word typed is in the file once, seed ' + seed, DESKTOP, async (page, boot) => {
+    const d = await heldHand(page);
+    await heldRandom.keep(Object.assign(d, { disk: () => fs.readFileSync(boot.mdPath, 'utf8'), fail: (on) => (on ? d.down() : d.up()) }), seed);
+  }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 60000 });
 }
 
 // A key, a menu item or a paste the server does not draw changes nothing: the caret stands

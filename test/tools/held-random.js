@@ -11,11 +11,12 @@
 // Every word typed has to be in the file at the end, once, behind the text the caret
 // stood behind, and so has all the text nothing was done to.
 //
-// wander(): see there.
+// wander(), mix(), keep(): see there.
 //   test/editor-click.test.js runs the seeds of the suite;
 //   node test/tools/held-random.js [first seed] [how many] [engine] runs others.
 const assert = require('assert');
 const { random } = require('./list-random.js');
+const order = require('./held-order.js');
 
 const DOC = '# Head\n\nAlpha _one_.\n\nBeta two.\n\n- aaa\n- bbb _it_\n  - kkk\n- ccc\n\n> Quote\n\n| h |\n|---|\n| cell |\n\nUnder\n=====\n\nEnd.\n\n*   star\n*   star2\n\n1) num\n3) num3\n\n>said __q__\n>lazy *z*\n\nh1|h2\n:-|--:\nc1|c2   \n\n```js\nlet x;\n```\n\n1. item\n\n   ~~~\n   inner\n   ~~~\n\n> said\n>\n> ```\n> told\n> ```\n';
 // [the block, by its text at the start; can it be emptied and left so; is it only ever
@@ -253,13 +254,69 @@ async function wander(drive, seed) {
   if (draft !== null) assert.strictEqual(draft, file, at + 'the draft was not the file');
 }
 
-module.exports = { compare, strike, wander, DOC, STRIKE_DOC, WANDER_DOC };
+// ── mix() ──────────────────────────────────────────────────────────────────
+// Everything a hand can do behind an action, in any order and without a pause (held-order.js has
+// the steps), renders of 0 to 500 ms; and the same by a hand that waits after every step. One file.
+const START = ['{bar quote}', '{bar list}', '{bar check}', '<Control+Alt+2>', '<Control+d>', '<Control+Shift+ArrowUp>', '<Control+Shift+ArrowDown>', '{field title}', '{cap table}', '{cap fig}', '{math}', '{code}'];
+const THEN = ['w', 'w', 'w', 'w', '<Enter>', '<Backspace>', '<Delete>', '<ArrowLeft>', '<ArrowRight>', '<ArrowUp>', '<ArrowDown>', '<Home>', '<End>', '<Tab>', '<Shift+Tab>', '<Shift+Enter>',
+  '<Control+b>', '<Control+Backspace>', '<Control+s>', '<Control+d>', '<Control+Shift+ArrowUp>', '<Control+Alt+3>',
+  '{paste two}', '{paste list}', '{paste marked}', '{paste word}', '{at Gamma.}', '{field auth}', '{cap table}', '{bar quote}', '{bar save}'];
+// In a field some of them are the browser's own, or leave it with the caret nowhere, where the
+// careful hand's next word is lost and the fast one's is not: nothing to compare.
+const BOX = /^\{(?:cap|math|code)/, FIELD = /^\{(?:cap|math|code|field)/;
+const NOT_IN_FIELD = ['<Shift+Enter>', '<Control+Shift+ArrowUp>', '{bar quote}', '{bar save}'], NOT_IN_BOX = NOT_IN_FIELD.concat('<Tab>', '<Shift+Tab>', '<Control+s>');
+function steps(r, start, then, n) {
+  const out = [start];
+  let place = start;
+  for (let i = 0; i < n; i++) {
+    const t = r.pick(then);
+    if ((BOX.test(place) ? NOT_IN_BOX : FIELD.test(place) ? NOT_IN_FIELD : []).includes(t)) continue;
+    if (t === '<Enter>' && (place === '{field auth}' || (place === '{field title}' && out.includes(t)))) continue; // past the last one
+    if (t === '<Enter>' && place.startsWith('{cap') && !out.slice(out.lastIndexOf(place)).some((x) => /^(?:w\d|\{paste)/.test(x))) continue; // of an empty caption
+    if (t === '{at Gamma.}' || FIELD.test(t)) place = t;
+    out.push(t === 'w' ? 'w' + i + 'v' : t);
+  }
+  return out;
+}
+function mixes(seed) {
+  const r = random(seed);
+  const list = steps(r, r.pick(START), THEN, 3 + r.int(6));
+  // Taken back at once: only right behind the action, and one letter: a word drawn between two of its letters is two steps.
+  if (!FIELD.test(list[0]) && r.chance(0.15)) list.splice(1, 0, 'g', r.pick(['<Control+z>', '<Escape>']));
+  return { at: r.pick(['Beta.', 'Beta.', 'bbb', 'aaa']), steps: list, ms: r.pick([0, 10, 100, 300, 500]) };
+}
+async function mix(fast, careful, seed) {
+  const c = mixes(seed);
+  const go = async (drive, wait) => { await order.play(drive.page, drive.quiet, drive.slow, c, wait ? 0 : c.ms, wait); return { file: drive.disk(), notice: await noticeOf(drive.page) }; };
+  const [a, b] = await Promise.all([go(fast, false), go(careful, true)]);
+  if (a.file !== b.file) assert.fail('seed ' + seed + ': ' + c.at + ' ' + c.steps.join(' ') + ', ' + c.ms + ' ms (' + a.notice + ' / ' + b.notice + ')\n' + changed(a.file) + '\n' + changed(b.file));
+}
+// The lines that are not as they were.
+const changed = (file) => { const was = order.DOC.split('\n'); return JSON.stringify(file.split('\n').filter((l) => l && !was.includes(l))) + ' gone: ' + JSON.stringify(was.filter((l) => !file.split('\n').includes(l))); };
+
+// ── keep() ─────────────────────────────────────────────────────────────────
+// The same without a key that deletes or takes back, and with renders that fail until the end as
+// well: every word that was typed is in the file, whole, once.
+const KEEP = ['w', 'w', 'w', 'w', '<Enter>', '<ArrowRight>', '<Home>', '<End>', '<Shift+Tab>', '<Shift+Enter>', '<Control+b>', '<Control+s>',
+  '<Control+Shift+ArrowUp>', '<Control+Shift+ArrowDown>', '<Control+Alt+3>', '{paste marked}', '{at Gamma.}', '{field auth}', '{cap table}', '{cap fig}', '{bar quote}', '{bar save}'];
+async function keep(hand, seed) {
+  const r = random(seed);
+  const start = r.pick(START.filter((s) => s !== '<Control+d>'));
+  const c = { at: r.pick(['Beta.', 'bbb']), steps: steps(r, start, KEEP, 4 + r.int(6)), ms: r.pick([-1, -1, 0, 10, 100, 500]) };
+  await order.play(hand.page, hand.quiet, async (ms) => { await hand.fail(ms === -1); await hand.slow(Math.max(0, ms)); }, c, c.ms);
+  const file = hand.disk();
+  const not = c.steps.filter((s) => /^w\d+v$/.test(s) && file.replace(/\*\*/g, '').split(s).length !== 2);
+  if (not.length) assert.fail('seed ' + seed + ': ' + c.at + ' ' + c.steps.join(' ') + ', ' + c.ms + ' ms: ' + not.join(' ') + ' (' + await noticeOf(hand.page) + ')\n' + changed(file));
+}
+
+module.exports = { compare, strike, wander, mix, keep, DOC, STRIKE_DOC, WANDER_DOC };
 
 if (require.main === module) {
   const { open, closeAll } = require('./journeys/lib.js');
   const [first, count, engine] = [Number(process.argv[2]) || 1, Number(process.argv[3]) || 40, process.argv[4] || 'chromium'];
   const openPage = async (md) => {
     const d = await open(md, { engine, drafts: true });
+    if (md === order.DOC) { await order.guard(d.page); await d.reopen(); }
     let bad = false;
     let late = 0;
     let slow = 0;
@@ -272,15 +329,17 @@ if (require.main === module) {
       draft: () => d.page.evaluate(() => (window.__md2docDrafts ? window.__md2docDrafts.textNow() : null)),
       menu: (t, l) => d.menu(t, ...[].concat(l)), plus: (t) => d.plus(t), paste: (t, h) => d.paste(t, h || undefined) };
   };
+  // A page that hangs is a failure too.
+  const within = (run, what) => { let t; return Promise.race([run, new Promise((_, no) => { t = setTimeout(() => no(new Error(what + ' did not end in a minute')), 60000); })]).finally(() => clearTimeout(t)); };
   (async () => {
     let next = first;
     let red = 0;
     await Promise.all([1, 2, 3].map(async () => {
       while (next < first + count) {
         const seed = next++;
-        const only = process.env.ONLY; // strike, wander or compare; all three without it
-        const hands = await Promise.all([STRIKE_DOC, WANDER_DOC, DOC, DOC].map((md, i) => (!only || ['strike', 'wander', 'compare', 'compare'][i] === only ? openPage(md) : null)));
-        try { if (hands[0]) await strike(hands[0], seed); if (hands[1]) await wander(hands[1], seed); if (hands[2]) await compare(hands[2], hands[3], seed); } catch (e) { red++; console.log('FAIL ' + String(e.message).slice(0, 900)); } finally { for (const h of hands) if (h) await h.close(); }
+        const only = process.env.ONLY; // strike, wander, compare, mix or keep; all of them without it
+        const hands = await Promise.all([STRIKE_DOC, WANDER_DOC, DOC, DOC, order.DOC, order.DOC, order.DOC].map((md, i) => (!only || ['strike', 'wander', 'compare', 'compare', 'mix', 'mix', 'keep'][i] === only ? openPage(md) : null)));
+        try { if (hands[0]) await strike(hands[0], seed); if (hands[1]) await wander(hands[1], seed); if (hands[2]) await compare(hands[2], hands[3], seed); if (hands[4]) await within(mix(hands[4], hands[5], seed), 'seed ' + seed); if (hands[6]) await within(keep(hands[6], seed), 'seed ' + seed); } catch (e) { red++; console.log('FAIL ' + String(e.message).slice(0, 900)); } finally { for (const h of hands) if (h) await h.close(); }
       }
     }));
     console.log('held-random: ' + red + ' of ' + count + ' seeds failed');
