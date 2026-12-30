@@ -57,8 +57,8 @@ async function play(drive, seed, fails) {
   await page.keyboard.press(home ? 'Home' : 'End');
   await page.keyboard.press(after);
   await quiet(page);
-  // What was held was written first, and the page asks for the key again.
-  if (/請重試/.test(await noticeOf(page) || '')) { await page.keyboard.press(after); await quiet(page); }
+  // What was held is written first, and then the one key does what it does.
+  assert.ok(!/請重試/.test(await noticeOf(page) || ''), 'seed ' + seed + ': the key was asked for again after ' + said.join(', ') + ', ' + after);
   await page.keyboard.press('Control+s');
   await quiet(page);
   const notice = await noticeOf(page);

@@ -23297,14 +23297,34 @@ for (const [what, src, act, want] of [
 }
 // The first menu pick writes what is held and asks for the pick again, as after any write that
 // overtakes a menu.
+// The first action after the server is back writes what was held, and is then done itself.
+{
+  const X = HELD_D.replace('Alpha.', 'Alpha.X').replace('bbb', 'bbbX').replace('End.', 'End.X');
+  for (const [text, what, want] of [
+    ['Alpha.X', '刪除', X.replace('Alpha.X\n\n', '')], ['bbbX', '刪除', X.replace('- bbbX\n', '')], ['Beta.', '刪除', X.replace('Beta.\n\n', '')],
+    ['Alpha.X', '建立副本', X.replace('Alpha.X\n', 'Alpha.X\n\nAlpha.X\n')], ['bbbX', '建立副本', X.replace('- bbbX\n', '- bbbX\n- bbbX\n')],
+    ['Beta.', 'Control+Shift+ArrowUp', X.replace('Alpha.X\n\nBeta.', 'Beta.\n\nAlpha.X')], ['Alpha.X', 'Control+Shift+ArrowDown', X.replace('Alpha.X\n\nBeta.', 'Beta.\n\nAlpha.X')],
+    ['Alpha.X', 'Control+d', X.replace('Alpha.X\n', 'Alpha.X\n\nAlpha.X\n')],
+  ]) {
+    check('held writes: the server is back, and one ' + what + ' on ' + text + ' does it', DESKTOP, async (page, boot) => {
+      const down = await downRenders(page, true);
+      for (const t of ['Alpha.', 'bbb', 'End.']) { await partSurface(page, t); await quiet(page); await page.keyboard.type('X'); await quiet(page); }
+      await partSurface(page, text); await quiet(page);
+      await down(false);
+      if (/[A-Z]/.test(what)) await page.keyboard.press(what); else await gutterMenu(page, await blockByText(page, text), what);
+      await quiet(page);
+      assert.strictEqual(await noticeText(page), null);
+      assert.strictEqual(await saveAndRead(page, boot), want);
+    }, { md: HELD_D });
+  }
+}
 check('held writes: ⠿ 刪除 on a held block takes it away, and the others are written', DESKTOP, async (page, boot) => {
   const down = await downRenders(page, true);
   for (const t of ['Alpha.', 'bbb', 'End.']) { await partSurface(page, t); await page.locator('.ed-wys-armed').filter({ hasText: t }).last().click(); await quiet(page); await page.keyboard.press('End'); await page.keyboard.type('X'); }
   await page.locator('.ed-wys-armed').filter({ hasText: 'Beta.' }).click(); await quiet(page);
   await down(false);
   await gutterMenu(page, await blockByText(page, 'Alpha.X'), '刪除'); await quiet(page);
-  assert.strictEqual(await noticeText(page), '文件已更新，請重試這個操作');
-  await gutterMenu(page, await blockByText(page, 'Alpha.X'), '刪除'); await quiet(page);
+  assert.strictEqual(await noticeText(page), null, 'one press is enough');
   assert.strictEqual(await saveAndRead(page, boot), HELD_D.replace('Alpha.\n\n', '').replace('bbb', 'bbbX').replace('End.', 'End.X'));
   await gutterMenu(page, await blockByText(page, 'bbbX'), '刪除'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), HELD_D.replace('Alpha.\n\n', '').replace('- bbb\n', '').replace('End.', 'End.X'));
@@ -23359,6 +23379,82 @@ for (const [what, src, at, html, want] of [
     await clipboardEvent(page, 'paste', 'x', '<html><body>' + html + '</body></html>'); await quiet(page);
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
   }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+// A picture written as Markdown becomes one as its last character is typed, as a link does;
+// and a paste that is one picture or one link, whole, becomes it too.
+for (const [what, src, at, keys, want] of [
+  ['a picture typed', 'aa', 'aa', ['t: ![k_1](a.png)N'], 'aa ![k_1](a.png)N'],
+  ['a picture typed in an item', '- aa', 'aa', ['t: ![k](a.png)N'], '- aa ![k](a.png)N'],
+  ['a picture typed in a heading', '## aa', 'aa', ['t: ![](a.png)N'], '## aa ![](a.png)N'],
+  ['a picture typed in a quote', '> aa', 'aa', ['t: ![k](a.png)N'], '> aa ![k](a.png)N'],
+  ['a picture typed in a cell', '| h |\n|---|\n| aa |', 'aa', ['t: ![k](a.png)N'], '| h |\n|---|\n| aa ![k](a.png)N |'],
+  ['a picture typed and undone', 'aa', 'aa', ['t: ![k](a.png)', 'Control+z', 't:N'], 'aa !\\[k\\](a.png)N'],
+  ['a picture in a paragraph of its own', 'aa', 'aa', ['Enter', 't:![k](a.png)', 'Enter', 't:N'], 'aa\n\n![k](a.png)\n\nN'],
+  ['a script address stays words', 'aa', 'aa', ['t: ![k](javascript:x)'], 'aa !\\[k\\](javascript:x)'],
+  ['a picture pasted', 'aa', 'aa', ['p: ![k_1](a.png)', 't:N'], 'aa ![k_1](a.png)N'],
+  ['a link pasted', 'aa', 'aa', ['p: [k](b.md)', 't:N'], 'aa [k](b.md)N'],
+  ['a picture pasted in a cell', '| h |\n|---|\n| aa |', 'aa', ['p:![k](a.png)', 't:N'], '| h |\n|---|\n| aa![k](a.png)N |'],
+  ['a picture pasted in code stays words', 'x `aa` y', 'aa', ['ArrowLeft', 'p:![k](a.png)'], 'x `a![k](a.png)a` y'],
+  ['a picture pasted among words stays words', 'aa', 'aa', ['p: see ![k](a.png)'], 'aa see !\\[k\\](a.png)'],
+]) {
+  check('written as Markdown: ' + what, DESKTOP, async (page, boot) => {
+    await partSurface(page, at);
+    for (const k of keys) {
+      if (k.startsWith('t:')) await page.keyboard.type(k.slice(2));
+      else if (k.startsWith('p:')) await clipboardEvent(page, 'paste', k.slice(2), null);
+      else await page.keyboard.press(k);
+      await quiet(page);
+    }
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+    if (/!\[k/.test(want) && !want.includes('`')) await page.waitForFunction(() => { const i = document.querySelector('.ed-block img'); return i && i.naturalWidth > 0; }, null, { timeout: 5000 });
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n', assets: PART_PNG });
+}
+// Code in an item is a block of its own: the item's text is typed in where it is shown and
+// takes every key, the code goes with it, and no byte of the code changes.
+{
+  const F = '```';
+  const CODE = '  ' + F + 'js\n  let x = ~1;\n\n    \tdeep  \n  ' + F;
+  for (const [what, src, at, keys, want] of [
+    ['typed into', '- one\n- bb\n' + CODE + '\n- two', 'bb', ['t:N'], '- one\n- bbN\n' + CODE + '\n- two'],
+    ['typed into, loose', '- bb\n\n' + CODE + '\n\n- two', 'bb', ['t:N'], '- bbN\n\n' + CODE + '\n\n- two'],
+    ['typed into, code under a child', '- bb\n  - kid\n\n' + CODE + '\n- two', 'bb', ['t:N'], '- bbN\n  - kid\n\n' + CODE + '\n- two'],
+    ['Enter', '- bb\n' + CODE + '\n- two', 'bb', ['Home', 'ArrowRight', 'Enter'], '- b\n- b\n' + CODE + '\n- two'],
+    ['Enter, code under a child', '- bb\n  - kid\n\n' + CODE + '\n- two', 'kid', ['Enter', 't:N'], '- bb\n  - kid\n  - N\n\n' + CODE + '\n- two'],
+    ['Tab', '- one\n- bb\n' + CODE + '\n- two', 'bb', ['Tab'], '- one\n  - bb\n' + CODE.replace(/^(?=.)/gm, '  ') + '\n- two'],
+    ['Tab and Shift+Tab', '- one\n- bb\n' + CODE + '\n- two', 'bb', ['Tab', 'Shift+Tab'], '- one\n- bb\n' + CODE + '\n- two'],
+    ['Tab, code under a child', '- one\n- bb\n  - kid\n\n' + CODE + '\n- two', 'two', ['Tab', 'Shift+Tab', 't:N'], '- one\n- bb\n  - kid\n\n' + CODE + '\n- twoN'],
+    ['a copy', '- bb\n' + CODE + '\n- two', 'bb', ['Control+d'], '- bb\n' + CODE + '\n- bb\n' + CODE + '\n- two'],
+    ['a copy, code under a child', '- bb\n  - kid\n\n' + CODE + '\n- two', 'kid', ['Control+d'], '- bb\n  - kid\n  - kid\n\n' + CODE + '\n- two'],
+    ['deleted', '- one\n- bb\n' + CODE + '\n- two', 'bb', ['menu:刪除'], '- one\n- two'],
+    ['its code deleted', '- bb\n' + CODE + '\n- two', 'bb', ['ArrowDown', 'Delete'], '- bb\n- two'],
+    ['Enter in text over two lines', '- aa\n  bb cc\n- two', 'bb', ['Enter'], '- aa\n  bb\n- cc\n- two'],
+    ['Enter before a line break', '- aa bb\\\n  cc\n- two', 'bb', ['Enter'], '- aa bb\n- cc\n- two'],
+    ['Enter after a line break', '- aa bb  \n  cc\n- two', 'cc', ['Home', 'Enter'], '- aa bb\n- cc\n- two'],
+    ['Enter above a line of spaces', '- bb\n  \n- two', 'bb', ['Enter', 't:N'], '- bb\n\n- N\n\n- two'],
+    ['Enter in a loose parent', '- bb\n\n  - kid\n\n- two', 'bb', ['Home', 'ArrowRight', 'Enter'], '- b\n\n- b\n\n  - kid\n\n- two'],
+  ]) {
+    check('an item with code: ' + what, DESKTOP, async (page, boot) => {
+      await partSurface(page, at);
+      for (const k of keys) { if (k.startsWith('menu:')) await gutterMenu(page, await blockByText(page, at), k.slice(5)); else if (k.startsWith('t:')) await page.keyboard.type(k.slice(2)); else await page.keyboard.press(k); await quiet(page); }
+      assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+      assert.strictEqual(await noticeText(page), null);
+      assert.strictEqual(await page.locator('textarea.ed-raw-textarea').count(), 0, 'no source box');
+    }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+  }
+  // Set in by tabs it cannot follow the item to another column: refused, and nothing is lost.
+  for (const key of ['Tab', 'Control+Alt+0', 'Control+d', 'Control+Shift+ArrowUp']) {
+    check('an item with code: set in by tabs, ' + key + ' is refused', DESKTOP, async (page, boot) => {
+      await partSurface(page, 'bb'); await page.keyboard.press(key); await quiet(page);
+      assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
+      await page.keyboard.type('N');
+      assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- one\n- bbN\n\n\t' + F + '\n\tx\n\t' + F + '\n- two\n\nOmega.\n');
+    }, { md: '# D\n\n- one\n- bb\n\n\t' + F + '\n\tx\n\t' + F + '\n- two\n\nOmega.\n' });
+  }
+  check('an item with code: the code is typed in where it is shown', DESKTOP, async (page, boot) => {
+    await page.locator('.ed-block[data-held] pre code').click(); await quiet(page);
+    await page.keyboard.press('Control+End'); await page.keyboard.type('N');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- bb\n' + CODE.replace('deep  ', 'deep  N') + '\n- two\n\nOmega.\n');
+  }, { md: '# D\n\n- bb\n' + CODE + '\n- two\n\nOmega.\n' });
 }
 // The whole text cut and pasted back is what it was, whatever the line holds.
 for (const [what, src] of [
