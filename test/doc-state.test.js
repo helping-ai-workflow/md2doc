@@ -156,6 +156,19 @@ const opened = () => ({
   }
 }
 
+// ── drawBlocks() / undrawBlocks(): a render landed ────────────────────────
+{
+  const doc = create(opened());
+  const was = doc.blocks, lines = doc.lines;
+  const next = [block(0, 1, 5)];
+  const landing = doc.drawBlocks(next);
+  assert.strictEqual(doc.blocks, next);
+  assert.strictEqual(doc.lines, lines);
+  assert.strictEqual(doc.stack.depth, 0);
+  doc.undrawBlocks(landing);
+  assert.strictEqual(doc.blocks, was);
+}
+
 // ── moveBlocks() / putBlocksBack(): the block map ahead of a render ───────
 {
   const doc = create(opened());
