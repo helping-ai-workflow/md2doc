@@ -42,7 +42,8 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   file and moves them with the item's column; one that cannot be moved (a tab before the text, a line left of the column) refuses.
   Typing keeps the marker's width where a wider one than `- ` would move the code (`besideCode(`). Code right
   below the text goes where the item goes: Tab, ⠿ 刪除, 建立副本 (`withOwnCode(`, page/list-para-plan.js); code after a child stays, as the
-  child does. Deleting the selected code takes only the code (`removeOwnCode(`). An item that starts with code (`- ` + a fence) is still one
+  child does (it is then the item's above it). An empty item with an empty line above its child is written with U+200B (`childBelow`), or the child
+  would move out a level. Deleting the selected code takes only the code (`removeOwnCode(`). An item that starts with code (`- ` + a fence) is still one
   raw block. Empty lines between two neighbours of the file are written as they stand (`gapBefore`), and a line of spaces after an item is no
   item's. `an item with code:` in editor-click, `held` rows in `test/blockmap.test.js` and `test/list-md.test.js`.
 - **No list is written anew over a line nobody owns.** What else an item holds after its child items (a quote, a table) is in no block's range

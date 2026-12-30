@@ -12987,7 +12987,7 @@ check('v3173 C10: a graphviz diagram in a list item gets no white plate in dark'
   await page.locator('#md2doc-theme-toggle').click(); await wait(300);
   const st = await page.evaluate(() => ({
     plain: getComputedStyle(document.querySelector('.content .ed-li-text > svg, .content .ed-li-text > p > svg')).backgroundColor,
-    graph: (() => { const g = document.querySelector('.content .ed-li-text .graphviz svg'); return g ? getComputedStyle(g).backgroundColor : null; })() }));
+    graph: (() => { const g = document.querySelector('.content .ed-block[data-held] .graphviz svg'); return g ? getComputedStyle(g).backgroundColor : null; })() }));
   assert.deepStrictEqual(st, { plain: 'rgb(255, 255, 255)', graph: 'rgba(0, 0, 0, 0)' });
 }, { md: C10B_MD });
 // Fix round 1 (M4): an ASCII " #" after CJK text is escaped.
@@ -15917,21 +15917,21 @@ check('v3180 para: ＋ on one, 待辦清單, writes the to-do after one\'s P (R1
 }, { md: '- one\n\n  P\n- four\n' });
 
 // ── v3.18.0 T4 review I1: a list that cannot take a structural edit (an item
-// holds a fence: raw-only, design §7) refuses the depth paragraph up front,
+// holds a quote: raw-only, design §7) refuses the depth paragraph up front,
 // as Enter does there. Measured on 34c0ef1: ＋ under c1 opened a depth
 // paragraph that took typing, and every commit of it was then refused — no
 // save, no way out but erasing the text.
-const V3180_FENCED = '- parent\n  - c1\n  - c2\n- x\n\n  ```\n  code\n  ```\n';
+const V3180_QUOTED = '- parent\n  - c1\n  - c2\n- x\n\n  > more\n';
 for (const how of ['plus', 'insert-after', 'insert-before']) {
   check('v3180 para: ' + (how === 'plus' ? '＋ under' : how === 'insert-after' ? '在下方插入 on' : '在上方插入 on') +
-      ' c1 in a list with a fenced item is refused up front, the disk unchanged', DESKTOP, async (page, boot) => {
+      ' c1 in a list with an item holding a quote is refused up front, the disk unchanged', DESKTOP, async (page, boot) => {
     if (how === 'plus') await plusClick(page, 'c1');
     else { await focusSurface(page, 'c1', 2); await tb(page, how); }
     await quiet(page);
     assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構', 'the notice');
     assert.strictEqual(await transientCount(page), 0, 'no paragraph opened');
-    assert.strictEqual(await saveAndRead(page, boot), V3180_FENCED, 'the bytes on disk');
-  }, { md: V3180_FENCED });
+    assert.strictEqual(await saveAndRead(page, boot), V3180_QUOTED, 'the bytes on disk');
+  }, { md: V3180_QUOTED });
 }
 
 // ── v3.18.0 T4 review I2 (ruling R16): an EMPTY parent followed by its new
@@ -16069,8 +16069,8 @@ check('v3180 merge: Delete in an emptied P removes it, the caret at the start of
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'one Ctrl+Z gives back the source');
 }, { md: V3180_B12 });
-const V3180_FENCED_P = '- parent\n  - c1\n\n  P\n\n  - c2\n- x\n\n  ```\n  code\n  ```\n';
-check('v3180 merge: Backspace at the start of P in a list with a fenced item is refused, the disk unchanged', DESKTOP, async (page, boot) => {
+const V3180_QUOTED_P = '- parent\n  - c1\n\n  P\n\n  - c2\n- x\n\n  > more\n';
+check('v3180 merge: Backspace at the start of P in a list with an item holding a quote is refused, the disk unchanged', DESKTOP, async (page, boot) => {
   assert.strictEqual(await page.evaluate(() => {
     const p = document.querySelector('.content .ed-block[data-list-para="1"]');
     return p && p.textContent.trim();
@@ -16078,8 +16078,8 @@ check('v3180 merge: Backspace at the start of P in a list with a fenced item is 
   await focusSurface(page, 'P', 0);
   await page.keyboard.press('Backspace'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構', 'the notice');
-  assert.strictEqual(await saveAndRead(page, boot), V3180_FENCED_P, 'the bytes on disk');
-}, { md: V3180_FENCED_P });
+  assert.strictEqual(await saveAndRead(page, boot), V3180_QUOTED_P, 'the bytes on disk');
+}, { md: V3180_QUOTED_P });
 check('v3180 merge: Delete at the end of a typed paragraph above P pulls P up into it', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 0);
   await page.keyboard.press('Enter'); await renderIdle(page); await wait(150);
@@ -22046,7 +22046,7 @@ const intoItem = async (page, text, at) => {
   for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight');
 };
 const HELD = {
-  code: ['- one\n- two\n\n  ' + F3 + 'make\n  all:\n  \techo *x* ~5  \n    \n\n      y\n  ' + F3 + '\n- three\n', '\n\n'],
+  code: ['- one\n- two\n\n  ' + F3 + 'make\n  all:\n  \techo *x* ~5  \n    \n\n      y\n  ' + F3 + '\n- three\n', '\n'],
   table: ['- one\n- two\n\n  | a | b |\n  |---|---|\n  | *1* | 2 |\n\n- three\n', '\n\n'],
   picture: ['- one\n- two ![x](a.png) *y*\n- three\n', '\n'],
   'nested code': ['- one\n  1. two\n     ' + F3 + '\n     x\n     ' + F3 + '\n  2. kid\n- three\n', '\n'],
@@ -22077,11 +22077,11 @@ for (const what of Object.keys(HELD)) {
 }
 // What an item holds after its child items is in no item's lines: a gesture that
 // writes the list anew is refused, and typing in an item leaves it where it is.
-const TAILS = { code: F3 + '\n  x\n  ' + F3, table: '| a | b |\n  |---|---|\n  | 1 | 2 |', quote: '> q', formula: '$$\n  x\n  $$', html: '<div>x</div>', rule: '***', heading: '### h',
-  'a link target': '[x]: http://u.v', 'code, then another child': F3 + '\n  x\n  ' + F3 + '\n  - kid2' };
+const TAILS = { table: '| a | b |\n  |---|---|\n  | 1 | 2 |', quote: '> q', formula: '$$\n  x\n  $$', html: '<div>x</div>', rule: '***', heading: '### h',
+  'a link target': '[x]: http://u.v', 'a quote, then another child': '> q\n\n  - kid2' };
 for (const what of Object.keys(TAILS)) {
   const md = '# D\n\n- one\n- two\n  - kid\n\n  ' + TAILS[what] + '\n- end\n\nOmega.\n';
-  const all = what === 'code';
+  const all = what === 'quote';
   for (const [gesture, press] of [
     ['Enter in an item above it', async (page) => { await intoItem(page, 'one', 3); await page.keyboard.press('Enter'); }],
     ['Enter in the child item', async (page) => { await intoItem(page, /^kid$/, 3); await page.keyboard.press('Enter'); }],
@@ -22096,6 +22096,41 @@ for (const what of Object.keys(TAILS)) {
       assert.strictEqual(await saveAndRead(page, boot), md);
     }, { md });
   }
+}
+// Its code is a block: the same gestures work, and not a byte of it moves.
+for (const [more, tail] of [['', ''], [', then another child', '  - kid2\n']]) {
+  const code = '\n  ' + F3 + '\n  x\n  ' + F3 + '\n';
+  const md = '# D\n\n- one\n- two\n  - kid\n' + code + tail + '- end\n\nOmega.\n';
+  for (const [gesture, press, from, to] of [
+    ['Enter in an item above it', async (page) => { await intoItem(page, 'one', 3); await page.keyboard.press('Enter'); await page.keyboard.type('N'); }, '- one\n', '- one\n- N\n'],
+    ['Enter in the child item', async (page) => { await intoItem(page, /^kid$/, 3); await page.keyboard.press('Enter'); await page.keyboard.type('N'); }, '  - kid\n', '  - kid\n  - N\n'],
+    ['Shift+Tab in the child item', async (page) => { await intoItem(page, /^kid$/, 3); await page.keyboard.press('Shift+Tab'); }, '  - kid\n', '- kid\n'],
+    ['Enter in an item below it', async (page) => { await intoItem(page, 'end', 3); await page.keyboard.press('Enter'); await page.keyboard.type('N'); }, '- end\n', '- end\n- N\n'],
+    ['Tab below it', async (page) => { await intoItem(page, 'end', 3); await page.keyboard.press('Tab'); }, '- end\n', '  - end\n'],
+    ['⠿ 刪除 of an item above it', async (page) => { await gutterMenu(page, '.ed-block[data-block-id="0"] ~ .ed-block[data-block-type="li"]', ['刪除']); }, '- one\n', ''],
+  ]) {
+    check('structure: ' + gesture + ' leaves the code after the child items as it is' + more, DESKTOP, async (page, boot) => {
+      await press(page); await quiet(page);
+      assert.strictEqual(await noticeText(page), null);
+      assert.strictEqual(await saveAndRead(page, boot), md.replace(from, to));
+    }, { md });
+  }
+}
+// An empty item ends at an empty line: the child below it stays its child.
+for (const [what, list, keys, want] of [
+  ['Enter at the end', '- bb\n\n  - kid\n', ['End', 'Enter'], '- bb\n\n- N\n\n  - kid\n'],
+  ['Enter, below a line of spaces', '- bb\n  \n  - kid\n', ['End', 'Enter'], '- bb\n\n- N\n  \n  - kid\n'],
+  ['Enter in a to-do', '- [ ] bb\n\n  - kid\n', ['End', 'Enter'], '- [ ] bb\n\n- [ ] N\n\n  - kid\n'],
+  ['emptied', '- bb\n\n  - kid\n', ['Control+a', 'Backspace'], '- N\n\n  - kid\n'],
+]) {
+  check('structure: a child below an empty line stays a child, ' + what, DESKTOP, async (page, boot) => {
+    await onText(page, 'bb', 'end');
+    for (const k of keys) { await page.keyboard.press(k); await quiet(page); }
+    await saveAndRead(page, boot);
+    assert.strictEqual(await page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].find((b) => b.textContent.trim() === 'kid').getAttribute('data-indent')), '1');
+    await page.keyboard.type('N');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\nOmega.\n');
+  }, { md: '# D\n\n' + list + '\nOmega.\n' });
 }
 for (const mark of ['- ', '- [ ] ']) for (const [where, held] of [['after', ['kid', 'code']], ['before', ['code', 'kid']]]) {
   const part = { kid: '  ' + mark + 'kid\n', code: '\n  ' + F3 + '\n  x\n  ' + F3 + '\n' };
@@ -22423,13 +22458,13 @@ for (const [what, quote, keys, want] of [
     assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'undone, the file is as it was');
   }, { md });
 }
-for (const key of ['Enter', 'Tab']) {
+for (const [key, notice, want] of [['Enter', null, 'bbb\n\n  [r]: http://x.y\n\n- Z\n'], ['Tab', '此清單含不支援的格式，無法調整結構', 'bbbZ\n\n  [r]: http://x.y\n']]) {
   const md = '# D\n\nFoo [r].\n\n- aaa\n- bbb\n\n  [r]: http://x.y\n\nOmega.\n';
-  check('definition kept: ' + key + ' in the item that holds it is refused, and typing on keeps it', DESKTOP, async (page, boot) => {
+  check('definition kept: ' + key + ' in the item that holds it' + (notice ? ' is refused, and typing on keeps it' : ' leaves it there'), DESKTOP, async (page, boot) => {
     await onText(page, 'bbb', 'end'); await page.keyboard.press(key); await quiet(page);
-    assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
+    assert.strictEqual(await noticeText(page), notice);
     await page.keyboard.type('Z');
-    assert.strictEqual(await saveAndRead(page, boot), md.replace('bbb', 'bbbZ'));
+    assert.strictEqual(await saveAndRead(page, boot), md.replace('bbb\n\n  [r]: http://x.y\n', want));
   }, { md });
 }
 {
