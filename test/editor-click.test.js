@@ -19575,13 +19575,13 @@ check('csp: a document\'s raw HTML and wavedrom code do not run on the edit page
     flags: [window.pwnedImg, window.pwnedScript, window.pwnedHref, window.pwnedWave].map((v) => v === undefined ? 'unset' : v),
     violations: window.__cspViolations,
     search: location.search,
-    waveError: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent.indexOf('Error') !== -1,
+    waveError: (document.querySelector('.wavedrom-diagram') || { textContent: '' }).textContent.indexOf('這張 WaveDrom 圖畫不出來') !== -1,
   }));
   assert.deepStrictEqual(r.flags, ['unset', 'unset', 'unset', 'unset'], 'nothing the document wrote ran');
   assert.ok(r.violations.length >= 2, 'the browser blocked the handler and the script: ' + JSON.stringify(r.violations));
   for (const v of r.violations) assert.ok(/^script-src/.test(v.directive), 'only script was blocked: ' + JSON.stringify(v));
   assert.strictEqual(r.search, '', 'the token left the address bar (302 to the clean URL)');
-  assert.ok(r.waveError, 'the wavedrom fence that is code shows the engine\'s error lane');
+  assert.ok(r.waveError, 'the wavedrom fence that is code shows the error box');
   assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), CSP_ATTACK_MD, 'the file on disk is unchanged');
 }, { md: CSP_ATTACK_MD });
 
