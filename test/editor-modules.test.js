@@ -11,7 +11,7 @@ const { CLIENT_ONLY, PAGE_PARTS } = require('./tools/client-source.js');
 // The line count `wc -l` prints. A batch that moves code out lowers this to
 // the new count. It is never raised: new code for the edit page goes in a file
 // under lib/editor/page/ (or a pure module beside client.js).
-const CLIENT_MAX_LINES = 29550;
+const CLIENT_MAX_LINES = 29546;
 {
   const n = CLIENT_ONLY.split('\n').length - 1;
   assert.ok(n <= CLIENT_MAX_LINES, 'client.js has ' + n + ' lines, over the limit of ' + CLIENT_MAX_LINES +
@@ -99,6 +99,9 @@ for (const { name, src } of PAGE_PARTS) {
     assert.ok(new RegExp('\\b' + n.replace(/\$/g, '\\$') + '\\b').test(body.slice(body.indexOf('} = page;'))), name + ' asks for ' + n + ' and never uses it');
   }
   const code = body.replace(/^\s*\/\/.*$/gm, '');
+  const doc = [...new Set([...code.matchAll(/\bdocState\.(\w+)/g)].map((m) => m[1]))].sort();
+  assert.deepStrictEqual(doc.length ? said(head, 'Document') : [], doc, name + ': "Document:" in its header, what it uses of docState');
+  assert.ok(doc.length || !/^\/\/ Document:/m.test(head), name + ' says it uses docState and does not');
   const state = [...new Set([...code.matchAll(/\bpageState\.(\w+)/g)].map((m) => m[1]))].sort();
   const writes = [...new Set([...code.matchAll(/\bpageState\.(\w+)\s*(?:=(?!=)|\+\+|--|[-+|&]=)/g)].map((m) => m[1]))].sort();
   assert.deepStrictEqual(said(head, 'State written'), writes, name + ': "State written:" in its header');

@@ -443,16 +443,16 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   // ordinary `stack.dirtyDepth` term already counts a drawing. A write-back
   // that assigned `lines` from anywhere else would leave the dot, the save
   // button, the unload guard AND undo all blind at once.
-  // (In lib/editor/page/wave-session.js, where `lines` is `pageState.lines`;
+  // (In lib/editor/page/wave-session.js, where `lines` is `docState.lines`;
   // a bare `lines =` is still matched.)
   const body = src.slice(src.indexOf('function writeWaveGestureBack'),
                          src.indexOf('function bodyNow'));
   assert.ok(body.length > 0, 'writeWaveGestureBack() must exist');
-  assert.ok(body.includes('commitRangeEdit({ lines: pageState.lines, blocks: pageState.blocks, stack }'),
+  assert.ok(body.includes('commitRangeEdit(docState,'),
     'the wave write-back must commit through commitRangeEdit() like every other ' +
     'structural gesture — never by assigning `lines` itself');
-  const assigns = body.match(/^\s*(?:pageState\.)?lines = .*$/gm) || [];
-  assert.deepStrictEqual(assigns.map((l) => l.trim()), ['pageState.lines = result.lines;'],
+  const assigns = body.match(/^\s*(?:docState\.)?lines = .*$/gm) || [];
+  assert.deepStrictEqual(assigns.map((l) => l.trim()), ['docState.lines = result.lines;'],
     'the only `lines =` in the wave write-back must be commitRangeEdit()\'s own ' +
     'result. Got ' + JSON.stringify(assigns));
 
@@ -467,13 +467,13 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   const unwind = src.slice(src.indexOf('function unwindWaveOps'),
                            src.indexOf('function settleWaveBlocks'));
   assert.ok(unwind.length > 0, 'unwindWaveOps() must exist');
-  const unwindAssigns = (unwind.match(/^\s*(?:pageState\.)?lines = .*$/gm) || []).map((l) => l.trim());
-  assert.deepStrictEqual(unwindAssigns, ['pageState.lines = seam.baseLines;'],
+  const unwindAssigns = (unwind.match(/^\s*(?:docState\.)?lines = .*$/gm) || []).map((l) => l.trim());
+  assert.deepStrictEqual(unwindAssigns, ['docState.lines = seam.baseLines;'],
     'the unwind may only put back the snapshot it took. Got ' +
     JSON.stringify(unwindAssigns));
-  assert.ok(unwind.includes('stack.discardTop(pageState.lines)'),
+  assert.ok(unwind.includes('docState.stack.discardTop(docState.lines)'),
     'and it must pop the ops it is reversing');
-  assert.ok(unwind.includes('stack.setRedoTail(seam.baseRedoTail)'),
+  assert.ok(unwind.includes('docState.stack.setRedoTail(seam.baseRedoTail)'),
     'and hand back the redo branch its own first commit cleared (F3)');
   // fix 2 / R6: this used to pin the SPELLING of the predicate
   // (`stack.dirtyDepth !== seam.baseDirtyDepth + seam.ops`), and a semantically
@@ -482,7 +482,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   // decision is delegated to one named, exported, PURE function; the function's
   // BEHAVIOUR is driven below against a real UndoStack, including from the
   // negative baseline the old arithmetic could not see.
-  assert.ok(unwind.includes('if (!waveDiscardIsSafe(stack, seam)) return false;'),
+  assert.ok(unwind.includes('if (!waveDiscardIsSafe(docState.stack, seam)) return false;'),
     'the unwind must ask waveDiscardIsSafe() and nothing else');
   assert.ok(!unwind.includes('dirtyDepth'),
     'and it must not re-derive the answer from a distance that can be negative');
@@ -510,7 +510,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   // that branch is gone with the discard it implemented, so the close writes
   // no `lines` at all — everything the session drew is already in the
   // document, gesture by gesture, and the close only renders it.
-  const finishAssigns = (finish.match(/^\s*(?:if \(.*\) )?(?:pageState\.)?lines = .*$/gm) || [])
+  const finishAssigns = (finish.match(/^\s*(?:if \(.*\) )?(?:docState\.)?lines = .*$/gm) || [])
     .map((l) => l.trim());
   assert.deepStrictEqual(finishAssigns, [],
     'closing the wave editor must not write `lines` — it keeps what the session wrote. Got ' +
@@ -529,7 +529,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   const offerAt = finish.indexOf('waveUndoOffer = {');
   assert.notStrictEqual(offerAt, -1, 'the close must make the whole-session undo offer');
   assert.ok(offerAt > renderAt, 'after the close render');
-  const depthGate = finish.indexOf('if (stack.depth === seam.baseDepth + seam.ops) {');
+  const depthGate = finish.indexOf('if (docState.stack.depth === seam.baseDepth + seam.ops) {');
   assert.ok(depthGate !== -1 && depthGate < offerAt,
     'and only when the session\'s entries are exactly the top of the stack (R24)');
   assert.ok(finish.indexOf('if (seam.ops === 0) return;') !== -1 &&
@@ -537,8 +537,8 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
     'and only when the session wrote something (spec: 內容最後回到原樣就不跳提示)');
   const offer = finish.slice(offerAt, finish.indexOf('};', offerAt));
   for (const field of ['blockId: seam.blockId', 'startLine: seam.startLine', 'endLine: seam.endLine',
-                       'baseSource: seam.baseSource', 'baseDepth: seam.baseDepth', 'lines: pageState.lines',
-                       'depth: stack.depth', 'count: seam.ops']) {
+                       'baseSource: seam.baseSource', 'baseDepth: seam.baseDepth', 'lines: docState.lines',
+                       'depth: docState.stack.depth', 'count: seam.ops']) {
     assert.ok(offer.includes(field), 'the offer carries ' + field + '. Got: ' + offer);
   }
   assert.ok(finish.includes("showWaveNotice('波形已更新（' + seam.ops + ' 處修改）· Ctrl+Z 整段復原', '整段復原',"),
@@ -571,7 +571,7 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   // The CALL, not the name: the comment right beside the failure branch says
   // 「Deliberately NOT rollbackFailedRender()」, and a bare-substring test here
   // would be tripped by the sentence that explains the decision.
-  assert.ok(!finish.includes('rollbackFailedRender({'),
+  assert.ok(!finish.includes('rollbackFailedRender(docState'),
     'the commit close deliberately keeps the work on a failed render (deviation ' +
     '1) — if that ever changes, the settle above stops being what makes it safe');
 
@@ -852,9 +852,9 @@ for (const needle of ['ed-bar', 'openTableEditor', 'runTableStructureOp',
   const save = src.slice(src.indexOf('async function save() {'),
                          src.indexOf('async function commitThenSave'));
   assert.ok(save.length > 0, 'save() must exist');
-  const tokenAt = save.indexOf('const token = stack.saveToken();');
+  const tokenAt = save.indexOf('const token = docState.stack.saveToken();');
   const fetchAt = save.indexOf("fetch('/api/save'");
-  const markAt = save.indexOf('stack.markSaved(token);');
+  const markAt = save.indexOf('docState.stack.markSaved(token);');
   assert.notStrictEqual(tokenAt, -1, 'save() must take a receipt for the bytes it sends');
   assert.notStrictEqual(fetchAt, -1, 'save() must still post');
   assert.notStrictEqual(markAt, -1, 'and mark the receipt, not the moment');
@@ -1131,7 +1131,7 @@ assert.ok(/async function commitThenSave\(\) \{(?:\s*\/\/[^\n]*)*\s*while \(stru
 // that resolved (true) hands the caret on, and a throw is reported
 // (fix round 1, M1). v3.17.14 R1: it also answers whether the leave landed
 // (`return ok;`), for a Ctrl+S the raw box's re-entry held after a held Esc.
-assert.ok(/function leaveByKey\(leave\) \{\s*const tail = lines\.length - endLine;\s*return leave\(\)\.then\(\(ok\) => \{ if \(ok\) handCaretOnBelow\(tail\); return ok; \}\)\.catch\(showUnexpectedFailure\);\s*\}/.test(src),
+assert.ok(/function leaveByKey\(leave\) \{\s*const tail = docState\.lines\.length - endLine;\s*return leave\(\)\.then\(\(ok\) => \{ if \(ok\) handCaretOnBelow\(tail\); return ok; \}\)\.catch\(showUnexpectedFailure\);\s*\}/.test(src),
   'the raw box leave keys must run commit() / cancelAndMaybeDiscard(), hand the caret on only when it resolved, and report a throw');
 
 // -- structural guard: these sources get inlined into a `<script>...</script>`
@@ -1644,8 +1644,8 @@ function countInCode(source, needle) {
 // the real gesture. Read these two numbers as "nobody re-inlined the idiom
 // or grew an unreviewed commit site", and nothing more.
 {
-  // A feature file writes it `stack.undo(pageState.lines)`: counted the same.
-  const undoCalls = countInCode(src.replace(/\bpageState\./g, ''), 'stack.undo(lines)');
+  // Written `docState.stack.undo(docState.lines)`.
+  const undoCalls = countInCode(src.replace(/\bdocState\./g, ''), 'stack.undo(lines)');
   // MIGRATED by wave redesign Task 11 (2 -> 3), then by its fix round 1 /
   // Ruling R24 (3 -> 4), with the reasons. Neither new line rolls back a
   // COMMIT; both are the whole-session undo after closing the wave editor,
@@ -2321,7 +2321,7 @@ function countInCode(source, needle) {
     // member of the set) …
     'if (liveDestEl && opEls.indexOf(liveDestEl) !== -1) return;',
     // … and the second (the seam immediately below the set).
-    'if (!planBlockMove(lines, blocks, srcRec, destRec)) return;',
+    'if (!planBlockMove(docState.lines, docState.blocks, srcRec, destRec)) return;',
     // MEASURED reachable, and correct: two identical adjacent blocks make a
     // real move produce byte-identical text. The document after the gesture
     // IS the document before it, so a banner would report a failure the user
@@ -2516,7 +2516,7 @@ function countInCode(source, needle) {
   assert.ok(offerAt !== -1, 'undo() asks the whole-session offer');
   assert.ok(undoFn.indexOf('restoreDiscardedRawEdit()') < offerAt, 'after the raw-editor stash');
   assert.ok(switchAt !== -1 && switchAt < offerAt, 'after switchAwayFrom() has committed any open editor (R25)');
-  assert.ok(offerAt < undoFn.indexOf('const r = stack.undo(lines);'), 'before it undoes a single op');
+  assert.ok(offerAt < undoFn.indexOf('const r = docState.stack.undo(docState.lines);'), 'before it undoes a single op');
   assert.ok(undoFn.includes('waveUndoOffer = null;'), 'and the offer is spent by the Ctrl+Z that asks it');
   assert.ok(undoFn.includes("if (done !== 'missing') return;"),
     'a block that can no longer be found falls through to an ordinary undo');
@@ -2524,7 +2524,7 @@ function countInCode(source, needle) {
   const redoFn = src.slice(redoAt, src.indexOf('\n  }\n', redoAt));
   const redoOfferAt = redoFn.indexOf('waveRedoOfferValid()');
   const redoSwitchAt = redoFn.indexOf('if (!(await switchAwayFrom())) return;');
-  assert.ok(redoOfferAt !== -1 && redoOfferAt < redoFn.indexOf('const r = stack.redo(lines);'),
+  assert.ok(redoOfferAt !== -1 && redoOfferAt < redoFn.indexOf('const r = docState.stack.redo(docState.lines);'),
     'redo() asks the Ctrl+Y offer before it redoes a single op');
   assert.ok(redoSwitchAt !== -1 && redoSwitchAt < redoOfferAt, 'and after switchAwayFrom() (R25)');
   // R24: the pop model never rewrites the redo branch (the first cut's
@@ -2536,11 +2536,11 @@ function countInCode(source, needle) {
   assert.ok(missing.includes('showNotice('), 'a block that is gone is said, not swallowed');
   const rvalid = src.slice(src.indexOf('function waveRedoOfferValid()'));
   assert.ok(rvalid.slice(0, rvalid.indexOf('\n  }\n')).includes(
-    'waveRedoHolds(pageState.waveRedoOffer, { depth: stack.depth, tail: stack.redoTail(), burstOpen: burstHasUncommittedEdit() })'),
+    'waveRedoHolds(pageState.waveRedoOffer, { depth: docState.stack.depth, tail: docState.stack.redoTail(), burstOpen: burstHasUncommittedEdit() })'),
     'waveRedoOfferValid() feeds the pure predicate the live depth, redo branch and burst state');
   const valid = src.slice(src.indexOf('function waveUndoOfferValid()'));
   assert.ok(valid.slice(0, valid.indexOf('\n  }\n')).includes(
-    'waveOfferHolds(pageState.waveUndoOffer, { lines: pageState.lines, depth: stack.depth, burstOpen: burstHasUncommittedEdit() })'),
+    'waveOfferHolds(pageState.waveUndoOffer, { lines: docState.lines, depth: docState.stack.depth, burstOpen: burstHasUncommittedEdit() })'),
     'waveUndoOfferValid() feeds the pure predicate the live lines, depth and burst state');
   // A new session takes over: neither offer survives an open.
   const openFn = src.slice(src.indexOf('async function openWaveEditor'), src.indexOf('function writeWaveGestureBack'));
