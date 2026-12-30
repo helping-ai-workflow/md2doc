@@ -146,6 +146,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `table-grid.js` | A table's rows and columns on the page: found, inserted, deleted, a column's alignment. DOM only |
 | `cell-range.js` | Several cells selected at once: dragging, Shift+click, Shift+arrows, emptied, marked. The arithmetic is `lib/editor/cell-range.js` |
 | `table-insert.js` | The ＋ bubbles and bars that insert a row or a column, and the burst a table control writes in (`ensureTableBurstOpen()`) |
+| `table-edge.js` | The grips on a table's edge, for the row and the column under the pointer, and the menu one opens: insert, delete, align |
 | `engine-marks.js` | What the browser wraps typed text in on its own (a weight, a font), taken off again |
 | `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
 | `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
