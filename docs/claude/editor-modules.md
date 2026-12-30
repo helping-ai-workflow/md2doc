@@ -11,6 +11,7 @@ in a file of its own.**
 |---|---|---|
 | Pure core | `lib/editor/*.js` (`lineops.js`, `inline-md.js`, `find-md.js`, …) | its arguments; loads in node, has its own test |
 | The document | `lib/editor/doc-state.js` | owns the text, the block map, the undo steps and what is on disk; loads in node, has its own test (below) |
+| The screen | `lib/editor/render-state.js` | owns what is drawn, which render requests are out and the redraw that is owed; loads in node, has its own test (below) |
 | Feature file | `lib/editor/page/*.js` | the DOM, plus exactly what `create(page)` was handed |
 | `client.js` | `lib/editor/client.js` | the rest: the shared variables, and the wiring that hands them out |
 
@@ -22,7 +23,7 @@ neither needs a change for a new file.
 
 - A UMD header (`root.md2docPage<Name> = factory()`), like the pure modules. Nothing runs at load: no DOM read, no listener.
 - A comment that says what the feature is, then the checked parts: `State read:`, `State written:`, `Document:` (what it uses
-  of `docState`, only when it does), `Gives:` (names of what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
+  of `docState`, only when it does), `Render state:` (the same for `renderState`), `Gives:` (names of what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
 - `create(page)` runs once. Its body is the code as it stood in `client.js`, at the same indentation, so `git blame -C`
   and `git diff --color-moved` still follow it.
 - Its own state is `let` inside `create()`. Nobody else sees it, unless `create()` returns an accessor for it.
@@ -65,6 +66,30 @@ The comment on each action in the file is the contract; this table is the way in
 - **While a plan runs, `docState` still reads as before the write.** A plan works on the `state` it is given.
 - **A draft is not a write.** `page/drafts.js` works out the text a commit would give from copies and reads `docState` only.
 - Nothing in the page reloads the file into `docState`: 載入新版本 reloads the page, and a restored draft is a `commit`.
+
+## The screen: `lib/editor/render-state.js`
+
+`renderState` (created once in `client.js`, where the page the server sent is first read) is the only place that knows what is on the
+screen. It has the form of `docState`: read by everybody, frozen, no setter, one named action for each change, the arrays frozen in the
+tests. The comment on each action in the file is the contract.
+
+| Group | Read | Actions |
+|---|---|---|
+| What is drawn | `drawnParts`, `partsAreSeeded`, `drawnLines`, `drawnUnclosed`, `drawnContent`; `mayDiffer(content)`, `mayRollBack(content, depth)`, `isStale(seq)` | `drawParts` / `undrawParts`, `setPart`, `landed`, `shown` |
+| The requests | `askedSeq`, `inFlight`, `base` | `request`, `answered`, `dropped`, `adoptBase`, `forgetBase` |
+| The redraw that is owed | `reconciling`, `reconcilePromise`, `reconcileOwed`, `reconcileEpoch`, `carry`, `blocksCommits` | `reconcileStarts`, `reconcileRuns`, `takeReconcileMark`, `captureAtDraw` / `takeCapture`, `reconcileSettled`, `reconcileDrew`, `reconcileFailed`, `keepCarry` / `dropCarry` |
+
+Four things that look as if they could be merged or moved, and cannot:
+
+- **`drawParts()` comes before `.content` is written.** The write takes the focus out of an open editor, and what that sets off runs
+  inside the write.
+- **`landed()` and `shown()` are two moments.** The first is inside the render's own application; the second comes after it, once the
+  scroll position and the caret are back.
+- **`reconciling` is not `reconcilePromise !== null`.** The redraw asks for its render before there is a promise to hold.
+- **One part is replaced with `setPart(i, html)`**, which makes a new array, never by writing in `drawnParts`.
+
+What a render does to variables that are not about drawing (`activeEditor`, `currentBurst`, `transient`, …) is not in it: those belong to
+the features that declare them.
 
 ## Shared state
 
@@ -137,6 +162,10 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `caret-keep.js` | The caret kept across the render of a save, a toolbar press or a history step: a block id and an offset into the text shown |
 | `caret-arrows.js` | ↑ ↓ ← → out of a block or a table cell into the one beside it, at the same x |
 | `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
+| `render-request.js` | A render: the text sent to `/api/render`, the answer read (whole or as a delta), then put on the page, dropped for a newer one, or reported as failed. `safeRerenderAll()` is the way in, `rerenderAll()` without its net |
+| `render-apply.js` | A render put on the page: the changed blocks only (`applyPatch()`) or all of it (`applyFullRender()`), and everything that pointed into the replaced blocks let go or pointed at the new ones |
+| `reconcile.js` | The page drawn again from the document when the two may differ (`reconcileScreen()`), the gate every commit passes first (`screenMatchesLines()`), and the typing, the raw box and the focus carried through it |
+| `diagram-engines.js` | Mermaid, WaveDrom, the KaTeX stylesheet, … loaded when the first diagram that needs one appears on a page opened without it |
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
 | `drawio-refresh.js` | A draw.io / Visio file changed on disk: its drawing on the page replaced by a fresh one, on the page of the file it was on, never under an open editor or a gesture (which page: the pure `resolveDrawioLanding()`) |
 | `server-link.js` | The heartbeat and the open connection to the edit server: the file changed on disk (reload, or the conflict bar when there is unsaved work), a drawing's file changed, the server gone or back |
