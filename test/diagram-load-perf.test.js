@@ -273,9 +273,9 @@ async function checkParity(engine) {
       await page.waitForTimeout(1500);
       const out = [];
       // The live page's WaveDrom leaves empty duplicate display divs behind its
-      // repeated passes: only a host that holds an svg is a diagram.
+      // repeated passes: only a host that holds an svg or the error box is a diagram.
       for (const h of await page.$$(sel)) {
-        if (!(await h.$('svg'))) continue;
+        if (!(await h.$('svg, .diagram-error'))) continue;
         await h.scrollIntoViewIfNeeded();
         const r = await h.evaluate((e) => { const b = e.getBoundingClientRect(); return { html: e.innerHTML, w: b.width, h: b.height }; });
         out.push({ html: r.html, w: r.w, h: r.h, png: (await h.screenshot()).toString('base64') });

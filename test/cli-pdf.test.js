@@ -422,7 +422,8 @@ function pdfDrawioPages(tmp) {
     return pdfPages(path.join(tmp, file + '.pdf')).map((lines) => lines.join(' ').match(/\bS[a-z](_TOP|_END)?\b/g) || []).filter((w) => w.length);
   };
   const whole = (n) => [n, n + '_TOP', n + '_END'];
-  for (const [file, list] of [['sheets-tall', [['Sa', 300, 700], ['Sb', 300, 2600], ['Sc', 300, 500]]], ['sheets-portrait', [['Sd', 600, 1000], ['Se', 600, 1000]]]]) {
+  // Sb is 1300 px tall: over a page, and its type is still over 6pt when it is shrunk to one.
+  for (const [file, list] of [['sheets-tall', [['Sa', 300, 700], ['Sb', 300, 1300], ['Sc', 300, 500]]], ['sheets-portrait', [['Sd', 600, 1000], ['Se', 600, 1000]]]]) {
     const got = sheets(file, list);
     for (const [n] of list) {
       const on = got.filter((w) => w.some((x) => x.startsWith(n)));
@@ -430,6 +431,10 @@ function pdfDrawioPages(tmp) {
       assert.deepStrictEqual(on[0].filter((x) => x.startsWith(n)), whole(n), file + ': ' + n + ' is whole');
     }
   }
+  // Si would be under 6pt on one page, so it keeps its size and is cut in the gap between its
+  // two boxes: the name stays with the first piece, and nothing is printed twice or lost.
+  assert.deepStrictEqual(sheets('sheets-long', [['Si', 300, 2600], ['Sj', 300, 500]]).map((w) => w.filter((x) => x.startsWith('Si'))).filter((w) => w.length),
+    [['Si', 'Si_TOP'], ['Si_END']], 'a very long sheet is cut, its name over the first piece');
   assert.deepStrictEqual(sheets('sheets-wide', [['Sf', 1600, 300], ['Sg', 300, 300]]).flat().sort(), [...whole('Sf'), ...whole('Sg')].sort(), 'a wide sheet keeps its right edge');
   assert.deepStrictEqual(sheets('sheet-wide', [['Sh', 1600, 300]]), [['Sh_TOP', 'Sh_END']], 'so does a drawing of one sheet');
   console.log('cli-pdf: every page of a draw.io / Visio drawing is printed under its name, a named page alone — OK');
