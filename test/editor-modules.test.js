@@ -5,7 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
-const { CLIENT_ONLY, PAGE_PARTS } = require('./tools/client-source.js');
+const { CLIENT_ONLY, PAGE_PARTS, clientSource } = require('./tools/client-source.js');
 
 // ── client.js only shrinks ────────────────────────────────────────────────
 // The line count `wc -l` prints. A batch that moves code out lowers this to
@@ -121,8 +121,11 @@ assert.deepStrictEqual(setters.slice().sort(), [...writtenState].sort(), 'pageSt
 
 // ── the document changes only inside lib/editor/doc-state.js ──────────────
 // docState is frozen, so an assignment throws when its line runs; this finds it
-// before that, and finds what freezing cannot: an array of it written in place,
-// a second undo stack, a question the stack does not answer.
+// before that, and a second undo stack, and a question the stack does not answer.
+// Of the ways to write in one of its arrays it finds the plain spellings only: a
+// record found in the map and changed, or an array taken out by destructuring,
+// goes past it. Those throw in the browser suites, which serve the document
+// frozen (test/tools/frozen-client.js), when a scenario runs the line.
 const { create: createDocState } = require('../lib/editor/doc-state.js');
 const MUTATES = '(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\\(|length\\s*=(?!=)';
 const WRITES = '(?:=(?!=|>)|\\+\\+|--|(?:[-+*/%&|^]|\\*\\*|&&|\\|\\||\\?\\?|<<|>>>?)=)';
@@ -132,7 +135,7 @@ function documentWrites(src) {
   const look = (re) => { for (const m of code.matchAll(re)) found.push(m[0].trim()); };
   look(new RegExp('\\bdocState(?:\\.\\w+|\\[[^\\]\\n]*\\])+\\s*' + WRITES, 'g'));
   look(new RegExp('(?:\\+\\+|--)\\s*docState\\b[^\\n]*', 'g'));
-  look(new RegExp('\\bdocState\\.(?:lines|blocks)(?:\\[[^\\]\\n]*\\])?\\.(?:' + MUTATES + ')', 'g'));
+  look(new RegExp('\\bdocState\\s*\\.\\s*(?:lines|blocks)(?:\\[[^\\]\\n]*\\])?\\s*\\.\\s*(?:' + MUTATES + ')', 'g'));
   look(/\bnew [\w.]*UndoStack\b|\bObject\.assign\(docState\b/g);
   // The same through a name given to one of its arrays, in the function that names it.
   for (const m of code.matchAll(/^( *)(?:const|let) (\w+) = docState\.(?:lines|blocks);/gm)) {
@@ -147,7 +150,7 @@ function documentWrites(src) {
 }
 {
   // Each of these must be found, or the check below checks nothing.
-  for (const bad of ['docState.lines = x;', 'docState.blocks=x;', 'docState.mtimeMs += 1;', 'docState.lines[3] = "";', 'docState.lines.push("");',
+  for (const bad of ['docState.lines = x;', 'docState.blocks=x;', 'docState.mtimeMs += 1;', 'docState.lines[3] = "";', 'docState.lines.push("");', 'docState.lines\n    .push("");',
     'docState.blocks[0].startLine = 4;', 'docState.blocks[i].startLine++;', 'docState.lines.length = 0;', 'docState.stack.push(op);', 'docState.stack.undo(l);',
     'const s = new ops.UndoStack();', '  const all = docState.lines;\n  all.splice(1, 1);', '  const all = docState.blocks;\n  if (x) {\n    all[2] = null;\n  }']) {
     assert.notDeepStrictEqual(documentWrites(bad), [], 'the check must find: ' + bad);
@@ -162,6 +165,16 @@ function documentWrites(src) {
   }
   assert.strictEqual(CLIENT_ONLY.split('md2docDocState').length - 1, 1, 'one document on the page');
   assert.ok(PAGE_PARTS.every((p) => !p.src.includes('md2docDocState')), 'a feature file is handed it');
+  assert.strictEqual(clientSource().split('cutForTest').length - 1, 1, 'cutForTest() is called by window.__edTestTruncateTo and nothing else');
+}
+// Every test that serves the page serves it frozen; a timing suite serves what ships.
+{
+  const UNFROZEN = ['editor-layout-perf.test.js', 'editor-render-perf.test.js', 'wave-canvas.test.js'];
+  const served = fs.readdirSync(__dirname, { recursive: true }).filter((f) => f.endsWith('.js'))
+    .map((f) => ({ f, src: fs.readFileSync(path.join(__dirname, f), 'utf8') })).filter(({ src }) => /clientJs: CLIENT_SRC\b/.test(src) && !src.includes('const UNFROZEN ='));
+  const frozen = served.filter(({ src }) => /const \{ CLIENT_SRC \} = require\('\.{1,2}\/(?:tools\/)?frozen-client\.js'\);/.test(src)).map(({ f }) => f);
+  assert.ok(frozen.length >= 9, 'found the suites: ' + frozen.join(', '));
+  assert.deepStrictEqual(served.map(({ f }) => f).filter((f) => !frozen.includes(f)).sort(), UNFROZEN, 'serve CLIENT_SRC from test/tools/frozen-client.js');
 }
 
 console.log('editor modules OK (' + PAGE_PARTS.length + ' files; client.js ' + (CLIENT_ONLY.split('\n').length - 1) + ' lines)');

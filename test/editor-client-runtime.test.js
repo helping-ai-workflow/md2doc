@@ -45,7 +45,7 @@ const { Marked } = require('marked');
 const plainMarked = new Marked();
 
 const REPO = path.resolve(__dirname, '..');
-const CLIENT_SRC = fs.readFileSync(path.join(REPO, 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('./tools/frozen-client.js');
 
 // 1x1 transparent PNG (same fixture image as test/images.test.js) — used by
 // the click-bar tests below to exercise the "lightbox targets stay excluded

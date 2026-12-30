@@ -4,6 +4,8 @@
 const assert = require('assert');
 const { create } = require('../lib/editor/doc-state.js');
 const { commitRangeEdit, commitRangeRemoval, commitShortcut } = require('../lib/editor/client.js');
+const { CLIENT_SRC, freezeDocument } = require('./tools/frozen-client.js');
+const { CLIENT_ONLY } = require('./tools/client-source.js');
 
 const block = (id, startLine, endLine, type) => ({ id, type: type || 'paragraph', startLine, endLine: endLine || startLine });
 const opened = () => ({
@@ -40,6 +42,56 @@ const opened = () => ({
   assert.deepStrictEqual(doc.stack.redoTail(), [], 'a copy');
   assert.strictEqual(doc.lines, lines);
   assert.strictEqual(doc.blocks, blocks);
+}
+
+// ── the arrays as the browser tests get them: frozen (test/tools/frozen-client.js) ──
+{
+  const root = { md2docDocState: { create } };
+  freezeDocument(root);
+  const doc = root.md2docDocState.create(opened());
+  const { lines, blocks } = doc;
+  const everyWrite = (what) => {
+    for (const [name, write] of [
+      ['a line pushed on a name taken out of docState', () => { const { lines: l } = doc; l.push(''); }],
+      ['a line set', () => { doc.lines[0] = 'x'; }],
+      ['the length', () => { doc.lines.length = 0; }],
+      ['a found record', () => { const b = doc.blocks.find((r) => r.id === 1); b.startLine += 1; }],
+      ['every record', () => { doc.blocks.forEach((b) => { b.startLine += 1; }); }],
+      ['a record pushed', () => { doc.blocks.push({}); }],
+    ]) assert.throws(write, TypeError, name + ', ' + what);
+  };
+  everyWrite('at the open');
+  assert.strictEqual(doc.lines, lines, 'the same array each time');
+  assert.strictEqual(doc.blocks, blocks);
+  for (const key of ['lines', 'blocks']) {
+    assert.throws(() => doc.commit((st) => { st[key].push(''); return null; }), TypeError, 'nor inside a commit function: ' + key);
+    assert.throws(() => doc.commitBoth((st) => commitRangeEdit(st, 3, 3, 'typed'), (st) => { st[key].push(''); return null; }), TypeError, 'nor on what the typing left: ' + key);
+    while (doc.stack.depth) doc.undo();
+  }
+  const r = doc.commit((st) => commitRangeEdit(st, 3, 3, 'ONE'));
+  everyWrite('after a write');
+  doc.moveBlocks(r);
+  everyWrite('after the map moved');
+  doc.drawBlocks([block(0, 1), block(1, 3)]);
+  everyWrite('after a render');
+  assert.deepStrictEqual(Object.keys(doc).sort(), Object.keys(create(opened())).sort(), 'every action is there');
+  assert.ok(Object.isFrozen(doc));
+  const plain = create(opened());
+  plain.lines.push('');
+  assert.strictEqual(plain.lines.length, 6, 'the page that ships is not frozen');
+  assert.ok(CLIENT_SRC.startsWith("'use strict';\n(function freezeDocument(") && CLIENT_SRC.endsWith(CLIENT_ONLY));
+}
+
+// ── cutForTest(): lines gone with no step ─────────────────────────────────
+{
+  const doc = create(opened());
+  const { lines, blocks } = doc;
+  doc.cutForTest(3);
+  assert.deepStrictEqual(doc.lines, ['# T', '', 'one']);
+  assert.strictEqual(doc.blocks, blocks);
+  assert.strictEqual(lines.length, 5, 'the old array is not written in');
+  assert.strictEqual(doc.stack.depth, 0);
+  assert.strictEqual(doc.undo(), null);
 }
 
 // ── commit(): one write ───────────────────────────────────────────────────

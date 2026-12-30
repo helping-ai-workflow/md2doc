@@ -1132,6 +1132,7 @@ assert.ok(/function leaveByKey\(leave\) \{\s*const tail = docState\.lines\.lengt
 // table-md.js (Phase-2 Tasks 2/5) — the guard below only covered
 // client.js + lineops.js and missed those two.
 const lineopsSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'lineops.js'), 'utf8');
+const docStateSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'doc-state.js'), 'utf8');
 const inlineMdSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'inline-md.js'), 'utf8');
 const tableMdSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'table-md.js'), 'utf8');
 // Phase 3 Task 4: list-md.js is now ALSO inlined by server.js (injected
@@ -1146,6 +1147,7 @@ const listMdSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'l
 const historySrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'history.js'), 'utf8');
 assert.ok(!/<\/script/i.test(src), 'client.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(lineopsSrc), 'lineops.js must not contain a literal </script sequence');
+assert.ok(!/<\/script/i.test(docStateSrc), 'doc-state.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(inlineMdSrc), 'inline-md.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(tableMdSrc), 'table-md.js must not contain a literal </script sequence');
 assert.ok(!/<\/script/i.test(listMdSrc), 'list-md.js must not contain a literal </script sequence');
@@ -1444,6 +1446,7 @@ function duplicateFunctionDeclarations(source, onlyIndent) {
   const scanned = {
     'client.js': CLIENT_ONLY,
     'lineops.js': lineopsSrc,
+    'doc-state.js': docStateSrc,
     'inline-md.js': inlineMdSrc,
     'table-md.js': tableMdSrc,
     'keep-md.js': fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'keep-md.js'), 'utf8'),
@@ -1524,6 +1527,11 @@ function countInCode(source, needle) {
 {
   assert.strictEqual(countInCode(src, 'stack.undo('), 0, 'the undo stack is stepped by docState only');
   assert.strictEqual(countInCode(src, 'stack.redo('), 0);
+  // Undo and redo step the document from two places: Ctrl+Z / Ctrl+Y in
+  // client.js (one line each) and the waveform session's own (the rest).
+  assert.strictEqual(countInCode(src, 'docState.undo('), 3);
+  assert.strictEqual(countInCode(src, 'docState.redo('), 3);
+  assert.strictEqual(countInCode(src, 'docState.rollbackNewest('), 1, 'reconcileScreen() only');
   const rollbacks = countInCode(src, 'docState.rollback(');
   assert.strictEqual(rollbacks, 32, 'thirty-two lines take a failed write back; found ' + rollbacks);
 }

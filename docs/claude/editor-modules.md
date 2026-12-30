@@ -47,9 +47,16 @@ answers questions (`depth`, `isDirty()`, `top()`, `since(mark)`, …) and has no
 
 The comment on each action in the file is the contract; this table is the way in.
 
-- **A new kind of change is a new action**, with its section in `test/doc-state.test.js`, never a setter. `documentWrites(` in
-  `test/editor-modules.test.js` finds an assignment, an array of the document written in place and a second undo stack in
-  `client.js` and the feature files.
+- **A new kind of change is a new action**, with its section in `test/doc-state.test.js`, never a setter.
+- **What stops a write from outside, and where.** In the shipped page: setting `docState.x` throws, and `.stack` has nothing to
+  change it with. `docState.lines` and `.blocks` are the real arrays, not frozen, so writing in one is not stopped there. In
+  the tests: `test/tools/frozen-client.js` freezes both arrays and every block record on each page the browser suites drive
+  (the timing suites serve the plain file), so any spelling of such a write throws, if a scenario runs that line.
+  `documentWrites(` in `test/editor-modules.test.js` reads the source and finds only the plain spellings
+  (`docState.lines.push(`, a name given to the array), in lines no scenario runs too. A new test that drives the page takes
+  `CLIENT_SRC` from `frozen-client.js`; the same test file checks that.
+- `cutForTest(n)` is the one exception to "a change is an edit": it drops lines with no undo step, for
+  `window.__edTestTruncateTo` only.
 - **`lines` is a new array after every write and the same one otherwise.** Code compares it by identity (`as-written.js`'s
   cache, the waveform redo offer), so an action must not copy it for nothing, and nobody may write in one.
 - **While a plan runs, `docState` still reads as before the write.** A plan works on the `state` it is given.

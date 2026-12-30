@@ -28,7 +28,7 @@ const puppeteer = require('puppeteer');
 const { createEditorServer } = require('../lib/editor/server.js');
 
 const REPO = path.resolve(__dirname, '..');
-const CLIENT_SRC = fs.readFileSync(path.join(REPO, 'lib', 'editor', 'client.js'), 'utf8');
+const { CLIENT_SRC } = require('./tools/frozen-client.js');
 
 // Filler tall enough that each section occupies well more than a viewport's
 // worth of scroll, so the IntersectionObserver's rootMargin-trimmed viewport
