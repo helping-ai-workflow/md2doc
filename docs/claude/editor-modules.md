@@ -161,6 +161,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `caret-keep.js` | The caret kept across the render of a save, a toolbar press or a history step: a block id and an offset into the text shown |
 | `caret-arrows.js` | ↑ ↓ ← → out of a block or a table cell into the one beside it, at the same x |
 | `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
+| `render-request.js` | A render: the text sent to `/api/render`, the answer read (whole or as a delta), then put on the page, dropped for a newer one, or reported as failed. `safeRerenderAll()` is the way in, `rerenderAll()` without its net |
 | `diagram-engines.js` | Mermaid, WaveDrom, the KaTeX stylesheet, … loaded when the first diagram that needs one appears on a page opened without it |
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
 | `drawio-refresh.js` | A draw.io / Visio file changed on disk: its drawing on the page replaced by a fresh one, on the page of the file it was on, never under an open editor or a gesture (which page: the pure `resolveDrawioLanding()`) |
