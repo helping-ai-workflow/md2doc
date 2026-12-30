@@ -148,7 +148,7 @@ async function run(hand, seed, steps) {
 
 run.count = { edits: 0, refused: 0 };
 
-module.exports = { makeDoc, itemsOf, wrongWith, run };
+module.exports = { random, makeDoc, itemsOf, wrongWith, run };
 
 if (require.main === module) {
   const { open, closeAll } = require('./journeys/lib.js');

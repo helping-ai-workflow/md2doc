@@ -23,6 +23,7 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 const playwright = require('playwright');
 const { createEditorServer } = require('../lib/editor/server.js');
+const listRandom = require('./tools/list-random.js');
 const { createDraftStore } = require('../lib/editor/draft-store.js');
 
 const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
@@ -625,6 +626,156 @@ check('a folder that cannot be written disturbs nothing', withPage(undefined, as
   assert.ok(read(t).includes('still typing on'));
 }));
 
+// ── the draft is the save, for lists and quotes nobody thought of ──
+// Random edits (test/tools/list-random.js: fixed seeds), and at every stop the text a draft would
+// hold is read just before Ctrl+S: it is what the save then writes, or, where the save is refused
+// with a notice, the file and nothing made up.
+const counting = new WeakMap();
+function watch(page) {
+  const n = { out: 0, total: 0 };
+  counting.set(page, n);
+  const counted = (r) => /^\/api\/(?!alive|ping|update|draft)/.test(new URL(r.url()).pathname);
+  page.on('request', (r) => { if (counted(r)) { n.out++; n.total++; } });
+  for (const end of ['requestfinished', 'requestfailed']) page.on(end, (r) => { if (counted(r)) n.out--; });
+}
+// Nothing asked of the server is still out, and nothing more was asked for two reads.
+async function quiet(page) {
+  const n = counting.get(page);
+  const t0 = Date.now();
+  for (let calm = 0, last = -1; calm < 2;) {
+    assert.ok(Date.now() - t0 < 15000, 'the page came to rest');
+    await page.evaluate(() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 15)));
+    calm = n.out === 0 && n.total === last ? calm + 1 : 0;
+    last = n.total;
+  }
+}
+const paste = (page, text) => page.evaluate((t) => {
+  const data = new DataTransfer();
+  data.setData('text/plain', t);
+  document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+}, text);
+const met = { saved: 0, 'nothing to save': 0, refused: 0, different: 0 };
+async function sameAsSaved(page, t, what) {
+  await quiet(page);
+  const was = read(t);
+  const draft = await textNow(page);
+  await page.keyboard.press('Control+s');
+  await quiet(page);
+  const now = read(t);
+  const said = await card(page);
+  met[draft === now ? (now === was ? 'nothing to save' : 'saved') : said && now === was ? 'refused' : 'different']++;
+  if (said && now === was && draft !== now) return;
+  if (draft !== now) throw new Error(what + ': the draft is not what was saved\n--- draft\n' + draft + '\n--- saved\n' + now + '\n--- before\n' + was);
+}
+const random = (n, md, fn) => withPage(md, async (page, t) => { watch(page); await quiet(page); await fn(page, t); });
+const LIST_SEEDS = Number(process.env.MD2DOC_DRAFT_SEEDS || 16);
+const FIRST = Number(process.env.MD2DOC_DRAFT_FIRST || 101);
+for (let seed = FIRST; seed < FIRST + LIST_SEEDS; seed++) {
+  check('the draft is the save: random list edits, seed ' + seed, random(seed, listRandom.makeDoc(seed), async (page, t) => {
+    const then = (fn) => async (...a) => { await fn(...a); await quiet(page); };
+    const hand = listRandom.handOf(page, { quiet: () => quiet(page), key: then((k) => page.keyboard.press(k)), type: then((x) => page.keyboard.type(x)),
+      paste: then((x) => paste(page, x)), notice: () => card(page).then((c) => c && c[1]) });
+    hand.save = async () => { await sameAsSaved(page, t, 'seed ' + seed); return read(t); };
+    await listRandom.run(hand, seed, 5);
+  }));
+}
+// What the engine puts around typed words, and has not been taken off yet (while a composition is
+// open nothing is): put there without an input event, which is when the page would take it off.
+const BOLD = '<span style="font-weight: normal;">zq7</span>';
+const LOOK = '<font color="#0550ae"><span style="font-size: 13px;">zq7</span></font>';
+const LEFT = '# Head *it* end\n\nPara `c` end.\n\n- item `c` end\n  - child\n\n  [d]: http://x.y/d\n\n> Quote end\n>\n> [r]: http://x.y/r\n\n| Head |\n|---|\n| cell |\n\nLast.\n';
+for (const [what, sel, text, html, want] of [
+  ['an un-bold in a heading', 'h1', 'Head', BOLD, '# Head *it* end**zq7**'],
+  ['an un-bold in a header cell', 'th', 'Head', BOLD, '| Head**zq7** |'],
+  ['an un-bold in a cell', 'td', 'cell', BOLD, '| cellzq7 |'],
+  ['a code look in a paragraph', '.content > .ed-block > p, .content > .ed-block p', 'Para', LOOK, 'Para `c` end.zq7'],
+  ['a code look in an item', '.ed-li-text', 'item', LOOK, '- item `c` endzq7'],
+  ['words with no paragraph in a quote', '.ed-quote-body', 'Quote', null, '> zq7\n>\n> [r]: http://x.y/r'],
+]) {
+  check('the draft is the save: ' + what, random(0, LEFT, async (page, t) => {
+    await page.locator(sel).filter({ hasText: text }).first().click();
+    await quiet(page);
+    await page.evaluate((h) => {
+      const el = document.activeElement;
+      if (h === null) el.textContent = 'zq7'; else (el.querySelector(':scope > p') || el).insertAdjacentHTML('beforeend', h);
+      window.__was = [el, el.innerHTML];
+    }, html);
+    const draft = await textNow(page);
+    assert.strictEqual(await page.evaluate(() => window.__was[0].innerHTML === window.__was[1]), true, 'reading it changed nothing on the page');
+    assert.ok(draft.includes(want), draft);
+    await sameAsSaved(page, t, what);
+    assert.strictEqual(read(t), draft);
+  }));
+}
+// Lines of a list that no item owns, and an emptied paragraph between two lists.
+for (const [what, md, text, keys] of [
+  ['an item of a list with a definition no item owns', '- a\n  - b\n\n  [d]: http://x.y/d\n\n- c\n\nSee [d].\n', 'c', ['End', 'x']],
+  ['an item with a definition below its text', '- a\n\n  [^n]: note\n- c\n\nSee[^n].\n', 'a', ['End', 'x']],
+  ['a to-do with a child and a closing tag', '<details>\n<summary>S</summary>\n\n- [ ] todo\n  - child\n\n  </details>\n\nEnd.\n', 'child', ['End', 'x']],
+  ['the parent to-do of one', '<details>\n<summary>S</summary>\n\n- [ ] todo\n  - child\n\n  </details>\n\nEnd.\n', 'todo', ['End', 'x']],
+  ['an emptied paragraph between two lists', '- a\n- b\n\nMid\n\n- c\n- d\n', 'Mid', ['End', 'Backspace', 'Backspace', 'Backspace']],
+  ['an emptied paragraph between a list and a paragraph with a comment', '- a\n\nMid <!-- k -->\n\nEnd.\n', 'Mid', ['Home', 'Delete', 'Delete', 'Delete']],
+]) {
+  check('the draft is the save: ' + what, random(0, md, async (page, t) => {
+    await page.locator('.ed-li-text, .content p').filter({ hasText: new RegExp('^\\s*' + text) }).first().click();
+    await quiet(page);
+    for (const k of keys) { if (k.length === 1) await page.keyboard.type(k); else await page.keyboard.press(k); await quiet(page); }
+    await sameAsSaved(page, t, what);
+    assert.notStrictEqual(read(t), md, 'something was written');
+  }));
+}
+// The same for the other blocks that are typed in, from a page that holds each of them.
+const MIXED = [
+  '# Head **bold** and `co de` end', '',
+  'Para one with `code` and **bold**.', '',
+  '> Quote one', '>', '> more [ref] text', '>', '> [ref]: http://x.y/ref', '',
+  '> [!NOTE]', '> Call `out` text', '>', '> [^q]: note in a quote', '',
+  '> - in a quote', '> - [ ] box', '',
+  '- alpha', '  - beta', '', '  [adef]: http://x.y/adef', '',
+  'Between.', '',
+  '- gamma', '- `co de` delta', '', '  [^ln]: note in an item', '',
+  '<details>', '<summary>S</summary>', '', '- [ ] todo', '  - child', '', '  </details>', '',
+  '| Head `c` | **B** two |', '|---|---|', '| cell `x` | y |', '',
+  '1. one', '2. two', '',
+  'Refers[^q] [^ln] [adef].', '',
+].join('\n');
+const MOVES = ['type', 'bold and type', 'over code', 'over all', 'empty', 'empty and type', 'enter', 'enter twice', 'backspace', 'break', 'space'];
+async function mixedEdits(page, t, seed) {
+  const r = listRandom.random(seed);
+  const log = [];
+  for (let i = 0; i < 6; i++) {
+    const n = await page.evaluate(() => (window.__surfaces = [...document.querySelectorAll('.content .ed-wys-armed, .content .ed-wys-cell')]).length);
+    const at = r.int(n);
+    const move = r.pick(MOVES);
+    const word = 'New' + seed + 'x' + i;
+    await page.evaluate(() => { const m = document.querySelector('.ed-conflict .ed-msg-x'); if (m) m.click(); });
+    const where = await page.evaluate(([k, how]) => {
+      const el = window.__surfaces[k];
+      el.focus();
+      const sel = getSelection();
+      sel.selectAllChildren(el);
+      const code = how === 'over code' && el.querySelector('code');
+      if (code) { const all = sel.getRangeAt(0); sel.setBaseAndExtent(code.firstChild, 0, all.endContainer, all.endOffset); }
+      else if (how === 'backspace') sel.collapseToStart();
+      else if (!/^over all|^empty/.test(how)) sel.collapseToEnd();
+      return (el.closest('.ed-block') || el).getAttribute('data-block-type') + ' ' + JSON.stringify(el.textContent.slice(0, 20));
+    }, [at, move]);
+    log.push(move + ' in ' + where);
+    await quiet(page);
+    const key = async (k) => { await page.keyboard.press(k); await quiet(page); };
+    if (move === 'bold and type') await key('Control+b');
+    if (/^empty|^backspace/.test(move)) await key('Backspace');
+    if (/^enter/.test(move)) await key('Enter');
+    if (move === 'enter twice') await key('Enter');
+    if (move === 'break') await key('Shift+Enter');
+    if (move === 'space') await page.keyboard.type('  '); else if (move !== 'empty') await page.keyboard.type(word + ' z');
+    await sameAsSaved(page, t, 'seed ' + seed + ': ' + log.join(', then '));
+  }
+}
+for (let seed = FIRST; seed < FIRST + LIST_SEEDS; seed++) {
+  check('the draft is the save: random edits of the other blocks, seed ' + seed, random(seed, MIXED, (page, t) => mixedEdits(page, t, seed)));
+}
+
 // ── the bar that offers it (lib/editor/page/draft-bar.js) ──
 const bar = (page) => page.evaluate(() => {
   const el = document.querySelector('.ed-draft');
@@ -1063,7 +1214,8 @@ for (const [what, width, pinned] of [['', 1280, false], [' at 390px', 390, false
   }
   for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
   if (!ran) { console.error('no check matched ' + JSON.stringify(only)); process.exit(1); }
-  if (failed) { console.error(failed + ' of ' + ran + ' draft-recovery check(s) failed'); process.exit(1); }
+  if (failed) { console.error(JSON.stringify(met)); console.error(failed + ' of ' + ran + ' draft-recovery check(s) failed'); process.exit(1); }
+  if (met.saved) console.log('the draft is the save: ' + JSON.stringify(met));
   console.log('draft-recovery: ' + ran + ' checks passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

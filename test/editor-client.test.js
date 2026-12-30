@@ -1861,8 +1861,11 @@ function countInCode(source, needle) {
   // MIGRATED by v3.43.0 (35 -> 36). ONE genuinely new commit-then-render
   // site: landRowCommit() — every commit that writes blank rows goes through
   // it and it owns their rollback (+1). 1 declaration + 35 = 36.
-  assert.strictEqual(helperCalls, 36,
-    'the helper must be DECLARED once and used on all thirty-five ' +
+  // MIGRATED (36 -> 35): resolveBurst() has one commit-then-render line for
+  // every kind of block, a list item's included; what it writes is planned in
+  // lib/editor/page/burst-write.js (-1). 1 declaration + 34 = 35.
+  assert.strictEqual(helperCalls, 35,
+    'the helper must be DECLARED once and used on all thirty-four ' +
     'commit-then-render call lines; found ' + helperCalls + ' code lines mentioning it');
 }
 
@@ -2714,13 +2717,13 @@ function countInCode(source, needle) {
 {
   // N6: the emptied-paragraph removal is decided by the burst's own surface.
   // transientSurfaceEmpty() answers true when it finds no surface at all.
-  const call = src.indexOf('return await removeEmptiedParagraph(burst);');
-  assert.ok(call > 0, 'the removeEmptiedParagraph call site exists');
-  const guard = src.slice(src.lastIndexOf("if (burst.blockType === 'paragraph'", call), call);
-  assert.ok(guard.indexOf("burst.editEl &&") !== -1 &&
-    guard.indexOf("burst.editEl.textContent === ''") !== -1 &&
-    guard.indexOf("!burst.editEl.querySelector('img')") !== -1,
+  // The rule is isEmptiedParagraph() in lib/editor/page/burst-write.js, which a draft asks too.
+  assert.ok(src.includes('if (isEmptiedParagraph(burst, burst.editEl)) return await removeEmptiedParagraph(burst);'),
     'N6: the call site tests burst.editEl');
+  const plan = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'editor', 'page', 'burst-write.js'), 'utf8');
+  const guard = plan.slice(plan.indexOf('  function isEmptiedParagraph('), plan.indexOf('  // v3.43.0: as an empty line'));
+  assert.ok(guard.includes("burst.blockType === 'paragraph' && !!surface &&") && guard.includes("surface.textContent === ''") &&
+    guard.includes("!surface.querySelector('img')"), 'N6: and answers from that surface');
   assert.strictEqual(guard.indexOf('transientSurfaceEmpty'), -1, 'N6: and not transientSurfaceEmpty(burst.blockEl)');
   // T5 minor: the dirty-state read has no side effect; the dispose is the
   // render tails' reapDiagramPanel().

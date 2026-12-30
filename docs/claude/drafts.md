@@ -29,11 +29,15 @@ and the page does not offer it. A lease 45 s old, or of a process that is gone, 
 page's text is the saved text again: a save, an undo, typing deleted. A failed write is retried after 5, 15, 60 s and says nothing.
 While a write or a removal is out, what the server holds is not known (`STALE`), so a page left then still takes its draft away.
 
-**`textNow()` is a pure read** and mirrors what the commits do: `resolveBurst()`, `removeEmptiedParagraph()`,
-`resolveTransientBurst()`, `commitTransientAsListPara()` (its planning half is shared: `lib/editor/page/list-para-plan.js`),
-`retryPendingStructure()`, and every `activeEditor` through its `snapshot()`. **When you change one of those, or add an editor that
+**`textNow()` is a pure read** and gives what the commits write. What the block being typed in writes is planned in one place,
+`lib/editor/page/burst-write.js`, which `resolveBurst()` commits and a draft reads: **change a write rule there** and both have it (a new
+list paragraph: `list-para-plan.js`). What an engine wraps typed text in is taken off a copy (`settledCopy()` in `engine-marks.js`, which asks
+the surface on the page what is bold: a copy has no computed style). Still mirrored by hand: the row of an emptied paragraph,
+`resolveTransientBurst()`, `retryPendingStructure()`, and every `activeEditor` through its `snapshot()`.
+**When you change one of those, or add an editor that
 keeps typing outside `lines`, the draft must follow**: give it a `snapshot()`, or a line in `readState()`, and a row in `SURFACES` of
-the browser test, which compares the draft with what Ctrl+S writes, byte for byte. While a commit's render is out the draft waits
+the browser test, which compares the draft with what Ctrl+S writes, byte for byte. So do its `the draft is the save` checks after each of
+a run of random edits from fixed seeds (`MD2DOC_DRAFT_SEEDS=300 MD2DOC_DRAFT_FIRST=1000` tries others). While a commit's render is out the draft waits
 (up to 2 s, then `lines` alone).
 
 **A formula held in its field** (LaTeX the file could not read back) is written nowhere by the page, so a kill would lose it. A block one
