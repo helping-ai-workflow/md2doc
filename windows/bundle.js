@@ -54,7 +54,7 @@ function listJs(dir) {
 }
 
 // { required: [spec], read: [spec] } from bin/ and lib/ under appDir, sorted.
-// client.js carries a NUL byte (CLAUDE.md): read as a string, never grep'd.
+// Read as strings, never grep'd.
 function scanSpecifiers(appDir) {
     const required = new Set();
     const read = new Set();
