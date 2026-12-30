@@ -220,13 +220,18 @@ async function buildApp(cacheDir, appDir) {
 // the drafts of unsaved work (commit 4d4f382, on Linux): 162 files, 158 of them
 // in app/ as packApp() makes it, 72 characters. So 200 (2026-12-30): this
 // ceiling is against a return to thousands of files, not against the split, and
-// 200 is still far under v3.21.4's 3,503. What catches bundling that stopped
-// working is the node_modules budget of test/windows-bundle.test.js. An installed md2doc can still update itself to
+// 200 is still far under v3.21.4's 3,503. With the split at 48 feature files
+// (this whole script run on Linux): 179 files in 29 folders, 72 characters; ten
+// of them came with that one batch, and client.js is still 24,900 lines. So 260
+// (2026-12-31): room for the rest of the split, about 1,000 lines
+// a file, without a new ceiling every batch.
+// What catches bundling that stopped working is the node_modules budget of
+// test/windows-bundle.test.js. An installed md2doc can still update itself to
 // such a zip: its unzip.rs takes 1,000 entries (MAX_ENTRIES, since v3.36.0).
 // 90 characters, so a folder extracted under a 120-character prefix such
 // as C:\Users\<name>\Downloads\md2doc-win-x64-v<version>\ stays well under 260.
 // Raise one only with a new measurement and a reason, written here.
-const ZIP_LIMITS = { maxFiles: 200, maxPathLength: 90 };
+const ZIP_LIMITS = { maxFiles: 260, maxPathLength: 90 };
 
 // Files, folders, bytes and the longest relative path (with the folder's own
 // name, '/'-separated) of the folder that goes into the zip.
