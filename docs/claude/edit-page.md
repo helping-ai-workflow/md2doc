@@ -39,7 +39,8 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
 - **An item's code is a block of its own** (`held` in `blockmap.js`, `data-held` on the page; a fence or indented code right below the
   item's text or after its children). The item's text is typed in place, and the code is edited in place like any other code block, with the
   item's column as its prefix (`heldBody(`). A list write never reads it off the page: `heldSource(` (list-md.js) takes its lines from the
-  file and moves them with the item's column; one that cannot be moved (a tab before the text, a line left of the column) refuses. Code right
+  file and moves them with the item's column; one that cannot be moved (a tab before the text, a line left of the column) refuses.
+  Typing keeps the marker's width where a wider one than `- ` would move the code (`besideCode(`). Code right
   below the text goes where the item goes: Tab, ⠿ 刪除, 建立副本 (`withOwnCode(`, page/list-para-plan.js); code after a child stays, as the
   child does. Deleting the selected code takes only the code (`removeOwnCode(`). An item that starts with code (`- ` + a fence) is still one
   raw block. Empty lines between two neighbours of the file are written as they stand (`gapBefore`), and a line of spaces after an item is no

@@ -23441,6 +23441,15 @@ for (const [what, src, at, keys, want] of [
       assert.strictEqual(await page.locator('textarea.ed-raw-textarea').count(), 0, 'no source box');
     }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
   }
+  // `-   bb`: typing keeps the marker's width, or every line of the code would move.
+  // A line left of the text ends the list: what is below it is another list.
+  for (const [name, code, typed] of [['in line', '    x', ['bb', 'two']], ['left of the text', '  x', ['bb']]]) {
+    const wide = (t, u) => '# D\n\n- one\n-   ' + t + '\n\n    ' + F + '\n' + code + '\n    ' + F + '\n-   ' + u + '\n\nOmega.\n';
+    check('an item with code: below a wide marker, ' + name + ', it stays as it is', DESKTOP, async (page, boot) => {
+      for (const t of typed) { await partSurface(page, t); await page.keyboard.press('End'); await page.keyboard.type('N'); await quiet(page); }
+      assert.strictEqual(await saveAndRead(page, boot), wide('bbN', typed[1] ? 'twoN' : 'two'));
+    }, { md: wide('bb', 'two') });
+  }
   // Set in by tabs it cannot follow the item to another column: refused, and nothing is lost.
   for (const key of ['Tab', 'Control+Alt+0', 'Control+d', 'Control+Shift+ArrowUp']) {
     check('an item with code: set in by tabs, ' + key + ' is refused', DESKTOP, async (page, boot) => {
