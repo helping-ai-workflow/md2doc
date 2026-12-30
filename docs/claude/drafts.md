@@ -17,7 +17,8 @@ the file is opened. The page's API, for tests: `window.__md2docDrafts`.
 `settings.defaultConfigDir()`. A server without it (most tests) has no drafts: the routes answer 404 and the page's half does nothing (`ED.drafts`).
 Not beside the document (it would show in people's Git trees), not in localStorage (the origin changes with the port). A draft holds
 the whole text, the path, the mtime and SHA-256 it began from, and the time. Written to a temporary file, fsynced, renamed. The
-folder is made by the first draft, never by opening a file. Drafts older than 30 days go, at the first write of a session.
+folder is made by the first draft, never by opening a file. Drafts older than 30 days, of any
+document, go in the background when a page asks for its drafts (each does as it opens) or writes one, once a day.
 
 **One draft per page load** (its id is the page's `drawioClientId`), so two tabs or two processes never write the same file. A page
 that is still open holds a lease (`….open`, renewed every 15 s while its `/api/alive` is open); `list` marks such a draft `inUse`
@@ -26,6 +27,7 @@ and the page does not offer it. A lease 45 s old, or of a process that is gone, 
 **When it is written.** 0.8 s after the last change, and every 3 s while typing goes on; also when the page is hidden or left
 (`keepalive` only takes about 60 KB, so a longer document relies on `beforeunload` and the last timed write). Removed when the
 page's text is the saved text again: a save, an undo, typing deleted. A failed write is retried after 5, 15, 60 s and says nothing.
+While a write or a removal is out, what the server holds is not known (`STALE`), so a page left then still takes its draft away.
 
 **`textNow()` is a pure read** and mirrors what the commits do: `resolveBurst()`, `removeEmptiedParagraph()`,
 `resolveTransientBurst()`, `commitTransientAsListPara()` (its planning half is shared: `lib/editor/page/list-para-plan.js`),
@@ -43,7 +45,10 @@ A paragraph, a heading and a quote go through `typedAsWritten()`, a table gets t
 says it changed. It is a `.ed-update` bar, so screenshot mode, printing and the Markdown views hide it as they hide that one. ✕ is remembered
 by the page only. It is **sticky**, unlike 「有新版本」: a page a browser opens again after a crash is at its old scroll position, where a bar
 above the text would not be seen. `--ed-draft-h` is its height, for what has to keep clear of it (the outline, a heading jumped to, the pinned note
-after an update). A draft that is gone by the time 還原 is pressed only leaves the bar: 「草稿仍保留」 would be false.
+after an update). Its `role="status"` element is on the page, empty, from the start (a screen reader may not read a region that comes filled);
+it is `.ed-update` only while it says something. 捨棄 wants a second press of its own: not a double click, not within 500 ms, not a held
+Enter, and anything done elsewhere takes the question back. The focus goes back to where it was, or to `.content`, never to `<body>`. A bar
+that comes or goes keeps the text in place by scrolling, except at the very top. A draft that is gone by the time 還原 is pressed only leaves the bar: 「草稿仍保留」 would be false.
 
 **Restoring.** `restore(id)` puts the draft's text on the page as one undo step; it is unsaved work. Never applied by itself. The
 restored draft stays on disk until its text is saved (`saved()`) or it is discarded: undone, the page is clean and closes without a
@@ -61,7 +66,7 @@ holds from the moment the text is in `lines`, before it is drawn, and ends with 
 cannot be resolved, and through a symbolic link it would look like another document. A mapped Windows drive should gain from the same
 rule; not tested.
 
-**Not kept.** A waveform gesture the source cannot express (`waveUnwrittenEdit`); typing in a block holding markup the page cannot
+**Not kept.** A field of the waveform editor still being typed in, before its Enter (a save does not have it either); a waveform gesture the source cannot express (`waveUnwrittenEdit`); typing in a block holding markup the page cannot
 write back (a save drops it too); an empty line an Enter opened; a picture still uploading; a file renamed or moved since. The last
 0.8 to 3 s of typing before a kill. A symbolic link pointed at another document while md2doc has it open: the drafts stay under the
 document it was started on.

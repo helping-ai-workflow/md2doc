@@ -192,6 +192,49 @@ check('old drafts, orphan leases and left-over temporary files go; a damaged dra
   assert.deepStrictEqual(await late.list(t.file, C), [], 'an expired draft is not offered either');
 });
 
+check('expired drafts go when a page lists its own, and nothing is made for it', async () => {
+  const t = temp();
+  const old = createDraftStore({ configDir: t.cfg });
+  await old.write(t.file, draft(A, 'private\n', t.file));
+  await old.write(t.file, draft(B, 'still open elsewhere\n', t.file));
+  const key = fileKey(t.file);
+  const when = new Date(Date.now() - EXPIRE_MS - 1000);
+  for (const id of [A, B]) fs.utimesSync(path.join(old.dir, key + '.' + id + '.json'), when, when);
+  fs.writeFileSync(path.join(old.dir, key + '.' + B + '.open'), '{}');
+  // Another document, only opened.
+  const other = path.join(t.dir, 'other.md');
+  fs.writeFileSync(other, 'other\n');
+  const s = createDraftStore({ configDir: t.cfg });
+  await s.list(other, C);
+  const left = () => fs.readdirSync(s.dir).sort();
+  for (let i = 0; i < 100 && left().length > 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepStrictEqual(left(), [key + '.' + B + '.json', key + '.' + B + '.open']);
+});
+
+check('a file with a byte order mark: the text it already holds is not offered', async () => {
+  const t = temp();
+  fs.writeFileSync(t.file, '\uFEFF# Doc\n');
+  const s = createDraftStore({ configDir: t.cfg });
+  await s.write(t.file, draft(A, '# Doc\n', t.file));
+  await s.write(t.file, draft(B, '# Doc more\n', t.file));
+  assert.deepStrictEqual((await s.list(t.file, C)).map((d) => d.id), [B]);
+});
+
+check('a page that is connected again is in use at once', async () => {
+  const t = temp();
+  const one = createDraftStore({ configDir: t.cfg, pid: 111, pidAlive: () => true });
+  const two = createDraftStore({ configDir: t.cfg, pid: 222, pidAlive: () => true });
+  const used = async () => (await two.list(t.file, C)).map((d) => d.inUse);
+  one.hold(t.file, A);
+  await one.write(t.file, draft(A, 'typing\n', t.file));
+  await one.release(A);
+  assert.deepStrictEqual(await used(), [false]);
+  one.hold(t.file, A);
+  await one.settled();
+  assert.deepStrictEqual(await used(), [true]);
+  await one.close();
+});
+
 check('a draft id is never a path', () => {
   const t = temp();
   const s = createDraftStore({ configDir: t.cfg });

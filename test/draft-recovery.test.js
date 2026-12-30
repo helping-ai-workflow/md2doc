@@ -23,6 +23,7 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 const playwright = require('playwright');
 const { createEditorServer } = require('../lib/editor/server.js');
+const { createDraftStore } = require('../lib/editor/draft-store.js');
 
 const CLIENT_SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'client.js'), 'utf8');
 const BIN = path.join(__dirname, '..', 'bin', 'md2doc.js');
@@ -627,7 +628,7 @@ check('a folder that cannot be written disturbs nothing', withPage(undefined, as
 // ── the bar that offers it (lib/editor/page/draft-bar.js) ──
 const bar = (page) => page.evaluate(() => {
   const el = document.querySelector('.ed-draft');
-  if (!el) return null;
+  if (!el || !el.firstChild) return null;
   const note = el.querySelector('.ed-draft-note');
   const pick = el.querySelector('select');
   return { text: el.querySelector('.ed-update-text > span').textContent, note: note.hidden ? null : note.textContent,
@@ -644,6 +645,14 @@ const FOUND = (ms) => '找到上次沒有儲存的內容，最後修改時間是
 const CHANGED = '這個檔案在那之後已在別處被修改。還原不會直接覆寫檔案，儲存時會再請你選擇。';
 const FAILED = ['error', '無法還原這份內容，草稿仍保留。請稍後再試。'];
 const LATER = '稍後再決定，草稿會保留';
+// A draft another process left, found while this page is open.
+async function offerNow(page, t) {
+  const store = createDraftStore({ configDir: t.cfg });
+  await store.write(t.file, { id: '0123456789abcdef01234567', text: DOC + '\nLate.\n', baseMtimeMs: fs.statSync(t.file).mtimeMs, baseHash: null });
+  await page.evaluate(() => window.__md2docDrafts.look());
+  await barThere(page);
+}
+const MEANT = 600; // a second press sooner than half a second is not one that was meant
 const press = (page, name) => page.locator('.ed-draft').getByRole('button', { name, exact: true }).click();
 
 check('the bar, by hand: typed, not saved, the browser killed, opened again, 還原, Ctrl+Z, 還原 again, saved', async (engine) => {
@@ -694,11 +703,147 @@ check('the bar: 捨棄 asks once more, and leaves the file', reopened(() => {}, 
   await press(page, '捨棄');
   assert.deepStrictEqual((await bar(page)).buttons, ['還原', '再按一次確認捨棄', LATER]);
   assert.strictEqual(draftFiles(t).length, 1, 'not yet');
+  await wait(MEANT);
   await press(page, '再按一次確認捨棄');
   await barGone(page);
   assert.deepStrictEqual(draftFiles(t), []);
   assert.strictEqual(read(t), DOC);
 }));
+check('the bar: a double click, a held Enter or a quick second press discards nothing', reopened(() => {}, async (page, t, offer) => {
+  await barThere(page);
+  const drop = page.locator('.ed-draft-drop');
+  const armed = async () => (await bar(page)).buttons[1] === '再按一次確認捨棄';
+  const kept = async (what) => { await wait(200); assert.deepStrictEqual([draftFiles(t).some((n) => n.includes(offer.id)), await armed()], [true, true], what); };
+  await drop.dblclick();
+  await kept('a double click');
+  await wait(MEANT);
+  await drop.evaluate((b) => b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })));
+  await kept('a slow double click');
+  await page.locator('.content p').filter({ hasText: 'First paragraph' }).click();
+  assert.strictEqual(await armed(), false, 'a press elsewhere');
+  await drop.click();
+  await page.keyboard.type('x');
+  assert.strictEqual(await armed(), false, 'typing on');
+  await drop.focus();
+  for (let i = 0; i < 24; i++) { await page.keyboard.down('Enter'); await wait(30); }
+  await page.keyboard.up('Enter');
+  await kept('Enter held down');
+  await page.keyboard.press('Tab');
+  assert.strictEqual(await armed(), false, 'the focus left');
+  await drop.focus();
+  await page.keyboard.press('Enter');
+  await wait(MEANT);
+  await page.keyboard.press('Enter');
+  await barGone(page);
+  assert.strictEqual(draftFiles(t).some((n) => n.includes(offer.id)), false);
+}));
+// The first write has reached the disk and its answer has not come back: the page must know that
+// there may be a draft to take away.
+for (const [what, act] of [
+  ['deleted again', async (page) => { for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace'); }],
+  ['saved', async (page) => { assert.strictEqual(await save(page), 200); }]]) {
+  check('text ' + what + ' while the first draft is still being written, then the tab closed: no draft is left', async (engine, browser) => {
+    const t = temp();
+    const srv = await boot(t);
+    try {
+      const page = await open(browser, srv.urlFor(t.file));
+      let let_go;
+      const held = new Promise((r) => { let_go = r; });
+      await page.route('**/api/draft/write', async (route) => {
+        try { const res = await route.fetch(); await held; await route.fulfill({ response: res }); } catch (e) { /* the page has gone */ }
+      });
+      await SURFACES['a paragraph'].open(page);
+      await page.keyboard.type('mine');
+      assert.strictEqual((await until(() => draftFiles(t), (n) => n.length === 1)).length, 1, 'written, not answered');
+      await act(page);
+      await page.goto('about:blank');
+      assert.deepStrictEqual(await until(() => draftFiles(t), (n) => n.length === 0, 3000), []);
+      let_go();
+      await page.context().close();
+    } finally { srv.close(); }
+  });
+}
+check('the bar: 捨棄 with the server not answering says that, not that an edit failed', reopened(() => {}, async (page, t) => {
+  await barThere(page);
+  await page.route('**/api/draft/discard', (route) => route.abort());
+  await press(page, '捨棄');
+  await wait(MEANT);
+  await press(page, '再按一次確認捨棄');
+  assert.deepStrictEqual(await until(() => card(page), Boolean), ['error', '編輯伺服器已停止，變更尚未儲存。']);
+  assert.strictEqual(draftFiles(t).length, 1);
+  assert.strictEqual(await page.locator('.ed-draft-go').isEnabled(), true);
+}));
+check('the bar leaves the focus in the document, and the page where it was', reopened(() => {}, async (page) => {
+  const at = () => page.evaluate(() => {
+    const a = document.activeElement;
+    return { where: a === document.body ? 'body' : a.closest('.content') ? 'document' : a.className, text: a.textContent.slice(0, 5), y: window.scrollY, last: Math.round([...document.querySelectorAll('.content p')].pop().getBoundingClientRect().top) };
+  });
+  await barThere(page);
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const paragraph = page.locator('.content p').filter({ hasText: 'First paragraph' });
+  await paragraph.click();
+  await page.keyboard.press('End');
+  await page.locator('.ed-draft-go').focus();
+  await page.evaluate(() => window.scrollTo(0, 300));
+  const { last } = await until(at, (a) => a.y > 200);
+  // ✕: back in the paragraph, at the caret.
+  await page.locator('.ed-draft .ed-update-close').focus();
+  await page.keyboard.press('Enter');
+  await barGone(page);
+  const back = await at();
+  assert.deepStrictEqual([back.where, back.text], ['document', 'First'], JSON.stringify(back));
+  assert.ok(Math.abs(back.last - last) <= 1, 'the text did not move: ' + JSON.stringify([back, last]));
+  assert.strictEqual(await page.evaluate(() => { const s = getSelection(); return s.anchorNode.textContent.slice(0, s.anchorOffset).slice(-5); }), 'text.', 'the caret');
+  for (const [name, how] of [['還原', async () => { await page.locator('.ed-draft-go').focus(); await page.keyboard.press('Enter'); }],
+    ['捨棄', async () => { await page.locator('.ed-draft-drop').focus(); await page.keyboard.press('Enter'); await wait(MEANT); await page.keyboard.press('Enter'); }]]) {
+    await page.reload({ waitUntil: 'load' });
+    await barThere(page);
+    await how();
+    await barGone(page);
+    const now = await until(at, (a) => a.where !== 'body', 2000);
+    assert.strictEqual(now.where, 'document', name + ': ' + JSON.stringify(now));
+    if (name === '還原') {
+      await page.keyboard.press('Control+z');
+      await barThere(page);
+    }
+  }
+}));
+check('the bar is a status region that is there, empty, before it says anything', async (engine, browser) => {
+  const t = temp();
+  const srv = await boot(t);
+  try {
+    const page = await open(browser, srv.urlFor(t.file));
+    const region = () => page.evaluate(() => {
+      const el = document.querySelector('.ed-draft');
+      const kept = window.__region === el;
+      window.__region = el;
+      return el && { role: el.getAttribute('role'), kept, empty: !el.firstChild, height: el.offsetHeight };
+    });
+    assert.deepStrictEqual(await region(), { role: 'status', kept: false, empty: true, height: 0 });
+    await offerNow(page, t);
+    assert.deepStrictEqual(await region().then((r) => [r.kept, r.empty]), [true, false]);
+    await page.context().close();
+  } finally { srv.close(); }
+});
+check('the bar that comes late, and goes, leaves the text that is read where it is', async (engine, browser) => {
+  const t = temp();
+  const srv = await boot(t);
+  try {
+    const page = await open(browser, srv.urlFor(t.file), { width: 1280, height: 420 });
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await until(() => page.evaluate(() => window.scrollY), (y) => y > 200);
+    const top = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() =>
+      r(Math.round([...document.querySelectorAll('.content p')].pop().getBoundingClientRect().top)))))));
+    const before = await top();
+    await offerNow(page, t);
+    assert.ok(Math.abs(await top() - before) <= 1, 'came: ' + JSON.stringify([before, await top()]));
+    await press(page, LATER);
+    await barGone(page);
+    assert.ok(Math.abs(await top() - before) <= 1, 'went: ' + JSON.stringify([before, await top()]));
+    assert.deepStrictEqual(page.errs, []);
+    await page.context().close();
+  } finally { srv.close(); }
+});
 check('the bar: ✕ puts it away and keeps the draft for the next opening', reopened(() => {}, async (page, t) => {
   await barThere(page);
   assert.strictEqual(await page.locator('.ed-draft .ed-update-close').getAttribute('title'), LATER);
