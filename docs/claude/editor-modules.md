@@ -163,6 +163,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `sel-toolbar.js` | The bar that floats over selected text (bold, italic, strikethrough, underline, code, link): shown, moved and hidden with the selection, its buttons' pressed state, and what a press does |
 | `toolbar-context.js` | What the toolbar's state is worked out from: the block, the marks the selection is in, what is open. It measures; `lib/editor/toolbar-model.js` decides |
 | `toolbar.js` | The toolbar at the top of the page: built from the roster in `lib/editor/toolbar-model.js`, painted after every change, its keyboard cursor (Alt+F10), which buttons fit the row and which go under ⋯, and the block it acts on |
+| `toolbar-menu.js` | The panels that open under a toolbar button: 標題 1 to 6, and ⋯ 更多 with the buttons that did not fit; the keyboard cursor in a panel, and closing it (匯出's panel is `export-menu.js`) |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `quote-body.js` | A quote or a callout edited in place: which ones can be, how its lines are read and written with the `>` column, the code inside it, its task boxes. The line rules are pure (`test/quote-body.test.js`) |
 | `quote-keys.js` | The keys in a quote: its paragraphs, its list items, the quotes nested in it, `> ` typed to nest one, and the quote turned back into paragraphs |
