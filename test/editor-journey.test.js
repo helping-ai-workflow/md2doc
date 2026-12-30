@@ -3013,8 +3013,8 @@ async function main() {
   // 這三個操作都會被拒絕，同一個 fixture 仍能同時打到三條路。
   if (seg.scenario('V2h a refused ⠿ operation keeps the caret and the bar')) {
     // v3.18.0 T5: bravo's second paragraph is a continuation block of its
-    // own now (editable), so bravo holds a fenced code block instead (raw-only).
-    const HARD_WRAPPED = '# H\n\n- alpha item\n- bravo item\n\n  ```\n  second para\n  ```\n\nTail para two.\n';
+    // own now (editable), so bravo holds a quote instead (raw-only).
+    const HARD_WRAPPED = '# H\n\n- alpha item\n- bravo item\n\n  > second para\n\nTail para two.\n';
     const ROWS = [
       ['轉換成 → 引用', '引用', true],
       ['建立副本',      '建立副本', false],
@@ -3173,7 +3173,7 @@ async function main() {
     // still unsupported) — a hard-wrapped B converts now. v3.18.0 T5: a
     // second paragraph is a continuation block now; bravo holds a fence instead.
     const NF3_MD = '# H\n\nAlpha paragraph.\n\n- alpha item\n' +
-      '- bravo item\n\n  ```\n  second para\n  ```\n\nTail para two.\n';
+      '- bravo item\n\n  > second para\n\nTail para two.\n';
     const ctx = await newPage(NF3_MD);
     await setViewportSettled(ctx.page, { width: 1000, height: 700 });
     await primeOneCommit(ctx);
@@ -15508,9 +15508,6 @@ async function main() {
         'Task 14 前提失敗：lib/ 底下應該掃得到 20 個以上的 .js，實際 ' +
         libJsPaths.length + ' 個——掃描範圍壞了，這條 guard 沒有檢測力');
       for (const full of libJsPaths) {
-        // client.js 帶著一個字面 NUL byte，grep 會把它判成 binary 而不印出
-        // 匹配；String.indexOf 不受影響（見 CLAUDE.md），而這裡本來就是用
-        // indexOf 在查。
         const src = fs.readFileSync(full, 'utf8');
         assert.strictEqual(src.indexOf('laneMultiSelect'), -1,
           'Task 14: laneMultiSelect 必須完全消失，選取只剩 selection 一套 —— ' +

@@ -672,6 +672,14 @@ assert.deepStrictEqual(
     // a continuation inside a nested item, no child list after it
     ['- a\n  - b\n\n    Q\n- c\n',
       [['li', 0, 1, 1], ['li', 1, 2, 2], ['paragraph(listPara)', 2, 4, 4], ['li', 0, 5, 5]]],
+    // code in an item is a block of its own (`held`), right below the text or after a child
+    ['- a\n\n  ```\n  x\n  ```\n\n  - b\n', [['li', 0, 1, 1], ['paragraph(listPara)', 1, 3, 5], ['li', 1, 7, 7]]],
+    ['- a\n  b\n  ```\n  x\n  ```\n  P\n- c\n',
+      [['li', 0, 1, 2], ['paragraph(listPara)', 1, 3, 5], ['paragraph(listPara)', 1, 6, 6], ['li', 0, 7, 7]]],
+    ['- a\n  - b\n\n      deep\n\n  ~~~\n  x\n  ~~~\n- c\n',
+      [['li', 0, 1, 1], ['li', 1, 2, 2], ['paragraph(listPara)', 2, 4, 4], ['paragraph(listPara)', 1, 6, 8], ['li', 0, 9, 9]]],
+    // a line of spaces after an item, and the empty line before its child, are no item's
+    ['- a\n  \n- b\n\n  - c\n', [['li', 0, 1, 1], ['li', 0, 3, 3], ['li', 1, 5, 5]]],
   ];
   for (const [md, want] of rows) {
     assert.deepStrictEqual(shape(md), want, 'v3180 continuation: ' + JSON.stringify(md));
@@ -691,12 +699,11 @@ assert.deepStrictEqual(
     });
   }
   // Unchanged (no split): the link-definition rows (N2 / N2b above), an item
-  // holding a fence (allow-list), an indented code block, a head that does not
+  // holding a quote (allow-list), a head that does not
   // start on the marker line, same-line nesting.
   const unchanged = [
     ['- a\n\n  [r]: http://u\n\n  b\n- c\n\nP.\n', [['li', 0, 1, 5], ['li', 0, 6, 6], ['paragraph', null, 8, 8]]],
     ['- a\n\n  [r]: http://u\n\n  b\n', [['li', 0, 1, 5]]],
-    ['- a\n\n  ```\n  x\n  ```\n\n  - b\n', [['li', 0, 1, 6], ['li', 1, 7, 7]]],
     ['- a\n\n  > q\n\n  P\n', [['li', 0, 1, 5]]],
     ['-\n  a\n\n  P\n', [['li', 0, 1, 4]]],
     // T1 review I1: a definition anywhere else in a split item (after the last
@@ -705,8 +712,8 @@ assert.deepStrictEqual(
     // the e74eeae shapes. (After the last child list, line 7 is owned by no
     // block on e74eeae too; unchanged.)
     ['- a\n\n  P\n\n  [r]: http://u\n', [['li', 0, 1, 5]]],
-    ['- a\n\n  P\n\n  [r]: http://u\n\n  - b\n', [['li', 0, 1, 6], ['li', 1, 7, 7]]],
-    ['- a\n\n  P\n\n  - b\n\n  [r]: http://u\n', [['li', 0, 1, 4], ['li', 1, 5, 5]]],
+    ['- a\n\n  P\n\n  [r]: http://u\n\n  - b\n', [['li', 0, 1, 5], ['li', 1, 7, 7]]],
+    ['- a\n\n  P\n\n  - b\n\n  [r]: http://u\n', [['li', 0, 1, 3], ['li', 1, 5, 5]]],
     ['- a\n\n  P\n\n  [^1]: note\n', [['li', 0, 1, 5]]],
     ['- a\n\n  P\n\n  [r]: http://u\n- c\n', [['li', 0, 1, 5], ['li', 0, 6, 6]]],
   ];
@@ -744,7 +751,7 @@ assert.deepStrictEqual(
     try { md = Function('"use strict"; return ' + lit)(); } catch (e) { continue; }
     if (typeof md !== 'string' || md.indexOf('\n') < 0) continue;
     const walk = (list) => {
-      if (!list.loose) list.items.forEach((it) => { tight++; assert.strictEqual(continuationPlan(it), null, 'v3180 continuation: tight item ' + JSON.stringify(it.raw) + ' in ' + JSON.stringify(md)); });
+      if (!list.loose) list.items.filter((it) => !it.tokens.some((t) => t.type === 'code')).forEach((it) => { tight++; assert.strictEqual(continuationPlan(it), null, 'v3180 continuation: tight item ' + JSON.stringify(it.raw) + ' in ' + JSON.stringify(md)); });
       list.items.forEach((it) => it.tokens.filter((t) => t.type === 'list').forEach(walk));
     };
     marked.lexer(md).filter((t) => t.type === 'list').forEach(walk);
@@ -769,9 +776,9 @@ assert.deepStrictEqual(
     ['- one\n</details>\n- two\n', 'li1-2 li3-3'],
     ['- one\n\t</details>\n', 'li1-2'],
     ['- <details><summary>s</summary>\n  t\n  </details>\n', 'li1-3'],
-    ['- one\n  <div>\n\n  - two\n  </div>\n', 'li1-3 li4-5'],
+    ['- one\n  <div>\n\n  - two\n  </div>\n', 'li1-2 li4-5'],
     ['- one </details>\n', 'li1-1'],
-    ['- one\n  ' + F + '\n  </details>\n  ' + F + '\n', 'li1-4'],
+    ['- one\n  ' + F + '\n  </details>\n  ' + F + '\n', 'li1-1 paragraph2-4'],
     ['- one\n  </b>\n', 'li1-2'],
     ['> - one\n> </details>\n', 'blockquote1-2'],
     ['- use \x60<details>\x60\n- one\n</details>\n', 'li1-1 li2-2 html3-3'],
@@ -782,7 +789,7 @@ assert.deepStrictEqual(
     assert.strictEqual(closers(md), want, 'an item that ends in a closing tag the page does not show: ' + JSON.stringify(md));
   }
   const unseen = (md) => buildBlockMap(md).blocks.filter((b) => b.unseen || b.hidden).map((b) => b.startLine + (b.hidden ? 'h' : ':' + b.unseen)).join(' ');
-  for (const [md, want] of [['- a\n- b\n\n  [r]: http://x\n', '2:2'], ['- b\n\n  [r]: http://x\n\n  - k\n', '1:3'], ['- b\n\n  [^1]: n\n', '1:2'], ['- b\n  [r]: http://x\n', ''],
+  for (const [md, want] of [['- a\n- b\n\n  [r]: http://x\n', '2:2'], ['- b\n\n  [r]: http://x\n\n  - k\n', '1:2'], ['- b\n\n  [^1]: n\n', '1:2'], ['- b\n  [r]: http://x\n', ''],
     ['- [r]: http://x\n\n  b\n', '1h'], ['- b\n\n  </details>\n', '1:2'], ['> b\n>\n> [r]: http://x\n', '1:2'], ['> [!NOTE]\n> b\n>\n> [^1]: n\n', '1:2'],
     ['> [r]: http://x\n>\n> b\n', '1h'], ['> a\n>\n> [r]: http://x\n>\n> b\n', '1h'], ['> a\n>\n> b\n', ''], ['- a\n- b\n', '']]) {
     assert.strictEqual(unseen(md), want, 'lines a block ends with and the page does not show: ' + JSON.stringify(md));

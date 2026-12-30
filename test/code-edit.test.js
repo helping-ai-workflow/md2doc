@@ -119,5 +119,19 @@ for (const l of ce.CODE_LANGS) {
 for (const [a, t] of Object.entries(hl.ALIASES)) {
   assert.ok(ce.CODE_LANGS.find(l => l.id === t).aliases.includes(a), 'custom alias in CODE_LANGS: ' + a);
 }
+// lib/editor/page/code-edit-session.js: a click's offset in the drawn code, where the fence's indent is
+// stripped, as the offset in the edit's text, which has it
+const { codeEditBodyOffset } = require('../lib/editor/page/code-edit-session.js');
+for (const [name, drawn, body, off, want] of [
+  ['no indent: as measured', 'ab\ncd', ['ab', 'cd'], 4, 4],
+  ['the first line gets its own indent', 'ab\ncd', ['  ab', '  cd'], 1, 3],
+  ['the end of a line stays on that line', 'ab\ncd', ['  ab', '  cd'], 2, 4],
+  ['a later line gets every indent up to it', 'ab\ncd', ['  ab', '  cd'], 4, 8],
+  ['a line with less indent than the fence', 'ab\ncd', ['  ab', ' cd'], 3, 6],
+  ['an empty line counts as one', 'ab\n\ncd', ['  ab', '', '  cd'], 4, 8],
+  ['past the end stays past the end', 'ab', ['  ab'], 9, 11],
+  ['lines that do not pair up: as measured', 'ab\ncd\n', ['  ab', '  cd'], 4, 4],
+]) assert.strictEqual(codeEditBodyOffset(drawn, body, off), want, name);
+
 assert.ok(!/<\/script/i.test(require('fs').readFileSync(require.resolve('../lib/editor/code-edit.js'), 'utf8')), 'no closing script tag');
 console.log('code-edit: ok');

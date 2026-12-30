@@ -264,12 +264,13 @@ md2doc 自己下載的檔案不會被 Windows 標成「從網路下載」，所�
   可以只找大小寫相同、只找完整的字。「全部取代」是一步，一次 Ctrl+Z 就全部還原。
 - **鍵盤快捷鍵**：不在文字裡時按 `?`，或按工具列最後一顆 ⌨，列出所有快捷鍵。
 - **連結**：選起文字按 Ctrl+K（或貼上網址）就變成連結；游標停在連結裡會出現小卡，可以開啟、編輯、移除。
-- **邊打邊排版**：打完 `**粗體**`、`*斜體*`、`~~刪除線~~`、`` `程式碼` ``、`[文字](網址)` 的最後一個符號，就直接變成對應的格式（中文前後不必空格；`16*1024*8` 這類緊接英文字母或數字的單個 `*` 照原樣），
+- **邊打邊排版**：打完 `**粗體**`、`*斜體*`、`~~刪除線~~`、`` `程式碼` ``、`[文字](網址)` 的最後一個符號，就直接變成對應的格式，`![說明](圖片路徑)` 變成圖片（中文前後不必空格；`16*1024*8` 這類緊接英文字母或數字的單個 `*` 照原樣），
   接著打的字是一般文字；按一次 Ctrl+Z 退回原本打的符號。選起文字按 Ctrl+E 變成行內程式碼。
 - **區塊快捷鍵**：Ctrl+Shift+↑／↓ 把游標所在的區塊往上／往下移一格（和 ⠿ 拖曳相同），Ctrl+D 建立副本，
   Ctrl+Alt+1～4 轉成標題 1～4，Ctrl+Alt+0 轉回文字（macOS 用 ⌘ 代替 Ctrl、⌥ 代替 Alt）。
 - **貼上 Markdown 純文字**：從終端機、文字編輯器複製的 Markdown（標題、清單、程式碼區塊、引用、表格）貼上後變成真正的區塊；
   從試算表複製的儲存格（以 Tab 分隔）變成表格。只有一行的文字照舊貼在游標處；Ctrl+Shift+V 一律貼成純文字。
+  從網頁或 Word 複製的文字接在游標處，粗體、連結等格式會保留；有好幾段時，第一段接在游標前面的字後面，最後一段接上游標後面的字。
 - **表格**：Tab 換格（最後一格按 Tab 加一列）、拖格子選範圍、滑過欄列出現握把，可以插入、刪除、拖曳排序。
 - **程式碼、圖表、圖片**：程式碼區塊點了就在原位打字，右上角可以改語言、複製。Graphviz 與 Mermaid 圖按「編輯圖表」，
   一邊改原始碼一邊看預覽（暫存器圖按「MD 原始碼」改原始碼）。圖片上有「替換」「替代文字」「圖說」「刪除」，把新圖片拖到舊圖片上也是替換。
@@ -489,8 +490,10 @@ Markdown 裡的 HTML 會原樣放進轉出的 HTML（這是 Markdown 的規則�
 
 ### 轉 PDF 時出現 `PDF export needs a browser and none could be started`
 
-PDF 要用 Chromium（或 Chrome、Edge）來印；draw.io 與 Visio 圖也是。用 npm 12 以上安裝時，常見的原因是安裝腳本被擋下、Chromium 沒有下載。
-執行錯誤訊息裡的那一行 `npx puppeteer browsers install chrome@<版本>`（版本號要照訊息寫的，別的版本 md2doc 不會用），
+PDF 要用 Chromium（或 Chrome、Edge）來印；draw.io 與 Visio 圖也是（圖的位置會顯示「無法渲染：no browser could be started」）。
+md2doc 先用自己下載的那一版，沒有時改用以前下載的版本，或電腦上安裝的 Chrome、Edge、Chromium；都沒有才會出現這個訊息。
+WSL 要用裝在 WSL 裡的瀏覽器，Windows 的 Chrome、Edge 不算。用 npm 12 以上安裝時，常見的原因是安裝腳本被擋下、Chromium 沒有下載。
+執行錯誤訊息裡的那一行 `npx puppeteer browsers install chrome@<版本>`（版本號照訊息寫的），
 或把環境變數 `PUPPETEER_EXECUTABLE_PATH` 設成電腦上已有的 Chrome 或 Chromium 執行檔。Windows 可以直接指向內建的 Edge（`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`）；
 Windows 免安裝版會自己找 Edge，不用設定。
 

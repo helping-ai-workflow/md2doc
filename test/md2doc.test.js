@@ -1003,11 +1003,14 @@ console.log('md2doc dot WASM test passed');
     assert.deepStrictEqual(many.map((t) => [t.type, t.text]), [['li', 'a'], ['paragraph', 'P1'], ['paragraph', 'P2'], ['li', 'b'], ['paragraph', 'P3'], ['li', 'c']],
       'v3180 continuation: several continuations in source order');
   }
-  // The allow-list: an item holding a fence keeps today's shape.
+  // An item's code is a block of its own; the allow-list still leaves an item with a quote whole.
   {
     const { tags } = await edit('- a\n\n  ```\n  x\n  ```\n\n  P\n');
-    assert.deepStrictEqual(tags.map((t) => t.type), ['li'], 'v3180 continuation: an item with a fence is not split');
-    assert.ok(tags[0].part.includes('<p>P</p>'), 'v3180 continuation: its paragraph stays in the item');
+    assert.deepStrictEqual(tags.map((t) => [t.type, t.indent]), [['li', '0'], ['paragraph', '1'], ['paragraph', '1']], 'an item with a fence: the code and P are blocks of its depth');
+    assert.ok(tags[1].part.includes('data-held="1"') && tags[2].part.includes('<p>P</p>'), 'the code, then P');
+    const quote = (await edit('- a\n\n  > x\n\n  P\n')).tags;
+    assert.deepStrictEqual(quote.map((t) => t.type), ['li'], 'v3180 continuation: an item with a quote is not split');
+    assert.ok(quote[0].part.includes('<p>P</p>'), 'v3180 continuation: its paragraph stays in the item');
   }
   // The reader is untouched: its body is byte-identical to e74eeae's (the
   // literals were captured from a git archive of e74eeae).

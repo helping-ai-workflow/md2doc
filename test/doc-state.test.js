@@ -201,7 +201,30 @@ const opened = () => ({
     const failed = write(doc, 3, 'ONE');
     doc.undo();
     doc.rollback(failed);
-    assert.strictEqual(doc.lines, before);
+    assert.deepStrictEqual(doc.lines, before);
+  }
+  // a write that pushed no step has nothing to take back, whatever was written since
+  for (const nothing of [
+    (doc) => write(doc, 3, 'one'),
+    (doc) => doc.commitBoth(null, (st) => commitRangeEdit(st, 3, 3, 'one')).result,
+  ]) {
+    const doc = create(opened());
+    const same = nothing(doc);
+    assert.strictEqual(same.op, null);
+    const since = write(doc, 5, 'TWO');
+    doc.rollback(same);
+    assert.deepStrictEqual(doc.lines, ['# T', '', 'one', '', 'TWO'], 'what was written since is still there');
+    assert.strictEqual(doc.stack.top(), since.op);
+  }
+  // every step undone to the bottom, then the failure
+  {
+    const doc = create(opened());
+    const both = doc.commitBoth((st) => commitRangeEdit(st, 3, 3, 'ONE'), (st) => commitRangeEdit(st, 5, 5, 'TWO'));
+    doc.undo(); doc.undo();
+    const bare = doc.lines;
+    doc.rollback(both.result);
+    doc.rollback(both.typed);
+    assert.strictEqual(doc.lines, bare, 'the typing does not come back without its step');
   }
   // two steps (a Markdown shortcut) go together, newest first
   {
@@ -250,6 +273,18 @@ const opened = () => ({
   assert.deepStrictEqual(doc.blocks.map((b) => b.startLine), [1, 3, 6]);
   doc.putBlocksBack(r);
   assert.strictEqual(doc.blocks, was);
+  // rollback() takes the map back with the lines, unless a render has drawn another one
+  doc.moveBlocks(r);
+  doc.rollback(r);
+  assert.deepStrictEqual(doc.lines, opened().lines);
+  assert.strictEqual(doc.blocks, was);
+  const twice = doc.commit((st) => commitRangeEdit(st, 3, 3, 'ONE\nmore'));
+  doc.moveBlocks(twice);
+  const drawn = [block(0, 1), block(1, 3)];
+  doc.drawBlocks(drawn);
+  doc.rollback(twice);
+  assert.strictEqual(doc.blocks, drawn);
+  doc.drawBlocks(was);
   // a write that changed nothing leaves the very map that was there
   const same = doc.commitBoth(null, (st) => commitRangeEdit(st, 1, 1, '# T')).result;
   doc.moveBlocks(same);
@@ -284,13 +319,34 @@ const opened = () => ({
   assert.deepStrictEqual(doc.lines, first, 'a redo that was not drawn is undone');
   assert.deepStrictEqual(doc.stack.redoTail(), [r.op]);
 
-  // The branch is gone by the time the failure arrives: the lines it began from.
+  // Something was written before the failure arrived: the step and the text stay
+  // together, so the undo stands, and so does what was written after it.
   doc.redo();
-  const at = doc.lines;
   const lost = doc.undo();
-  doc.commit((st) => commitRangeEdit(st, 5, 5, 'TWO'));
+  const typed = doc.commit((st) => commitRangeEdit(st, 5, 5, 'TWO'));
+  const now = doc.lines;
   doc.undoFailed(lost);
-  assert.strictEqual(doc.lines, at);
+  assert.strictEqual(doc.lines, now);
+  assert.strictEqual(doc.stack.top(), typed.op);
+  // That write taken away again: a redo would bring back it, not the lost step.
+  doc.undo();
+  const bare = doc.lines;
+  doc.undoFailed(lost);
+  assert.strictEqual(doc.lines, bare, 'the step on the redo branch is another one');
+  assert.deepStrictEqual(doc.stack.redoTail(), [typed.op]);
+
+  // The same for a redo.
+  const back = doc.redo();
+  const more = doc.commit((st) => commitRangeEdit(st, 3, 3, 'MORE'));
+  const kept = doc.lines;
+  doc.redoFailed(back);
+  assert.strictEqual(doc.lines, kept, 'the newer write is not the one to take back');
+  assert.strictEqual(doc.stack.top(), more.op);
+  doc.undo();
+  doc.undo();
+  const none = doc.lines;
+  doc.redoFailed(back);
+  assert.strictEqual(doc.lines, none, 'nor is there anything to take back when it is undone already');
 }
 
 // ── discardNewest() / putBack() ───────────────────────────────────────────
@@ -308,6 +364,13 @@ const opened = () => ({
   doc.putBack(gone);
   assert.strictEqual(doc.lines, written);
   assert.strictEqual(doc.stack.top(), r.op);
+  // written meanwhile: the insert stays away, the writing stays
+  const again = doc.discardNewest();
+  const since = doc.commit((st) => commitRangeEdit(st, 5, 5, 'TWO'));
+  const now = doc.lines;
+  doc.putBack(again);
+  assert.strictEqual(doc.lines, now);
+  assert.strictEqual(doc.stack.top(), since.op);
 }
 
 // ── saved() / overwritesDisk(): the file ──────────────────────────────────

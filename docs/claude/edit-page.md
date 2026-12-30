@@ -27,20 +27,56 @@ brings it (`outline:` in editor-click).
 (`.content [id] { scroll-margin-top: calc(var(--ed-toolbar-h) + 12px) }` in `editModeLayoutCss`).
 Typed inline Markdown: `inline-md.js`'s pure `typedInlineMark(` decides, `wireInlineShortcuts(` (`lib/editor/page/typed-marks.js`)
 swaps the characters between two burst snapshots and moves the next input out of the new mark
-(`moveTypedOutOfMark(`). Block keys: `blockKeysKeydown(` (Ctrl+Shift+↑/↓ through `performBlockDrop`,
+(`moveTypedOutOfMark(`). `![text](path)` becomes a picture the same way (`markElement(`: its own Markdown in `data-md2doc-img`, drawn by the
+next render), and so does a paste that is one link or one picture, whole (`putWords(`, page/paste.js; `written as Markdown:` in
+editor-click). Block keys: `blockKeysKeydown(` (Ctrl+Shift+↑/↓ through `performBlockDrop`,
 Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
 `paste-md.js`'s `plainTextAsMarkdown(`. Plain text with an empty line in it is several paragraphs:
 `pasteParagraphs(` (page/paste.js) puts each in a block of its own through Enter's own commits (`splitBlockAtCaret(`,
 `splitItem(`, a transient's one insertion, a quote's split inside its surface); `paste text:` in editor-click. Enter, Tab and
 such a paste in a list beside an item that holds code, a table or a picture: `listRunSupportsStructuralEdit(…, { carriesOthers })`
 asks list-md.js for `refusing` (names of what the replay of the other items' own lines does not cover), not `unsupported`.
-- **No list is written anew over a line nobody owns.** What an item holds after its child items is in no block's range
+- **An item's code is a block of its own** (`held` in `blockmap.js`, `data-held` on the page; a fence or indented code right below the
+  item's text or after its children). The item's text is typed in place, and the code is edited in place like any other code block, with the
+  item's column as its prefix (`heldBody(`). A list write never reads it off the page: `heldSource(` (list-md.js) takes its lines from the
+  file and moves them with the item's column; one that cannot be moved (a line left of the column) refuses.
+  Tab and Shift+Tab take an item's paragraphs along too (`withOwnText(`). A line that is code by its indent alone, right below
+  text (three levels of tabs), cannot move: the edit is refused (`heldMoves(`). Behind a top-level marker marked does not count a
+  tab (`baseOf(` in list-md.js): what is set in by one tab below stands past the item's text.
+  Code right below the text goes where the item goes: Tab, ⠿ 刪除, 建立副本 (`withOwnCode(`, page/list-para-plan.js); code after a child stays, as the
+  child does (it is then the item's above it), unless the child is in the selection too. A selection that holds code or a paragraph of an item is
+  deleted, set in, copied, moved and converted like one of items (`listRunHolding(`); without its item it can only be deleted, and the rest says so.
+  A ⠿ drop between an item and what it holds lands past it (`landingOf(` in block-units.js, `dropPlace(`). Nothing may stand at the depth of
+  code whose fence is not closed (`openFence(`, `openCode(`; `open` in indent-clamp.js): Tab there says so. An empty item with an empty line above its child is written with U+200B (`childBelow`), or the child
+  would move out a level. Deleting the selected code takes only the code (`removeOwnCode(`). An item that starts with code (`- ` + a fence) is still one
+  raw block. Empty lines between two neighbours of the file are written as they stand (`gapBefore`), and a line of spaces after an item is no
+  item's. `an item with code:` in editor-click, `held` rows in `test/blockmap.test.js` and `test/list-md.test.js`.
+- **A list is written the way the file has it.** `sourceOf(` (list-md.js, through page/as-written.js) gives an item's own marker, the
+  spaces or tabs before and behind it, its box, its column and its parent. An item nobody touched is its own lines; one typed in changes its
+  text only (`asFiled`); one that is new is written like the sibling above it. Leads are counted anew only for an item whose depth, parent or
+  marker width above it changed, and what it holds moves with it (`movedLine(`). marked's columns: a tab before a marker is 4, each tab right
+  behind a top-level marker 3; `[ ]` beside a tab is text there and a box in a nested item (`task` on the record says which).
+  `as written:` and `random written lists:` in editor-click.
+- **No list is written anew over a line nobody owns.** What else an item holds after its child items (a quote, a table) is in no block's range
   (`pushListItemBlocks` in `blockmap.js`), so `everyLineOwned(` in `list-md.js` looks for such a line in the run's range, and the
   indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
   An emptied top-level item leaves such a list on its own line (`withoutItem(`, asked by `emptyItemAlone(` in `client.js`), and a new block below an item goes
   under all it holds (`lastLineUnder(`); `code after child items:` in editor-click.
 - **A paste over a selection** (`pasteOverSelection(`, page/paste.js) takes its place: the words of a one-paragraph copy in the line, blocks between the text
   before and after it; in an item or a quote blocks still land below. `paste over a selection:` in editor-click.
+- **Formatted words from elsewhere** go in at the caret, with their format (`lineHtml(`, paste-md.js; `pasteWords(`, page/paste.js). Of several
+  paragraphs the first goes on from the text before the caret and the last goes on in the text behind it (`pasteParas(`, the plain-text split). Blocks
+  that begin or end with a paragraph join the same way in a paragraph or a heading (`blocksHtml(`, `pasteBetween(…, ends)`). Blocks with neither, and
+  mixed blocks in an item or a quote, land below. A heading of another tab takes the place of an emptied heading or item. `paste html at the caret:`.
+- **A list pasted** is written `- a`, `1. a`, all an item holds at its text (`addListItemRule(`, paste-md.js). Put in a list, it stands at the depth of
+  the item above it, with that item's marker, spaces and counting (`writtenBelow(`, list-md.js; `pastedBelow(`, page/as-written.js); the numbers
+  of the items below are left as they are. `paste a list in a list:`.
+- **A cut leaves one space** and no mark around nothing (`takeOut(`, page/cell-clipboard.js), and what is put back joins the equal mark or link it was
+  cut from (`joinAlike(`). `cut and pasted back:`.
+- **A line cut or copied on the page** (`copyLine(`, page/cell-clipboard.js: part of one paragraph, item, heading or quote paragraph that
+  holds more than words, or a whole heading) is kept as its nodes, so the paste puts back every spelling, at the caret. `pasteWords(` takes it, and
+  any copy of one paragraph where the text was emptied. A whole heading stays a block, except into an emptied heading or item. A cell takes
+  words with marks from anywhere (`cellHtml(` in paste-md.js), each block a line. `cut and pasted back:`, `paste html in a cell:` in editor-click.
 - **Names are not words to 尋找與取代**: `visibleText(src, kind, lines)` in `find-md.js` lexes a block with the definitions of the whole document, so `![x][r]`, `[x][r]`
   and `[^r]` keep `r`; the words of `[r]` are found and skipped.
   Only what marked takes for a definition is left out (`definitionLines(`): `[TODO]: fix it` in a paragraph is words.
@@ -53,6 +89,15 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   where the blocks among several held ones are; one retry runs at a time (`structureRetry`). `held writes:` in editor-click; `test/tools/held-random.js`
   makes the same random edits with a server that draws nothing and with one that does and asks for the same file: run
   `node test/tools/held-random.js <first seed> <how many>` after any change here.
+  **An open editor** (code, source box, diagram panel, formula, caption, a 文件資訊 field) is held too, still open: `holdOpenEditor(` makes it a part of the
+  pending structure when another surface starts to be typed in or a retry starts, the part reads its `snapshot()`, and `pendingLanded(` ends it (`end()`) once
+  written. A new kind of editor gives `snapshot` and `end`. `failed render:` in editor-click.
+- **An action whose render failed leaves the caret where it was**: the gesture's code returns before it places a caret, and puts a list's attributes back
+  (`listAsItStood(`, page/step-render.js). A list run held for a retry is every member's own run (`setPendingListRun(`): an item converted to another kind
+  of list ends the run above it, and a retry that read one run deleted the items below from the file. Keys pressed while a move is out go through
+  `typeAhead(`. `strike(` in held-random.js plays random actions that fail and types a word after each: the word is in the file behind the text the caret stood behind.
+- **A heading is one line**: `onOneLine(` (convert-md.js) writes a meant break as `<br>` and any other line end as a space, for a commit, a conversion, the
+  `# ` shortcut and a paste.
 - **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the
   caret adds 1/1024. Whoever does arithmetic on an offset floors it. `picture caret:` in editor-click.
 - **A subscript or a superscript pasted** is written `~x~` / `^x^`, or as the tag where that cannot be (`addScriptRule(`, paste-md.js). An empty
@@ -66,7 +111,9 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   back as it is and ⠿ 刪除 on that item is refused.
   `test/tools/list-random.js` makes random lists with content before and after child items, edits them, and asks after each edit that what
   was not touched is there byte for byte. `editor-click` runs 32 fixed seeds (`random list edits`); run others with
-  `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written.
+  `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written. `list-written.js` beside it is the other
+  half (`… chromium written`): tabs, wide markers, every marker, code, paragraphs and open fences in items; ⠿ drags, moves by key and selections; and that
+  the draft is what is saved and each edit is one undo step.
 - **Lines a block ends with and the page does not show** (`unseen` on its record, `markUnseen(` in `blockmap.js`): a closing tag, link and
   footnote definitions in an item or a quote. Typing writes them back as they are (`unseenIn(` in `client.js`). A definition anywhere else in
   the block (`hidden`) means it is not typed in on the page. A key that would move such an item is refused.
@@ -150,7 +197,7 @@ body (`data-ed-list-style`, from inline-md.js's `quoteListStyleOf(`: bullet, `.`
 a list right after a paragraph) and wraps each top-level fenced `<pre>` in a `.ed-qcode` island (contenteditable=false,
 `data-ed-fence` = its lines without `> `, `data-ed-qcode` = its index). `serializeQuoteBody(` writes lists in that style and an
 island verbatim; such a body is armed only when, untouched, it writes back exactly its own lines (`canWysiwygForQuote(`).
-The keys live in `quoteLiKeydown(` / `handleQuoteKeydown(` (DOM in the burst, like the paragraph keys): Enter / Tab / Shift+Tab /
+The keys live in `lib/editor/page/quote-keys.js`, `quoteLiKeydown(` / `handleQuoteKeydown(` (the body itself in `quote-body.js`; DOM in the burst, like the paragraph keys): Enter / Tab / Shift+Tab /
 Backspace / Delete as on a list outside; the empty-item Enter makes a paragraph after the list, and Enter in an empty LAST
 paragraph leaves the box (`settleEnterSource` + `openEdgeParagraph`). An island is the in-place code edit
 (`editCodeInPlace(` on the `.ed-qcode`): `codeBlockRange(` gives its lines (quote start + offset, `> ` prefix), the commit
@@ -345,7 +392,9 @@ block again by its **place**: the lines it was drawn from, followed through each
 `since(` / `followSpan(` in `lib/editor/lineops.js`). So one of two identical blocks is acted on at the first try, also when it was
 pressed while a write was rendering. Failing that, by its **content**, when it is the only block of its type that has it. When an
 edit wrote into the block's own lines and a twin exists, when an undo or redo was rendering at the press, or across a
-reconciliation, neither holds and the gesture is refused with 「文件已更新，請重試這個操作」. Checks: `twins:` and `gutter-unique:`.
+reconciliation, neither holds. A block whose own held write the gesture's retry has just written is found by the line that write put it on
+(`noteRetried(` / `blockElRetried(`), so the first ⠿ action after the server is back needs one press (`held writes: the server is back`).
+Otherwise the gesture is refused with 「文件已更新，請重試這個操作」. Checks: `twins:` and `gutter-unique:`.
 
 ## 轉換成 a list, from a quote (2026-12-29)
 

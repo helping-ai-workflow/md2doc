@@ -2902,7 +2902,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // MULTI-PARAGRAPH item instead — c1 owns a second paragraph, still out
       // of scope, still unsupported 'P'. v3.18.0 T5: a second paragraph is a
       // continuation block of its own now and the run is editable, so c1
-      // holds a fenced code block instead (raw-only, design §7). The operated block (alpha) sits in a
+      // holds a quote instead (raw-only, design §7). The operated block (alpha) sits in a
       // perfectly clean indent-0 run; the degradation lives one level down.
       //
       // The refusal below is the evidence: listRunOf(alpha) DOES reach the
@@ -2919,7 +2919,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // listRunOf() holds nothing unsupported — the gate is per-run, so that
       // one has to go through.
       const { srv: s3gSrv, url: s3gUrl, mdPath: s3gMdPath } =
-        await setupTableDoc(['# Doc', '', '- alpha', '  - c1', '', '    ```', '    c1 more', '    ```', '', '  - c2', '- bravo', '',
+        await setupTableDoc(['# Doc', '', '- alpha', '  - c1', '', '    > c1 more', '', '  - c2', '- bravo', '',
           '## Tail', '', '1. healthy', '']);
       try {
         const page = await newPage(browser);
@@ -2946,7 +2946,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.strictEqual(await bannerNow(), null,
           'a HEALTHY run elsewhere in the document still converts — the gate is per-run');
         assert.strictEqual(await saveAndRead(page, s3gMdPath),
-          '# Doc\n\n- alpha\n  - c1\n\n    ```\n    c1 more\n    ```\n\n  - c2\n- bravo\n\n## Tail\n\nhealthy\n',
+          '# Doc\n\n- alpha\n  - c1\n\n    > c1 more\n\n  - c2\n- bravo\n\n## Tail\n\nhealthy\n',
           'and the control gesture actually landed');
 
         await page.close();
@@ -3521,13 +3521,13 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       //    is one whose item `a` holds a SECOND paragraph — serializeBlocks()
       //    reports P for it (multi-paragraph items stay out of scope). v3.18.0
       //    T5: a second paragraph is a continuation block now (editable), so
-      //    `a` holds a fenced code block instead (still raw-only). Merging
+      //    `a` holds a quote instead (still raw-only). Merging
       //    the healthy '1. c' into that would freeze c as well — and NOT
       //    merging is no escape either, because the marker types match and
       //    markdown merges them whether or not the separator survives. The
       //    only correct answer is to refuse the whole gesture.
       const { srv: s5hSrv, url: s5hUrl, mdPath: s5hMdPath } =
-        await setupTableDoc(['# Doc', '', '- a', '', '  ```', '  a more', '  ```', '', '- b', '', '1. c', '']);
+        await setupTableDoc(['# Doc', '', '- a', '', '  > a more', '', '- b', '', '1. c', '']);
       try {
         const page = await newPage(browser);
         await page.goto(s5hUrl, { waitUntil: 'networkidle2' });
@@ -3541,7 +3541,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         // FIXTURE SANITY, asked of the serializer rather than assumed from
         // the bytes (the 2026-08-30 test-integrity review's last residue of
         // this pattern): the a/b run has to REALLY be degraded, i.e.
-        // serializeBlocks() has to report a 'P' for the item holding a fence,
+        // serializeBlocks() has to report a 'P' for the item holding a quote,
         // or the refusal below is green for the wrong reason — a refusal of a
         // healthy run would look identical from here.
         assert.ok(
@@ -3565,7 +3565,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         assert.strictEqual(await bannerNow(), null, 'banner cleared before the control gesture');
         await convertVia(page, await liBlockSelByText(page, 'c'), '文字');
         assert.strictEqual(await bannerNow(), null, 'a NON-merging target still works');
-        assert.strictEqual(await saveAndRead(page, s5hMdPath), '# Doc\n\n- a\n\n  ```\n  a more\n  ```\n\n- b\n\nc\n',
+        assert.strictEqual(await saveAndRead(page, s5hMdPath), '# Doc\n\n- a\n\n  > a more\n\n- b\n\nc\n',
           'and that one landed');
 
         await page.close();
@@ -4284,10 +4284,10 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // first: item `a` holds a SECOND paragraph (v3.11: a merely loose list
       // is editable now), so serializeBlocks() reports P for it and every
       // structural op on that run must refuse. v3.18.0 T5: a second paragraph
-      // is a continuation block now (editable); `a` holds a fenced code block.
+      // is a continuation block now (editable); `a` holds a quote.
       {
         const { srv: t7gSrv, url: t7gUrl, mdPath: t7gMd } =
-          await setupTableDoc(['# Doc', '', '- a', '', '  ```', '  a more', '  ```', '', '- b', '']);
+          await setupTableDoc(['# Doc', '', '- a', '', '  > a more', '', '- b', '']);
         try {
           const page = await newPage(browser);
           await page.goto(t7gUrl, { waitUntil: 'networkidle2' });
@@ -4759,9 +4759,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         // (v3.11: a merely loose list is editable now), so serializeBlocks()
         // reports P and §4.3's run-wide gate has to turn every target away.
         // v3.18.0 T5: a second paragraph is a continuation block now
-        // (editable), so `a` holds a fenced code block instead.
+        // (editable), so `a` holds a quote instead.
         {
-          const DEG = ['# Doc', '', '- a', '', '  ```', '  a more', '  ```', '', '- b', ''].join('\n');
+          const DEG = ['# Doc', '', '- a', '', '  > a more', '', '- b', ''].join('\n');
           const degDir = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-s2-sweep-deg-'));
           const degMd = path.join(degDir, 'doc.md');
           fs.writeFileSync(degMd, DEG, 'utf8');
@@ -5127,14 +5127,10 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    the HTML flavour now correctly produces.
     //
     //    What did NOT change, and must not: the FIRST assertion. It is the
-    //    safety property, not an artefact of the old behaviour. Converted
-    //    markdown is inserted as SOURCE TEXT so it flows through
-    //    commitBlockInsertion() -> replaceLines() -> the server's own
-    //    renderer, exactly like every other edit; a live <b> element must
-    //    still never be spliced into the DOM. It is asserted unchanged, and
-    //    widened by a second check over the WHOLE .content (the converted
-    //    markdown now lands in a DIFFERENT block from the one pasted into,
-    //    so a scope limited to the paste target could no longer see it).
+    //    safety property, not an artefact of the old behaviour. The words go
+    //    through markdown and back (paste-md.js), so the clipboard's own <b>
+    //    element is never spliced into the DOM. A second check reads the
+    //    WHOLE .content.
     //
     //    The plain-text-verbatim behaviour is NOT lost — it moved to
     //    Ctrl+Shift+V, and has its own sibling scenario immediately below.
@@ -5167,9 +5163,6 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         el.dispatchEvent(ev);
       }, editEl);
 
-      // The markdown conversion + insert is a commit, so wait for it to land
-      // before reading the DOM (the assertions below are about the state
-      // AFTER the source round trip, not the instant of the paste).
       await settleEditor(page);
 
       // UNCHANGED — the safety property.
@@ -5178,43 +5171,20 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         true,
         'paste must never introduce a real <b> element — the html flavour goes through markdown, never into the DOM'
       );
-      // ...widened to the whole document, since the converted markdown now
-      // lands in a block of its own rather than inside the paste target.
+      // ...widened to the whole document.
       assert.strictEqual(
         await page.evaluate(() => !document.querySelector('.content b')),
         true,
         'paste must never introduce a real <b> element ANYWHERE — the clipboard\'s ' +
         '<b>evil</b> reaches the page only as source text through the renderer'
       );
-      // MIGRATED: text/html wins and converts. turndown maps <b> onto the
-      // strong delimiter, so '<b>evil</b>' becomes '**evil**' — which carries
-      // markdown syntax and is therefore inserted as a new SOURCE block below
-      // the caret's block rather than at the caret, and comes back from the
-      // server rendered as <strong>.
+      // The clipboard's text/html wins over its text/plain, and one paragraph of
+      // it goes in at the caret with its format (fix round 5b; it used to land
+      // in a block of its own below).
       assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s).textContent, editEl),
-        'Third paragraph.',
-        'the pasted-into paragraph must be left ALONE — a converted rich paste lands as ' +
-        'its own source block, it does not splice markdown text into the caret\'s block'
-      );
-      // Scoped to the block the conversion actually landed in — the paste
-      // target's NEXT sibling, which the comment above already identifies as
-      // where a converted rich paste goes. A whole-document `.content strong`
-      // sweep states the same claim but cannot survive this fixture: the
-      // shared document carries 'Bold paragraph with **bold** text.' of its
-      // own, so the sweep reads 'evil|bold' and fails while the product is
-      // behaving correctly. PRESENCE claims get the narrowest scope that can
-      // still state them; only the ABSENCE claim above earns a broad one.
-      assert.strictEqual(
-        await page.evaluate((s) => {
-          const next = document.querySelector(s).nextElementSibling;
-          const p = next ? next.querySelector('p') : null;
-          return p ? p.innerHTML : null;
-        }, sel),
-        '<strong>evil</strong>',
-        'the clipboard\'s text/html must be converted to markdown (**evil**) and rendered ' +
-        'back as <strong> in a block of its own — this is 追加 2\'s whole point, and the ' +
-        'reversal of the pre-v3.1.0 "discard text/html" default'
+        await page.evaluate((s) => document.querySelector(s).innerHTML, editEl),
+        'Third paragraph.<strong>evil</strong>',
+        'the text/html is what is pasted, as <strong>, at the caret'
       );
 
       await page.keyboard.press('Escape');
@@ -10510,15 +10480,15 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // RULING F-R: the commit unit of a structural key is the whole run (spec
     // §3), and an li beside the one worked on is replayed from its own source
     // lines. So an li holding something the serializer cannot write refuses the
-    // key RUN-WIDE only when those lines cannot be replayed (here: code set in
-    // by tabs); a <video> li does not, and keeps its bytes. (Until the fix for
+    // key RUN-WIDE only when a line there is nobody's (here: a quote after a
+    // child item); a <video> li does not, and keeps its bytes. (Until the fix for
     // lists holding code or tables, any such li refused.)
     if (seg.scenario('list WYSIWYG (F-R): a structural key inside a run holding an unsupported li is')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
           '- ok item',
-          '- bad <video src="x"></video>', '', '\t```', '\tcode', '\t```',
+          '- bad <video src="x"></video>', '  - kid', '', '  > q',
           '- also ok',
           '',
         ]);
@@ -10551,7 +10521,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           'source line, got:\n' + JSON.stringify(fileText));
 
         // The same key beside a <video> li whose lines can be replayed.
-        fs.writeFileSync(lmdPath, lorig.replace('\n\n\t```\n\tcode\n\t```', ''), 'utf8');
+        fs.writeFileSync(lmdPath, lorig.replace('\n  - kid\n\n  > q', ''), 'utf8');
         await page.goto(lurl, { waitUntil: 'networkidle2' });
         await openWysiwyg(page, await liBlockSelByText(page, 'also ok'));
         await page.keyboard.press('Tab');
@@ -11040,46 +11010,39 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // the PREVIOUS item ('- a' swallows it), and in the tail case below the
     // outer's own trailing paragraph is re-parented with it.
     //
-    // The committed replacement now re-emits each zero-line ancestor's marker
-    // on its own line ahead of the edited block's lines — the same canonical
-    // form the whole-run path already produces for a tight run ('- a\n-\n  - b')
-    // and the one shape the flat model can express, since an ancestor that owns
-    // no line has nowhere else to put its marker. `marked.parse` of the result
-    // is byte-identical to that of the untouched source with the same keystroke
-    // applied in place, which is the real invariant: the nesting is unchanged.
+    // The line is written as the file has it (list-md.js's sourceOf()), the outer
+    // markers in front included: it was given a line per marker before, which the
+    // author never wrote. `marked.parse` of the result is that of the source with
+    // the same keystroke applied in place: the nesting is unchanged.
     if (seg.scenario('per-li WYSIWYG (round 5): editing the child of a same-line nest keeps')) {
       const cases = [
         {
           n: 'R5 loose same-line nest',
           rows: ['# D', '', '- a', '', '- - b', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  - bZ\n',
+          expect: '# D\n\n- a\n\n- - bZ\n',
           sameAs: '# D\n\n- a\n\n- - bZ\n',
         },
         {
           n: 'R5 same-line nest at depth 3',
           rows: ['# D', '', '- a', '', '- - - b', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  -\n    - bZ\n',
+          expect: '# D\n\n- a\n\n- - - bZ\n',
           sameAs: '# D\n\n- a\n\n- - - bZ\n',
         },
         {
           n: 'R5 outer carries its own text after the nest',
           rows: ['# D', '', '- a', '', '- - b', '', '  tail', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  - bZ\n\n  tail\n',
+          expect: '# D\n\n- a\n\n- - bZ\n\n  tail\n',
           sameAs: '# D\n\n- a\n\n- - bZ\n\n  tail\n',
         },
         {
-          // The ancestor's marker line is rebuilt from lineMeta's own
-          // indentPrefix/marker, so an ordered outer keeps its 3-column
-          // content offset (a hard-coded two spaces would drop the child out
-          // of the item). The run's ordinal restart (spec §3.8) renumbers the
-          // outer to '2.', which is what the reader already displayed.
+          // An ordered outer keeps its marker, and a list of nothing but '1.' its numbers.
           n: 'R5 ordered outer, same-line nest',
           rows: ['# D', '', '1. a', '', '1. - b', ''],
           type: 'b',
-          expect: '# D\n\n1. a\n\n2.\n   - bZ\n',
+          expect: '# D\n\n1. a\n\n1. - bZ\n',
           sameAs: '# D\n\n1. a\n\n1. - bZ\n',
         },
         {
@@ -11094,7 +11057,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           n: 'R5 star outer keeps its bullet char',
           rows: ['# D', '', '* a', '', '* - b', ''],
           type: 'b',
-          expect: '# D\n\n* a\n\n*\n  - bZ\n',
+          expect: '# D\n\n* a\n\n* - bZ\n',
           sameAs: '# D\n\n* a\n\n* - bZ\n',
         },
         {
@@ -11104,7 +11067,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           n: 'R5 hard-wrapped child of a same-line nest',
           rows: ['# D', '', '- a', '', '- - b one', '    cont', ''],
           type: 'b one',
-          expect: '# D\n\n- a\n\n-\n  - b oneZ\n    cont\n',
+          expect: '# D\n\n- a\n\n- - b oneZ\n    cont\n',
           sameAs: '# D\n\n- a\n\n- - b oneZ\n    cont\n',
         },
       ];
@@ -11149,13 +11112,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             'the untouched source.\n  saved: ' + JSON.stringify(fileText) +
             '\n  meant: ' + JSON.stringify(c.sameAs));
           assert.strictEqual(fileText, c.expect,
-            c.n + ': canonical same-line form expected, got:\n' + JSON.stringify(fileText));
-          // Belt: blockmap must now see a WELL-FORMED range for every item on
-          // that line — the canonical form gives each ancestor its own line, so
-          // the zero-line pathology is gone from the saved file.
-          const savedLi = buildBlockMap(fileText).blocks.filter((b) => b.type === 'li');
-          assert.deepStrictEqual(savedLi.filter((b) => b.endLine < b.startLine), [],
-            c.n + ': the saved file must contain no zero-line item any more');
+            c.n + ': the line as it was with the letter typed expected, got:\n' + JSON.stringify(fileText));
 
           await page.close();
         } finally {
@@ -11207,26 +11164,26 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         },
         {
           // A '1. [ ] ' parent is a THREE-column parent (bullet width; the
-          // checkbox is content, spec §3.4 errata) — and §3.8's ordinal
-          // restart renumbers the run, which is what the reader already shows.
+          // checkbox is content, spec §3.4 errata); a list of nothing but '1.'
+          // keeps its numbers.
           n: 'R6 ordered task outer',
           rows: ['# D', '', '1. [ ] a', '', '1. [ ] - b', ''],
           type: 'b',
-          expect: '# D\n\n1. [ ] a\n\n2. [ ] - bZ\n',
+          expect: '# D\n\n1. [ ] a\n\n1. [ ] - bZ\n',
           sameAs: '# D\n\n1. [ ] a\n\n1. [ ] - bZ\n',
         },
         {
           n: 'R6 mixed chain: task ancestor above a plain one',
           rows: ['# D', '', '- [ ] a', '', '- [ ] - - b', ''],
           type: 'b',
-          expect: '# D\n\n- [ ] a\n\n- [ ] -\n    - bZ\n',
+          expect: '# D\n\n- [ ] a\n\n- [ ] - - bZ\n',
           sameAs: '# D\n\n- [ ] a\n\n- [ ] - - bZ\n',
         },
         {
           n: 'R6 mixed chain: plain ancestor above a task child',
           rows: ['# D', '', '- a', '', '- - [ ] b', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  - [ ] bZ\n',
+          expect: '# D\n\n- a\n\n- - [ ] bZ\n',
           sameAs: '# D\n\n- a\n\n- - [ ] bZ\n',
         },
         {
@@ -11488,9 +11445,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       }
     }
 
-    // (3) ...and the item is STILL refused for structural operations (spec §4.1),
-    //     with the existing banner and no file change — but ONLY as the
-    //     operation TARGET.
+    // (3) ...and Enter splits the item itself.
     //
     // MIGRATED (Task 6). This scenario used to press Tab on 'bravo' — the
     // SINGLE-line sibling — and assert the banner, because the MULTILINE flag
@@ -11498,7 +11453,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // run. Spec §4.1 splits the roles (target refuses / bystander is carried
     // through), and the run-wide reading is what made Tab refuse on 100% of
     // this repo's own CHANGELOG.md items. Both halves are now asserted here.
-    if (seg.scenario('per-li WYSIWYG (§4.1): a hard-wrapped item refuses a content-rewriting')) {
+    if (seg.scenario('per-li WYSIWYG (§4.1): Enter splits a hard-wrapped item')) {
       const rows = ['# List doc', '', '- alpha', '  cont', '- bravo', ''];
       const { srv: lsrv, url: lurl, mdPath: lmdPath } = await setupListDoc(rows);
       const lorig = rows.join('\n');
@@ -11506,39 +11461,21 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         const page = await newPage(browser);
         await page.goto(lurl, { waitUntil: 'networkidle2' });
         const list0 = await listBlockSel(page, 0);
-        const beforeShape = await runShapeOf(page, list0);
 
-        // (3a) TARGET: a CONTENT-REWRITING structural key on the hard-wrapped
-        //      item itself is still refused. Enter (split) is the canonical
-        //      one — it has to cut the item's text in two, which has no
-        //      defined answer when that text spans several source lines.
-        //      (Tab is deliberately NOT the probe here any more: it is
-        //      column-only, so it is allowed on a hard-wrapped target — see
-        //      listRunSupportsStructuralEdit()'s deviation note and the
-        //      CHANGELOG.md acceptance scenario below.)
+        // (3a) TARGET: Enter cuts the hard-wrapped item's text in two, and both
+        //      halves are written off the page (it refused until then).
         const alphaSel = await liBlockSelByText(page, 'alpha');
         await openWysiwyg(page, alphaSel);
-        await placeCaretInBlockText(page, alphaSel, 'alpha', false);
+        await placeCaretInBlockText(page, alphaSel, 'al', false);
         await page.keyboard.press('Enter');
-        await new Promise((r) => setTimeout(r, 250)); // let any (incorrect) commit land
-
-        assert.ok(
-          await page.evaluate(() => !!document.querySelector('.ed-conflict')),
-          'a content-rewriting structural key ON a hard-wrapped item must surface the banner'
-        );
-        assert.ok(
-          (await page.evaluate(() => document.querySelector('.ed-conflict').textContent))
-            .includes('無法調整結構'),
-          'the banner must be the structural-refusal message (繁體中文)'
-        );
-        assert.strictEqual(await runShapeOf(page, list0), beforeShape,
-          'the refused key must leave the run structurally untouched');
-        assert.strictEqual(await saveAndRead(page, lmdPath), lorig,
-          'the refused structural key must leave the file byte-identical');
+        await settleEditor(page);
+        assert.ok(await page.evaluate(() => !document.querySelector('.ed-conflict')), 'no banner');
+        assert.strictEqual(await saveAndRead(page, lmdPath), lorig.replace('- alpha', '- al\n- pha'),
+          'the line break in the second half stays');
 
         await page.close();
-        console.log('per-li WYSIWYG (§4.1): a hard-wrapped item refuses a content-rewriting ' +
-          'structural key as the TARGET, with the banner — OK');
+        console.log('per-li WYSIWYG (§4.1): Enter splits a hard-wrapped item, ' +
+          'and its line break stays — OK');
       } finally {
         lsrv.close();
       }
@@ -15044,13 +14981,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       } finally { tsrv.close(); }
     }
 
-    // ── Task 7: a HARD-BREAK item refuses Enter, like any other multi-line ──
-    // §4.1 refuses split/convert/delete on a multi-line TARGET because no
-    // caller knows how to rewrite its line range. list-md.js decided
-    // "multi-line" from a '\n' in the surface text, which a hard break does
-    // not produce — so Enter was accepted on one and re-serialized its two
-    // source lines into a single line bearing the literal text '<br>'.
-    if (seg.scenario('T7: Enter refuses a HARD-BREAK item, exactly as it does a lazy one')) {
+    // ── Task 7: a HARD-BREAK item and Enter ─────────────────────────────────
+    // Enter was once accepted on one and re-serialized its two source lines
+    // into a single line bearing the literal text '<br>'; then refused, as on
+    // any item over several lines. Both halves are written now, and a split
+    // at the break takes the break.
+    if (seg.scenario('T7: Enter splits a HARD-BREAK item at the break, and keeps the rest')) {
       const rows = ['# L', '', '- hard wrapped one  ', '  second line ~tilde', '- other', ''];
       const { srv: esrv, url: eurl, mdPath: emdPath, original: eOriginal } =
         await setupListDoc(rows);
@@ -15068,21 +15004,19 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         });
         assert.ok(sel, 'fixture: the hard-wrapped item must be on screen');
         await openWysiwyg(page, sel);
-        await page.keyboard.press('End');
+        await placeCaretInBlockText(page, sel, 'hard wrapped one', false);
         await page.keyboard.press('Enter');
         await settleEditor(page);
         const banner = await page.evaluate(() => {
           const el = document.querySelector('.ed-conflict');
           return el ? el.textContent : null;
         });
-        assert.ok(banner && banner.indexOf('無法調整結構') !== -1,
-          'Enter on a hard-break item must REFUSE (spec §4.1), got banner: ' +
-          JSON.stringify(banner));
+        assert.strictEqual(banner, null, 'Enter on a hard-break item goes through');
         const after = await saveAndRead(page, emdPath);
-        assert.strictEqual(after, eOriginal,
-          'a refused Enter must leave the file byte-identical, got:\n' + JSON.stringify(after));
+        assert.strictEqual(after, eOriginal.replace('one  \n  second', 'one\n- second'),
+          'the break is where the item was split, got:\n' + JSON.stringify(after));
         await page.close();
-        console.log('T7: Enter refuses a HARD-BREAK item, exactly as it does a lazy one — OK');
+        console.log('T7: Enter splits a HARD-BREAK item at the break, and keeps the rest — OK');
       } finally { esrv.close(); }
     }
 
@@ -15513,9 +15447,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // ── T8-C: a renumber that WIDENS a marker takes the continuation with it ─
     //
     // The other half of the width contract, and the only one with a moving
-    // part. A source list may spell every ordinal '1.' (markdown renumbers on
-    // render); the serializer emits a real 1..n sequence, so an item past the
-    // ninth has its marker grow from three columns to four. A MULTI-LINE item
+    // part. A source list may spell an ordinal wrong (markdown renumbers on
+    // render; a list of nothing but '1.' keeps it); the serializer emits a real
+    // 1..n sequence, so an item past the ninth has its marker grow from three columns to four. A MULTI-LINE item
     // there has a continuation line sitting on the OLD content column, and if
     // that line does not move with the marker it stops being part of the item
     // — it lexes as a lazy line of the wrong item, or, four columns out, as an
@@ -15530,8 +15464,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     if (seg.scenario('T8-C: a renumber that widens a marker carries the multi-line item\'s')) {
       const rows = [
         '# Renumber', '',
-        '1. one', '1. two', '1. three', '1. four', '1. five', '1. six',
-        '1. seven', '1. eight', '1. nine', '1. ten', '1. eleven',
+        '1. one', '1. two', '3. three', '4. four', '5. five', '6. six',
+        '7. seven', '8. eight', '9. nine', '1. ten', '1. eleven',
         '1. twelve line one',
         '   twelve line two ~t', '',
       ];
@@ -15841,9 +15775,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           expect: '# L\n\n- other\n' },
         // v3.11: the bystander is a TWO-PARAGRAPH item — a merely loose one is
         // supported now. v3.18.0 T5: so is a two-paragraph one (a continuation
-        // block); the bystander holds a fenced code block instead.
+        // block); the bystander holds a quote instead.
         { name: '(f) an unsupported bystander refuses RUN-WIDE (RULING F-R)',
-          rows: ['# L', '', '- a', '', '- b', '', '  ```', '  b more', '  ```', '', 'tail', ''],
+          rows: ['# L', '', '- a', '', '- b', '', '  > b more', '', 'tail', ''],
           target: 'a',
           refuse: true },
       ];
@@ -17614,11 +17548,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         }
         // (f) a Tab refused RUN-WIDE by listRunSupportsStructuralEdit().
         {
-          // `one` holds code set in by tabs: its lines cannot be replayed at
-          // another column, so the run still refuses. (An item beside the
+          // `one` holds a quote after its child: no item owns that line, so
+          // the run still refuses. (An item beside the
           // target whose own lines can be replayed no longer does.)
           const page = await newPage(browser);
-          fs.writeFileSync(tnrMdPath, tnrOriginal.replace('- one\n', '- one\n\n\t```\n\tx\n\t```\n'), 'utf8');
+          fs.writeFileSync(tnrMdPath, tnrOriginal.replace('- one\n', '- one\n  - kid\n\n  > q\n'), 'utf8');
           await page.goto(tnrUrl, { waitUntil: 'networkidle2' });
           await armKeyRecorder(page);
           const bravo = await liBlockSelByText(page, 'bravo');
@@ -18610,7 +18544,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // degradation is asserted through the serializer itself, not assumed
       // from the fixture's shape.
       await s3Scenario('a batch over a degraded run refuses, byte-identical',
-        '# Doc\n\n- alpha\n\n  ```\n  alpha more\n  ```\n\n- bravo\n\n- charlie\n', async (page, mdPath) => {
+        '# Doc\n\n- alpha\n\n  > alpha more\n\n- bravo\n\n- charlie\n', async (page, mdPath) => {
           const original = fs.readFileSync(mdPath, 'utf8');
           const degraded = await page.evaluate(() => {
             const lis = [].slice.call(
@@ -18618,16 +18552,16 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             return window.md2docListMd.serializeBlocks(lis).unsupported;
           });
           assert.ok(degraded.length > 0 && degraded.indexOf('P') !== -1,
-            'precondition: alpha holds a fenced code block (v3.18.0: a second paragraph is a '
-            + 'continuation block now), which serializeBlocks() reports unsupported — that is what makes '
+            'precondition: alpha holds a quote (a second paragraph and code are '
+            + 'blocks of their own), which serializeBlocks() reports unsupported — that is what makes '
             + 'the run structurally un-editable. Got unsupported = ' +
             JSON.stringify(degraded));
 
-          // v3.18.0 T5: alpha holds a fenced code block (lines 3–7), not a
-          // second paragraph (a continuation block of its own now).
-          await t6Sel3(page, 3, 9);
+          // alpha holds a quote (lines 3–5): a second paragraph and code are
+          // blocks of their own.
+          await t6Sel3(page, 3, 7);
           const before = await t6Sel(page);
-          assert.deepStrictEqual(before.memberLines, [[3, 7], [9, 9]],
+          assert.deepStrictEqual(before.memberLines, [[3, 5], [7, 7]],
             'precondition: a real two-member selection stands over the degraded run. Got ' +
             JSON.stringify(before));
 
@@ -19366,8 +19300,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
       // v3.11: a merely LOOSE list is editable now (batch-2 §6), so the
       // degraded run is one whose first item holds a SECOND paragraph.
       // v3.18.0 T5: a second paragraph is a continuation block now (editable),
-      // so the first item holds a fenced code block instead.
-      const T8_DEG = '# Doc\n\n- a\n\n  ```\n  a more\n  ```\n\n- b\n';
+      // so the first item holds a quote instead.
+      const T8_DEG = '# Doc\n\n- a\n\n  > a more\n\n- b\n';
       const T8_TBL = '# Doc\n\nalpha\n\n| A | B |\n|---|---|\n| 1 | 2 |\n';
       const T8_HR = '# Doc\n\nalpha\n\n---\n\nbravo\n';
       const T8_HTML = '# Doc\n\nalpha\n\n<div>x</div>\n\nbravo\n';
@@ -19512,13 +19446,10 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         // so serializeBlocks() reports 'P' for it and the gate
         // refuses ahead of the columnOnly bail — which is why Tab refuses here
         // too. (v3.11: it used to be a merely LOOSE list, editable now.)
-        { id: 'degraded run', md: T8_DEG, anchor: 3, focus: 9,
-          members: [[3, 7], [9, 9]], degraded: true,
-          // v3.18.0 T5: the fence inside `a` IS the degradation (a second
-          // paragraph is an editable continuation block now), so this is the
-          // one fixture that holds a code token at baseline; the code-token
-          // scan below counts only what goes beyond it.
-          baseCodes: ['\x60\x60\x60\na more\n\x60\x60\x60\n'],
+        { id: 'degraded run', md: T8_DEG, anchor: 3, focus: 7,
+          members: [[3, 5], [7, 7]], degraded: true,
+          // The quote inside `a` IS the degradation (a second paragraph and code
+          // are blocks of their own now).
           // NOT `append`: this set ends the document, so append is the li
           // path's SECOND HOME POSITION — answered ABOVE the §4.3 gate, on
           // purpose (a put-it-back gesture must not raise a banner), and the
@@ -21868,8 +21799,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // v3.11: a merely LOOSE list is editable now (batch-2 §6), so the degraded
     // run's first item holds a SECOND paragraph instead — still unsupported.
     // v3.18.0 T5: a second paragraph is a continuation block now (editable),
-    // so the first item holds a fenced code block instead.
-    const T4_LOOSE = '# Doc\n\n- alpha\n\n  ```\n  alpha more\n  ```\n\n- bravo\n\n- charlie\n\ntail\n';
+    // so the first item holds a quote instead.
+    const T4_LOOSE = '# Doc\n\n- alpha\n\n  > alpha more\n\n- bravo\n\n- charlie\n\ntail\n';
     const T4_ORPHAN = '# Doc\n\n- alpha\n  - a1\n- bravo\n\ntail\n';
 
     // The li fixtures' own sanity check, folded into one call so no scenario
@@ -25434,19 +25365,17 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
       // And the thing the user actually wanted: indent it.
       //
-      // Addressed by its own text, not through `list0`: the pasted item is a
-      // bullet at indent 0 sitting between the ordered items, so CommonMark
-      // ends the ol and opens a ul — three runs, and runSpanOf(list0) spans
-      // only the first. That is a fact about the document the user pasted,
-      // not a defect: what the fix owes them is a run that is still editable
-      // and an item that still indents.
+      // It went in beside the child the caret was in (at indent 1), so Tab
+      // puts it under that child.
       const pastedSel = await liBlockSelByText(page, 'sop and tlast are preserved');
+      assert.strictEqual(await page.$eval(pastedSel, (el) => el.getAttribute('data-indent')), '1',
+        'pasted beside the nested child');
       await placeCaretInListText(page, pastedSel, 'sop and tlast', true);
       await page.keyboard.press('Tab');
       await page.waitForFunction(
         () => Array.from(document.querySelectorAll('.ed-block[data-block-type="li"]'))
           .some((el) => /sop and tlast/.test(el.textContent) &&
-            el.getAttribute('data-indent') === '1'),
+            el.getAttribute('data-indent') === '2'),
         { timeout: 10000 }).catch(() => {});
       assert.strictEqual(
         await page.evaluate(() => {
@@ -25454,15 +25383,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             .find((e) => /sop and tlast/.test(e.textContent));
           return el ? el.getAttribute('data-indent') : null;
         }),
-        '1', 'Tab must actually indent the pasted item — this is the reported symptom');
+        '2', 'Tab must actually indent the pasted item — this is the reported symptom');
 
       const out = await saveAndRead(page, mdPath);
-      assert.ok(!/\n\n\s*-\s+sop/.test(out),
-        'no blank line may separate the pasted item from the run it joined, got: ' +
-        JSON.stringify(out));
-      assert.ok(/nested child\n\s+-\s+sop and tlast are preserved\n2\. Bravo item/.test(out),
-        'the pasted item must sit tight between the child it followed and the item ' +
-        'that followed it, got: ' + JSON.stringify(out));
+      assert.strictEqual(out,
+        '# List doc\n\n1. Alpha item\n   - nested child\n     - sop and tlast are preserved\n2. Bravo item\n',
+        'the pasted item sits tight between the child it followed and the item that followed it');
 
       await page.close();
       console.log('v3.4.2: a pasted list item joins the run tight, stays editable, and indents — OK');

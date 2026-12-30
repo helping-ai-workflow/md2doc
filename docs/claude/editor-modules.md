@@ -38,7 +38,7 @@ answers questions (`depth`, `isDirty()`, `top()`, `since(mark)`, …) and has no
 | `commit(plan)` | one write. `plan(state)` is a commit function of the pure core (`commitRangeEdit`, …) and returns `{ lines, blocks, op }`; the answer comes back, the text is changed, the map waits for the render |
 | `commitBoth(plan, …)` | the open typing and the change that cuts it off, as two steps |
 | `moveBlocks(result)` / `putBlocksBack(result)` | the map moved with the write at once, for the paths that need it before the render |
-| `rollback(result)` / `rollbackNewest(…)` | that write taken back, because its render failed |
+| `rollback(result)` / `rollbackNewest(…)` | that write taken back, because its render failed; the map moved with it too |
 | `undo()`, `redo()` / `undoFailed(…)`, `redoFailed(…)` | a step, and the step put back when its render failed |
 | `discardNewest()` / `putBack(…)` | an untouched insert taken away with no redo left, and put back |
 | `drawBlocks(map)` / `undrawBlocks(…)` | the map a render brought, and the one before it when it cannot be drawn |
@@ -55,6 +55,9 @@ The comment on each action in the file is the contract; this table is the way in
   `documentWrites(` in `test/editor-modules.test.js` reads the source and finds only the plain spellings
   (`docState.lines.push(`, a name given to the array), in lines no scenario runs too. A new test that drives the page takes
   `CLIENT_SRC` from `frozen-client.js`; the same test file checks that.
+- **What a failure puts back moves with its step or not at all.** `rollback`, `undoFailed`, `redoFailed` and `putBack` act only while
+  their own step is still the one to move; written or stepped over meanwhile, they change nothing. The Markdown pane writes while a
+  Ctrl+Z's render is out, so a slow failure can come back last. `test/tools/render-random.js` plays such runs.
 - `cutForTest(n)` is the one exception to "a change is an edit": it drops lines with no undo step, for
   `window.__edTestTruncateTo` only.
 - **`lines` is a new array after every write and the same one otherwise.** Code compares it by identity (`as-written.js`'s
@@ -125,14 +128,21 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `side-scroll.js` | A table or code block scrolled sideways stays there across a render, and the page itself where it was while its pictures and diagrams grow back (WebKit has no scroll anchoring) |
 | `press-keep.js` | The first press after typing: the pressed control found again after the commit's redraw, the caret kept across a render, keys typed before a field is open |
 | `captions.js` | Figure and table captions in place, and the toolbar's 「N 項圖表未附說明」 list |
+| `step-render.js` | What a gesture of several writes draws (`editRangeOf(`), and a list put back as it stood when its write could not be drawn (`listAsItStood(`) |
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
-| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. |
+| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
+| `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |
+| `caret-keep.js` | The caret kept across the render of a save, a toolbar press or a history step: a block id and an offset into the text shown |
+| `caret-arrows.js` | ↑ ↓ ← → out of a block or a table cell into the one beside it, at the same x |
 | `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
+| `drawio-refresh.js` | A draw.io / Visio file changed on disk: its drawing on the page replaced by a fresh one, on the page of the file it was on, never under an open editor or a gesture (which page: the pure `resolveDrawioLanding()`) |
+| `server-link.js` | The heartbeat and the open connection to the edit server: the file changed on disk (reload, or the conflict bar when there is unsaved work), a drawing's file changed, the server gone or back |
 | `image-toolbar.js` | The toolbar over a picture: 替換, 替代文字, 圖說, 刪除 |
 | `export-menu.js` | The toolbar's 匯出 menu, its progress and its result cards |
+| `status-slot.js` | The right-hand end of the toolbar: the file's name and whether the disk holds what the page shows (`test/status-slot.test.js`) |
 | `update-banner.js` | 「有新版本」 and 「更新到 X.Y.Z」 on the Windows zip; its pure core is `lib/editor/update-notice.js` |
 | `capture-mode.js` | Screenshot mode on the edit page: the reader's mode, the page not editable meanwhile, the scroll position and the caret back after Esc |
 | `link-card.js` | The card under a link the caret rests in: its address, 開啟, 編輯, 移除 |
@@ -140,6 +150,11 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `text-drag.js` | Selected text dragged to another place in the page |
 | `paste.js` | A paste: which clipboard flavour is taken and where it lands, and Ctrl+Shift+V (plain text only) |
 | `cell-clipboard.js` | A table's cells on the clipboard: copy, cut and paste of several cells or of part of one, with their pictures, marks and links, and formatted words put at the caret |
+| `table-grid.js` | A table's rows and columns on the page: found, inserted, deleted, a column's alignment. DOM only |
+| `cell-range.js` | Several cells selected at once: dragging, Shift+click, Shift+arrows, emptied, marked. The arithmetic is `lib/editor/cell-range.js` |
+| `table-insert.js` | The ＋ bubbles and bars that insert a row or a column, and the burst a table control writes in (`ensureTableBurstOpen()`) |
+| `table-edge.js` | The grips on a table's edge, for the row and the column under the pointer, and the menu one opens: insert, delete, align |
+| `table-drag.js` | A row or a column dragged by its grip: the line where it would land, the drop, and calling it off |
 | `engine-marks.js` | What the browser wraps typed text in on its own (a weight, a font), taken off again |
 | `link-field.js` | The field a link's address is typed in: the link button, Ctrl+K, an address pasted over a selection |
 | `front-matter.js` | 文件資訊 edited in place, its fields added and taken out; the pure core is `lib/editor/front-matter-edit.js` |
@@ -150,11 +165,22 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `outline.js` | The sidebar's outline: a row scrolls to its heading without taking the caret, and the list follows each render |
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
 | `line-parts.js` | What stands in a line of text and is not plain text: typing at the edge of a subscript or superscript goes beside it, and inline code goes around a picture, a formula or a footnote mark |
+| `mark-range.js` | A mark (`<strong>`, `<em>`, `<code>`, `<a>`, …) around a range of the page: found, put on, taken off, the range trimmed to its text. DOM only; no state |
+| `sel-toolbar.js` | The bar that floats over selected text (bold, italic, strikethrough, underline, code, link): shown, moved and hidden with the selection, its buttons' pressed state, and what a press does |
+| `toolbar-context.js` | What the toolbar's state is worked out from: the block, the marks the selection is in, what is open. It measures; `lib/editor/toolbar-model.js` decides |
+| `toolbar.js` | The toolbar at the top of the page: built from the roster in `lib/editor/toolbar-model.js`, painted after every change, its keyboard cursor (Alt+F10), which buttons fit the row and which go under ⋯, and the block it acts on |
+| `toolbar-menu.js` | The panels that open under a toolbar button: 標題 1 to 6, and ⋯ 更多 with the buttons that did not fit; the keyboard cursor in a panel, and closing it (匯出's panel is `export-menu.js`) |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
+| `code-edit-session.js` | The in-place edit of a fenced code block: opening it at the click, its keys, its own undo history and colours, its commit, cancel and re-anchor |
+| `reenter-hold.js` | Ctrl+S or a language pick in an open code edit or raw box: commit, open it again at the same caret, and the keys typed meanwhile held and replayed; a new paragraph's gesture claiming those keys; the ``` shortcut's held keys |
+| `slash-menu.js` | The "/" menu: when a typed "/" opens it, the query and the filtered list, its place at the caret, its keys, and what picking an item does with the paragraph it was opened in |
+| `item-landing.js` | A paragraph that held only "/query" replaced by the picked item's lines, as one step, and where the caret goes once an inserted item is on the page |
+| `quote-body.js` | A quote or a callout edited in place: which ones can be, how its lines are read and written with the `>` column, the code inside it, its task boxes. The line rules are pure (`test/quote-body.test.js`) |
+| `quote-keys.js` | The keys in a quote: its paragraphs, its list items, the quotes nested in it, `> ` typed to nest one, and the quote turned back into paragraphs |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
 | `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
 | `burst-write.js` | What the block being typed in writes to the file, as a plan: `resolveBurst()` commits it, a draft reads it |
-| `held-writes.js` | Blocks left while their write could not be drawn: held as a pending structure, so the caret stays where the user went and the next write takes them along |
+| `held-writes.js` | Text whose write could not be drawn: blocks left for another one, and the open editor (code, source box, diagram, formula, caption, 文件資訊), held as a pending structure, so the caret stays where the user went and the next write takes them along |
 | `drafts.js` | Unsaved work kept against a crash ([drafts.md](drafts.md)) |
 | `draft-bar.js` | The bar under the toolbar that offers it back: 還原, 捨棄, ✕ |

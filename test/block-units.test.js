@@ -116,6 +116,7 @@ const LIST = [p(), li(0), li(1), li(1), li(0), para(1), li(0), p()];
   ['a paragraph past a whole item, not into it', LIST, 0, 0, 1, [4, 0, 3]],
   ['and up past one', [li(0), li(1), para(2), p()], 3, 3, -1, [0, 0, 0]],
   ['a child past its parent\'s second paragraph', [li(0), li(1), para(1), li(0)], 1, 1, 1, [3, 1, 2]],
+  ['a child under its parent\'s code goes above the parent', [li(0), li(0), Object.assign(para(1), { held: true }), li(1)], 3, 3, -1, [1, 0, 1]],
   ['a selection moves as one', [p(), p(), p()], 0, 1, 1, [3, 0, 1]],
   ['past a whole <details>', [p(), h(D), p(), h('</details>'), p()], 0, 0, 1, [4, 0, 3]],
   ['up past a whole <details>', [p(), h(D), p(), h('</details>'), p()], 4, 4, -1, [1, 0, 1]],
@@ -127,6 +128,16 @@ const LIST = [p(), li(0), li(1), li(1), li(0), para(1), li(0), p()];
   ['past an unclosed one', [p(), h(D), p()], 0, 0, 1, [2, 0, 1]],
   ['out of the second of two that touch', [h(D), p(), h('</details>\n' + D), p(), h('</details>')], 3, 3, -1, [2, 0, 2]],
 ].forEach(([what, recs, i, j, dir, want]) => assert.deepStrictEqual(step(recs, i, j, dir), want, what));
+
+// ── landingOf(): a drag's place is past what the item above it holds ─────
+[
+  ['between an item and its code', [li(0), para(1), li(0)], 1, false, 2, undefined],
+  ['an item there: the same', [li(0), para(1), li(0)], 1, true, 2, undefined],
+  ['between the code and the paragraph of one item', [li(0), para(1), para(1), li(0)], 2, true, 3, undefined],
+  ['above a child of it: where it was dropped', [li(0), para(1), li(1)], 2, false, 2, undefined],
+  ['an item below the children, above what stands under them: a child', [li(0), li(1), para(1), li(0)], 2, true, 2, 1],
+  ['a block there goes past it', [li(0), li(1), para(1), li(0)], 2, false, 3, undefined],
+].forEach(([what, recs, at, item, to, base]) => assert.deepStrictEqual(U.landingOf(recs, at, item), { at: to, base }, what));
 
 // ── how the page loads it ────────────────────────────────────────────────
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'block-units.js'), 'utf8');
