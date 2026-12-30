@@ -3,6 +3,27 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.49.0 — 2026-12-31
+
+### Fixed
+
+編輯頁更新較慢，或 md2doc 暫時沒有回應時，下列情況剛輸入的內容不會再遺失：
+
+- 點選文件資訊的欄位、行內公式、圖表或程式碼後立刻輸入。寫入失敗時，欄位不會開啟，游標與輸入的文字回到原本的段落。
+- 貼上多個段落後繼續輸入。
+- 輸入表格的表說明後，接著輸入同一表格的儲存格。
+- 從 ⠿ 選單、快速鍵或工具列刪除、複製、轉換、移動區塊後立刻輸入。
+- 連續點選兩個位置，或從公式、連結網址直接點到另一段文字後繼續輸入。
+
+另外：
+
+- 剛以 Enter 或 ＋ 新增、尚未寫入的段落，Ctrl+Shift+↑／↓、Ctrl+D、Ctrl+Alt+0～4 會先寫入該段落再執行。
+- 按下文字旁的空白處後，游標會在該段文字內。
+
+### Internal
+
+- 編輯頁「目前畫面」與「等待寫入的輸入」的狀態各自集中在一個模組（`render-state.js`、`flight-state.js`），`client.js` 從 21,257 行減為 18,843 行。
+
 ## v3.48.1 — 2026-12-31
 
 ### Fixed
