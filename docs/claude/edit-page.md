@@ -61,6 +61,12 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   under all it holds (`lastLineUnder(`); `code after child items:` in editor-click.
 - **A paste over a selection** (`pasteOverSelection(`, page/paste.js) takes its place: the words of a one-paragraph copy in the line, blocks between the text
   before and after it; in an item or a quote blocks still land below. `paste over a selection:` in editor-click.
+- **Formatted words from elsewhere** go in at the caret, with their format (`lineHtml(`, paste-md.js; `pasteWords(`, page/paste.js). Of several
+  paragraphs the first goes on from the text before the caret and the last goes on in the text behind it (`pasteParas(`, the plain-text split). Blocks
+  that begin or end with a paragraph join the same way in a paragraph or a heading (`blocksHtml(`, `pasteBetween(…, ends)`). Blocks with neither, and
+  mixed blocks in an item or a quote, land below. A heading of another tab takes the place of an emptied heading or item. `paste html at the caret:`.
+- **A cut leaves one space** and no mark around nothing (`takeOut(`, page/cell-clipboard.js), and what is put back joins the equal mark or link it was
+  cut from (`joinAlike(`). `cut and pasted back:`.
 - **A line cut or copied on the page** (`copyLine(`, page/cell-clipboard.js: part of one paragraph, item, heading or quote paragraph that
   holds more than words, or a whole heading) is kept as its nodes, so the paste puts back every spelling, at the caret. `pasteWords(` takes it, and
   any copy of one paragraph where the text was emptied. A whole heading stays a block, except into an emptied heading or item. A cell takes

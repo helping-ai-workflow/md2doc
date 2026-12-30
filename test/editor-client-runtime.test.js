@@ -5127,14 +5127,10 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     //    the HTML flavour now correctly produces.
     //
     //    What did NOT change, and must not: the FIRST assertion. It is the
-    //    safety property, not an artefact of the old behaviour. Converted
-    //    markdown is inserted as SOURCE TEXT so it flows through
-    //    commitBlockInsertion() -> replaceLines() -> the server's own
-    //    renderer, exactly like every other edit; a live <b> element must
-    //    still never be spliced into the DOM. It is asserted unchanged, and
-    //    widened by a second check over the WHOLE .content (the converted
-    //    markdown now lands in a DIFFERENT block from the one pasted into,
-    //    so a scope limited to the paste target could no longer see it).
+    //    safety property, not an artefact of the old behaviour. The words go
+    //    through markdown and back (paste-md.js), so the clipboard's own <b>
+    //    element is never spliced into the DOM. A second check reads the
+    //    WHOLE .content.
     //
     //    The plain-text-verbatim behaviour is NOT lost — it moved to
     //    Ctrl+Shift+V, and has its own sibling scenario immediately below.
@@ -5167,9 +5163,6 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         el.dispatchEvent(ev);
       }, editEl);
 
-      // The markdown conversion + insert is a commit, so wait for it to land
-      // before reading the DOM (the assertions below are about the state
-      // AFTER the source round trip, not the instant of the paste).
       await settleEditor(page);
 
       // UNCHANGED — the safety property.
@@ -5178,43 +5171,20 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         true,
         'paste must never introduce a real <b> element — the html flavour goes through markdown, never into the DOM'
       );
-      // ...widened to the whole document, since the converted markdown now
-      // lands in a block of its own rather than inside the paste target.
+      // ...widened to the whole document.
       assert.strictEqual(
         await page.evaluate(() => !document.querySelector('.content b')),
         true,
         'paste must never introduce a real <b> element ANYWHERE — the clipboard\'s ' +
         '<b>evil</b> reaches the page only as source text through the renderer'
       );
-      // MIGRATED: text/html wins and converts. turndown maps <b> onto the
-      // strong delimiter, so '<b>evil</b>' becomes '**evil**' — which carries
-      // markdown syntax and is therefore inserted as a new SOURCE block below
-      // the caret's block rather than at the caret, and comes back from the
-      // server rendered as <strong>.
+      // The clipboard's text/html wins over its text/plain, and one paragraph of
+      // it goes in at the caret with its format (fix round 5b; it used to land
+      // in a block of its own below).
       assert.strictEqual(
-        await page.evaluate((s) => document.querySelector(s).textContent, editEl),
-        'Third paragraph.',
-        'the pasted-into paragraph must be left ALONE — a converted rich paste lands as ' +
-        'its own source block, it does not splice markdown text into the caret\'s block'
-      );
-      // Scoped to the block the conversion actually landed in — the paste
-      // target's NEXT sibling, which the comment above already identifies as
-      // where a converted rich paste goes. A whole-document `.content strong`
-      // sweep states the same claim but cannot survive this fixture: the
-      // shared document carries 'Bold paragraph with **bold** text.' of its
-      // own, so the sweep reads 'evil|bold' and fails while the product is
-      // behaving correctly. PRESENCE claims get the narrowest scope that can
-      // still state them; only the ABSENCE claim above earns a broad one.
-      assert.strictEqual(
-        await page.evaluate((s) => {
-          const next = document.querySelector(s).nextElementSibling;
-          const p = next ? next.querySelector('p') : null;
-          return p ? p.innerHTML : null;
-        }, sel),
-        '<strong>evil</strong>',
-        'the clipboard\'s text/html must be converted to markdown (**evil**) and rendered ' +
-        'back as <strong> in a block of its own — this is 追加 2\'s whole point, and the ' +
-        'reversal of the pre-v3.1.0 "discard text/html" default'
+        await page.evaluate((s) => document.querySelector(s).innerHTML, editEl),
+        'Third paragraph.<strong>evil</strong>',
+        'the text/html is what is pasted, as <strong>, at the caret'
       );
 
       await page.keyboard.press('Escape');

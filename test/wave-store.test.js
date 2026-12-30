@@ -1793,4 +1793,20 @@ const clone = function (doc) { return JSON.parse(JSON.stringify(doc)); };
     'wave-store.js 只准 require codec 一個。Got ' + JSON.stringify(requires));
 }
 
+// patchWith：問「再做這幾步會寫出什麼」，store 自己一點都不動（重做的那一段也還在）
+{
+  const { createStore } = require('../lib/editor/wave-store.js');
+  const codec = require('../lib/editor/wave-codec.js');
+  const store = createStore('{ "signal": [\n  { "name": "clk", "wave": "p.." }\n] }');
+  const name = (v) => (doc) => codec.renameLane(doc, 0, v);
+  store.apply('a', name('one'));
+  store.apply('b', name('two'));
+  store.undo();
+  const doc = store.doc;
+  assert.strictEqual(store.patchWith([name('x'), name('y')]).text, '{ "signal": [\n  { "name": "y", "wave": "p.." }\n] }');
+  assert.strictEqual(store.doc, doc);
+  assert.strictEqual(store.undoName(), 'a');
+  assert.strictEqual(store.redo() && store.doc.signal[0].name, 'two');
+}
+
 console.log('wave-store.test.js OK');

@@ -1301,6 +1301,37 @@ for (const [what, width, pinned] of [['', 1280, false], [' at 390px', 390, false
   });
 }
 
+// Text in a field of the waveform editor, no Enter yet: the draft has it, and
+// reading it changes nothing there.
+const WAVE_MD = '# D\n\n' + F + 'wavedrom\n{ "signal": [\n  { "name": "clk", "wave": "p...." },\n  { "name": "bus", "wave": "x3.4x", "data": ["A", "B"] }\n] }\n' + F + '\n\nOmega.\n';
+for (const [what, openField, typed, want] of [
+  ['a signal name', async (page) => { await page.focus('[data-focus-key="grip-0"]'); await page.keyboard.press('F2'); }, 'sysclk', ['"clk"', '"sysclk"']],
+  ['the title of the drawing', async (page) => { await page.click('.ed-wave-settings'); await page.focus('[data-focus-key="ed-wave-set-head"]'); }, 'Title', ['\n] }', '\n], head: { text: "Title" } }']],
+]) {
+  check('waveform editor: ' + what + ' being typed is in the draft', async (engine, browser) => {
+    const t = temp(WAVE_MD);
+    const srv = await boot(t);
+    try {
+      const page = await open(browser, srv.urlFor(t.file));
+      const d = page.locator('.wavedrom-diagram').first();
+      await d.hover(); await page.locator('.ed-wave-edit-btn').click(); await page.waitForSelector('.ed-wave-panel');
+      await openField(page);
+      await page.waitForFunction(() => /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
+      await page.keyboard.type(typed);
+      await draftSettled(page);
+      const draft = JSON.parse(fs.readFileSync(path.join(t.drafts, draftFiles(t)[0]), 'utf8'));
+      assert.ok(JSON.stringify(draft).includes(typed), JSON.stringify(draft));
+      assert.strictEqual(await page.evaluate(() => window.__edTestWaveState().seam.ops), 0, 'nothing was written by the reading');
+      await page.keyboard.press('Control+s');
+      const saved = await until(() => read(t), (x) => x !== WAVE_MD);
+      assert.strictEqual(saved.replace(/\s/g, ''), WAVE_MD.replace(want[0], want[1]).replace(/\s/g, ''));
+      assert.strictEqual(draft.text, saved, 'the draft was what the save writes');
+      assert.deepStrictEqual(page.errs, []);
+      await page.context().close();
+    } finally { srv.close(); }
+  });
+}
+
 (async () => {
   let failed = 0; let ran = 0;
   for (const engine of engines) {
