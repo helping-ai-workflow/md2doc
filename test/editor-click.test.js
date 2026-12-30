@@ -23881,7 +23881,7 @@ for (const [what, press, wanted, first] of heldCases.AHEAD) {
 // The same for a block deleted, copied, converted or moved: the first keys were typed into
 // the text the drawing takes away. Enter among them starts a write of its own.
 for (const [what, text, how, wanted] of heldCases.DONE) {
-  for (const ms of [0, 100, 500]) for (const enter of ms === 100 && /刪除|副本|Ctrl/.test(what) ? [false, true] : [false]) {
+  for (const ms of [0, 100, 500]) for (const enter of ms && /刪除|副本|Ctrl/.test(what) ? [false, true] : [false]) {
     check('typed after: ' + what + ', renders of ' + ms + ' ms' + (enter ? ', with an Enter' : ''), DESKTOP, async (page, boot) => {
       const d = await heldHand(page);
       if (Array.isArray(how)) {
