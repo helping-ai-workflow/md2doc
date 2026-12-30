@@ -64,6 +64,23 @@ add('a caption, a cell, a paste in a paragraph', TAB, async (d) => {
   await capThenCell(d); await d.end('Alpha.'); await d.paste('pp\n\nzz'); await d.type('W');
 }, put(CAPPED, ['Alpha.', 'Alpha.pp\n\nzzW']));
 
+add('a paste, then the caption of the table under it', '# Head\n\nBeta.\n\n| h |\n|---|\n| cel |\n\nOmega.\n', async (d) => {
+  await d.down(); await d.end('Beta.'); await d.paste('pp\n\nzz'); await d.type('W'); await inCaption(d); await d.type('CAP');
+}, '# Head\n\nBeta.pp\n\nzzW\n\n表 1：CAP\n\n| h |\n|---|\n| cel |\n\nOmega.\n');
+add('a caption, a paste, and the caption pressed again left of its words', TAB, async (d) => {
+  await d.down(); await inCaption(d); await d.type('CAP'); await d.end('Alpha.'); await d.paste('pp\n\nzz'); await d.type('W');
+  await d.page.locator('.ed-cap-slot').click({ force: true, position: { x: 1, y: 6 } }); await d.type('T');
+}, put(TAB, ['| h |', '表 1：TCAP\n\n| h |'], ['Alpha.', 'Alpha.pp\n\nzzW']));
+
+// ── a field of the text's own (a formula, a link's address), then something else ──
+const CHIP = '# Head\n\nIn $m$ line.\n\n| h |\n|---|\n| cel |\n\nBeta.\n\nOmega.\n';
+const inFormula = async (d) => { await d.page.click('.content .ed-math'); await d.quiet(); };
+add('a formula in a line, then a cell', CHIP, async (d) => { await d.down(); await inFormula(d); await d.type('AA'); await typeIn('cel', 'X')(d); }, put(CHIP, ['$m$', '$mAA$'], ['cel', 'celX']));
+add('a formula in a line, then a paragraph', CHIP, async (d) => { await d.down(); await inFormula(d); await d.type('AA'); await typeIn('Beta.', 'B')(d); }, put(CHIP, ['$m$', '$mAA$'], ['Beta.', 'Beta.B']));
+add('a word, the address of a link begun, then a paragraph', HEAD, async (d) => {
+  await d.down(); await typeIn('Alpha.', 'X')(d); await d.key('Control+a'); await d.key('Control+k'); await d.type('http://u.v/'); await typeIn('Beta.', 'B')(d);
+}, put(HEAD, ['Alpha.', 'Alpha.X'], ['Beta.', 'Beta.B']));
+
 // ── an editor of its own is not opened over held text: the keys stay where the caret was ──
 add('a press on code: the keys go on in the paragraph', FM, async (d) => { await d.down(); await typeIn('Alpha.', 'X')(d); await inCode(d); await d.type('hello'); }, put(FM, ['Alpha.', 'Alpha.Xhello']));
 add('a press on a 文件資訊 field: the keys go on in the paragraph', FM, async (d) => {
@@ -103,6 +120,7 @@ const AHEAD = [
   ['a table cell', words('cel'), line('\\| ', 'cel', ' \\|')],
   ['a formula', press('.content .katex-display'), line('', 'q')],
   ['a formula in a line', press('.content .ed-math'), line('In \\$', 'm', '\\$ line\\.')],
+  ['a footnote, at its edge', press('.fn-def-t', { position: { x: 1, y: 6 } }), line('\\[\\^1\\]: ', 'Foot')],
   ['a footnote', press('.fn-def-t', { position: { x: 14, y: 6 } }), line('\\[\\^1\\]: ', 'Foot')],
   ['code', (p) => p.locator('.content pre').filter({ hasText: 'let x;' }).click({ force: true, position: { x: 40, y: 22 } }), new RegExp('\\n(?!' + WORD + '|let x;)' + inside('let x;') + '\\n')], // where it was pressed
   ['a diagram', press('.ed-diagram-edit-btn'), line('', 'digraph { a -> b }'), (p) => p.hover('.graphviz')],

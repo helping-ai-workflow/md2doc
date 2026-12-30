@@ -99,6 +99,13 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   `caretBack()` (press-keep.js) gives the caret back to the text it left, so the keys go on there.
 - `test/tools/held-cases.js` lists these, one case a line, with the file wanted: the checks `held cases:` (the draft, the file, Ctrl+Z, Ctrl+Y) and
   `typed ahead:` (press something, type at once, slow or no renders). A new thing that opens on a press gets a line in `AHEAD`.
+- **Presses take turns** (press-keep.js): something else pressed while keys wait for the first field opens after it, and after its keys. A text pressed then is
+  taken at its turn too (`takeTurn(`: the place is noted, the press itself is stopped); the same thing pressed again is the same opening.
+- **A field of the burst's own (a formula, a link's address) is left through `leaveBurst(`** (held-writes.js), or what is typed elsewhere in an outage is not held.
+  A formula's change has a burst from its first key on (`burstForFormula(`): a save reads it with the field still open.
+- **The draft holds an open editor where its block will be** once what is held is written (`withEditor(`, drafts.js), not where it is now.
+- `wander(` in held-random.js presses any kind of place (文件資訊, captions, formulas, cells, pastes) and types a word at once, drawing at 0–500 ms or not at all
+  (`ONLY=wander node test/tools/held-random.js <first seed> <how many>`).
 - **A heading is one line**: `onOneLine(` (convert-md.js) writes a meant break as `<br>` and any other line end as a space, for a commit, a conversion, the
   `# ` shortcut and a paste.
 - **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the

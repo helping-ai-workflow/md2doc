@@ -11234,9 +11234,9 @@ check('degraded-press: a click on a code block straight after typing in a paragr
   assert.strictEqual(await pressTextAcrossRender(page, 'endmodule'), true, 'guard: the paragraph\'s commit render replaced the pressed block before the release');
   await quiet(page);
   assert.deepStrictEqual({ edit: await codeEdit(page), notice: await noticeText(page) },
-    { edit: { text: 'module m;\nendmodule', caret: 0, focused: true }, notice: null }, 'the press opened the code edit');
+    { edit: { text: 'module m;\nendmodule', caret: 14, focused: true }, notice: null }, 'the press opened the code edit, the caret where it was');
   await page.keyboard.type('q'); await page.keyboard.press('Escape'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), CODE_MD.replace('Alpha.', 'Alpha.X').replace('module m;', 'qmodule m;'));
+  assert.strictEqual(await saveAndRead(page, boot), CODE_MD.replace('Alpha.', 'Alpha.X').replace('endmodule', 'endmqodule'));
 }, { md: CODE_MD });
 check('degraded-press: a click on a quote straight after typing in a paragraph opens its box (R50)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
@@ -11255,7 +11255,7 @@ check('degraded-press: a lost click on the first of two identical code blocks op
   await quiet(page);
   assert.strictEqual(await noticeText(page), null);
   await page.keyboard.type('X'); await page.keyboard.press('Escape'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n```\nXtwin\n```\n\n```\ntwin\n```\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n```\ntwXin\n```\n\n```\ntwin\n```\n');
 }, { md: '# D\n\nAlpha.\n\n```\ntwin\n```\n\n```\ntwin\n```\n' });
 
 // v3.17.0 T10 (ER 'Esc out of a raw editor is recoverable', surfaced by T9a's
@@ -23852,6 +23852,30 @@ for (const [what, press, wanted, first] of heldCases.AHEAD) {
       assert.strictEqual(await noticeText(page), null);
     }, { md: heldCases.AHEAD_DOC });
   }
+  // Another text pressed before the first press has opened anything: each word where it was typed.
+  for (const ms of what === 'a paragraph' ? [] : [400, null]) {
+    check('typed ahead: ' + what + ', then a paragraph pressed at once' + (ms === null ? ', nothing drawn' : ''), DESKTOP, async (page, boot) => {
+      const d = await heldHand(page);
+      await typeInOnce(page, 'Omega.', 'Q');
+      await d.end('Alpha.');
+      if (first) { await first(page); await quiet(page); }
+      await d.type('X');
+      if (ms === null) await d.down(); else await d.slow(ms);
+      await press(page);
+      await page.keyboard.type(heldCases.WORD);
+      await page.locator('.content .ed-wys-armed').filter({ hasText: 'Beta' }).last().click({ force: true });
+      await page.keyboard.press('End');
+      await page.keyboard.type('mnop');
+      await quiet(page);
+      await d.up();
+      if (ms === null) await d.click('OmegaQ.');
+      await saveAndRead(page, boot);
+      const got = await saveAndRead(page, boot);
+      assert.strictEqual(got.split(heldCases.WORD).length, 2, 'the first word once: ' + got);
+      assert.ok(got.includes('\nBeta.mnop\n') && (ms === null || (got.includes('\nAlpha.X\n') && wanted.test(got))), got);
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: heldCases.AHEAD_DOC });
+  }
 }
 
 // A key, a menu item or a paste the server does not draw changes nothing: the caret stands
@@ -23936,6 +23960,16 @@ check('shortcut: # in front of a paragraph with a line break keeps the break in 
   await page.keyboard.type('# '); await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\n# aa **k**<br>bb\n\nOmega.\n');
 }, { md: '# D\n\naa **k**\\\nbb\n\nOmega.\n' });
+
+for (let seed = 1; seed <= 24; seed++) {
+  check('held writes: something pressed and a word typed at once, renders slow or failing, seed ' + seed, DESKTOP, async (page, boot) => {
+    let down = false; let ms = 0;
+    await page.route('**/api/render', async (r) => { const failing = down; if (!failing && ms) await wait(ms); return failing ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue(); }); // the delay is what is tested
+    await heldRandom.wander({ page, quiet, disk: () => fs.readFileSync(boot.mdPath, 'utf8'), fail: async (on) => { down = on; }, slow: async (n) => { ms = n; },
+      draft: () => page.evaluate(() => window.__md2docDrafts.textNow()),
+      paste: async (t) => { await clipboardEvent(page, 'paste', t); await quiet(page); } }, seed);
+  }, { md: heldRandom.WANDER_DOC, srv: { configDir: path.join(os.tmpdir(), 'md2doc-edclick-cfg-' + process.pid) } });
+}
 
 // Formatted words from a web page or another tab, pasted in the text: one paragraph goes in
 // at the caret; of several the first goes on from the text before it, the last goes on in
