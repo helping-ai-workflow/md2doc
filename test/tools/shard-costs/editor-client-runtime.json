@@ -61,7 +61,7 @@
   "wysiwyg: Shift+Enter inserts <br>, later Enter commits it": 1.6,
   "wysiwyg: a rich paste converts to markdown source, no live markup enters the DOM": 1.2,
   "wysiwyg: Ctrl+Shift+V pastes text/plain verbatim, ignoring text/html": 1.3,
-  "wysiwyg: unsupported mid-session content degrades to raw-edit with original source": 1.3,
+  "wysiwyg: unsupported mid-session content keeps what was typed on the page": 1.3,
   "wysiwyg: listener-leak regression — 3x open/Esc then commit fires exactly one render": 2,
   "wysiwyg: unsupported-degrade on A and C's independent burst coexist cleanly (no shared-...": 1.3,
   "burst undo: Ctrl+Z mid-burst reverts typing; a second Ctrl+Z cascades to the previous c...": 1.4,
