@@ -35,6 +35,13 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
 - **No list is written anew over a line nobody owns.** What an item holds after its child items is in no block's range
   (`pushListItemBlocks` in `blockmap.js`), so `everyLineOwned(` in `list-md.js` looks for such a line in the run's range, and the
   indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
+- **What a list edit may write beside other content** (`list-md.js`): an item under one that ends in an html block gets an empty line first
+  (`openHtmlCol`); an empty numbered item right below a quote or a table gets U+200B; an empty to-do with a line of its own keeps
+  that line over a child item (`childBelow`); five spaces after a marker are one, and code. A closing tag nothing in the item opened is
+  left out of its range (`endsInStrayCloser(` in `task-items.js`), so typing keeps it and a structural edit is refused.
+  `test/tools/list-random.js` makes random lists with content before and after child items, edits them, and asks after each edit that what
+  was not touched is there byte for byte. `editor-click` runs 32 fixed seeds (`random list edits`); run others with
+  `node test/tools/list-random.js <first seed> <how many>` after any change to how a list is written.
 - **Cells on the clipboard** (`page/cell-clipboard.js`): copy and cut mark their HTML (`data-md2doc-cells`, `data-md2doc-cell`), and a
   paste into a cell rebuilds what a cell can hold from a list (`cleanInline(`), never the HTML as it came. One spreadsheet cell with a link or a
   mark goes in at the caret the same way (`loneInline(` in `paste-md.js`).

@@ -15,6 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const util = require('util');
+const listRandom = require('./tools/list-random.js');
 const assert = require('assert');
 const playwright = require('playwright');
 const shard = require('./tools/shard.js');
@@ -22127,6 +22128,56 @@ for (const [what, list, item, want] of [
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\nOmega.\n');
     await page.keyboard.press('Control+z'); await quiet(page);
     if (await saveAndRead(page, boot) !== md) await structUndone(page, boot, md);
+  }, { md });
+}
+// A list written anew keeps the structure of what stands beside the edit.
+const LIST_EDIT = {
+  tab: async (page, w) => { await focusSurface(page, w, w.length); await page.keyboard.press('Tab'); await quiet(page); await page.keyboard.press('End'); await page.keyboard.type('N'); },
+  'enter before': async (page, w) => { await focusSurface(page, w, 0); await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.type('N'); },
+  enter: async (page, w) => { await focusSurface(page, w, w.length); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.type('N'); },
+  type: async (page, w) => { await focusSurfaceStarting(page, w, w.length); await page.keyboard.press('End'); await page.keyboard.type('N'); },
+  delete: async (page, w) => { await gutterMenu(page, await blockByText(page, w), '刪除'); },
+};
+const ZW = '\u200b';
+for (const [what, edit, at, from, to] of [
+  ['an item under one that ends in a <div>', 'tab', 'bbb', '- aaa\n  <div>h</div>\n- bbb', '- aaa\n  <div>h</div>\n\n  - bbbN'],
+  ['a numbered item under one that ends in <details>', 'tab', 'bbb', '1. aaa\n   <details>\n   x\n   </details>\n2. bbb', '1. aaa\n   <details>\n   x\n   </details>\n\n   1. bbbN'],
+  ['a to-do under one that ends in a <div>', 'tab', 'bbb', '- [ ] aaa\n  <div>\n  h\n  </div>\n- [ ] bbb', '- [ ] aaa\n  <div>\n  h\n  </div>\n\n  - [ ] bbbN'],
+  ['an item beside a deeper one that ends in a <div>', 'tab', 'bbb', '- aaa\n  - kid\n    <div>h</div>\n- bbb', '- aaa\n  - kid\n    <div>h</div>\n  - bbbN'],
+  ['a numbered item below a quote', 'enter before', 'bbb', '- aaa\n  > q\n  1. bbb', '- aaa\n  > q\n  1. ' + ZW + '\n  2. Nbbb'],
+  ['a numbered item below a callout', 'enter before', 'bbb', '- aaa\n  > [!NOTE]\n  > q\n  1. bbb', '- aaa\n  > [!NOTE]\n  > q\n  1. ' + ZW + '\n  2. Nbbb'],
+  ['a numbered item below a table', 'enter before', 'bbb', '- aaa\n\n  | a |\n  |---|\n  | 1 |\n  1. bbb', '- aaa\n\n  | a |\n  |---|\n  | 1 |\n  1. ' + ZW + '\n  2. Nbbb'],
+  ['an item beside one of indented code', 'tab', 'bbb', '- aaa\n-     ind\n      more\n- ccc\n- bbb', '- aaa\n-     ind\n      more\n- ccc\n  - bbbN'],
+  ['the item above one of indented code', 'enter', 'aaa', '- aaa\n-     ind\n      more\n- ccc', '- aaa\n- N\n-     ind\n      more\n- ccc'],
+  ['a to-do with a child item', 'enter', 'aaa', '- [ ] aaa\n  - bbb', '- [ ] aaa\n- [ ] N\n  - bbb'],
+  ['a to-do with a child to-do', 'enter', 'aaa', '- [x] aaa\n  - [x] bbb', '- [x] aaa\n- [ ] N\n  - [x] bbb'],
+  ['a to-do with a child item that holds code', 'enter', 'aaa', '- [ ] aaa\n  - bbb\n\n    ```\n    c\n    ```', '- [ ] aaa\n- [ ] N\n  - bbb\n\n    ```\n    c\n    ```'],
+  ['an item that ends in `code`', 'enter', 'item c', '- item `c`', '- item `c`\n- N'],
+  ['an item over a closing tag after a tab', 'type', 'bbb', '<details>\n\n- aaa\n- bbb\n\t</details>', '<details>\n\n- aaa\n- bbbN\n\t</details>'],
+  ['an item over a closing tag in the middle of its list', 'type', 'bbb', '<details>\n\n- bbb\n</details>\n- ccc', '<details>\n\n- bbbN\n</details>\n- ccc'],
+  ['an item over a closing tag four columns in', 'delete', 'bbb', '<details>\n\n- aaa\n- bbb\n    </details>', null],
+  ['an item over a closing tag in the middle of its list', 'delete', 'bbb', '<details>\n\n- bbb\n</details>\n- ccc', null],
+]) {
+  const md = '# D\n\n' + from + '\n\nOmega.\n';
+  check('structure: ' + edit + ' at ' + what + (to ? ' keeps both as they are' : ' is refused, and the tag stays'), DESKTOP, async (page, boot) => {
+    await LIST_EDIT[edit](page, at); await quiet(page);
+    if (to === null) assert.strictEqual(await noticeText(page), '此清單含不支援的格式，無法調整結構');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + (to === null ? from : to) + '\n\nOmega.\n');
+    for (let i = 0; i < 3 && fs.readFileSync(boot.mdPath, 'utf8') !== md; i++) { await page.keyboard.press('Control+z'); await quiet(page); await saveAndRead(page, boot); }
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'undo');
+  }, { md });
+}
+// Lists nobody thought of: five random edits each, from fixed seeds. After every
+// one, what was not touched is in the file byte for byte, in the item that held
+// it, or the edit was refused with the notice (test/tools/list-random.js).
+for (let seed = 1; seed <= 32; seed++) {
+  const md = listRandom.makeDoc(seed);
+  check('random list edits: seed ' + seed, DESKTOP, async (page, boot) => {
+    const press = async (k) => { await page.keyboard.press(k); await quiet(page); };
+    await listRandom.run(listRandom.handOf(page, { quiet: () => quiet(page), key: press, type: async (t) => { await page.keyboard.type(t); await quiet(page); },
+      paste: async (t) => { await clipboardEvent(page, 'paste', t); await quiet(page); }, save: () => saveAndRead(page, boot), notice: () => noticeText(page) }), seed, 5);
+    for (let i = 0; i < 60 && fs.readFileSync(boot.mdPath, 'utf8') !== md; i++) { await press('Control+z'); await saveAndRead(page, boot); }
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), md, 'undone, the file is as it was');
   }, { md });
 }
 const TABBED = '# D\n\n- one\n- two\n\n\t' + F3 + '\n\tx\n\t' + F3 + '\n- three\n';

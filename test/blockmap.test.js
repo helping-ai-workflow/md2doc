@@ -766,9 +766,10 @@ assert.deepStrictEqual(
     ['<details>\r\n\r\n- one\r\n</details>\r\n', 'html1-1 li3-3 html4-4'],
     ['<details>\n\n- one\n</details>\ntext\n', 'html1-1 li3-3 html4-5'],
     // not the list's end, or the list's own element
-    ['- one\n</details>\n- two\n', 'li1-2 li3-3'],
+    ['- one\n</details>\n- two\n', 'li1-1 li3-3'], // the closing tag is no item's
+    ['- one\n\t</details>\n', 'li1-1'],
     ['- <details><summary>s</summary>\n  t\n  </details>\n', 'li1-3'],
-    ['- one\n  <div>\n\n  - two\n  </div>\n', 'li1-3 li4-5'],
+    ['- one\n  <div>\n\n  - two\n  </div>\n', 'li1-3 li4-4'],
     ['- one </details>\n', 'li1-1'],
     ['- one\n  ' + F + '\n  </details>\n  ' + F + '\n', 'li1-4'],
     ['- one\n  </b>\n', 'li1-2'],
