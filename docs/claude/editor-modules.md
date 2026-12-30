@@ -118,5 +118,6 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |
 | `list-para-plan.js` | How a new paragraph inside a list is written, as a plan: the commit in `client.js` writes it, a draft reads it |
 | `burst-write.js` | What the block being typed in writes to the file, as a plan: `resolveBurst()` commits it, a draft reads it |
+| `held-writes.js` | Blocks left while their write could not be drawn: held as a pending structure, so the caret stays where the user went and the next write takes them along |
 | `drafts.js` | Unsaved work kept against a crash ([drafts.md](drafts.md)) |
 | `draft-bar.js` | The bar under the toolbar that offers it back: 還原, 捨棄, ✕ |

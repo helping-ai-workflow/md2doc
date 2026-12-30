@@ -153,10 +153,10 @@ const SURFACES = {
   'the alternative text of a picture': { typed: 'zq7', open: async (page) => {
     // The toolbar hides on a scroll, so the scroll comes first.
     await page.evaluate(() => new Promise((r) => {
-      document.querySelector('.content img').scrollIntoView({ block: 'center' });
+      document.querySelector('.content img[alt="old"]').scrollIntoView({ block: 'center' });
       requestAnimationFrame(() => requestAnimationFrame(r));
     }));
-    await page.locator('.content img').hover();
+    await page.locator('.content img[alt="old"]').hover();
     await page.locator('.ed-imgtb-btn', { hasText: '替代文字' }).click();
     await page.waitForSelector('.ed-imgtb-input');
   }, commit: 'Enter' },

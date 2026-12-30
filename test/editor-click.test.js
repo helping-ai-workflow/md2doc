@@ -23121,3 +23121,26 @@ for (const [what, src] of [['numbered', '1. one\n2. two\n3. three'], ['loose num
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + src.replace('two', 'Ntwo') + '\n\nOmega.\n');
   }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
 }
+
+// The render of a block's write fails after the user went to another block: the
+// keys typed next belong there, and nothing typed is lost (page/held-writes.js).
+const HELD_MD = '# Head\n\nAlpha one.\n\n- aaa\n- bbb\n  - kkk\n- ccc\n\n> Quote\n\n| h |\n|---|\n| cell |\n\nEnd\n';
+for (const set of [['bbb'], ['Alpha one.'], ['cell'], ['bbb', 'ccc'], ['Alpha one.', 'cell', 'Quote', 'Head', 'kkk', 'aaa'], ['bbb', 'End', 'bbb']]) {
+  check('failed-render: ' + set.join(', ') + ' left for another block while renders fail, the caret stays there and Ctrl+S writes all', DESKTOP, async (page, boot) => {
+    await page.route('**/api/render', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+    let want = HELD_MD;
+    let k = 0;
+    for (const text of set.concat(['End'])) {
+      const l = page.locator('.ed-wys-armed, .ed-wys-cell').filter({ hasText: text }).last();
+      await l.click(); await quiet(page);
+      assert.ok((await page.evaluate(() => document.activeElement.textContent)).includes(text), 'the caret stays in ' + text);
+      const c = 'xyzwvuts'[k++];
+      await page.keyboard.press('End'); await page.keyboard.type(c);
+      const at = want.indexOf(text);
+      const end = at + want.slice(at).search(/ \||\n/);
+      want = want.slice(0, end) + c + want.slice(end);
+    }
+    await page.unroute('**/api/render');
+    assert.strictEqual(await saveAndRead(page, boot), want);
+  }, { md: HELD_MD });
+}
