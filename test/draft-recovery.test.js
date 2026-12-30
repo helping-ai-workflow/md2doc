@@ -737,6 +737,28 @@ check('the bar: a double click, a held Enter or a quick second press discards no
   await barGone(page);
   assert.strictEqual(draftFiles(t).some((n) => n.includes(offer.id)), false);
 }));
+// Holds the answers of one server to one route: the work is done, the page is not told. In the
+// server, not with page.route: while that holds a request, WebKit does not send what a page that
+// is going away asks for. The checks run side by side, so only that server's answers are touched
+// (by its port), and `end` is node's own again once nobody holds any. Returns: let them go.
+const holds = new Map(); // port -> { route, waiting }
+const nodesEnd = http.ServerResponse.prototype.end;
+function holdAnswers(url, route) {
+  const port = Number(new URL(url).port);
+  const mine = { route, waiting: [] };
+  holds.set(port, mine);
+  http.ServerResponse.prototype.end = function end(...args) {
+    const hold = this.req && holds.get(this.req.socket.localPort);
+    if (!hold || this.req.url.split('?')[0] !== hold.route) return nodesEnd.apply(this, args);
+    hold.waiting.push(() => nodesEnd.apply(this, args));
+    return this;
+  };
+  return () => {
+    holds.delete(port);
+    if (!holds.size) http.ServerResponse.prototype.end = nodesEnd;
+    mine.waiting.forEach((answer) => answer());
+  };
+}
 // The first write has reached the disk and its answer has not come back: the page must know that
 // there may be a draft to take away.
 for (const [what, act] of [
@@ -745,22 +767,19 @@ for (const [what, act] of [
   check('text ' + what + ' while the first draft is still being written, then the tab closed: no draft is left', async (engine, browser) => {
     const t = temp();
     const srv = await boot(t);
+    let letGo = () => {};
     try {
       const page = await open(browser, srv.urlFor(t.file));
-      let let_go;
-      const held = new Promise((r) => { let_go = r; });
-      await page.route('**/api/draft/write', async (route) => {
-        try { const res = await route.fetch(); await held; await route.fulfill({ response: res }); } catch (e) { /* the page has gone */ }
-      });
+      letGo = holdAnswers(srv.urlFor(t.file), '/api/draft/write');
       await SURFACES['a paragraph'].open(page);
       await page.keyboard.type('mine');
-      assert.strictEqual((await until(() => draftFiles(t), (n) => n.length === 1)).length, 1, 'written, not answered');
+      assert.strictEqual((await until(() => draftFiles(t), (n) => n.length === 1)).length, 1, 'written');
+      assert.strictEqual((await status(page)).pending, true, 'not answered');
       await act(page);
       await page.goto('about:blank');
       assert.deepStrictEqual(await until(() => draftFiles(t), (n) => n.length === 0, 3000), []);
-      let_go();
       await page.context().close();
-    } finally { srv.close(); }
+    } finally { letGo(); srv.close(); }
   });
 }
 check('the bar: 捨棄 with the server not answering says that, not that an edit failed', reopened(() => {}, async (page, t) => {
