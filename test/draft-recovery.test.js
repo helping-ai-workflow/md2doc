@@ -16,6 +16,7 @@
 //        MD2DOC_ENGINES=chromium node test/draft-recovery.test.js [part of a name]
 
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
@@ -749,19 +750,58 @@ check('the bar with two drafts: the one chosen is restored, the other stays on o
   await page.keyboard.press('Control+z');
   assert.deepStrictEqual((await until(() => bar(page), (x) => x && x.times)).times, b.times, 'the newest first again');
 }));
+// Whether this engine scrolls a reloaded page back at all: asked of a plain, static, tall page, so
+// that an edit page that fails to is told from an engine that does not. Chromium does.
+async function scrollsBack(context) {
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<!DOCTYPE html><title>tall</title><div style="height:3000px">tall</div>');
+  });
+  await new Promise((done) => srv.listen(0, '127.0.0.1', done));
+  const page = await context.newPage();
+  try {
+    await page.setViewportSize({ width: 1280, height: 420 });
+    await page.goto('http://127.0.0.1:' + srv.address().port + '/');
+    await page.evaluate(() => window.scrollTo(0, 500));
+    await until(() => page.evaluate(() => window.scrollY), (y) => y === 500);
+    await page.reload({ waitUntil: 'load' });
+    return await until(() => page.evaluate(() => window.scrollY), (y) => y === 500) === 500;
+  } finally {
+    await page.close();
+    srv.closeAllConnections();
+    srv.close();
+  }
+}
 check('the bar is seen on a page opened again where it was scrolled to', reopened(() => {}, async (page) => {
+  const engine = page.context().browser().browserType().name();
+  const back = await scrollsBack(page.context());
+  if (engine === 'chromium') assert.ok(back, 'Chromium scrolls a reloaded page back');
+  await page.bringToFront();
   await barThere(page);
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.evaluate(() => window.scrollTo(0, 500));
   await until(() => page.evaluate(() => window.scrollY), (y) => y > 300);
+  await page.addInitScript(() => {
+    window.__tall = {};
+    for (const [on, name] of [[document, 'DOMContentLoaded'], [window, 'load']]) {
+      on.addEventListener(name, () => { window.__tall[name] = [window.scrollY, document.documentElement.scrollHeight]; });
+    }
+  });
   await page.reload({ waitUntil: 'load' });
   await barThere(page);
-  const at = await until(() => page.evaluate(() => {
+  const look = (scrolled) => until(() => page.evaluate(() => {
     const top = (s) => Math.round(document.querySelector(s).getBoundingClientRect().top);
     const bottom = (s) => Math.round(document.querySelector(s).getBoundingClientRect().bottom);
-    return { y: window.scrollY, bar: top('.ed-draft'), below: bottom('.ed-draft'), tb: bottom('.ed-toolbar'), side: top('.reader-sidebar') };
-  }), (a) => a.y > 300 && a.bar === a.tb && a.side >= a.below);
-  assert.ok(at.y > 300, 'the browser scrolled back: ' + JSON.stringify(at));
+    return { y: window.scrollY, bar: top('.ed-draft'), below: bottom('.ed-draft'), tb: bottom('.ed-toolbar'), side: top('.reader-sidebar'), tall: window.__tall };
+  }), scrolled);
+  const there = (a) => a.y > 300 && a.bar === a.tb && a.side >= a.below;
+  let at = await look(back ? there : () => true);
+  if (!back) {
+    console.log('     [' + engine + '] does not scroll a reloaded plain page back: scrolled by the check instead');
+    await page.evaluate(() => window.scrollTo(0, 500));
+    at = await look(there);
+  }
+  assert.ok(at.y > 300, (back ? 'a plain page is scrolled back here, this one is not: ' : 'scrolled: ') + JSON.stringify(at));
   assert.strictEqual(at.bar, at.tb, 'under the toolbar');
   assert.ok(at.side >= at.below, 'the outline is not under it: ' + JSON.stringify(at));
 }));
