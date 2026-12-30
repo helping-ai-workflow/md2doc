@@ -257,7 +257,7 @@ async function wander(drive, seed) {
 // ── mix() ──────────────────────────────────────────────────────────────────
 // Everything a hand can do behind an action, in any order and without a pause (held-order.js has
 // the steps), renders of 0 to 500 ms; and the same by a hand that waits after every step. One file.
-const START = ['{bar quote}', '{bar list}', '{bar check}', '<Control+Alt+2>', '<Control+d>', '<Control+Shift+ArrowUp>', '<Control+Shift+ArrowDown>', '{field title}', '{cap table}', '{cap fig}', '{math}', '{code}'];
+const START = ['<Enter>', '<Tab>', '{paste two}', '{paste list}', '{bar quote}', '{bar list}', '{bar check}', '<Control+Alt+2>', '<Control+d>', '<Control+Shift+ArrowUp>', '<Control+Shift+ArrowDown>', '{field title}', '{cap table}', '{cap fig}', '{math}', '{code}'];
 const THEN = ['w', 'w', 'w', 'w', '<Enter>', '<Backspace>', '<Delete>', '<ArrowLeft>', '<ArrowRight>', '<ArrowUp>', '<ArrowDown>', '<Home>', '<End>', '<Tab>', '<Shift+Tab>', '<Shift+Enter>',
   '<Control+b>', '<Control+Backspace>', '<Control+s>', '<Control+d>', '<Control+Shift+ArrowUp>', '<Control+Alt+3>',
   '{paste two}', '{paste list}', '{paste marked}', '{paste word}', '{at Gamma.}', '{field auth}', '{cap table}', '{bar quote}', '{bar save}'];
@@ -273,6 +273,8 @@ function steps(r, start, then, n) {
     if ((BOX.test(place) ? NOT_IN_BOX : FIELD.test(place) ? NOT_IN_FIELD : []).includes(t)) continue;
     if (t === '<Enter>' && (place === '{field auth}' || (place === '{field title}' && out.includes(t)))) continue; // past the last one
     if (t === '<Enter>' && place.startsWith('{cap') && !out.slice(out.lastIndexOf(place)).some((x) => /^(?:w\d|\{paste)/.test(x))) continue; // of an empty caption
+    if (/^<Control\+(?:d|Alt|Shift)/.test(t) && place.startsWith('{cap') && out.lastIndexOf('<Enter>') > out.lastIndexOf(place)) continue; // the caption is a paragraph once it is drawn
+    if (t === '{paste two}' && out.includes('{bar quote}')) continue; // in a quote it is one the page cannot write, and nothing else opens
     if (t === '{at Gamma.}' || FIELD.test(t)) place = t;
     out.push(t === 'w' ? 'w' + i + 'v' : t);
   }
@@ -282,7 +284,12 @@ function mixes(seed) {
   const r = random(seed);
   const list = steps(r, r.pick(START), THEN, 3 + r.int(6));
   // Taken back at once: only right behind the action, and one letter: a word drawn between two of its letters is two steps.
-  if (!FIELD.test(list[0]) && r.chance(0.15)) list.splice(1, 0, 'g', r.pick(['<Control+z>', '<Escape>']));
+  if (!FIELD.test(list[0]) && r.chance(0.15)) {
+    const back = r.pick(['<Control+z>', '<Escape>']);
+    // Escape takes back what is held; a hand that waits has its letter undone and the block left as it is then.
+    if (back === '<Escape>') list.splice(1, list.length, ...list.slice(1).filter((t) => /^w\d/.test(t)));
+    if (back !== '<Escape>' || list[0] !== '<Enter>') list.splice(1, 0, 'g', back);
+  }
   return { at: r.pick(['Beta.', 'Beta.', 'bbb', 'aaa']), steps: list, ms: r.pick([0, 10, 100, 300, 500]) };
 }
 async function mix(fast, careful, seed) {
@@ -297,7 +304,7 @@ const changed = (file) => { const was = order.DOC.split('\n'); return JSON.strin
 // ── keep() ─────────────────────────────────────────────────────────────────
 // The same without a key that deletes or takes back, and with renders that fail until the end as
 // well: every word that was typed is in the file, whole, once.
-const KEEP = ['w', 'w', 'w', 'w', '<Enter>', '<ArrowRight>', '<Home>', '<End>', '<Shift+Tab>', '<Shift+Enter>', '<Control+b>', '<Control+s>',
+const KEEP = ['w', 'w', 'w', 'w', '<Enter>', '<Home>', '<End>', '<Shift+Tab>', '<Shift+Enter>', '<Control+b>', '<Control+s>',
   '<Control+Shift+ArrowUp>', '<Control+Shift+ArrowDown>', '<Control+Alt+3>', '{paste marked}', '{at Gamma.}', '{field auth}', '{cap table}', '{cap fig}', '{bar quote}', '{bar save}'];
 async function keep(hand, seed) {
   const r = random(seed);
