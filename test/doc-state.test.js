@@ -4,7 +4,7 @@
 const assert = require('assert');
 const { create } = require('../lib/editor/doc-state.js');
 const { commitRangeEdit, commitRangeRemoval, commitShortcut } = require('../lib/editor/client.js');
-const { CLIENT_SRC, freezeDocument } = require('./tools/frozen-client.js');
+const { CLIENT_SRC, freezeState } = require('./tools/frozen-client.js');
 const { CLIENT_ONLY } = require('./tools/client-source.js');
 
 const block = (id, startLine, endLine, type) => ({ id, type: type || 'paragraph', startLine, endLine: endLine || startLine });
@@ -47,7 +47,7 @@ const opened = () => ({
 // ── the arrays as the browser tests get them: frozen (test/tools/frozen-client.js) ──
 {
   const root = { md2docDocState: { create } };
-  freezeDocument(root);
+  freezeState(root);
   const doc = root.md2docDocState.create(opened());
   const { lines, blocks } = doc;
   const everyWrite = (what) => {
@@ -79,7 +79,7 @@ const opened = () => ({
   const plain = create(opened());
   plain.lines.push('');
   assert.strictEqual(plain.lines.length, 6, 'the page that ships is not frozen');
-  assert.ok(CLIENT_SRC.startsWith("'use strict';\n(function freezeDocument(") && CLIENT_SRC.endsWith(CLIENT_ONLY));
+  assert.ok(CLIENT_SRC.startsWith("'use strict';\n(function freezeState(") && CLIENT_SRC.endsWith(CLIENT_ONLY));
 }
 
 // ── cutForTest(): lines gone with no step ─────────────────────────────────

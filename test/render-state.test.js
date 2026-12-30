@@ -3,6 +3,7 @@
 // and the named actions that are the only way to change it.
 const assert = require('assert');
 const { create } = require('../lib/editor/render-state.js');
+const { freezeState } = require('./tools/frozen-client.js');
 
 const opened = () => ({ lines: ['# T', '', 'one'], parts: ['<h1>', '<p>'], unclosed: false });
 const text = 'T0';
@@ -40,6 +41,32 @@ const draw = (rs, content, depth) => {
   for (const name of Object.keys(rs).concat('more')) {
     assert.throws(() => { rs[name] = null; }, TypeError, name + ' has no setter');
   }
+}
+
+// ── the arrays as the browser tests get them: frozen (test/tools/frozen-client.js) ──
+{
+  const root = { md2docRenderState: { create } };
+  freezeState(root);
+  const rs = root.md2docRenderState.create(opened());
+  assert.deepStrictEqual(Object.keys(rs), Object.keys(create(opened())), 'every action is there');
+  const everyWrite = (what) => {
+    assert.throws(() => { rs.drawnParts[0] = 'x'; }, TypeError, 'a part set, ' + what);
+    assert.throws(() => { const { drawnParts: p } = rs; p.push('x'); }, TypeError, 'a part pushed, ' + what);
+    assert.throws(() => { rs.drawnLines.length = 0; }, TypeError, 'the lines cut, ' + what);
+  };
+  everyWrite('at the open');
+  rs.drawParts(['a', 'b']);
+  rs.landed({ lines: ['a'], unclosed: false, depth: 0 });
+  everyWrite('after a render');
+  rs.setPart(0, 'c');
+  assert.deepStrictEqual(rs.drawnParts, ['c', 'b'], 'the action still works');
+  everyWrite('after setPart()');
+  rs.adoptBase(1, () => ({ parts: ['a'], blocks: [{ id: 0 }] }));
+  assert.throws(() => { rs.base.r.blocks[0].id = 1; }, TypeError);
+  const typing = { surface: {} };
+  rs.keepCarry(typing);
+  rs.captureAtDraw(typing);
+  assert.ok(!Object.isFrozen(rs.carry) && !Object.isFrozen(rs.takeCapture()), 'what holds nodes of the page is not');
 }
 
 // ── requests: numbered, and counted until answered ────────────────────────
