@@ -23037,3 +23037,63 @@ check('line parts: a backslash before a link that follows a ! stays', DESKTOP, a
   await page.keyboard.type('N');
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\nHi \\![a](u) _b_ endN\n\nOmega.\n');
 }, { md: '# D\n\nHi \\![a](u) _b_ end\n\nOmega.\n' });
+
+// Formatted content pasted over selected words takes their place.
+const OVER_LINE = ['bold x', '<p><b>bold</b> x</p>'];
+const OVER_BLOCKS = ['h\n\np', '<h2>h</h2><p>p</p>'];
+const OVER_LIST = ['a\nb', '<ul><li>a</li><li>b</li></ul>'];
+for (const [what, src, clip, want] of [
+  ['formatted words, in a paragraph', 'Al*ph*a beta _g_.', OVER_LINE, 'Al*ph*a **bold** xN _g_.'],
+  ['formatted words, in an item', '- Alpha beta g.\n- two', OVER_LINE, '- Alpha **bold** xN g.\n- two'],
+  ['formatted words, in a quote', '> Alpha beta g.', OVER_LINE, '> Alpha **bold** xN g.'],
+  ['formatted words, in a heading', '## Alpha beta g.', OVER_LINE, '## Alpha **bold** xN g.'],
+  ['formatted words, in a paragraph under an item', '- one\n\n  Alpha beta g.', OVER_LINE, '- one\n\n  Alpha **bold** xN g.'],
+  ['blocks, in a paragraph', 'Al*ph*a beta _g_.', OVER_BLOCKS, 'Al*ph*a\n\n## h\n\npN\n\n_g_.'],
+  ['blocks, in a heading', '## Alpha beta g.', OVER_LIST, '## Alpha\n\n- a\n- bN\n\ng.'],
+  ['blocks, over the whole paragraph', 'beta', OVER_LIST, '- a\n- bN'],
+  ['blocks, in an item', '- Alpha beta g.\n- two', OVER_LIST, '- Alpha  g.\n- a\n- bN\n- two'],
+  ['blocks, in a quote', '> Alpha beta g.', OVER_BLOCKS, '> Alpha  g.\n\n## h\n\npN'],
+]) {
+  check('paste over a selection: ' + what, DESKTOP, async (page, boot) => {
+    await partSurface(page, 'beta', 0);
+    for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight');
+    assert.strictEqual(await page.evaluate(() => getSelection().toString()), 'beta', 'guard: the word is selected');
+    await clipboardEvent(page, 'paste', clip[0], clip[1]);
+    await quiet(page);
+    await page.keyboard.type('N');
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+    assert.strictEqual(await noticeText(page), null);
+    const back = '# D\n\n' + src + '\n\nOmega.\n';
+    let now = null;
+    for (let i = 0; i < 4 && now !== back; i++) { await page.keyboard.press('Control+z'); await quiet(page); now = await saveAndRead(page, boot); }
+    assert.strictEqual(now, back, 'Ctrl+Z leads back');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+
+// An item that holds code after its child items: the list cannot be written
+// anew, so an emptied item beside it leaves on its own line.
+const AFTER_CHILD = (n) => ' '.repeat(n) + '- kid\n\n' + ' '.repeat(n) + '```\n' + ' '.repeat(n) + 'code\n' + ' '.repeat(n) + '```\n';
+for (const [what, src, word, want] of [
+  ['the item above', '- one\n- two\n' + AFTER_CHILD(2) + '- three', 'one', 'N\n\n- two\n' + AFTER_CHILD(2) + '- three'],
+  ['the item below', '- one\n- two\n' + AFTER_CHILD(2) + '- three', 'three', '- one\n- two\n' + AFTER_CHILD(2) + '\nN'],
+  ['an item of a loose list', '- one\n\n- two\n' + AFTER_CHILD(2) + '\n- three\n\n- four', 'three', '- one\n\n- two\n' + AFTER_CHILD(2) + '\nN\n\n- four'],
+  ['a numbered item', '1. one\n2. two\n' + AFTER_CHILD(3) + '3. three', 'one', 'N\n\n1. two\n' + AFTER_CHILD(3) + '2. three'],
+  ['a to-do item', '- [ ] one\n- [x] two\n' + AFTER_CHILD(2) + '- [ ] three', 'one', 'N\n\n- [x] two\n' + AFTER_CHILD(2) + '- [ ] three'],
+]) {
+  for (const key of ['Backspace', 'Enter']) {
+    check('code after child items: ' + what + ', emptied, then ' + key, DESKTOP, async (page, boot) => {
+      await focusSurface(page, word, 1);
+      for (const k of ['Control+a', 'Backspace', key]) { await page.keyboard.press(k); await quiet(page); }
+      assert.strictEqual(await noticeText(page), null, 'not refused');
+      await page.keyboard.type('N');
+      assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+    }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+  }
+}
+check('code after child items: a new line above the block below the list does not go into the item', DESKTOP, async (page, boot) => {
+  await focusSurface(page, 'Omega.', 0);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.type('N');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\n- two\n' + AFTER_CHILD(2) + '\nN\n\nOmega.\n');
+}, { md: '# D\n\n- two\n' + AFTER_CHILD(2) + '\nOmega.\n' });

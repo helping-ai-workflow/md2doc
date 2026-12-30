@@ -91,13 +91,13 @@ function itemsOf(md) {
 }
 const linesOf = (md) => md.split('\n').map((l) => l.replace(/^(?:[ \t]|(?:[-*]|\d+\.) )*/, '').replace(/^\[[ xX]\] /, '').replace(/\u200b/g, '')).filter((l) => l.trim() && !/^(?:[-*]|\d+\.)\s*$/.test(l));
 
-const EDITS = ['type', 'enter', 'enter before', 'tab', 'shift tab', 'paste', 'backspace', 'empty and backspace', 'over code'];
+const EDITS = ['type', 'enter', 'enter before', 'tab', 'shift tab', 'paste', 'backspace', 'empty and backspace', 'empty and enter', 'over code'];
 
 // What is wrong with `after`, one edit of the item `word` away from `before`, or null.
 function wrongWith(before, after, word, edit, typed, notice) {
   const was = itemsOf(before);
   const is = itemsOf(after);
-  const other = Object.keys(was).filter((w) => w !== word && !(/backspace/.test(edit)));
+  const other = Object.keys(was).filter((w) => w !== word && !(/backspace|empty/.test(edit)));
   // A paragraph an item holds stays at its depth when the item moves out or goes,
   // and is then the item's above it.
   const held = String(was[word]).match(/held\d+/g) || [];
@@ -107,7 +107,7 @@ function wrongWith(before, after, word, edit, typed, notice) {
   for (const l of linesOf(before)) {
     const at = left.indexOf(l);
     if (at >= 0) left.splice(at, 1);
-    else if (!l.includes(word) && !/backspace/.test(edit)) return 'a line is gone: ' + JSON.stringify(l);
+    else if (!l.includes(word) && !/backspace|empty/.test(edit)) return 'a line is gone: ' + JSON.stringify(l);
     else if (/held\d/.test(l)) return 'something an item held is gone: ' + JSON.stringify(l);
   }
   if (typed && !after.includes(typed) && !notice) return 'what was typed (' + typed + ') is not in the file, and nothing said so';
@@ -134,7 +134,7 @@ async function run(hand, seed, steps) {
     else if (edit === 'shift tab') await hand.key('Shift+Tab');
     else if (edit === 'paste') await hand.paste('one' + typed + '\n\ntwo' + typed + '\n\nthree' + typed);
     else if (edit === 'backspace') await hand.key('Backspace');
-    else if (!/^(?:type|over code)$/.test(edit)) { await hand.key('Control+a'); await hand.key('Backspace'); await hand.key('Backspace'); }
+    else if (!/^(?:type|over code)$/.test(edit)) { await hand.key('Control+a'); await hand.key('Backspace'); await hand.key(/enter/.test(edit) ? 'Enter' : 'Backspace'); }
     const notice = await hand.notice();
     if (notice) run.count.refused++; else await hand.type(typed);
     const after = await hand.save();
