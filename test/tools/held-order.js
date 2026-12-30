@@ -117,6 +117,10 @@ const ORDER = [
   [['<Control+Shift+ArrowDown>', '{at Gamma.}', 'ab'], { ['Beta.\n\nGamma.']: 'Gamma.ab\n\nBeta.X' }, { [B]: 'Beta.X', [G]: 'Gamma.ab' }],
   [['<Control+Shift+ArrowUp>', '{at aaa}', 'ab'], { '- aaa\n- bbb': '- bbbX\n- aaaab' }, { '- aaa\n- bbb': '- aaaab\n- bbbX' }, 'bbb'],
   [['<ArrowDown>', 'cd', '{bar save}'], { '- bbb\n- ccc': '- bbbX\n- ccccd' }, null, 'bbb'],
+  // the text that is pressed joins another, or gets another line, before the words are typed
+  [['<Control+Alt+2>', '<Delete>', '{at Gamma.}', 'cd'], { 'Beta.\n\nGamma.': '## Beta.XGamma.cd' }],
+  [['<Home>', '<Backspace>', '<Backspace>', 'ab', '{at ccc}', 'cd'], { '- aaa\n- bbb\n- ccc': '- aaaabbbbX\n- ccccd' }, null, 'bbb'],
+  [['<Enter>', '<Enter>', 'ab', '{bar save}', '{bar save}', '{field auth}', 'cd'], { '- bbb\n- ccc': '- bbbX\n\nab\n\n- ccc', [U]: U + 'cd' }, null, 'bbb'],
   [['<ArrowDown>', 'cd', '{margin}'], { '- bbb\n- ccc': '- bbbX\n- ccccd' }, null, 'bbb'],
   [['<ArrowDown>', 'cd', '{at Gamma.}', 'ef'], { '- bbb\n- ccc': '- bbbX\n- ccccd', [G]: 'Gamma.ef' }, null, 'bbb'],
   // one toolbar button after the other
@@ -147,6 +151,7 @@ const ORDER = [
   [['{cap table}', 'ab', '<ArrowLeft>', 'c'], { [H]: '表 1：acb\n\n' + H, [B]: 'Beta.X' }, 'Beta.Xacb'],
   [['{cap table}', 'ab', '<Enter>', 'cd'], { [H]: '表 1：abcd\n\n' + H, [B]: 'Beta.X' }, 'Beta.Xabcd'],
   [['{cap fig}', 'ab', '{cap table}', 'cd'], { [H]: '表 1：cd\n\n' + H, [F]: F + '\n圖 1：ab\n', [B]: 'Beta.X' }, 'Beta.Xabcd'],
+  [['{cap table}', 'abc', '{margin}'], { [H]: '表 1：abc\n\n| h |', [B]: 'Beta.X' }, 'Beta.Xabc'],
   [['{cap fig}', 'abc', '{margin}'], { [F]: F + '\n圖 1：abc\n', [B]: 'Beta.X' }, 'Beta.Xabc'],
   [['{cap fig}', 'abc', '<Control+f>'], { [F]: F + '\n圖 1：abc\n', [B]: 'Beta.X' }, 'Beta.Xabc'],
   [['{code}', 'ab', '<Enter>', 'cd'], { [C]: 'ab\ncdlet x;', [B]: 'Beta.X' }, 'Beta.Xabcd'],
