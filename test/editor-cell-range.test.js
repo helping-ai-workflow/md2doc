@@ -371,7 +371,7 @@ async function main() {
       const got = await clipboardEvent(page, 'copy');
       assert.strictEqual(got.prevented, true);
       assert.strictEqual(got.plain, 'b1\tc1\nb2\tc2');
-      assert.ok(/<table data-md2doc-cells="">[\s\S]*<td>b1<\/td><td>c1<\/td>[\s\S]*<td>b2<\/td><td>c2<\/td>/.test(got.html),
+      assert.ok(/<table data-md2doc-cells="" data-md2doc-key="[0-9a-f]{32}">[\s\S]*<td>b1<\/td><td>c1<\/td>[\s\S]*<td>b2<\/td><td>c2<\/td>/.test(got.html),
         'html: ' + got.html);
     });
 

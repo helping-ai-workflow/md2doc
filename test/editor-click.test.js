@@ -22423,6 +22423,13 @@ for (const key of ['Enter', 'Tab']) {
     assert.strictEqual(await saveAndRead(page, boot), md.replace('bbb', 'bbbZ'));
   }, { md });
 }
+{
+  const md = '# D\n\n- [ ] a\n- [ ] bbb\n\n  [r]: http://x.y\n\nOmega.\n';
+  check('definition kept: the checkbox of the item that holds it still works', DESKTOP, async (page, boot) => {
+    await page.locator('.ed-li-check').nth(1).click(); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md.replace('[ ] bbb', '[x] bbb'));
+  }, { md });
+}
 // One below the list that is not indented enough to be the item's stops nothing.
 for (const [list, def, tab, enter] of [['- aaa [r]\n- bbb', ' ', '  - bbbZ', '- bbb\n- Z'], ['1. aaa [r]\n2. bbb', '  ', '   1. bbbZ', '2. bbb\n3. Z']]) {
   const md = '# D\n\n' + list + '\n\n' + def + '[r]: http://x.y\n\nOmega.\n';
