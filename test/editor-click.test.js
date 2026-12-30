@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const util = require('util');
 const listRandom = require('./tools/list-random.js');
+const heldRandom = require('./tools/held-random.js');
 const assert = require('assert');
 const playwright = require('playwright');
 const shard = require('./tools/shard.js');
@@ -23143,6 +23144,172 @@ for (const set of [['bbb'], ['Alpha one.'], ['cell'], ['bbb', 'ccc'], ['Alpha on
     await page.unroute('**/api/render');
     assert.strictEqual(await saveAndRead(page, boot), want);
   }, { md: HELD_MD });
+}
+
+// The same edits with a server that draws nothing and with one that does leave the
+// same file, whichever blocks were typed in, only clicked, replaced, taken back or
+// emptied, and whatever the first key is after it is back (test/tools/held-random.js).
+const downRenders = async (page, first) => {
+  let down = first === true;
+  await page.route('**/api/render', (r) => (down ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue()));
+  return async (on) => { down = on; };
+};
+for (let seed = 1; seed <= 30; seed++) {
+  check('held writes: random edits, seed ' + seed, DESKTOP, async (page, boot) => {
+    const plain = await page.context().newPage();
+    const other = await bootEditor(heldRandom.DOC);
+    try {
+      await plain.goto(other.url, { waitUntil: 'load' });
+      await plain.waitForSelector('.ed-toolbar'); await settle(plain);
+      const hand = async (p, file) => ({ page: p, quiet: () => quiet(p), fail: await downRenders(p), disk: () => fs.readFileSync(file, 'utf8') });
+      const hands = [await hand(plain, other.mdPath), await hand(page, boot.mdPath)];
+      await heldRandom.compare(hands[0], hands[1], seed);
+    } finally { await plain.close(); await other.srv.close(); }
+  }, { md: heldRandom.DOC });
+}
+// Alpha is held; bbb is typed in, only clicked, or both; then the server is back.
+for (const typed of ['', 'T']) {
+  for (const [key, tail] of [['Enter', ['- bbb', '- N']], ['Tab', ['  - bbbN']], ['Backspace', null], ['x', ['- bbbxN']], ['Control+s', ['- bbbN']]]) {
+    check('held writes: a block held, another ' + (typed ? 'typed in' : 'clicked') + ', then ' + key + ' as the server is back', DESKTOP, async (page, boot) => {
+      const down = await downRenders(page, true);
+      await partSurface(page, 'Alpha'); await page.keyboard.type('X');
+      await page.locator('.ed-li-text').filter({ hasText: 'bbb' }).click(); await quiet(page);
+      await page.keyboard.press('End'); await page.keyboard.type(typed);
+      await down(false);
+      await page.keyboard.press(key); await quiet(page);
+      assert.ok(!/無法補寫/.test(await noticeText(page) || ''), 'nothing is said to be lost');
+      await page.keyboard.type('N');
+      const items = tail ? tail.map((l) => l.replace('bbb', 'bbb' + typed)) : ['- ' + ('bbb' + typed).slice(0, -1) + 'N'];
+      assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlphaX _i_.\n\n- aaa\n' + items.join('\n') + '\n\nEnd.\n');
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: '# D\n\nAlpha _i_.\n\n- aaa\n- bbb\n\nEnd.\n' });
+  }
+}
+// What came to be on a held block has no Markdown: it is said, and nothing leaves the screen.
+const HELD_D = '# D\n\nAlpha.\n\nBeta.\n\n- aaa\n- bbb\n\nEnd.\n';
+for (const [what, text, key] of [['a paragraph', 'Alpha.', 'Control+s'], ['a paragraph', 'Alpha.', 'Enter'], ['a paragraph', 'Alpha.', 'z'], ['an item', 'bbb', 'Control+s'], ['an item', 'bbb', 'Enter']]) {
+  check('held writes: ' + what + ' that cannot be written any more keeps its words, then ' + key, DESKTOP, async (page, boot) => {
+    const down = await downRenders(page, true);
+    const go = async (t) => { await page.locator('.ed-wys-armed').filter({ hasText: t }).last().click(); await quiet(page); await page.keyboard.press('End'); };
+    await go(text); await page.keyboard.type('X');
+    await go('End.'); await page.keyboard.type('E');
+    await go(text);
+    await page.evaluate(() => { const e = document.activeElement; e.insertAdjacentHTML('beforeend', '<kbd class="q">zz</kbd>'); e.dispatchEvent(new InputEvent('input', { bubbles: true })); });
+    await go('Beta.');
+    await down(false);
+    await page.keyboard.press(key); await quiet(page);
+    await page.keyboard.press('Control+s'); await quiet(page);
+    assert.strictEqual(await noticeText(page), '含不支援的格式，改用原始碼編輯');
+    const shown = await page.evaluate(() => document.querySelector('.content').textContent);
+    assert.ok(shown.includes(text + 'Xzz') && shown.includes('End.E'), shown);
+    assert.ok(!/AlphaX|zz/.test(fs.readFileSync(boot.mdPath, 'utf8')));
+    await page.evaluate(() => { document.querySelector('kbd.q').remove(); });
+    const want = HELD_D.replace(text, text + 'X').replace('End.', 'End.E');
+    const now = await saveAndRead(page, boot);
+    assert.strictEqual(now.replace('Beta.z', 'Beta.').replace('Beta.\n\n\n', 'Beta.\n\n'), want, 'taken off, it is all written');
+  }, { md: HELD_D });
+}
+for (const [what, src, act, want] of [
+  ['blocks pasted over a word', 'aa bb _cc_ dd', async (page) => {
+    await partSurface(page, 'bb', 0); await page.keyboard.press('Shift+ArrowRight'); await page.keyboard.press('Shift+ArrowRight');
+    await clipboardEvent(page, 'paste', 'h\np', '<h2>h</h2><p>p</p>');
+  }, null],
+  ['Enter', 'aa bb _cc_ dd', async (page) => { await partSurface(page, 'bb'); await page.keyboard.press('Enter'); }, 'aa bb\n\n_cc_ dd'],
+  ['Enter in an item', '- aa bb _cc_ dd', async (page) => { await partSurface(page, 'bb'); await page.keyboard.press('Enter'); }, '- aa bb\n- _cc_ dd'],
+  ['Backspace at the start', '__xx__ a\n\naa _cc_ dd', async (page) => { await partSurface(page, 'aa', 0); await page.keyboard.press('Backspace'); }, '__xx__ aaa _cc_ dd'],
+]) {
+  check('held writes: ' + what + ' while nothing can be drawn keeps the spelling nobody touched', DESKTOP, async (page, boot) => {
+    const down = await downRenders(page, true);
+    await act(page); await quiet(page);
+    await down(false);
+    const got = await saveAndRead(page, boot);
+    assert.ok(got.includes('_cc_') && !got.includes('*cc*'), got);
+    if (want) assert.strictEqual(got, '# D\n\n' + want + '\n\nOmega.\n');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+// The first menu pick writes what is held and asks for the pick again, as after any write that
+// overtakes a menu.
+check('held writes: ⠿ 刪除 on a held block takes it away, and the others are written', DESKTOP, async (page, boot) => {
+  const down = await downRenders(page, true);
+  for (const t of ['Alpha.', 'bbb', 'End.']) { await partSurface(page, t); await page.locator('.ed-wys-armed').filter({ hasText: t }).last().click(); await quiet(page); await page.keyboard.press('End'); await page.keyboard.type('X'); }
+  await page.locator('.ed-wys-armed').filter({ hasText: 'Beta.' }).click(); await quiet(page);
+  await down(false);
+  await gutterMenu(page, await blockByText(page, 'Alpha.X'), '刪除'); await quiet(page);
+  assert.strictEqual(await noticeText(page), '文件已更新，請重試這個操作');
+  await gutterMenu(page, await blockByText(page, 'Alpha.X'), '刪除'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), HELD_D.replace('Alpha.\n\n', '').replace('bbb', 'bbbX').replace('End.', 'End.X'));
+  await gutterMenu(page, await blockByText(page, 'bbbX'), '刪除'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), HELD_D.replace('Alpha.\n\n', '').replace('- bbb\n', '').replace('End.', 'End.X'));
+}, { md: HELD_D });
+for (const back of [true, false]) {
+  check('held writes: 仍要覆寫 on the conflict card writes a held block' + (back ? '' : ' once the server draws again'), DESKTOP, async (page, boot) => {
+    const down = await downRenders(page, true);
+    await partSurface(page, 'Alpha.'); await page.keyboard.type('X');
+    await page.locator('.ed-wys-armed').filter({ hasText: 'Beta.' }).click(); await quiet(page);
+    const theirs = HELD_D + '\nTheirs.\n';
+    fs.writeFileSync(boot.mdPath, theirs);
+    await page.waitForFunction(() => /剛在別處被修改/.test((document.querySelector('.ed-conflict') || {}).textContent || ''), null, { timeout: 20000 });
+    const press = async () => { await page.getByText('仍要覆寫').click(); await page.getByText('再按一次確認覆寫').click(); await quiet(page); };
+    if (!back) {
+      await press();
+      assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), theirs, 'what cannot be written whole is not written');
+      assert.ok((await page.evaluate(() => document.querySelector('.content').textContent)).includes('Alpha.X'));
+      await down(false);
+      await page.keyboard.press('Control+s'); await quiet(page);
+      if (await page.getByText('仍要覆寫').count()) await press();
+    } else { await down(false); await press(); }
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), HELD_D.replace('Alpha.', 'Alpha.X'));
+  }, { md: HELD_D });
+}
+
+// The line break between two parts of a line, and the indent inside a tag over two lines.
+for (const [what, src] of [['two pictures', '- see ![x](a.png)\n  ![y](a.png) bb'], ['a subscript and bold', '- see H~2~\n  **k** bb'],
+  ['bold and italic', '- aa **x**\n  *y* bb'], ['a tag over two lines', '- aa <img\n   src="a.png"> bb'], ['a nested item', '- o\n  - aa **x**\n    *y* bb'],
+  ['a paragraph under an item', '- o\n\n  aa **x**\n  *y* bb'], ['a quote', '> aa **x**\n> *y* bb'], ['a list in a quote', '> - see ![x](a.png)\n>   ![y](a.png) bb'],
+  ['an empty tag pair', 'a <sub></sub> <sup></sup> bb'], ['a backslash in a subscript', 'a ~x\\~y~ bb'], ['an item with an empty tag pair', '- a <sub></sub> bb']]) {
+  check('line parts: typed after ' + what + ', the lines stay as they are', DESKTOP, async (page, boot) => {
+    await partSurface(page, 'bb'); await page.keyboard.type('N');
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + src + 'N\n\nOmega.\n');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n', assets: PART_PNG });
+}
+// Cut and pasted back, and pasted from elsewhere.
+for (const pre of ['', '- ', '> ']) {
+  check('scripts: cut and pasted back in ' + (pre || 'a paragraph'), DESKTOP, async (page, boot) => {
+    await partSurface(page, 'bb'); await page.keyboard.press('Home'); await page.keyboard.press('Shift+End');
+    await page.keyboard.press('Control+x'); await page.keyboard.press('Control+v'); await quiet(page);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + pre + 'H~2~O bb x^2^\n\nOmega.\n');
+  }, { md: '# D\n\n' + pre + 'H~2~O bb x^2^\n\nOmega.\n' });
+}
+for (const [what, src, at, html, want] of [
+  ['at the caret', 'aa bb', 'aa ', '<p>H<sub>2</sub>O x<sup>2</sup></p>', 'aa H~2~O x^2^bb'],
+  ['with bold, over a word', 'aa bb', null, '<b>k</b> H<sub>2</sub>O', 'aa **k** H~2~O'],
+  ['in a cell', '| h |\n|---|\n| cell |', 'cell', '<table><tr><td>H<sub>2</sub>O</td></tr></table>', '| h |\n|---|\n| cellH~2~O |'],
+]) {
+  check('scripts: pasted from elsewhere ' + what, DESKTOP, async (page, boot) => {
+    if (at) await partSurface(page, at);
+    else { await partSurface(page, 'bb', 0); await page.keyboard.press('Shift+End'); }
+    await clipboardEvent(page, 'paste', 'x', '<html><body>' + html + '</body></html>'); await quiet(page);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+// The caret behind a picture that ends its block.
+const PIC = 'aa ![x](a.png)';
+for (const [what, src, at, keys, want] of [
+  ['Backspace at the start of the paragraph below', PIC + '\n\ncc', ['cc', 0], ['Backspace'], PIC + 'Qcc'],
+  ['Delete at the end of it', PIC + '\n\ncc', ['aa'], ['End', 'Delete'], PIC + 'Qcc'],
+  ['Delete at the end of an item', '- ' + PIC + '\n- cc', ['aa'], ['End', 'Delete'], '- ' + PIC + 'Qcc'],
+  ['Backspace at the start of the item below', '- ' + PIC + '\n- cc', ['cc', 0], ['Backspace'], null],
+  ['Enter and Ctrl+Z', PIC, ['aa'], ['End', 'Enter', 'Control+z'], PIC + 'Q'],
+  ['Enter and Ctrl+Z in an item', '- ' + PIC, ['aa'], ['End', 'Enter', 'Control+z'], '- ' + PIC + 'Q'],
+  ['Enter between two pictures and Ctrl+Z', PIC + '![y](a.png)', ['aa'], ['End', 'ArrowLeft', 'Enter', 'Control+z'], PIC + 'Q![y](a.png)'],
+]) {
+  if (!want) continue;
+  check('picture caret: ' + what, DESKTOP, async (page, boot) => {
+    await partSurface(page, ...at);
+    for (const k of keys) { await page.keyboard.press(k); await quiet(page); }
+    await page.keyboard.type('Q');
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n', assets: PART_PNG });
 }
 
 check('outline: the first heading typed in a document brings the sidebar, as reopening does; without one it goes', DESKTOP, async (page, boot) => {

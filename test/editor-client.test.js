@@ -2848,7 +2848,7 @@ function countInCode(source, needle) {
     changeHeadingDepthsInSpan: 1, commitBlockMove: 1, commitRangeRemoval: 1, commitTypingThenStructure: 1,
     // serialize()'s two-end text (the lines between the ends sliced verbatim) and its commit
     moveDroppedText: 2,
-    pullListItemUp: 2, retryPendingStructure: 1, tabSpanAcrossLists: 1,
+    pullListItemUp: 2, retryStructure: 1, tabSpanAcrossLists: 1,
     // page/drafts.js: retryPendingStructure()'s write, read for a draft, with the same serializer's answer
     withPending: 1,
     // page/held-writes.js: the same write as one of several parts, and all of them sliced from

@@ -69,8 +69,17 @@ const DOC = ['[r]: a.png', '[^r]: note'];
 const repIn = (src, kind) => { const v = f.visibleText(src, kind, DOC); return f.replaceMatches(src, v.map, f.findAll(v.text, 'r', {}), 'Q'); };
 assert.deepStrictEqual(repIn('r ![alt r][r] [word][r] [r] [r][] ![r] [^r]', 'paragraph'),
   { src: 'Q ![alt r][r] [woQd][r] [r] [r][] ![r] [^r]', replaced: 2, skipped: 2 });
-assert.deepStrictEqual(repIn('- a r ![][r]\n  [r]: u', 'li'), { src: '- a Q ![][r]\n  [r]: u', replaced: 1, skipped: 0 });
-assert.deepStrictEqual(repIn('> r ![][r]\n> [r]: u', 'blockquote'), { src: '> Q ![][r]\n> [r]: u', replaced: 1, skipped: 0 });
+assert.deepStrictEqual(repIn('- a r ![][r]\n\n  [r]: u', 'li'), { src: '- a Q ![][r]\n\n  [r]: u', replaced: 1, skipped: 0 });
+assert.deepStrictEqual(repIn('> r ![][r]\n>\n> [r]: u', 'blockquote'), { src: '> Q ![][r]\n>\n> [r]: u', replaced: 1, skipped: 0 });
+// A line that only looks like a definition is on the page: what goes on a paragraph, or has no address.
+for (const [src, kind, text] of [
+  ['> Note\n> [TODO]: fix the clock', 'blockquote', 'Note\n[TODO]: fix the clock'],
+  ['- a\n  [TODO]: fix the clock too', 'li', 'a\n  [TODO]: fix the clock too'],
+  ['- a\n\n  [TODO]: fix the clock', 'li', 'a\n\n  [TODO]: fix the clock'],
+  ['    - a\n\n      [q]: http://x', 'li', 'a'],
+  ['> a\n>\n> [q]:\n> http://x\n>\n> b', 'blockquote', 'a\nb'],
+  ['- a\n  [^1]: note', 'li', 'a'],
+]) assert.strictEqual(f.visibleText(src, kind, src.split('\n')).text.replace(/\s*\n\s*\n\s*/g, src.includes('q]') ? '\n' : '\n\n  ').trim(), text, src);
 assert.deepStrictEqual(repIn('| r ![x][r] |\n|---|\n| [no][z] r |', 'table'), { src: '| Q ![x][r] |\n|---|\n| [no][z] Q |', replaced: 2, skipped: 0 });
 // A name nobody defines is text, as it is on the page.
 assert.strictEqual(repIn('![alt][zr]', 'paragraph').src, '![alt][zQ]');

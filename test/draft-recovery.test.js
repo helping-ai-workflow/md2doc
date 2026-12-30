@@ -744,6 +744,54 @@ check('the draft is the save: blocks whose write could not be drawn', random(0, 
   await sameAsSaved(page, t, 'held');
   assert.strictEqual(read(t), want);
 }));
+// Blocks held on both sides of the one typed in, with fewer lines than before.
+const TALL = '# Head\n\n' + 'Filler.\n\n'.repeat(6);
+for (const order of [['Alpha', 'End', 'cell'], ['End', 'Alpha', 'two', 'cell'], ['one', 'End', 'Alpha', 'two']]) {
+  check('the draft is the save: ' + order.join(', ') + ' held, Alpha emptied', random(0, TALL + 'Alpha\n\n- one\n- two\n\n| h |\n|---|\n| cell |\n\nEnd\n', async (page, t) => {
+    await page.route('**/api/render', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }));
+    let want = TALL + '\n- one\n- two\n\n| h |\n|---|\n| cell |\n\nEnd\n';
+    for (const text of order) {
+      await page.locator('.ed-wys-armed, .ed-wys-cell').filter({ hasText: text }).last().click();
+      await quiet(page);
+      if (text === 'Alpha') { await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace'); continue; }
+      await page.keyboard.press('End');
+      await page.keyboard.type('7');
+      want = want.replace(text, text + '7');
+    }
+    const draft = await textNow(page);
+    await page.unroute('**/api/render');
+    await sameAsSaved(page, t, 'held');
+    assert.strictEqual(read(t), draft);
+    assert.strictEqual(draft, want);
+  }));
+}
+// A real composition: what is being composed is typed text to a draft, wherever it is typed.
+for (const [what, sel, text, want] of [
+  ['a paragraph', '.content p', 'Para _it_ en', 'Para _it_ en你好x'], ['an item', '.ed-li-text', 'item', '- item你好x'],
+  ['a heading', 'h1', 'Head', '# Head你好x'], ['a quote', '.ed-quote-body', 'Quote', '> Quote你好x'], ['a cell', 'td', 'cell', '| cell你好x |'],
+]) {
+  check('the draft is the save: an input method composing in ' + what, async (engine, browser) => {
+    if (engine !== 'chromium') return;
+    await random(0, '# Head\n\nPara _it_ en\n\n- item\n\n> Quote\n\n| h |\n|---|\n| cell |\n\nEnd\n', async (page, t) => {
+      await page.locator(sel).filter({ hasText: text.split(' ')[0] }).first().click();
+      await quiet(page);
+      await page.keyboard.press('End');
+      const cdp = await page.context().newCDPSession(page);
+      for (const part of ['ㄋ', 'ㄋㄧ', '你']) await cdp.send('Input.imeSetComposition', { text: part, selectionStart: part.length, selectionEnd: part.length });
+      const composing = await textNow(page);
+      assert.strictEqual(composing, read(t).replace(text, text + '你'), 'while it is open');
+      assert.strictEqual(await page.evaluate(() => document.activeElement.textContent.includes('你')), true, 'reading it did not end it');
+      await cdp.send('Input.insertText', { text: '你好' });
+      await page.keyboard.type('x');
+      await draftSettled(page);
+      const [file] = draftFiles(t);
+      const draft = await textNow(page);
+      assert.ok(file && draft.includes(want), draft);
+      await sameAsSaved(page, t, what);
+      assert.strictEqual(read(t), draft);
+    })(engine, browser);
+  });
+}
 // Lines of a list that no item owns, and an emptied paragraph between two lists.
 for (const [what, md, text, keys] of [
   ['an item of a list with a definition no item owns', '- a\n  - b\n\n  [d]: http://x.y/d\n\n- c\n\nSee [d].\n', 'c', ['End', 'x']],

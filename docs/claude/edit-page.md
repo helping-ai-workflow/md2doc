@@ -43,10 +43,20 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   before and after it; in an item or a quote blocks still land below. `paste over a selection:` in editor-click.
 - **Names are not words to 尋找與取代**: `visibleText(src, kind, lines)` in `find-md.js` lexes a block with the definitions of the whole document, so `![x][r]`, `[x][r]`
   and `[^r]` keep `r`; the words of `[r]` are found and skipped.
+  Only what marked takes for a definition is left out (`definitionLines(`): `[TODO]: fix it` in a paragraph is words.
 - **Ctrl+Z after Enter in a list** puts the caret where Enter was pressed: `endOfChange(` (page/caret-land.js) reads a list's numbers as one sign and whole
   lines taken out as the end of the line above; `op.enterAt` says it for an Enter at an item's start. `undo caret:` in editor-click.
 - **A write whose render failed after the user went to another block** is held as a pending structure (page/held-writes.js), several if the server stays away;
   the caret stays where the user went. With nothing else focused the block is focused again, as before. `failed-render:` in editor-click.
+  Every reader of what is held (the retry, the draft) asks `pendingText(`: it spells the text as the lines it replaces, or says `refused` when something
+  on the block has no Markdown any more, and then nothing is written and the page says so. A block that was only clicked holds nothing. Its `blocks` say
+  where the blocks among several held ones are; one retry runs at a time (`structureRetry`). `held writes:` in editor-click; `test/tools/held-random.js`
+  makes the same random edits with a server that draws nothing and with one that does and asks for the same file: run
+  `node test/tools/held-random.js <first seed> <how many>` after any change here.
+- **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the
+  caret adds 1/1024. Whoever does arithmetic on an offset floors it. `picture caret:` in editor-click.
+- **A subscript or a superscript pasted** is written `~x~` / `^x^`, or as the tag where that cannot be (`addScriptRule(`, paste-md.js). An empty
+  `<sub></sub>` of the file carries `data-md2doc-mark="empty"`; one without it was left by a deletion and is dropped. `scripts:`, `line parts:` in editor-click.
 - **A block a patch keeps** gets `data-list-start` / `data-run-start` from the new render (`syncListStarts(` in `patchmap.js`): list gestures write both on
   the page's own elements. `list starts:` in editor-click.
 - **What a list edit may write beside other content** (`list-md.js`): an item under one that ends in an html block gets an empty line first
