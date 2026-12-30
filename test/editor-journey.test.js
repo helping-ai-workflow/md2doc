@@ -15508,9 +15508,6 @@ async function main() {
         'Task 14 前提失敗：lib/ 底下應該掃得到 20 個以上的 .js，實際 ' +
         libJsPaths.length + ' 個——掃描範圍壞了，這條 guard 沒有檢測力');
       for (const full of libJsPaths) {
-        // client.js 帶著一個字面 NUL byte，grep 會把它判成 binary 而不印出
-        // 匹配；String.indexOf 不受影響（見 CLAUDE.md），而這裡本來就是用
-        // indexOf 在查。
         const src = fs.readFileSync(full, 'utf8');
         assert.strictEqual(src.indexOf('laneMultiSelect'), -1,
           'Task 14: laneMultiSelect 必須完全消失，選取只剩 selection 一套 —— ' +
