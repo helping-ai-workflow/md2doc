@@ -13690,6 +13690,7 @@ check('v3175 M1: mark edges are written so the reader takes them, and stay put',
   await page.keyboard.press('Control+b');
   await commitByHeading(page);
   await focusSurface(page, 'Omega.', 6);
+  await page.keyboard.press('Enter'); await quiet(page);
   await clipboardEvent(page, 'paste', '前面「引號」後面', '<p>前面<b>「引號」</b>後面</p>');
   const first = await commitAndRead(page, boot);
   // the space Delete leaves is a plain one in one engine and an NBSP in another
@@ -16422,8 +16423,9 @@ for (const [what, run, to] of [
   ['Ctrl+Shift+V', (p) => v3181NativePaste(p, 'nat', 'Control+Shift+V'), 'Alpha.nat\n'],
   // Guard (green before): the typing's own burst commits the pasted text too.
   ['a paste and the typing after it', async (p) => { await clipboardEvent(p, 'paste', 'foo', null); await p.keyboard.type('W'); }, 'Alpha.fooW\n'],
+  ['an HTML paste', (p) => clipboardEvent(p, 'paste', 'evil', '<b>evil</b>'), 'Alpha.**evil**\n'],
   // Guard (green before): it goes through insertBlockBelow(), not the surface.
-  ['an HTML paste (a block below)', (p) => clipboardEvent(p, 'paste', 'evil', '<b>evil</b>'), 'Alpha.\n\n**evil**\n'],
+  ['an HTML paste of a heading (a block below)', (p) => clipboardEvent(p, 'paste', 'evil', '<h2>evil</h2>'), 'Alpha.\n\n## evil\n'],
 ]) {
   check('v3181 K11: ' + what + ' after Ctrl+S on an untouched paragraph is written', DESKTOP, async (page, boot) => {
     await v3181Focus(page, 'Alpha.', 'Ctrl+S');
@@ -22368,7 +22370,7 @@ for (const [what, act, want] of [
   ['a picture written by reference copied', async (page) => { await intoWholeCell(page, 4, 1); await carry(page, 'copy', () => pressCell(page, 1, 0)); },
     keepRows(['| a1![r][ref] | ![p](a.png) | t1 |', R2, R3, R4])],
   ['a picture whose path has a space, to a paragraph', async (page) => { await intoWholeCell(page, 2, 1); await carry(page, 'copy', () => focusSurface(page, 'Para here.', 10)); },
-    KEEP_MD.replace('Para here.\n', 'Para here.\n\n![q](<my p.png> "T") [l](http://u.v)\n')],
+    KEEP_MD.replace('Para here.\n', 'Para here.![q](<my p.png> "T") [l](http://u.v)\n')],
   ['a picture written by reference, to a paragraph', async (page) => { await intoWholeCell(page, 4, 1); await carry(page, 'copy', () => focusSurface(page, 'Para here.', 10)); },
     KEEP_MD.replace('Para here.\n', 'Para here.\n\n![r][ref]\n')],
 ]) {
