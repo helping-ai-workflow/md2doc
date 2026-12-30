@@ -9,9 +9,11 @@
 const assert = require('assert');
 const { random } = require('./list-random.js');
 
-const DOC = '# Head\n\nAlpha _one_.\n\nBeta two.\n\n- aaa\n- bbb _it_\n  - kkk\n- ccc\n\n> Quote\n\n| h |\n|---|\n| cell |\n\nEnd.\n';
-// [the block, by its text at the start; can it be emptied and left so]
-const BLOCKS = [['Head'], ['Alpha one.', true], ['Beta two.', true], ['aaa'], ['bbb it'], ['kkk'], ['ccc'], ['Quote'], ['cell'], ['End.', true]];
+const DOC = '# Head\n\nAlpha _one_.\n\nBeta two.\n\n- aaa\n- bbb _it_\n  - kkk\n- ccc\n\n> Quote\n\n| h |\n|---|\n| cell |\n\nUnder\n=====\n\nEnd.\n\n*   star\n*   star2\n\n1) num\n3) num3\n\n>said __q__\n>lazy *z*\n\nh1|h2\n:-|--:\nc1|c2   \n';
+// [the block, by its text at the start; can it be emptied and left so; is it only ever
+// clicked: spelled as the page would not write it, so a write of it shows]
+const BLOCKS = [['Head'], ['Alpha one.', true], ['Beta two.', true], ['aaa'], ['bbb it'], ['kkk'], ['ccc'], ['Quote'], ['cell'], ['End.', true],
+  ['Under', false, true], ['star2', false, true], ['num3', false, true], ['said q', false, true], ['c1', false, true]];
 const AFTER = ['Control+s', 'Enter', 'Tab', 'Backspace', 'Delete', 'x', 'Control+Shift+ArrowUp', 'Control+d'];
 
 function script(seed) {
@@ -19,9 +21,9 @@ function script(seed) {
   const steps = [];
   for (let i = 0, n = 2 + r.int(5); i < n; i++) {
     const b = r.pick(BLOCKS);
-    steps.push({ block: BLOCKS.indexOf(b), op: r.pick(['nothing', 'nothing', 'type', 'type', 'replace', 'back', b[1] ? 'empty' : 'type']), word: 'w' + seed + 'n' + i, up: r.chance(0.15) });
+    steps.push({ block: BLOCKS.indexOf(b), op: b[2] ? 'nothing' : r.pick(['nothing', 'nothing', 'type', 'type', 'replace', 'back', b[1] ? 'empty' : 'type']), word: 'w' + seed + 'n' + i, up: r.chance(0.15) });
   }
-  const last = r.int(BLOCKS.length);
+  const last = r.int(BLOCKS.length - 5);
   steps.push({ block: last, op: 'nothing', last: true });
   return { steps, after: r.pick(AFTER), home: r.chance(0.3) };
 }
