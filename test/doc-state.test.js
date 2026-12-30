@@ -3,7 +3,7 @@
 // actions that are the only way to change it.
 const assert = require('assert');
 const { create } = require('../lib/editor/doc-state.js');
-const { commitRangeEdit, commitShortcut } = require('../lib/editor/client.js');
+const { commitRangeEdit, commitRangeRemoval, commitShortcut } = require('../lib/editor/client.js');
 
 const block = (id, startLine, endLine, type) => ({ id, type: type || 'paragraph', startLine, endLine: endLine || startLine });
 const opened = () => ({
@@ -48,6 +48,42 @@ const opened = () => ({
   assert.strictEqual(doc.commit(() => ({ lines: ['x'], blocks: [], op: null })).op, null, 'nothing pushed, nothing written');
   assert.strictEqual(doc.lines, now);
   assert.strictEqual(doc.stack.depth, 1);
+}
+
+// ── commitBoth(): what was typed, then a structure over it ────────────────
+{
+  const doc = create(opened());
+  const was = doc.lines, blocks = doc.blocks;
+  // `one` typed into `ONE` + a line, then block 2 taken away where the typing left it.
+  const both = () => doc.commitBoth((st) => commitRangeEdit(st, 3, 3, 'ONE\nmore'), (st, typed) => {
+    assert.strictEqual(st.lines, typed.lines, 'the structure works on the state the typing leaves');
+    assert.strictEqual(st.blocks[2].startLine, 6);
+    assert.strictEqual(doc.lines, was, 'and the document still reads as it was');
+    return commitRangeRemoval(st, st.blocks[2].startLine, st.blocks[2].endLine);
+  });
+  let w = both();
+  assert.deepStrictEqual(doc.lines, ['# T', '', 'ONE', 'more']);
+  assert.strictEqual(doc.stack.depth, 2);
+  assert.strictEqual(doc.stack.top(), w.result.op);
+  assert.strictEqual(doc.blocks, blocks);
+  doc.rollback(w.result);
+  assert.deepStrictEqual(doc.lines, w.typed.lines, 'the structure alone');
+  doc.rollback(w.typed);
+  assert.deepStrictEqual(doc.lines, was);
+  assert.strictEqual(doc.stack.depth, 0);
+
+  // typed only; structure only; neither
+  w = doc.commitBoth((st) => commitRangeEdit(st, 3, 3, 'ONE'), (st) => commitRangeEdit(st, 1, 1, '# T'));
+  assert.strictEqual(w.result.op, null);
+  assert.strictEqual(doc.lines, w.typed.lines, 'a structure that writes nothing leaves the typing');
+  assert.strictEqual(doc.stack.depth, 1);
+  w = doc.commitBoth((st) => commitRangeEdit(st, 3, 3, 'ONE'), (st) => commitRangeEdit(st, 5, 5, 'TWO'));
+  assert.strictEqual(w.typed, null, 'typing that changed nothing is no step');
+  assert.strictEqual(doc.stack.depth, 2);
+  const now = doc.lines;
+  w = doc.commitBoth(null, (st) => commitRangeEdit(st, 5, 5, 'TWO'));
+  assert.strictEqual(doc.lines, now);
+  assert.strictEqual(doc.stack.depth, 2);
 }
 
 // ── rollback(): a write whose render failed ───────────────────────────────
