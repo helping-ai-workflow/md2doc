@@ -223,7 +223,7 @@ async function buildApp(cacheDir, appDir) {
 // 200 is still far under v3.21.4's 3,503. With the split at 48 feature files
 // (this whole script run on Linux): 179 files in 29 folders, 72 characters; ten
 // of them came with that one batch, and client.js is still 24,900 lines. So 260
-// (2026-12-31): room for the rest of the split, about 1,000 lines
+// (2026-12-30): room for the rest of the split, about 1,000 lines
 // a file, without a new ceiling every batch.
 // What catches bundling that stopped working is the node_modules budget of
 // test/windows-bundle.test.js. An installed md2doc can still update itself to
