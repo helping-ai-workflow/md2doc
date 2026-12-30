@@ -38,7 +38,7 @@ answers questions (`depth`, `isDirty()`, `top()`, `since(mark)`, …) and has no
 | `commit(plan)` | one write. `plan(state)` is a commit function of the pure core (`commitRangeEdit`, …) and returns `{ lines, blocks, op }`; the answer comes back, the text is changed, the map waits for the render |
 | `commitBoth(plan, …)` | the open typing and the change that cuts it off, as two steps |
 | `moveBlocks(result)` / `putBlocksBack(result)` | the map moved with the write at once, for the paths that need it before the render |
-| `rollback(result)` / `rollbackNewest(…)` | that write taken back, because its render failed |
+| `rollback(result)` / `rollbackNewest(…)` | that write taken back, because its render failed; the map moved with it too |
 | `undo()`, `redo()` / `undoFailed(…)`, `redoFailed(…)` | a step, and the step put back when its render failed |
 | `discardNewest()` / `putBack(…)` | an untouched insert taken away with no redo left, and put back |
 | `drawBlocks(map)` / `undrawBlocks(…)` | the map a render brought, and the one before it when it cannot be drawn |
@@ -55,6 +55,9 @@ The comment on each action in the file is the contract; this table is the way in
   `documentWrites(` in `test/editor-modules.test.js` reads the source and finds only the plain spellings
   (`docState.lines.push(`, a name given to the array), in lines no scenario runs too. A new test that drives the page takes
   `CLIENT_SRC` from `frozen-client.js`; the same test file checks that.
+- **What a failure puts back moves with its step or not at all.** `rollback`, `undoFailed`, `redoFailed` and `putBack` act only while
+  their own step is still the one to move; written or stepped over meanwhile, they change nothing. The Markdown pane writes while a
+  Ctrl+Z's render is out, so a slow failure can come back last. `test/tools/render-random.js` plays such runs.
 - `cutForTest(n)` is the one exception to "a change is an edit": it drops lines with no undo step, for
   `window.__edTestTruncateTo` only.
 - **`lines` is a new array after every write and the same one otherwise.** Code compares it by identity (`as-written.js`'s

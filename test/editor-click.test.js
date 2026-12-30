@@ -17,6 +17,7 @@ const path = require('path');
 const util = require('util');
 const listRandom = require('./tools/list-random.js');
 const heldRandom = require('./tools/held-random.js');
+const renderRandom = require('./tools/render-random.js');
 const assert = require('assert');
 const playwright = require('playwright');
 const shard = require('./tools/shard.js');
@@ -23166,6 +23167,73 @@ for (let seed = 1; seed <= 30; seed++) {
       await heldRandom.compare(hands[0], hands[1], seed);
     } finally { await plain.close(); await other.srv.close(); }
   }, { md: heldRandom.DOC });
+}
+// Typing, Ctrl+Z, Ctrl+Y and Ctrl+S while the server draws slowly, out of order or not at all
+// (test/tools/render-random.js): the file, the screen and the undo steps say the same thing.
+for (let seed = 1; seed <= 24; seed++) {
+  check('slow and failed renders: random edits, seed ' + seed, DESKTOP, async (page, boot) => {
+    const hand = async (p, url, file) => {
+      let answer = null;
+      await p.route('**/api/render', async (r) => {
+        const a = answer ? answer() : null;
+        if (a && a.ms) await wait(a.ms); // the delay is what is tested
+        return (a && a.bad ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue()).catch(() => {});
+      });
+      return { page: p, quiet, answer: async (fn) => { answer = fn; }, disk: () => fs.readFileSync(file, 'utf8'),
+        freshShown: async (read) => {
+          const fresh = await p.context().newPage();
+          await fresh.goto(url, { waitUntil: 'load' }); await fresh.waitForSelector('.ed-toolbar');
+          const got = await read(fresh);
+          await fresh.close();
+          return got;
+        } };
+    };
+    const hands = [await hand(page, boot.url, boot.mdPath)];
+    const { pane, history } = renderRandom.script(seed);
+    const other = pane && !history ? await bootEditor(renderRandom.DOC) : null;
+    const plain = other && await page.context().newPage();
+    try {
+      if (other) {
+        await plain.goto(other.url, { waitUntil: 'load' });
+        await plain.waitForSelector('.ed-toolbar'); await settle(plain);
+        hands.push(await hand(plain, other.url, other.mdPath));
+      }
+      await renderRandom.run(hands[0], seed, hands[1]);
+    } finally { if (other) { await plain.close(); await other.srv.close(); } }
+  }, { md: renderRandom.DOC });
+}
+check('mdpane: lines typed while nothing is drawn, taken back, then a word on the page: it is written in its own line', DESKTOP, async (page, boot) => {
+  await mdpGo(page, 1);
+  await page.route('**/api/render', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }));
+  for (const k of ['Control+Home', 'ArrowDown', 'ArrowDown', 'End', 'Enter', 'Enter']) await page.keyboard.press(k);
+  await page.waitForSelector('.ed-conflict'); await quiet(page);
+  await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace');
+  await until(() => page.title(), (t) => t === 'D');
+  await page.unroute('**/api/render');
+  await mdpGo(page, 2);
+  await page.locator('.content .ed-wys-armed', { hasText: 'Bravo.' }).click();
+  await page.keyboard.press('End'); await page.keyboard.type('Z');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.\n\nBravo.Z\n\nCharlie.\n');
+}, { md: '# D\n\nAlpha.\n\nBravo.\n\nCharlie.\n' });
+for (const [key, first, text] of [['Control+z', '', '# D\n\nAlpha.\n'], ['Control+y', 'Control+z', '# D\n\nAlpha.ONE\n']]) {
+  check('mdpane: ' + key + ' whose render fails after newer writes were drawn changes nothing any more', DESKTOP, async (page, boot) => {
+    await mdpGo(page, 1);
+    await page.keyboard.press('Control+End'); await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type('ONE'); await until(() => page.locator('.content').innerText(), (t) => t.includes('ONE')); await quiet(page);
+    if (first) { await page.keyboard.press(first); await quiet(page); }
+    let held = null;
+    await page.route('**/api/render', (r) => { if (!held) { held = r; return; } r.continue(); });
+    await page.keyboard.press(key);
+    await until(async () => !!held, Boolean);
+    await page.keyboard.type('Y');
+    await until(() => page.locator('.content').innerText(), (t) => /Y/.test(t));
+    await page.keyboard.press('Backspace');
+    await until(() => page.locator('.content').innerText(), (t) => !/Y/.test(t));
+    await held.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' });
+    await quiet(page);
+    assert.strictEqual((await mdpState(page)).value, text);
+    assert.strictEqual(await saveAndRead(page, boot), text);
+  }, { md: '# D\n\nAlpha.\n' });
 }
 // Alpha is held; bbb is typed in, only clicked, or both; then the server is back.
 for (const typed of ['', 'T']) {
