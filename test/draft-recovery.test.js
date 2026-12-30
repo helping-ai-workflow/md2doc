@@ -39,6 +39,7 @@ GIF.writeUInt16LE(160, 6); GIF.writeUInt16LE(100, 8);
 const DOC = [
   '---', 'status: draft', 'owner: MAC', '---', '',
   '# Title', '', 'First paragraph with **bold** text.', '',
+  'Pic ![p](p.png) and H~2~O tail.', '',
   '- one', '- two', '  - deep', '', '  Under two.', '', '- three', '',
   '1. first', '2. second', '',
   '| Signal | Width |', '|---|---|', '| clk | 1 |', '| rst | 2 |', '',
@@ -113,6 +114,7 @@ async function rawBox(page, text) {
 }
 const SURFACES = {
   'a paragraph': { open: clickEnd('.content p', 'First paragraph') },
+  'a line with a picture': { open: clickEnd('.content p', 'tail.') },
   'a table cell': { open: clickEnd('.content td', 'clk') },
   'a code block': { open: async (page) => {
     await page.locator('.content pre').filter({ hasText: 'let a' }).click();

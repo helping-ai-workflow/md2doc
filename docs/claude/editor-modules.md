@@ -112,6 +112,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `heading-tools.js` | 重新編號標題 in a heading's ⠿ menu, and the 複製此節 button beside a heading; the pure cores are `lib/editor/renumber.js` and `lib/section-copy.js` |
 | `outline.js` | The sidebar's outline: a row scrolls to its heading without taking the caret, and the list follows each render |
 | `typed-marks.js` | Inline Markdown while typing (`**x**`, `[text](url)`, …) becomes the formatting, and Ctrl+E; the rule is `typedInlineMark()` in `lib/editor/inline-md.js` |
+| `line-parts.js` | What stands in a line of text and is not plain text: typing at the edge of a subscript or superscript goes beside it, and inline code goes around a picture, a formula or a footnote mark |
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `banners.js` | The one banner on the page: `showError()` / `showNotice()`, what is on screen and what may take it down |
 | `wave-session.js` | The 編輯波形 button, the waveform editor opened over a block, its write-back and the undo of a whole session; the editor itself is `lib/editor/wave-ui.js` |

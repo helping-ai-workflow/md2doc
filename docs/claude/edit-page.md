@@ -53,8 +53,14 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
 - **Cells on the clipboard** (`page/cell-clipboard.js`): copy and cut mark their HTML (`data-md2doc-cells`, `data-md2doc-cell`), and a
   paste into a cell rebuilds what a cell can hold from a list (`cleanInline(`), never the HTML as it came. One spreadsheet cell with a link or a
   mark goes in at the caret the same way (`loneInline(` in `paste-md.js`).
-- **A picture in a table cell** carries its source (`data-md2doc-img`, `withSource(` in `lib/md2doc.js`, edit mode, cells only), because
-  the page shows an embedded copy of the file; `inline-md.js` writes it back. `table: typing` in editor-click.
+- **A picture in a line of text** (a paragraph with words, an item, a heading, a quote, a table cell) carries its source
+  (`data-md2doc-img`, `withSource(` in `lib/md2doc.js`, edit mode), because the page shows an embedded copy of the file;
+  `inline-md.js` writes it back. A paragraph that is one picture has none: it is a block to select (`pictureBlock`), and a line whose
+  words were deleted becomes one at the next render, with a new empty line below it for the caret (`lineBelowPicture(`). A draw.io
+  drawing in a line of text ends the `<p>`, so such a paragraph is not armed (`canWysiwygForBlock(`).
+- **`~2~` and `^2^`** are drawn with `data-md2doc-mark` in edit mode, and an html `<sub>` / `<sup>` without it: each is written back as it was
+  (`walkChildren(` in `inline-md.js`). Both engines keep the caret inside at an edge; `page/line-parts.js` moves what is typed there
+  beside it. `line parts:` in editor-click.
 
 **TOC chevrons (v3.38.0, approved preview 9RzX26q77iiYbrDGmsgiYd, option A).** `renderTocNodes(` writes every parent row as
 `<li class="toc-item … toc-parent"><div class="toc-row"><button class="toc-twisty" aria-expanded aria-controls="toc-sub-<id>"

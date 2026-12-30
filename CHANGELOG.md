@@ -3,6 +3,19 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- 圖片和文字在同一行時（段落、清單項目、標題、引用），點一下就能直接改文字，圖片的寫法照原樣存回檔案。之前會打開 MD 原始碼框。只有一張圖片的段落不變，點一下是選取圖片。文字裡夾著 draw.io 或 Visio 圖的仍然打開 MD 原始碼框。
+- 有上標、下標的文字（`H~2~O`、`x^2^`、`<sub>`、`<sup>`）可以直接改，存檔保持原來的寫法；在上標後面接著打的字是一般的字。之前會打開 MD 原始碼框，有上標、下標的表格也一樣。
+
+### Fixed
+
+- 文字裡夾著 draw.io 圖的段落，改了前面的字再存檔，圖和後面的字不再消失。
+- 選取的範圍裡有圖片、公式或註腳時套用行內程式碼，圖片、公式和註腳會留著。之前會被刪掉。
+- 改 `\![文字](網址)` 旁邊的字，前面的反斜線會留著。之前存檔後不見，連結變成圖片。
+
 ## v3.46.0 — 2026-12-30
 
 ### Added

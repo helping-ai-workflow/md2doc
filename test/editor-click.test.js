@@ -22971,3 +22971,69 @@ check('captions: 6px below a Mermaid, a Graphviz, a wave and a picture, as a hin
   assert.deepStrictEqual(gaps, [6, 6, 6, 6, 6, 6, 6, 6]);
 }, { md: ['hint', 'written'].map((kind) => ['```mermaid\ngraph LR; A-->B\n```', '```dot\ndigraph { a -> b }\n```',
   '```wavedrom\n{signal:[{name:"a",wave:"01"}]}\n```', '![](assets/a.png)'].map((f, i) => f + (kind === 'hint' ? '' : '\n\n圖 ' + (i + 5) + '：cap')).join('\n\n')).join('\n\nText.\n\n') + '\n\nOmega.\n', assets: { 'assets/a.png': PNG_160 } });
+
+// A picture, or `~2~` / `^2^`, in a line of text: the words are typed in where
+// they are shown, and what the line holds is written back byte for byte.
+const PART_PNG = { 'a.png': Buffer.from(PRESS_PNG, 'base64') };
+const PART_LINE = 'aa ![x _y_](a.png "t") bb [![r]](u) ![z][r] <img src="a.png" width=20> H~2~O x^2^ m<sup>3</sup> <sub>_i_</sub> cc';
+const PART_REF = '\n\n[r]: a.png\n\nOmega.\n';
+const partSurface = (page, text, offset) => page.evaluate(([t, off]) => {
+  const s = [...document.querySelectorAll('.ed-wys-armed, .ed-wys-cell')].find((el) => el.textContent.includes(t));
+  if (!s) return false;
+  s.focus();
+  const at = s.textContent.indexOf(t) + (off === undefined ? t.length : off);
+  const walker = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
+  let left = at;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (left <= n.data.length) { getSelection().collapse(n, left); return true; }
+    left -= n.data.length;
+  }
+  return false;
+}, [text, offset]);
+for (const [what, pre] of [['a paragraph', ''], ['a list item', '- '], ['a heading', '## '], ['a quote', '> '], ['a to-do item', '- [ ] '], ['a paragraph under an item', '- one\n\n  ']]) {
+  check('line parts: ' + what + ' with pictures, sub and sup is typed in, and keeps them as written', DESKTOP, async (page, boot) => {
+    const md = (line) => '# D\n\n' + pre + line + PART_REF;
+    assert.strictEqual(await partSurface(page, ' cc'), true, 'typed in where it is shown');
+    await page.keyboard.type('N');
+    assert.strictEqual(await commitAndRead(page, boot), md(PART_LINE + 'N'));
+    await partSurface(page, 'aa');
+    await page.keyboard.type('M');
+    assert.strictEqual(await commitAndRead(page, boot), md(PART_LINE.replace('aa', 'aaM') + 'N'));
+    assert.strictEqual(await page.locator('textarea.ed-raw').count(), 0);
+    assert.strictEqual(await noticeText(page), null);
+  }, { md: '# D\n\n' + pre + PART_LINE + PART_REF, assets: PART_PNG });
+}
+for (const [what, line, put, keys, want] of [
+  ['typing after a superscript is not raised', 'x^2^', ['x2'], ['N'], 'x^2^N'],
+  ['typing before a subscript is not lowered', 'H~2~O', ['2', 0], ['N'], 'HN~2~O'],
+  ['a digit goes on in the exponent being typed', 'x^23^ y', ['23'], ['Backspace', '4'], 'x^24^ y'],
+  ['an exponent deleted and typed anew keeps its spelling', 'x^2^ y', ['2'], ['Backspace', '3'], 'x^3^ y'],
+  ['Backspace after a picture takes the picture', 'aa ![x](a.png)bb', ['bb', 1], ['ArrowLeft', 'Backspace', 'N'], 'aa Nbb'],
+  ['Enter between two pictures', '![x](a.png) mid ![y](a.png) z', ['mid'], ['Enter', 'N'], '![x](a.png) mid\n\nN![y](a.png) z'],
+  ['a line left with its picture alone takes what is typed next below it', 'aa![x](a.png)', ['aa'], ['Enter', 'N'], 'aa\n\n![x](a.png)\n\nN'],
+  ['code over a line goes around its picture', 'aa ![x](a.png) bb', ['aa'], ['Control+a', 'Control+e'], '`aa `![x](a.png)` bb`'],
+]) {
+  check('line parts: ' + what, DESKTOP, async (page, boot) => {
+    assert.strictEqual(await partSurface(page, put[0], put[1]), true);
+    for (const k of keys) { await (k.length > 1 ? page.keyboard.press(k) : page.keyboard.type(k)); await quiet(page); }
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+  }, { md: '# D\n\n' + line + '\n\nOmega.\n', assets: PART_PNG });
+}
+check('line parts: with the words deleted and saved, what is typed next goes below the picture', DESKTOP, async (page, boot) => {
+  await partSurface(page, 'aa');
+  await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace');
+  await pressSave(page); await quiet(page);
+  await page.keyboard.type('N');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\n![x](a.png)\n\nN\n\nOmega.\n');
+}, { md: '# D\n\naa![x](a.png)\n\nOmega.\n', assets: PART_PNG });
+check('line parts: a draw.io drawing in a line of text is not lost with the words after it', DESKTOP, async (page, boot) => {
+  await page.click('text=Hello');
+  await quiet(page);
+  await page.keyboard.type('N');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nHello ![d](s.drawio) worldN\n\nOmega.\n');
+}, { md: '# D\n\nHello ![d](s.drawio) world\n\nOmega.\n', assets: { 's.drawio': fs.readFileSync(path.join(__dirname, 'fixtures', 'single.drawio')) } });
+check('line parts: a backslash before a link that follows a ! stays', DESKTOP, async (page, boot) => {
+  await partSurface(page, ' end');
+  await page.keyboard.type('N');
+  assert.strictEqual(await commitAndRead(page, boot), '# D\n\nHi \\![a](u) _b_ endN\n\nOmega.\n');
+}, { md: '# D\n\nHi \\![a](u) _b_ end\n\nOmega.\n' });

@@ -53,7 +53,7 @@ function makeDoc(seed) {
       if (loose && i) out.push('');
       const shape = box ? 1 : r.int(12);
       if (shape === 0) { out.push(pre + bullet + '    ' + word + ' code', col + '     deeper'); continue; }
-      out.push(pre + bullet + box + word + r.pick(['', '', ' `c`', ' `co de` ff', ' **b** ~t', '  ' + '\n' + col + 'wrapped ' + word]));
+      out.push(pre + bullet + box + word + r.pick(['', '', ' `c`', ' `co de` ff', ' **b** ~t', ' H~2~O x^2^ <sub>s</sub>', ' ![p](p.png) q', '  ' + '\n' + col + 'wrapped ' + word]));
       const hold = (kind) => {
         if (/table|para|heading|rule|fence|def|note/.test(kind) || r.chance(0.5)) out.push('');
         put(HELD[kind]('held' + (++n)));
