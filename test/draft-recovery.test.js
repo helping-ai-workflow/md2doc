@@ -709,6 +709,26 @@ for (const [what, sel, text, html, want] of [
     assert.strictEqual(read(t), draft);
   }));
 }
+// The same in a paragraph not written yet, below an item (its text is judged, not how the engine drew it).
+for (const [what, before, after] of [
+  ['the last item', '- one\n- two\n\n  Under.\n', '\nEnd.\n'],
+  ['an item with one below it', '- one\n\n  Under.\n', '\n- two\n\nEnd.\n'],
+  ['a nested item', '1. one\n   - kid\n\n     Under.\n', '2. two\n\nEnd.\n'],
+]) {
+  for (const [how, html] of [['a code look', LOOK], ['an un-bold', BOLD]]) {
+    check('the draft is the save: ' + how + ' in a new paragraph under ' + what, random(0, before + after, async (page, t) => {
+      await clickEnd('.content p', 'Under.')(page);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-ed-transient][data-list-para]');
+      await quiet(page);
+      await page.evaluate((h) => { document.activeElement.innerHTML = h; }, html);
+      const draft = await textNow(page);
+      assert.ok(/zq7/.test(draft), draft);
+      await sameAsSaved(page, t, what);
+      assert.strictEqual(read(t), draft);
+    }));
+  }
+}
 // Lines of a list that no item owns, and an emptied paragraph between two lists.
 for (const [what, md, text, keys] of [
   ['an item of a list with a definition no item owns', '- a\n  - b\n\n  [d]: http://x.y/d\n\n- c\n\nSee [d].\n', 'c', ['End', 'x']],
