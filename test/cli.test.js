@@ -472,6 +472,11 @@ console.log('Task 9 — inference guardrails OK');
         await launchChromium(c, { env: {}, platform: 'darwin', uid: 501 });
         assert.deepStrictEqual(c.calls, [false], 'macOS: sandboxed');
         assert.ok(/Microsoft Edge/.test(noBrowserMessage(new Error('x'), 'win32')));
+        // Edge that finds __COMPAT_LAYER starts itself anew and ends: it is not handed on.
+        let seen = null;
+        const winEnv = { __Compat_Layer: 'DetectorsAppHealth', Path: 'C:\\x' };
+        await launchChromium({ launch: async (o) => { seen = o.env; } }, { env: winEnv, platform: 'win32', uid: -1 });
+        assert.deepStrictEqual(seen, { Path: 'C:\\x' });
         // puppeteer's own Chrome is not there: a browser this machine has is started, in order.
         const lacking = (works) => {
             const calls = [];

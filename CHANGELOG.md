@@ -15,6 +15,7 @@ All notable changes to this project will be documented here. This project adhere
 
 ### Fixed
 
+- Windows 免安裝版：從檔案總管開啟文件後，有些電腦上 draw.io、Visio 圖顯示「無法渲染：no browser could be started」，也不能匯出 PDF；現在可以正常繪製。Windows 啟動 md2doc 時加上的相容性設定（`__COMPAT_LAYER`）會讓 Edge 重新啟動自己，md2doc 因此以為 Edge 沒有啟動。
 - 清單裡有項目把程式碼排在子項目後面時，按 Enter 分段、按 Tab 縮排、建立副本都能做。之前會顯示「此清單含不支援的格式，無法調整結構」。程式碼用 Tab 字元縮排、或有幾行沒有對齊項目時，這些操作仍然不能做，會顯示同一句提示，內容不變。
 - 項目的文字在檔案裡分成好幾行、後面跟著只有空白的行，或項目之間空一行而且底下有子清單時，按 Enter 可以分段。之前會顯示同一句提示。
 - 在清單項目裡的換行處按 Enter 分段時，換行會去掉。之前會留下多餘的 `<br>`。
