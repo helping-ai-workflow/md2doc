@@ -3,6 +3,19 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- 比一頁高的圖（Mermaid、Graphviz、draw.io、Visio、SVG）在 PDF 與列印不再被頁尾切斷。縮成一頁後字仍有 6pt 以上的，縮成一頁；否則照原來的字級分成好幾頁，切在方塊之間的空隙，不切過方塊和文字，上一頁的下緣印「（圖 1 接下頁）」，圖說只印在最後一段下面。
+  照片、PNG 這類圖片一律縮成一頁。draw.io 和 Visio 很高的分頁以前縮到很小，現在也照這個規則。
+- 很寬的波形圖在 PDF 與列印會摺成好幾列，字約 8pt：每一列左邊都印訊號名稱和群組名稱，摺在週期的交界，匯流排的標籤在每一段都看得到，週期編號接著數，標題和圖說只印一次。摺的位置會避開箭頭；避不開時不摺，照舊縮小。閱讀頁和編輯頁的波形圖不變。
+
+### Changed
+
+- Mermaid、Graphviz 和 WaveDrom 圖畫不出來時，閱讀頁、編輯頁和 PDF 都是同一個紅邊方框：「這張 Mermaid 圖畫不出來」「第 2 行寫法有誤」，下面是整段原始碼。之前 Mermaid 是一張炸彈圖和英文訊息，Graphviz 只剩原始碼，WaveDrom 是一小行英文。
+- 編輯頁上畫不出來的 Graphviz 圖，按 Enter 會打開圖表編輯（原始碼和預覽並排），和 Mermaid 一樣；之前打開的是 MD 原始碼。
+
 ## v3.45.0 — 2026-12-30
 
 ### Added

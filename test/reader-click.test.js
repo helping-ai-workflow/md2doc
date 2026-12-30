@@ -256,7 +256,7 @@ async function until(read, ok, ms) {
 // for its dark recolour (its own test hook, __deferredCount), every Mermaid
 // host holds a drawing, and that drawing is the current theme's: in dark the
 // dark render (drawDark and the baked swap both mark it data-md2doc-live; a
-// source Mermaid cannot draw keeps its error box, which is not marked), in
+// source Mermaid cannot draw holds the error box, which has no svg), in
 // light none is. Then the page is still (settle).
 async function themeSettled(page) {
   const st = await until(() => page.evaluate(() => {
@@ -265,7 +265,7 @@ async function themeSettled(page) {
     const deferred = t && t.__deferredCount ? t.__deferredCount() : 0;
     const wrong = [].filter.call(document.querySelectorAll('.content .mermaid'), (h) => {
       const s = h.querySelector('svg');
-      if (!s) return true;
+      if (!s) return !h.querySelector('.diagram-error');
       if (s.getAttribute('aria-roledescription') === 'error') return false;
       return dark !== s.hasAttribute('data-md2doc-live');
     }).length;

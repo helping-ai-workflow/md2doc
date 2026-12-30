@@ -10397,11 +10397,11 @@ check('diagram-btn: Enter on a selected plain code block still opens MD 原始�
   await page.keyboard.press('Enter'); await quiet(page);
   assert.deepStrictEqual(await enterState(page), { raw: 1, panel: 0 }, 'raw box, no panel');
 }, { md: DIAG_MIX_MD });
-check('diagram-btn: Enter on a selected Graphviz block with a syntax error opens MD 原始碼 (an ordinary code block)', DESKTOP, async (page) => {
-  await page.waitForSelector('.ed-block pre code.language-dot', { timeout: 20000 });
+check('diagram-btn: Enter on a selected Graphviz block with a syntax error opens its source beside the preview, as a broken Mermaid block does', DESKTOP, async (page) => {
+  await page.waitForSelector('.ed-block .graphviz .diagram-error', { timeout: 20000 });
   assert.strictEqual(await shiftClickBlock(page, '.ed-block[data-block-type="code"]'), 1, 'guard: the broken dot block is selected');
   await page.keyboard.press('Enter'); await quiet(page);
-  assert.deepStrictEqual(await enterState(page), { raw: 1, panel: 0 }, 'raw box, no panel');
+  assert.deepStrictEqual(await enterState(page), { raw: 0, panel: 1 }, 'the panel, no raw box');
 }, { md: '# D\n\n```dot\ndigraph { a -> \n```\n\nOmega.\n' });
 
 // ── diagram-panel (v3.17.0 T5, D15): the source and a live preview in place ──
@@ -10706,7 +10706,7 @@ check('diagram-panel: a commit whose render fails keeps the panel open with its 
   assert.strictEqual(await saveAndRead(page, boot), DIAG_MD.replace('a -> b', 'a -> zeta'));
 }, { md: DIAG_MD });
 // Fix round 1 (I1): Ctrl+S on a Graphviz source that does not parse. The
-// saved block renders as plain code, not a diagram; the panel still opens
+// saved block shows the error box, not a drawing; the panel still opens
 // again on it, with what was typed while the save was out, and the preview
 // keeps saying what is wrong.
 check('diagram-panel: Ctrl+S on a source with a syntax error keeps the panel open with the typing', DESKTOP, async (page, boot) => {
