@@ -21,6 +21,8 @@ chrome sits beside `.page-layout { padding-top: var(--ed-toolbar-h); }` in `edit
 sections). `lib/editor/page/outline.js`'s `scheduleOutlineRefresh(` (debounced, after a render lands in `rerenderAll`)
 hands it to the reader runtime's `window.__md2docRefreshToc`, which swaps `.toc > .toc-list` in place
 and rebuilds `tocLinks` / `sections` / the rail (`buildTocRail(`); the reader page never calls it.
+A document without a heading has the sidebar in the page, not shown (`body[data-toc-empty]`, which the refresh sets and clears), so a first heading
+brings it (`outline:` in editor-click).
 `wireOutlineJumps(` keeps a TOC press from taking the caret and scrolls the heading itself
 (`.content [id] { scroll-margin-top: calc(var(--ed-toolbar-h) + 12px) }` in `editModeLayoutCss`).
 Typed inline Markdown: `inline-md.js`'s pure `typedInlineMark(` decides, `wireInlineShortcuts(` (`lib/editor/page/typed-marks.js`)
@@ -35,6 +37,18 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
 - **No list is written anew over a line nobody owns.** What an item holds after its child items is in no block's range
   (`pushListItemBlocks` in `blockmap.js`), so `everyLineOwned(` in `list-md.js` looks for such a line in the run's range, and the
   indented ones right below it, and `listRunSupportsStructuralEdit(` refuses; typing in an item then writes that item only.
+  An emptied top-level item leaves such a list on its own line (`withoutItem(`, asked by `emptyItemAlone(` in `client.js`), and a new block below an item goes
+  under all it holds (`lastLineUnder(`); `code after child items:` in editor-click.
+- **A paste over a selection** (`pasteOverSelection(`, page/paste.js) takes its place: the words of a one-paragraph copy in the line, blocks between the text
+  before and after it; in an item or a quote blocks still land below. `paste over a selection:` in editor-click.
+- **Names are not words to 尋找與取代**: `visibleText(src, kind, lines)` in `find-md.js` lexes a block with the definitions of the whole document, so `![x][r]`, `[x][r]`
+  and `[^r]` keep `r`; the words of `[r]` are found and skipped.
+- **Ctrl+Z after Enter in a list** puts the caret where Enter was pressed: `endOfChange(` (page/caret-land.js) reads a list's numbers as one sign and whole
+  lines taken out as the end of the line above; `op.enterAt` says it for an Enter at an item's start. `undo caret:` in editor-click.
+- **A write whose render failed after the user went to another block** is held as a pending structure (page/held-writes.js), several if the server stays away;
+  the caret stays where the user went. With nothing else focused the block is focused again, as before. `failed-render:` in editor-click.
+- **A block a patch keeps** gets `data-list-start` / `data-run-start` from the new render (`syncListStarts(` in `patchmap.js`): list gestures write both on
+  the page's own elements. `list starts:` in editor-click.
 - **What a list edit may write beside other content** (`list-md.js`): an item under one that ends in an html block gets an empty line first
   (`openHtmlCol`); an empty numbered item right below a quote or a table gets U+200B; an empty to-do with a line of its own keeps
   that line over a child item (`childBelow`); five spaces after a marker are one, and code. An item that ends in a closing tag nothing

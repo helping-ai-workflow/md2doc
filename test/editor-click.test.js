@@ -23144,3 +23144,44 @@ for (const set of [['bbb'], ['Alpha one.'], ['cell'], ['bbb', 'ccc'], ['Alpha on
     assert.strictEqual(await saveAndRead(page, boot), want);
   }, { md: HELD_MD });
 }
+
+check('outline: the first heading typed in a document brings the sidebar, as reopening does; without one it goes', DESKTOP, async (page, boot) => {
+  const side = () => page.evaluate(() => {
+    const el = document.querySelector('.reader-sidebar');
+    const w = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().width);
+    return { shown: !!el && el.getClientRects().length > 0, content: w('.content'),
+      rows: [...document.querySelectorAll('.toc-list a')].map((a) => a.textContent.trim()) };
+  });
+  const none = await side();
+  assert.deepStrictEqual([none.shown, none.rows], [false, []]);
+  await focusSurface(page, 'Alpha.', 0);
+  await page.keyboard.type('## '); await quiet(page);
+  await page.waitForFunction(() => document.querySelector('.toc-list a'), null, { timeout: 3000 }).catch(() => {});
+  const typed = await side();
+  assert.deepStrictEqual([typed.shown, typed.rows], [true, ['Alpha.']]);
+  assert.strictEqual(await commitAndRead(page, boot), '## Alpha.\n\nBeta.\n');
+  await page.reload(); await quiet(page);
+  assert.deepStrictEqual(await side(), typed, 'the same page as reopened');
+  await focusSurface(page, 'Alpha.', 0);
+  await page.keyboard.press('Backspace'); await quiet(page);
+  await page.waitForFunction(() => !document.querySelector('.toc-list a'), null, { timeout: 3000 }).catch(() => {});
+  assert.deepStrictEqual(await side(), none);
+}, { md: 'Alpha.\n\nBeta.\n' });
+
+// A block a patch keeps says where its list and its run start, as a render does.
+for (const [what, md, moves] of [
+  ['an item moved out of its list', '1. a0\n   - k1\n\n---\n', [['a0', '下移'], ['k1', '上移'], ['a0', '下移']]],
+  ['items of two kinds', '- [ ] d0\n\n```\nx\n```\n\n## H2\n\n2. b3\n\n## H4\n', [['H2', '上移'], ['b3', '上移'], ['H2', '上移']]],
+]) {
+  check('list starts: after moves, ' + what + ': the page says what it says reopened', DESKTOP, async (page, boot) => {
+    const read = () => page.evaluate(() => [...document.querySelectorAll('.content .ed-block')].map((b) => [b.querySelector('.ed-li-text') ? b.querySelector('.ed-li-text').textContent.trim() : b.getAttribute('data-block-type'),
+      b.getAttribute('data-indent'), b.getAttribute('data-list-start'), b.getAttribute('data-run-start')].join(' ')));
+    for (const [text, item] of moves) {
+      await gutterMenu(page, await blockByText(page, text), item);
+    }
+    const live = await read();
+    await saveAndRead(page, boot);
+    await page.reload(); await quiet(page);
+    assert.deepStrictEqual(live, await read());
+  }, { md: '# D\n\n' + md });
+}
