@@ -7,7 +7,7 @@ All notable changes to this project will be documented here. This project adhere
 
 ### Fixed
 
-- Windows 免安裝版：關閉畫過 draw.io、Visio 圖的文件，或更新後重新開啟文件時，不會再閃出 cmd 視窗；從右鍵選單轉成 PDF 時也不會。v3.48.0 讓 Edge 能啟動之後，關閉 Edge 的指令會短暫開出視窗，每份文件一次。
+- Windows 免安裝版：關閉畫過 draw.io、Visio 圖的文件，或安裝更新時，不會再閃出 cmd 視窗；從右鍵選單轉成 PDF 時也不會。v3.48.0 讓 Edge 能啟動之後，關閉 Edge 的指令會短暫開出視窗，每份文件一次。
 
 ## v3.48.0 — 2026-12-31
 

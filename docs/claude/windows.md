@@ -107,3 +107,17 @@ paths; 130 files from v3.21.5's measured 101 / 72 characters until the split of 
 4,000 / 140 over a pruned 3,503 / 109) fails the build via `censusProblems(`, `windows/smoke.js`
 checks the unzipped folder against the same limits on Windows, and `test/windows-package.test.js`
 pins both numbers.
+
+## No console window (v3.48.1)
+
+The portable app's node has no console (the launcher starts it with `CREATE_NO_WINDOW`), so every
+process it starts without `windowsHide` opens a cmd window that flashes. That includes what a library
+starts: puppeteer closes the browser with `execSync('taskkill …')`, which `hideKillWindow` in
+`lib/chromium.js` hides (its test in `test/cli.test.js` fails when puppeteer changes that command).
+Any new `spawn` / `exec` reachable on Windows passes `windowsHide`.
+
+`windows/quiet-smoke.js` (windows.yml) watches every window while a document is opened and closed in
+the real browser, a PDF is written and the update runs, and fails on a console window. It starts
+everything with `__COMPAT_LAYER`, as Explorer does on a double-click, and a control window proves the
+watch works. Seen red on the v3.48.0 code: both closes, the PDF and the update. A change to starting,
+closing or updating on Windows is checked there, not on the owner's PC.
