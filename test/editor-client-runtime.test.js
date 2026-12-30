@@ -25378,19 +25378,17 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
       // And the thing the user actually wanted: indent it.
       //
-      // Addressed by its own text, not through `list0`: the pasted item is a
-      // bullet at indent 0 sitting between the ordered items, so CommonMark
-      // ends the ol and opens a ul — three runs, and runSpanOf(list0) spans
-      // only the first. That is a fact about the document the user pasted,
-      // not a defect: what the fix owes them is a run that is still editable
-      // and an item that still indents.
+      // It went in beside the child the caret was in (at indent 1), so Tab
+      // puts it under that child.
       const pastedSel = await liBlockSelByText(page, 'sop and tlast are preserved');
+      assert.strictEqual(await page.$eval(pastedSel, (el) => el.getAttribute('data-indent')), '1',
+        'pasted beside the nested child');
       await placeCaretInListText(page, pastedSel, 'sop and tlast', true);
       await page.keyboard.press('Tab');
       await page.waitForFunction(
         () => Array.from(document.querySelectorAll('.ed-block[data-block-type="li"]'))
           .some((el) => /sop and tlast/.test(el.textContent) &&
-            el.getAttribute('data-indent') === '1'),
+            el.getAttribute('data-indent') === '2'),
         { timeout: 10000 }).catch(() => {});
       assert.strictEqual(
         await page.evaluate(() => {
@@ -25398,15 +25396,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             .find((e) => /sop and tlast/.test(e.textContent));
           return el ? el.getAttribute('data-indent') : null;
         }),
-        '1', 'Tab must actually indent the pasted item — this is the reported symptom');
+        '2', 'Tab must actually indent the pasted item — this is the reported symptom');
 
       const out = await saveAndRead(page, mdPath);
-      assert.ok(!/\n\n\s*-\s+sop/.test(out),
-        'no blank line may separate the pasted item from the run it joined, got: ' +
-        JSON.stringify(out));
-      assert.ok(/nested child\n\s+-\s+sop and tlast are preserved\n2\. Bravo item/.test(out),
-        'the pasted item must sit tight between the child it followed and the item ' +
-        'that followed it, got: ' + JSON.stringify(out));
+      assert.strictEqual(out,
+        '# List doc\n\n1. Alpha item\n   - nested child\n     - sop and tlast are preserved\n2. Bravo item\n',
+        'the pasted item sits tight between the child it followed and the item that followed it');
 
       await page.close();
       console.log('v3.4.2: a pasted list item joins the run tight, stays editable, and indents — OK');
