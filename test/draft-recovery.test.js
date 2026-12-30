@@ -765,6 +765,29 @@ check('the bar is seen on a page opened again where it was scrolled to', reopene
   assert.strictEqual(at.bar, at.tb, 'under the toolbar');
   assert.ok(at.side >= at.below, 'the outline is not under it: ' + JSON.stringify(at));
 }));
+check('the bar with drafts of the same minute: those times have their seconds, the others do not', reopened(() => {}, async (page, t, offer) => {
+  const [name] = draftFiles(t);
+  const rec = JSON.parse(fs.readFileSync(path.join(t.drafts, name), 'utf8'));
+  const minute = Math.floor(rec.savedAt / 60e3) * 60e3 - 3600e3;
+  ['05', '42'].forEach((s, i) => {
+    const id = '0123456789abcdef0123456' + i;
+    fs.writeFileSync(path.join(t.drafts, name.replace(rec.id, id)), JSON.stringify({ ...rec, id, savedAt: minute + Number(s) * 1000, text: DOC + '\n' + s + '\n' }));
+  });
+  await page.reload({ waitUntil: 'load' });
+  assert.deepStrictEqual((await barThere(page)).times, [timeOf(offer.savedAt), timeOf(minute) + ':42', timeOf(minute) + ':05']);
+}));
+check('the bar\'s buttons: at the right on one line, at the left when they go below the text', reopened(() => {}, async (page) => {
+  await barThere(page);
+  const at = (width) => page.setViewportSize({ width, height: 800 }).then(() => page.evaluate(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect();
+    const [row, text, go, x] = ['.ed-draft .ed-update-bar', '.ed-draft .ed-update-text', '.ed-draft-go', '.ed-draft .ed-update-close'].map(box);
+    return { below: go.top >= text.bottom, left: Math.round(go.left - row.left), right: Math.round(row.right - x.right) };
+  }));
+  const wide = await at(1280);
+  assert.deepStrictEqual([wide.below, wide.right], [false, 14], JSON.stringify(wide));
+  const narrow = await at(390);
+  assert.deepStrictEqual([narrow.below, narrow.left], [true, 14], JSON.stringify(narrow));
+}));
 check('the bar from the keyboard: Tab, Enter, and Ctrl+Z after it', reopened(() => {}, async (page, t, offer, text) => {
   await barThere(page);
   await page.locator('.ed-draft-go').focus();
