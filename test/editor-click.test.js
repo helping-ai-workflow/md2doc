@@ -23360,6 +23360,70 @@ for (const [what, src, at, html, want] of [
     assert.strictEqual(await commitAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
   }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
 }
+// The whole text cut and pasted back is what it was, whatever the line holds.
+for (const [what, src] of [
+  ['a heading', '## bb a'], ['a heading with bold', '## a **bb** c'], ['a numbered heading', '# 1. a bb'], ['an underlined heading', 'a bb\n===='],
+  ['a heading with a link', '## a [bb](x.md) c'], ['an item with bold', '- one\n- aa **bb** c\n- two'], ['a nested item', '- one\n  - aa __bb__ c\n  - x\n- two'],
+  ['an item with child items', '- aa *bb* c\n  - x\n- two'], ['a to-do item', '- [ ] aa **bb** c\n- [x] d'], ['a numbered item', '1. one\n2. aa `bb` c\n3. two'],
+  ['an item over two lines', '- one\n- aa **bb**\n  dd _ee_\n- two'], ['an item with a formula and a picture', '- aa $x^2$ bb ![x](a.png)\n- two'],
+  ['a paragraph', 'aa **bb** ~~c~~ [k](x.md "t")'], ['a paragraph with a break and html', 'aa <u>bb</u><br>c <kbd>K</kbd>'], ['a paragraph under an item', '- one\n\n  aa **bb** c\n\n- two'],
+  ['a quote', '> aa **bb** c'],
+]) {
+  check('cut and pasted back: the whole of ' + what, DESKTOP, async (page, boot) => {
+    await partSurface(page, 'bb');
+    for (const k of ['Control+a', 'Control+x', 'Control+v']) await page.keyboard.press(k);
+    await quiet(page);
+    await page.keyboard.type('N'); await page.keyboard.press('Backspace');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + src + '\n\nOmega.\n');
+    assert.strictEqual(await noticeText(page), null);
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n', assets: PART_PNG });
+}
+for (const [what, src, want] of [
+  ['bold, put back in the same place', 'aa **bb** cc', 'aa **bb** cc'],
+  ['bold, put back in the same place of an item', '- aa **bb** cc\n- two', '- aa **bb** cc\n- two'],
+]) {
+  check('cut and pasted back: ' + what, DESKTOP, async (page, boot) => {
+    await partSurface(page, 'bb', 0);
+    await page.keyboard.press('Shift+ArrowRight'); await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Control+x'); await page.keyboard.press('Control+v'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+check('cut and pasted back: a heading cut out and pasted into a paragraph is still a heading', DESKTOP, async (page, boot) => {
+  await partSurface(page, 'bb');
+  await page.keyboard.press('Control+a'); await page.keyboard.press('Control+c');
+  await focusSurface(page, 'Omega.', 6); await page.keyboard.press('Control+v'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n## a **bb**\n\nOmega.\n\n## a **bb**\n');
+}, { md: '# D\n\n## a **bb**\n\nOmega.\n' });
+for (const [what, src, html, want] of [
+  ['an emptied item', '- one\n- bb\n- two', '<p>k <b>l</b> m</p>', '- one\n- k **l** mN\n- two'],
+  ['an emptied heading', '## bb', '<span>k <i>l</i> m</span>', '## k *l* mN'],
+  ['an emptied paragraph', 'bb', '<p>k <b>l</b> m</p>', 'k **l** mN'],
+]) {
+  check('paste html: words with marks from elsewhere into ' + what + ' go in it', DESKTOP, async (page, boot) => {
+    await partSurface(page, 'bb'); await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace');
+    await clipboardEvent(page, 'paste', 'k l', html); await quiet(page);
+    await page.keyboard.type('N');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+// Formatted words from a web page, in a table's cell.
+for (const [what, html, want] of [
+  ['marks, code, a link and scripts', '<p>a <b>b</b> <i>i</i> <code>c|d</code> <a href="http://u.v/a_b">l*k</a> H<sub>2</sub>O x<sup>2</sup></p>', 'a **b** *i* `c\\|d` [l\\*k](http://u.v/a_b) H~2~O x^2^N'],
+  ['two paragraphs', '<p>one</p>\n<p>t<b>w</b>o</p>', 'one<br><br>t**w**oN'],
+  ['a list', '<ul><li><b>a</b> c</li><li>b</li></ul>', '**a** c<br>bN'],
+  ['what runs is left out', '<p><b onclick="x()">a</b><script>1</script> <a href="javascript:x">z</a></p>', '**a** zN'],
+  ['no marks: the plain text', '<p>one</p>', 'plainN'],
+]) {
+  check('paste html in a cell: ' + what, DESKTOP, async (page, boot) => {
+    await partSurface(page, 'cell');
+    await clipboardEvent(page, 'paste', 'plain', html); await quiet(page);
+    await page.keyboard.type('N');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n| h |\n|---|\n| cell' + want + ' |\n\nOmega.\n');
+    await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n| h |\n|---|\n| cell |\n\nOmega.\n');
+  }, { md: '# D\n\n| h |\n|---|\n| cell |\n\nOmega.\n' });
+}
 // The caret behind a picture that ends its block.
 const PIC = 'aa ![x](a.png)';
 for (const [what, src, at, keys, want] of [

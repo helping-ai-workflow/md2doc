@@ -41,6 +41,10 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   under all it holds (`lastLineUnder(`); `code after child items:` in editor-click.
 - **A paste over a selection** (`pasteOverSelection(`, page/paste.js) takes its place: the words of a one-paragraph copy in the line, blocks between the text
   before and after it; in an item or a quote blocks still land below. `paste over a selection:` in editor-click.
+- **A line cut or copied on the page** (`copyLine(`, page/cell-clipboard.js: part of one paragraph, item, heading or quote paragraph that
+  holds more than words, or a whole heading) is kept as its nodes, so the paste puts back every spelling, at the caret. `pasteWords(` takes it, and
+  any copy of one paragraph where the text was emptied. A whole heading stays a block, except into an emptied heading or item. A cell takes
+  words with marks from anywhere (`cellHtml(` in paste-md.js), each block a line. `cut and pasted back:`, `paste html in a cell:` in editor-click.
 - **Names are not words to 尋找與取代**: `visibleText(src, kind, lines)` in `find-md.js` lexes a block with the definitions of the whole document, so `![x][r]`, `[x][r]`
   and `[^r]` keep `r`; the words of `[r]` are found and skipped.
   Only what marked takes for a definition is left out (`definitionLines(`): `[TODO]: fix it` in a paragraph is words.

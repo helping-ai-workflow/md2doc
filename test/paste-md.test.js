@@ -536,4 +536,15 @@ for (const [html, want] of [
   ['a<sup> </sup>b', 'a b'],
 ]) eq(pm.htmlToMarkdown('<p>' + html + '</p>'), want, html);
 
+// Words for a table's cell: each block a line, marks kept, null where plain text says it all.
+for (const [html, want] of [
+  ['<p>aa <b>bb</b> <a href="http://u.v">c</a></p>', 'aa <b>bb</b> <a href="http://u.v">c</a>'],
+  ['<meta charset="utf-8"><span style="font-weight:700">bb</span> x', '<strong><span style="font-weight:700">bb</span></strong> x'],
+  ['<p>one</p>\n<p>t<i>w</i>o</p>', 'one<br><br>t<i>w</i>o'],
+  ['<b>a</b> <i>b</i>', '<b>a</b> <i>b</i>'], ['<b>a</b>\n<br>\n<i>b</i>', '<b>a</b><br><i>b</i>'],
+  ['<div><h2>h</h2><ul><li>a</li><li><p>b <code>c</code></p></li></ul></div>', 'h<br>a<br>b <code>c</code>'],
+  ['aa<br><br><em>b</em><br>', 'aa<br><br><em>b</em>'],
+  ['<p>plain</p><p>words</p>', null], ['<pre><b>x</b></pre>', null], ['<table><tr><td><b>x</b></td><td>y</td></tr></table>', null], ['', null],
+]) eq(pm.cellHtml(html), want, 'cell: ' + html);
+
 console.log('paste-md.test.js: ' + checks + ' checks passed');
