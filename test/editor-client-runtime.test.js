@@ -10480,15 +10480,15 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // RULING F-R: the commit unit of a structural key is the whole run (spec
     // §3), and an li beside the one worked on is replayed from its own source
     // lines. So an li holding something the serializer cannot write refuses the
-    // key RUN-WIDE only when those lines cannot be replayed (here: code set in
-    // by tabs); a <video> li does not, and keeps its bytes. (Until the fix for
+    // key RUN-WIDE only when a line there is nobody's (here: a quote after a
+    // child item); a <video> li does not, and keeps its bytes. (Until the fix for
     // lists holding code or tables, any such li refused.)
     if (seg.scenario('list WYSIWYG (F-R): a structural key inside a run holding an unsupported li is')) {
       const { srv: lsrv, url: lurl, mdPath: lmdPath, original: lorig } =
         await setupListDoc([
           '# List doc', '',
           '- ok item',
-          '- bad <video src="x"></video>', '', '\t```', '\tcode', '\t```',
+          '- bad <video src="x"></video>', '  - kid', '', '  > q',
           '- also ok',
           '',
         ]);
@@ -10521,7 +10521,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           'source line, got:\n' + JSON.stringify(fileText));
 
         // The same key beside a <video> li whose lines can be replayed.
-        fs.writeFileSync(lmdPath, lorig.replace('\n\n\t```\n\tcode\n\t```', ''), 'utf8');
+        fs.writeFileSync(lmdPath, lorig.replace('\n  - kid\n\n  > q', ''), 'utf8');
         await page.goto(lurl, { waitUntil: 'networkidle2' });
         await openWysiwyg(page, await liBlockSelByText(page, 'also ok'));
         await page.keyboard.press('Tab');
@@ -11010,46 +11010,39 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // the PREVIOUS item ('- a' swallows it), and in the tail case below the
     // outer's own trailing paragraph is re-parented with it.
     //
-    // The committed replacement now re-emits each zero-line ancestor's marker
-    // on its own line ahead of the edited block's lines — the same canonical
-    // form the whole-run path already produces for a tight run ('- a\n-\n  - b')
-    // and the one shape the flat model can express, since an ancestor that owns
-    // no line has nowhere else to put its marker. `marked.parse` of the result
-    // is byte-identical to that of the untouched source with the same keystroke
-    // applied in place, which is the real invariant: the nesting is unchanged.
+    // The line is written as the file has it (list-md.js's sourceOf()), the outer
+    // markers in front included: it was given a line per marker before, which the
+    // author never wrote. `marked.parse` of the result is that of the source with
+    // the same keystroke applied in place: the nesting is unchanged.
     if (seg.scenario('per-li WYSIWYG (round 5): editing the child of a same-line nest keeps')) {
       const cases = [
         {
           n: 'R5 loose same-line nest',
           rows: ['# D', '', '- a', '', '- - b', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  - bZ\n',
+          expect: '# D\n\n- a\n\n- - bZ\n',
           sameAs: '# D\n\n- a\n\n- - bZ\n',
         },
         {
           n: 'R5 same-line nest at depth 3',
           rows: ['# D', '', '- a', '', '- - - b', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  -\n    - bZ\n',
+          expect: '# D\n\n- a\n\n- - - bZ\n',
           sameAs: '# D\n\n- a\n\n- - - bZ\n',
         },
         {
           n: 'R5 outer carries its own text after the nest',
           rows: ['# D', '', '- a', '', '- - b', '', '  tail', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  - bZ\n\n  tail\n',
+          expect: '# D\n\n- a\n\n- - bZ\n\n  tail\n',
           sameAs: '# D\n\n- a\n\n- - bZ\n\n  tail\n',
         },
         {
-          // The ancestor's marker line is rebuilt from lineMeta's own
-          // indentPrefix/marker, so an ordered outer keeps its 3-column
-          // content offset (a hard-coded two spaces would drop the child out
-          // of the item). The run's ordinal restart (spec §3.8) renumbers the
-          // outer to '2.', which is what the reader already displayed.
+          // An ordered outer keeps its marker, and a list of nothing but '1.' its numbers.
           n: 'R5 ordered outer, same-line nest',
           rows: ['# D', '', '1. a', '', '1. - b', ''],
           type: 'b',
-          expect: '# D\n\n1. a\n\n2.\n   - bZ\n',
+          expect: '# D\n\n1. a\n\n1. - bZ\n',
           sameAs: '# D\n\n1. a\n\n1. - bZ\n',
         },
         {
@@ -11064,7 +11057,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           n: 'R5 star outer keeps its bullet char',
           rows: ['# D', '', '* a', '', '* - b', ''],
           type: 'b',
-          expect: '# D\n\n* a\n\n*\n  - bZ\n',
+          expect: '# D\n\n* a\n\n* - bZ\n',
           sameAs: '# D\n\n* a\n\n* - bZ\n',
         },
         {
@@ -11074,7 +11067,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           n: 'R5 hard-wrapped child of a same-line nest',
           rows: ['# D', '', '- a', '', '- - b one', '    cont', ''],
           type: 'b one',
-          expect: '# D\n\n- a\n\n-\n  - b oneZ\n    cont\n',
+          expect: '# D\n\n- a\n\n- - b oneZ\n    cont\n',
           sameAs: '# D\n\n- a\n\n- - b oneZ\n    cont\n',
         },
       ];
@@ -11119,13 +11112,7 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             'the untouched source.\n  saved: ' + JSON.stringify(fileText) +
             '\n  meant: ' + JSON.stringify(c.sameAs));
           assert.strictEqual(fileText, c.expect,
-            c.n + ': canonical same-line form expected, got:\n' + JSON.stringify(fileText));
-          // Belt: blockmap must now see a WELL-FORMED range for every item on
-          // that line — the canonical form gives each ancestor its own line, so
-          // the zero-line pathology is gone from the saved file.
-          const savedLi = buildBlockMap(fileText).blocks.filter((b) => b.type === 'li');
-          assert.deepStrictEqual(savedLi.filter((b) => b.endLine < b.startLine), [],
-            c.n + ': the saved file must contain no zero-line item any more');
+            c.n + ': the line as it was with the letter typed expected, got:\n' + JSON.stringify(fileText));
 
           await page.close();
         } finally {
@@ -11177,26 +11164,26 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         },
         {
           // A '1. [ ] ' parent is a THREE-column parent (bullet width; the
-          // checkbox is content, spec §3.4 errata) — and §3.8's ordinal
-          // restart renumbers the run, which is what the reader already shows.
+          // checkbox is content, spec §3.4 errata); a list of nothing but '1.'
+          // keeps its numbers.
           n: 'R6 ordered task outer',
           rows: ['# D', '', '1. [ ] a', '', '1. [ ] - b', ''],
           type: 'b',
-          expect: '# D\n\n1. [ ] a\n\n2. [ ] - bZ\n',
+          expect: '# D\n\n1. [ ] a\n\n1. [ ] - bZ\n',
           sameAs: '# D\n\n1. [ ] a\n\n1. [ ] - bZ\n',
         },
         {
           n: 'R6 mixed chain: task ancestor above a plain one',
           rows: ['# D', '', '- [ ] a', '', '- [ ] - - b', ''],
           type: 'b',
-          expect: '# D\n\n- [ ] a\n\n- [ ] -\n    - bZ\n',
+          expect: '# D\n\n- [ ] a\n\n- [ ] - - bZ\n',
           sameAs: '# D\n\n- [ ] a\n\n- [ ] - - bZ\n',
         },
         {
           n: 'R6 mixed chain: plain ancestor above a task child',
           rows: ['# D', '', '- a', '', '- - [ ] b', ''],
           type: 'b',
-          expect: '# D\n\n- a\n\n-\n  - [ ] bZ\n',
+          expect: '# D\n\n- a\n\n- - [ ] bZ\n',
           sameAs: '# D\n\n- a\n\n- - [ ] bZ\n',
         },
         {
@@ -15460,9 +15447,9 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     // ── T8-C: a renumber that WIDENS a marker takes the continuation with it ─
     //
     // The other half of the width contract, and the only one with a moving
-    // part. A source list may spell every ordinal '1.' (markdown renumbers on
-    // render); the serializer emits a real 1..n sequence, so an item past the
-    // ninth has its marker grow from three columns to four. A MULTI-LINE item
+    // part. A source list may spell an ordinal wrong (markdown renumbers on
+    // render; a list of nothing but '1.' keeps it); the serializer emits a real
+    // 1..n sequence, so an item past the ninth has its marker grow from three columns to four. A MULTI-LINE item
     // there has a continuation line sitting on the OLD content column, and if
     // that line does not move with the marker it stops being part of the item
     // — it lexes as a lazy line of the wrong item, or, four columns out, as an
@@ -15477,8 +15464,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
     if (seg.scenario('T8-C: a renumber that widens a marker carries the multi-line item\'s')) {
       const rows = [
         '# Renumber', '',
-        '1. one', '1. two', '1. three', '1. four', '1. five', '1. six',
-        '1. seven', '1. eight', '1. nine', '1. ten', '1. eleven',
+        '1. one', '1. two', '3. three', '4. four', '5. five', '6. six',
+        '7. seven', '8. eight', '9. nine', '1. ten', '1. eleven',
         '1. twelve line one',
         '   twelve line two ~t', '',
       ];
@@ -17561,11 +17548,11 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         }
         // (f) a Tab refused RUN-WIDE by listRunSupportsStructuralEdit().
         {
-          // `one` holds code set in by tabs: its lines cannot be replayed at
-          // another column, so the run still refuses. (An item beside the
+          // `one` holds a quote after its child: no item owns that line, so
+          // the run still refuses. (An item beside the
           // target whose own lines can be replayed no longer does.)
           const page = await newPage(browser);
-          fs.writeFileSync(tnrMdPath, tnrOriginal.replace('- one\n', '- one\n\n\t```\n\tx\n\t```\n'), 'utf8');
+          fs.writeFileSync(tnrMdPath, tnrOriginal.replace('- one\n', '- one\n  - kid\n\n  > q\n'), 'utf8');
           await page.goto(tnrUrl, { waitUntil: 'networkidle2' });
           await armKeyRecorder(page);
           const bravo = await liBlockSelByText(page, 'bravo');
@@ -25378,19 +25365,17 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
 
       // And the thing the user actually wanted: indent it.
       //
-      // Addressed by its own text, not through `list0`: the pasted item is a
-      // bullet at indent 0 sitting between the ordered items, so CommonMark
-      // ends the ol and opens a ul — three runs, and runSpanOf(list0) spans
-      // only the first. That is a fact about the document the user pasted,
-      // not a defect: what the fix owes them is a run that is still editable
-      // and an item that still indents.
+      // It went in beside the child the caret was in (at indent 1), so Tab
+      // puts it under that child.
       const pastedSel = await liBlockSelByText(page, 'sop and tlast are preserved');
+      assert.strictEqual(await page.$eval(pastedSel, (el) => el.getAttribute('data-indent')), '1',
+        'pasted beside the nested child');
       await placeCaretInListText(page, pastedSel, 'sop and tlast', true);
       await page.keyboard.press('Tab');
       await page.waitForFunction(
         () => Array.from(document.querySelectorAll('.ed-block[data-block-type="li"]'))
           .some((el) => /sop and tlast/.test(el.textContent) &&
-            el.getAttribute('data-indent') === '1'),
+            el.getAttribute('data-indent') === '2'),
         { timeout: 10000 }).catch(() => {});
       assert.strictEqual(
         await page.evaluate(() => {
@@ -25398,15 +25383,12 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
             .find((e) => /sop and tlast/.test(e.textContent));
           return el ? el.getAttribute('data-indent') : null;
         }),
-        '1', 'Tab must actually indent the pasted item — this is the reported symptom');
+        '2', 'Tab must actually indent the pasted item — this is the reported symptom');
 
       const out = await saveAndRead(page, mdPath);
-      assert.ok(!/\n\n\s*-\s+sop/.test(out),
-        'no blank line may separate the pasted item from the run it joined, got: ' +
-        JSON.stringify(out));
-      assert.ok(/nested child\n\s+-\s+sop and tlast are preserved\n2\. Bravo item/.test(out),
-        'the pasted item must sit tight between the child it followed and the item ' +
-        'that followed it, got: ' + JSON.stringify(out));
+      assert.strictEqual(out,
+        '# List doc\n\n1. Alpha item\n   - nested child\n     - sop and tlast are preserved\n2. Bravo item\n',
+        'the pasted item sits tight between the child it followed and the item that followed it');
 
       await page.close();
       console.log('v3.4.2: a pasted list item joins the run tight, stays editable, and indents — OK');

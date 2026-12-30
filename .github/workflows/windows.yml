@@ -137,11 +137,15 @@ jobs:
       # its rollback (busy, killed mid-swap, a new version that does not
       # start), antivirus / disk / read-only folder / no-auto-install, the
       # double-click that swaps a staged update, and the edit page's routes.
-      - name: In-place update (fake GitHub, forced failures, rollback)
+      #
+      # v3.48.1: it runs under quiet-smoke.js, which first opens and closes a
+      # document and writes a PDF as a person does, and fails if a console
+      # window appears at any point (closing the browser used to flash one).
+      - name: No console window; in-place update (fake GitHub, forced failures, rollback)
         shell: bash
         env:
           MD2DOC_LAUNCHER_NO_DIALOG: '1'
-        run: node windows/update-smoke.js "$RUNNER_TEMP/pkg" windows/launcher/target-test/release/md2doc.exe
+        run: node windows/quiet-smoke.js "$RUNNER_TEMP/pkg/md2doc" -- node windows/update-smoke.js "$RUNNER_TEMP/pkg" windows/launcher/target-test/release/md2doc.exe
 
       # Informational, never fails the job: how long the zip takes to unpack
       # on Windows, this build against the newest published release (the

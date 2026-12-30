@@ -447,7 +447,7 @@ console.log('Task 9 — inference guardrails OK');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
-    const { sandboxOff, launchArgs, launchChromium, noBrowserMessage } = require(path.join(REPO, 'lib', 'chromium.js'));
+    const { sandboxOff, launchArgs, launchChromium, hideKillWindow, installedBrowsers, noBrowserMessage } = require(path.join(REPO, 'lib', 'chromium.js'));
     // The sandbox stays on unless root on Linux or MD2DOC_NO_SANDBOX=1.
     assert.strictEqual(sandboxOff({ env: {}, platform: 'linux', uid: 1000 }), false);
     assert.strictEqual(sandboxOff({ env: {}, platform: 'linux', uid: 0 }), true);
@@ -472,6 +472,52 @@ console.log('Task 9 — inference guardrails OK');
         await launchChromium(c, { env: {}, platform: 'darwin', uid: 501 });
         assert.deepStrictEqual(c.calls, [false], 'macOS: sandboxed');
         assert.ok(/Microsoft Edge/.test(noBrowserMessage(new Error('x'), 'win32')));
+        // Edge that finds __COMPAT_LAYER starts itself anew and ends: it is not handed on.
+        let seen = null;
+        const winEnv = { __Compat_Layer: 'DetectorsAppHealth', Path: 'C:\\x' };
+        await launchChromium({ launch: async (o) => { seen = o.env; } }, { env: winEnv, platform: 'win32', uid: -1 });
+        assert.deepStrictEqual(seen, { Path: 'C:\\x' });
+        // The command puppeteer closes the browser with shows no window; other commands are as they were.
+        const ran = [];
+        const processes = { execSync: (command, options) => { ran.push([command, options]); return 'out'; } };
+        hideKillWindow(processes);
+        hideKillWindow(processes);
+        assert.strictEqual(processes.execSync('taskkill /pid 12 /T /F'), 'out');
+        processes.execSync('dir', { cwd: 'x' });
+        assert.deepStrictEqual(ran, [['taskkill /pid 12 /T /F', { windowsHide: true }], ['dir', { cwd: 'x' }]]);
+        // ... which holds as long as puppeteer runs it this way.
+        const launcher = fs.readFileSync(path.join(path.dirname(require.resolve('@puppeteer/browsers')), 'launch.js'), 'utf8');
+        assert.ok(/import childProcess from 'node:child_process';/.test(launcher), 'puppeteer reads execSync off the module object');
+        assert.ok(launcher.includes('childProcess.execSync(`taskkill /pid ${this.#browserProcess.pid} /T /F`)'), 'puppeteer closes the browser with another command');
+        // puppeteer's own Chrome is not there: a browser this machine has is started, in order.
+        const lacking = (works) => {
+            const calls = [];
+            return { calls, launch: async (o) => {
+                calls.push(o.executablePath || 'own');
+                if (o.executablePath && o.executablePath === works) return works;
+                throw new Error(o.executablePath ? 'broken' : 'Could not find Chrome (ver. 1.2.3.4). This can occur if either');
+            } };
+        };
+        const mac = { env: {}, platform: 'darwin', uid: 501, installed: () => ['/old', '/edge'] };
+        const d = lacking('/edge');
+        assert.strictEqual(await launchChromium(d, mac), '/edge');
+        assert.deepStrictEqual(d.calls, ['own', '/old', '/edge']);
+        await assert.rejects(launchChromium(lacking(''), mac), /Could not find Chrome \(ver\. 1\.2\.3\.4\)/, 'none starts: the version to install is named');
+        const chosen = lacking('/edge');
+        await assert.rejects(launchChromium(chosen, Object.assign({}, mac, { env: { PUPPETEER_EXECUTABLE_PATH: '/mine' } })));
+        assert.deepStrictEqual(chosen.calls, ['own'], 'the browser the user named is the only one tried');
+        // What counts as one: older downloads, newest first, then what is installed.
+        const box = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-browsers-'));
+        try {
+            const put = (...parts) => { const f = path.join(box, ...parts); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); return f; };
+            const old = put('.cache', 'puppeteer', 'chrome', 'linux-99.0.1.0', 'chrome-linux64', 'chrome');
+            const newer = put('.cache', 'puppeteer', 'chrome', 'linux-158.0.8127.91', 'chrome-linux64', 'chrome');
+            fs.mkdirSync(path.join(box, '.cache', 'puppeteer', 'chrome', 'linux-160.0.0.0')); // a download cut short
+            const system = put('bin', 'google-chrome');
+            assert.deepStrictEqual(installedBrowsers({ env: { PATH: path.join(box, 'bin') }, platform: 'linux', home: box }), [newer, old, system]);
+            const edge = put('pf', 'Microsoft', 'Edge', 'Application', 'msedge.exe');
+            assert.deepStrictEqual(installedBrowsers({ env: { ProgramFiles: path.join(box, 'pf') }, platform: 'win32', home: path.join(box, 'none') }), [edge]);
+        } finally { fs.rmSync(box, { recursive: true, force: true }); }
         // The Chrome this puppeteer starts, not the newest one npx would install.
         const missing = noBrowserMessage(new Error('Could not find Chrome (ver. 160.0.1.2). This can occur if either\n 1. x'), 'linux');
         assert.ok(missing.includes('npx puppeteer browsers install chrome@160.0.1.2 '), missing);

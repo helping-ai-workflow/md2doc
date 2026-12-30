@@ -4870,7 +4870,7 @@ check('paste html: the same into a table\'s cells, with no tab-separated text be
 check('paste html: a copy from Google Docs is bold where its CSS says, with no ** around the whole', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6);
   await clipboardEvent(page, 'paste', 'bold text\na\na1', '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><p dir="ltr"><span style="font-weight:700">bold</span><span> text</span></p><ul><li dir="ltr"><p dir="ltr"><span>a</span></p></li><ul><li dir="ltr"><p dir="ltr"><span>a1</span></p></li></ul></ul></b>');
-  assert.deepStrictEqual((await commitAndRead(page, boot)).split('\n').filter((l) => l.trim()), ['# D', 'Alpha.**bold** text', '-   a', '    -   a1', 'Omega.']);
+  assert.deepStrictEqual((await commitAndRead(page, boot)).split('\n').filter((l) => l.trim()), ['# D', 'Alpha.**bold** text', '- a', '  - a1', 'Omega.']);
   assert.strictEqual(await page.evaluate(() => document.querySelector('.content').textContent.includes('**')), false);
 }, { md: BASE_MD });
 
@@ -12587,10 +12587,10 @@ check('v3173 A7: converting a paragraph into the ordered list below renumbers it
   await page.keyboard.press('Control+z'); await renderIdle(page);
   assert.strictEqual(await saveAndRead(page, boot), 'Intro\n\n1. a\n2. b\n', 'one Ctrl+Z restores the file');
 }, { md: 'Intro\n\n1. a\n2. b\n' });
-check('v3173 A7: converting a paragraph right above an all-ones list renumbers it', DESKTOP, async (page, boot) => {
+check('v3173 A7: a paragraph converted right above an all-ones list is written like it', DESKTOP, async (page, boot) => {
   await gutterMenu(page, await blockByText(page, 'Intro'), ['轉換成', '編號列表']);
   await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n1. Intro\n2. a\n3. b\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n1. Intro\n1. a\n1. b\n');
 }, { md: '# D\n\nIntro\n1. a\n1. b\n' });
 check('v3173 A7: converting a paragraph between two ordered lists numbers it and the list below', DESKTOP, async (page, boot) => {
   await gutterMenu(page, await blockByText(page, 'Mid'), ['轉換成', '編號列表']);
@@ -13691,6 +13691,7 @@ check('v3175 M1: mark edges are written so the reader takes them, and stay put',
   await page.keyboard.press('Control+b');
   await commitByHeading(page);
   await focusSurface(page, 'Omega.', 6);
+  await page.keyboard.press('Enter'); await quiet(page);
   await clipboardEvent(page, 'paste', '前面「引號」後面', '<p>前面<b>「引號」</b>後面</p>');
   const first = await commitAndRead(page, boot);
   // the space Delete leaves is a plain one in one engine and an NBSP in another
@@ -15025,7 +15026,9 @@ for (const op of ['建立副本', '刪除']) {
     await gutterMenu(page, await blockByText(page, 'three'), op); await renderIdle(page);
     await until(() => failed, (n) => n >= 1); await quiet(page);
     assert.strictEqual(failed, 1, 'the structure op\'s render failed');
-    assert.strictEqual(await page.evaluate(() => !!document.querySelector('.ed-block[data-ed-transient]')), true, 'the transient still stood when the render failed');
+    // Deleted, the caret is in the item above, as after a delete that was drawn, and the empty line it left is gone.
+    assert.deepStrictEqual(await page.evaluate(() => [!!document.querySelector('.ed-block[data-ed-transient]'), document.activeElement.textContent.trim() === 'one']),
+      op === '刪除' ? [false, true] : [true, false], 'the empty line, and the caret in the item above, when the render failed');
     await pressSave(page);
     assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'),
       op === '刪除' ? '# Doc\n\n- one\n\nNext.\n' : '# Doc\n\n- one\n- three\n- three\n\nNext.\n', 'the bytes on disk');
@@ -15899,11 +15902,13 @@ check('v3180 para: a Markdown shortcut in P is refused and its text is kept, esc
   assert.strictEqual(await noticeText(page), '清單內的段落目前只能放文字', 'the notice');
   assert.strictEqual(await saveAndRead(page, boot), '- one\n\n  \\- P\n\n  - two\n  - three\n- four\n', 'the bytes on disk');
 }, { md: V3180_B12 });
-check('v3180 para: Delete over a block selection holding P is refused, the disk unchanged (R18)', DESKTOP, async (page, boot) => {
+check('v3180 para: Delete over a block selection holding P takes P with its item, one Ctrl+Z brings them back', DESKTOP, async (page, boot) => {
   assert.strictEqual(await selectBlocks(page, 'one', 'two'), 3, 'guard: one, P and two selected');
   await page.keyboard.press('Delete'); await renderIdle(page); await quiet(page);
-  assert.strictEqual(await noticeText(page), '選取範圍含清單內的段落，目前無法整批操作', 'the notice');
-  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+  assert.strictEqual(await saveAndRead(page, boot), '- three\n- four\n', 'the bytes on disk');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'one Ctrl+Z restores the file');
 }, { md: V3180_B12 });
 // T4 audit (R17), a guard (T3's walkers already put the line after P): listLinePlanAfter() reads subtreeBlocksAfter(), which
 // includes a continuation since T3. A to-do chosen under ＋ on an item whose
@@ -16100,15 +16105,15 @@ check('v3180 para: a committed continuation has no ⠿ and no ＋ (PR-10)', DESK
     [b.getAttribute('data-block-type'), !!b.querySelector(':scope > .ed-handle'), !!b.querySelector(':scope > .ed-insert')].join(',')));
   assert.deepStrictEqual(g, ['li,true,true', 'paragraph,false,false', 'li,true,true', 'li,true,true', 'li,true,true'], 'the gutter per block');
 }, { md: V3180_B12 });
-check('v3180 para: Delete over a block selection of P alone is refused, the disk unchanged', DESKTOP, async (page, boot) => {
+check('v3180 para: Delete over a block selection of P alone takes P away, one Ctrl+Z brings it back', DESKTOP, async (page, boot) => {
   await page.evaluate(() => window.__edTestSetSelection(3, 3));
   await quiet(page);
   assert.deepStrictEqual(await selectedBlocks(page), ['paragraph:P'], 'guard: P alone is selected');
   await page.keyboard.press('Delete'); await renderIdle(page); await wait(200);
-  // Pinned as it stands (T4 review M3): a selection of P alone takes the
-  // batch refusal's wording (R18), the same as a set holding P.
-  assert.strictEqual(await noticeText(page), '選取範圍含清單內的段落，目前無法整批操作', 'the notice');
-  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'the bytes on disk');
+  assert.strictEqual(await noticeText(page), null, 'no notice');
+  assert.strictEqual(await saveAndRead(page, boot), '- one\n  - two\n  - three\n- four\n', 'the bytes on disk');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), V3180_B12, 'one Ctrl+Z restores the file');
 }, { md: V3180_B12 });
 check('v3180 para: Enter at the very start of P opens a continuation above it, the caret stays in P', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 0);
@@ -16423,8 +16428,9 @@ for (const [what, run, to] of [
   ['Ctrl+Shift+V', (p) => v3181NativePaste(p, 'nat', 'Control+Shift+V'), 'Alpha.nat\n'],
   // Guard (green before): the typing's own burst commits the pasted text too.
   ['a paste and the typing after it', async (p) => { await clipboardEvent(p, 'paste', 'foo', null); await p.keyboard.type('W'); }, 'Alpha.fooW\n'],
+  ['an HTML paste', (p) => clipboardEvent(p, 'paste', 'evil', '<b>evil</b>'), 'Alpha.**evil**\n'],
   // Guard (green before): it goes through insertBlockBelow(), not the surface.
-  ['an HTML paste (a block below)', (p) => clipboardEvent(p, 'paste', 'evil', '<b>evil</b>'), 'Alpha.\n\n**evil**\n'],
+  ['an HTML paste of a heading (a block below)', (p) => clipboardEvent(p, 'paste', 'evil', '<h2>evil</h2>'), 'Alpha.\n\n## evil\n'],
 ]) {
   check('v3181 K11: ' + what + ' after Ctrl+S on an untouched paragraph is written', DESKTOP, async (page, boot) => {
     await v3181Focus(page, 'Alpha.', 'Ctrl+S');
@@ -17776,6 +17782,24 @@ check('v3187 F1: Ctrl+X then Ctrl+Z gives the blocks back', DESKTOP, async (page
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), V3187_MD);
 }, { md: V3187_MD });
+for (const [what, item, last] of [
+  ['an item', '- cc\n  ```\n  x9\n  ```', 'cc'],
+  ['a child item', '- cc\n  - ll\n\n    ```\n    x9\n    ```', 'll'],
+  ['an item, set in', '- cc\n\n      x9', 'cc'],
+]) {
+  const md = '# D\n\n- aa\n- bb\n' + item + '\n- dd\n\nOmega.\n';
+  check('v3187 F1: Ctrl+C and Ctrl+X take the code the last selected block holds, ' + what, DESKTOP, async (page, boot) => {
+    await selectBlocks(page, 'bb', last);
+    const copied = await v3187KeyCopy(page, 'Control+c');
+    assert.strictEqual(copied && copied.plain, '- bb\n' + item, 'copied');
+    const got = await v3187KeyCopy(page, 'Control+x');
+    assert.strictEqual(got && got.plain, '- bb\n' + item, 'cut');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- aa\n- dd\n\nOmega.\n');
+    await focusSurface(page, 'Omega.', 6);
+    await clipboardEvent(page, 'paste', got.plain, got.html);
+    assert.strictEqual(await commitAndRead(page, boot), '# D\n\n- aa\n- dd\n\nOmega.\n\n- bb\n' + item + '\n');
+  }, { md });
+}
 // Guard: a text selection inside a block is the engine's own copy.
 check('v3187 F1 guard: Ctrl+C on text selected inside a paragraph is not taken', DESKTOP, async (page) => {
   await focusSurface(page, 'Bravo two.', 0);
@@ -21872,6 +21896,10 @@ check('drag: a block dropped between an item and its children leaves them side b
   await dragBlock(page, 'Omega.', 'k2');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- two\n\nOmega.\n\n- k2\n  - deep\n- k3\n- three\n');
 }, { md: '# D\n\n- two\n  - k2\n    - deep\n  - k3\n- three\n\nOmega.\n' });
+check('drag: the item between two lists dragged away joins them with no empty line', DESKTOP, async (page, boot) => {
+  await dragBlock(page, 'mid', 'Omega.');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\n- aa\n- cc\n1. mid\n\nOmega.\n');
+}, { md: '# D\n\n- aa\n1. mid\n- cc\n\nOmega.\n' });
 // ⠿ 上移 / 下移 on one block of a selection moves the selection, whichever it is.
 const STRUCT_SET = '# D\n\nAlpha.\n\nBravo.\n\n- one\n  - kid\n\n  second\n- two\n\nOmega.\n';
 for (const [from, to, on, item, want] of [
@@ -22369,7 +22397,7 @@ for (const [what, act, want] of [
   ['a picture written by reference copied', async (page) => { await intoWholeCell(page, 4, 1); await carry(page, 'copy', () => pressCell(page, 1, 0)); },
     keepRows(['| a1![r][ref] | ![p](a.png) | t1 |', R2, R3, R4])],
   ['a picture whose path has a space, to a paragraph', async (page) => { await intoWholeCell(page, 2, 1); await carry(page, 'copy', () => focusSurface(page, 'Para here.', 10)); },
-    KEEP_MD.replace('Para here.\n', 'Para here.\n\n![q](<my p.png> "T") [l](http://u.v)\n')],
+    KEEP_MD.replace('Para here.\n', 'Para here.![q](<my p.png> "T") [l](http://u.v)\n')],
   ['a picture written by reference, to a paragraph', async (page) => { await intoWholeCell(page, 4, 1); await carry(page, 'copy', () => focusSurface(page, 'Para here.', 10)); },
     KEEP_MD.replace('Para here.\n', 'Para here.\n\n![r][ref]\n')],
 ]) {
@@ -23539,6 +23567,7 @@ for (const [what, src, at, keys, want] of [
   const drop = (text, dest) => (page) => dragBlock(page, text, dest);
   const pick = (a, b, n) => async (page) => { assert.strictEqual(await selectBlocks(page, a, b), n, 'guard: selected'); };
   const N = 't:N';
+  const SEEN = '-\tbb\n\t-\tkk\n\t\t-\tzz\n-\tcc';
   for (const [what, src, steps, want, said] of [
     ['typed in, set in by tabs', TABS, [at('bb cc'), N], TABS.replace('bb cc', 'bb ccN')],
     ['typed in, a tab after the marker', '-\tone\n-\tbb cc\n\n\t    x\n-\ttwo', [at('bb cc'), N], '-\tone\n-\tbb ccN\n\n\t    x\n-\ttwo'],
@@ -23559,6 +23588,23 @@ for (const [what, src, at, keys, want] of [
     ['an item dropped between text and paragraph', PARTED, [drop('one', 'para')], '- bb cc\n\n  para\n- one\n- two'],
     ['moved by keys over an item with code', HELD, [at('one'), 'Control+Shift+ArrowDown'], '- bb cc\n' + code('  ') + '\n- one\n- two'],
     ['moved up by keys over an item with code', HELD, [at('two'), 'Control+Shift+ArrowUp'], '- one\n- two\n- bb cc\n' + code('  ')],
+    ['a child moved up by keys, its parent\'s code above it', '- one\n- bb cc\n' + code('  ') + '\n  - kid\n- two', [at('kid'), 'Control+Shift+ArrowUp'], '- one\n- kid\n- bb cc\n' + code('  ') + '\n- two'],
+    ['the last item before another list moved out', '  - one\n  - bb\n    *   kid\n* c\n* d', [at('kid'), 'Control+Shift+ArrowDown'], '  - one\n  - bb\n\n* c\n*   kid\n* d'],
+    ['an item moved in a numbered list with tabs', '8.\ta\n\n\tpara\n\n10.\tb\n\t3. kid\n\n11.\tc', [at('c'), 'Control+Shift+ArrowUp'], '8.\ta\n\n\tpara\n\n9.\tc\n\n10.\tb\n\t3. kid'],
+    ['items brought out by a delete, to a list of another marker', '- a\n  + k\n- z', [(page) => blockByText(page, 'a').then((b) => gutterMenu(page, b, '刪除'))], '- k\n- z'],
+    ['Enter and Tab on the new empty item', '- one\n- bb\n- c', [at('bb'), 'Enter', 'Tab'], '- one\n- bb\n  - \u200b\n- c'],
+    ['an empty item left right below its parent', '- one\n  - k\n  -\n- c', [(page) => blockByText(page, 'k').then((b) => gutterMenu(page, b, '刪除'))], '- one\n  - \u200b\n- c'],
+    ['the item a list hangs under deleted: the rest is not set in', '- one\n  - k\n  - l', [(page) => blockByText(page, 'one').then((b) => gutterMenu(page, b, '刪除'))], '- k\n- l'],
+    ...['-', '*', '1.'].map((m) => ['Enter below a child set in by a tab, under ' + m, m + '\tbb\n\t- kk\n' + m.replace('1', '2') + '\tcc', [at('kk'), 'Enter', N], m + '\tbb\n\t- kk\n\t- N\n' + m.replace('1', '2') + '\tcc']),
+    ['an emptied item brought in under a tab', '-\tbb\n\t- kk\n-\tcc', [at('cc'), 'Backspace', 'Backspace', 'Tab'], '-\tbb\n\t- kk\n\t-\t\u200b'],
+    ['a number brought in under a tab', '1.\tbb\n\t- kk\n\t- ll\n2.\tcc\n3.\tdd', [at('dd'), 'Tab'], '1.\tbb\n\t- kk\n\t- ll\n2.\tcc\n\t1.\tdd'],
+    ['a number moved over the next, children set in by tabs', '1.\tbb\n\t- kk\n\t- ll\n2.\tcc\n3.\tdd', [at('dd'), 'Control+Shift+ArrowUp'], '1.\tbb\n\t- kk\n\t- ll\n2.\tdd\n3.\tcc'],
+    ...['Shift+Tab', 'Control+Shift+ArrowUp', 'menu'].map((k) => ['a line that is code by its tabs, below an item: ' + k, SEEN, [at('kk'), k === 'menu' ? (page) => blockByText(page, 'kk').then((b) => gutterMenu(page, b, '刪除')) : k], SEEN, '此清單含不支援的格式，無法調整結構']),
+    ['copies that would go into code that is not closed', '- aa\n  - kk\n- bb\n  ' + F + '\n  x9\n- cc', [pick('kk', 'bb', 2), 'Control+d'], '- aa\n  - kk\n- bb\n  ' + F + '\n  x9\n- cc', OPEN],
+    ['items of two lists brought in under a third, with what they hold', '- one\n1. bb\n* cc\n  ' + F + '\n  x\n  ' + F + '\n  para', [pick('bb', 'cc', 2), 'Tab'], '- one\n  1. bb\n  * cc\n    ' + F + '\n    x\n    ' + F + '\n    para'],
+    ['two items brought in, the paragraph of one too', '- one\n- bb\n- cc\n\n  para', [pick('bb', 'cc', 2), 'Tab'], '- one\n  - bb\n  - cc\n\n    para'],
+    ['an item brought in, its paragraph too', '- one\n- bb\n\n  para\n- c', [at('bb'), 'Tab'], '- one\n  - bb\n\n    para\n- c'],
+    ['numbers with a zero, in and out', '01. one\n02. bb\n03. c', [at('bb'), 'Tab', 'Shift+Tab'], '01. one\n02. bb\n03. c'],
     ['two items dropped between text and code', '- a\n- b\n' + HELD, [pick('a', 'b', 2), drop('a', '[data-held]')], '- one\n- bb cc\n' + code('  ') + '\n- a\n- b\n- two'],
     ['typed in beside code with a paragraph right below', PARA, [at('one'), N], PARA.replace('one', 'oneN')],
     ['Tab below code that is not closed', LEFT, [at('two'), 'Tab'], LEFT, OPEN],
@@ -23592,7 +23638,7 @@ for (const [what, src, at, keys, want] of [
       }
       assert.strictEqual(await noticeText(page), said || null);
       assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + (want.includes('Omega.') ? '' : '\n\nOmega.\n'));
-      if (steps.includes(N) && steps.some((k) => k === 'Enter' || k === 'Shift+Tab')) { await page.keyboard.press('Control+z'); await quiet(page); } // the typing, a step of its own
+      if (steps.includes(N) && steps.some((k) => k === 'Enter' || k === 'Shift+Tab') || steps.includes('Enter') && steps.includes('Tab')) { await page.keyboard.press('Control+z'); await quiet(page); } // the typing, a step of its own
       if (want !== src) await structUndone(page, boot, md);
     }, { md });
   }
@@ -23968,6 +24014,7 @@ for (let seed = 1; seed <= 24; seed++) {
 for (const [what, src, one] of [
   ['a wrapped line', '- aa **k**\n  bb', 'aa **k** bb'], ['a line break', '- aa **k**  \n  bb', 'aa **k**<br>bb'], ['a line break written with a backslash', '- aa **k**\\\n  bb', 'aa **k**<br>bb'],
   ['a <br>', '- aa **k**<br>bb', 'aa **k**<br>bb'], ['a wrapped line of a quote', '> aa **k**\n> bb', 'aa **k** bb'], ['a line break in a paragraph', 'aa **k**  \nbb', 'aa **k**<br>bb'],
+  ['code over two lines', 'aa `x  \ny` bb `p\\\nq` cc', 'aa `x   y` bb `p\\ q` cc'],
 ]) {
   for (const emptied of [false, true]) {
     check('paste in a heading: ' + what + (emptied ? ', the heading emptied' : ''), DESKTOP, async (page, boot) => {
@@ -24016,8 +24063,8 @@ for (const [what, src, at, html, want] of [
   ['three paragraphs in a heading', '## Alpha beta.', 6, '<p>o<b>n</b>e</p><p>mid</p><p>t<i>w</i>o</p>', '## Alpha o**n**e\n\nmid\n\nt*w*oNbeta.'],
   ['two paragraphs in an item', '- Alpha beta.\n- two', 6, TWO_RICH, '- Alpha o**n**e\n- t*w*oNbeta.\n- two'],
   ['two paragraphs in a quote', '> Alpha beta.', 6, TWO_RICH, '> Alpha o**n**e\n>\n> t*w*oNbeta.'],
-  ['a list between two paragraphs', 'Alpha beta.', 6, MIXED, 'Alpha o**n**e\n\n-   a\n-   b\n\nt*w*oNbeta.'],
-  ['a list between two paragraphs, in a heading', '## Alpha beta.', 6, MIXED, '## Alpha o**n**e\n\n-   a\n-   b\n\nt*w*oNbeta.'],
+  ['a list between two paragraphs', 'Alpha beta.', 6, MIXED, 'Alpha o**n**e\n\n- a\n- b\n\nt*w*oNbeta.'],
+  ['a list between two paragraphs, in a heading', '## Alpha beta.', 6, MIXED, '## Alpha o**n**e\n\n- a\n- b\n\nt*w*oNbeta.'],
   ['a paragraph and a list', 'Alpha beta.', 6, '<p>o<b>n</b>e</p><ul><li>a</li><li>b</li></ul>', 'Alpha o**n**e\n\n- a\n- bN\n\nbeta.'],
   ['a heading and a paragraph', 'Alpha beta.', 6, '<h2>h</h2><p>o<b>n</b>e</p>', 'Alpha\n\n## h\n\no**n**eNbeta.'],
   ['a heading and a paragraph at the end', 'Alpha beta.', 11, '<h2>h</h2><p>o<b>n</b>e</p>', 'Alpha beta.\n\n## h\n\no**n**eN'],
@@ -24132,3 +24179,35 @@ check('wave field: Escape still leaves a signal name as it was', DESKTOP, async 
   await page.keyboard.press('Escape'); await page.click('.ed-wave-close'); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), FIELD_MD);
 }, { md: FIELD_MD });
+
+// A list pasted in a list is written like the item above it, and stands at its depth.
+const LIST_COPY = '<ul><li>a<ul><li>a1</li></ul></li><li>b</li></ul>';
+for (const [what, src, at, html, want] of [
+  ['stars and wide markers', '*   one\n*   two', 'one', LIST_COPY, '*   one\n*   a\n    - a1\n*   bN\n*   two'],
+  ['plain markers', '- one\n- two', 'two', LIST_COPY, '- one\n- two\n- a\n  - a1\n- bN'],
+  ['a nested item with one below it', '- one\n  - x\n  - y\n- two', 'x', LIST_COPY, '- one\n  - x\n  - a\n    - a1\n  - bN\n  - y\n- two'],
+  ['numbers', '8) one\n9) two', 'two', '<ol><li>a<ul><li>a1</li></ul></li><li>b</li></ol>', '8) one\n9) two\n10) a\n    - a1\n11) bN'],
+  ['the first of a list written all 1.', '1. one\n1. two', 'one', '<ol><li>a</li><li>b</li></ol>', '1. one\n1. a\n1. bN\n1. two'],
+  ['bullets below a number', '1. one\n   - x', 'x', '<ol><li>a</li><li>b</li></ol>', '1. one\n   - x\n   1. a\n   2. bN'],
+]) {
+  check('paste a list in a list: ' + what, DESKTOP, async (page, boot) => {
+    const md = '# D\n\n' + src + '\n\nOmega.\n';
+    await focusSurface(page, at, at.length);
+    await clipboardEvent(page, 'paste', 'a', html); await renderIdle(page);
+    await page.keyboard.type('N');
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n' + want + '\n\nOmega.\n');
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    await page.keyboard.press('Control+z'); await renderIdle(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md: '# D\n\n' + src + '\n\nOmega.\n' });
+}
+
+for (const how of ['Ctrl+Alt+2', '# typed in front']) {
+  check('to a heading: code over two lines stays code, ' + how, DESKTOP, async (page, boot) => {
+    await page.click('.content .ed-block[data-block-type="paragraph"] .ed-wys-armed'); await quiet(page);
+    if (how === 'Ctrl+Alt+2') await page.keyboard.press('Control+Alt+Digit2');
+    else { await page.keyboard.press('Control+Home'); await page.evaluate(() => { const e = document.activeElement; getSelection().collapse(e.firstChild, 0); }); await page.keyboard.type('## '); }
+    await renderIdle(page);
+    assert.strictEqual(await saveAndRead(page, boot), '# D\n\n## aa `' + (how === 'Ctrl+Alt+2' ? 'x y' : 'x   y') + '` bb `p\\ q`<br>cc\n\nOmega.\n'); // the page writes a line end in code as a space
+  }, { md: '# D\n\naa `x  \ny` bb `p\\\nq`  \ncc\n\nOmega.\n' });
+}

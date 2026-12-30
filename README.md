@@ -490,8 +490,10 @@ Markdown 裡的 HTML 會原樣放進轉出的 HTML（這是 Markdown 的規則�
 
 ### 轉 PDF 時出現 `PDF export needs a browser and none could be started`
 
-PDF 要用 Chromium（或 Chrome、Edge）來印；draw.io 與 Visio 圖也是。用 npm 12 以上安裝時，常見的原因是安裝腳本被擋下、Chromium 沒有下載。
-執行錯誤訊息裡的那一行 `npx puppeteer browsers install chrome@<版本>`（版本號要照訊息寫的，別的版本 md2doc 不會用），
+PDF 要用 Chromium（或 Chrome、Edge）來印；draw.io 與 Visio 圖也是（圖的位置會顯示「無法渲染：no browser could be started」）。
+md2doc 先用自己下載的那一版，沒有時改用以前下載的版本，或電腦上安裝的 Chrome、Edge、Chromium；都沒有才會出現這個訊息。
+WSL 要用裝在 WSL 裡的瀏覽器，Windows 的 Chrome、Edge 不算。用 npm 12 以上安裝時，常見的原因是安裝腳本被擋下、Chromium 沒有下載。
+執行錯誤訊息裡的那一行 `npx puppeteer browsers install chrome@<版本>`（版本號照訊息寫的），
 或把環境變數 `PUPPETEER_EXECUTABLE_PATH` 設成電腦上已有的 Chrome 或 Chromium 執行檔。Windows 可以直接指向內建的 Edge（`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`）；
 Windows 免安裝版會自己找 Edge，不用設定。
 
