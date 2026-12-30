@@ -1,0 +1,25 @@
+name: probe
+on:
+  push:
+    branches: [claude/win-console-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record every process start with its command line
+        shell: pwsh
+        run: |
+          auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
+          reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d 1 /f
+      - name: v3.48.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v3.48.0 -p '*.zip' -D "$RUNNER_TEMP/z"
+          cd "$RUNNER_TEMP/z" && tar.exe -xf *.zip 2>/dev/null || (cd "$RUNNER_TEMP/z" && 7z x -y *.zip >/dev/null)
+          cd "$GITHUB_WORKSPACE" && node windows/probe.js "$RUNNER_TEMP/z/md2doc"
