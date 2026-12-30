@@ -145,11 +145,13 @@ function wrongWritten(before, after, { edit, touched, gone, copied }) {
       for (let a = it, b = x; a && !moved;) {
         moved = a.no.length !== b.no.length || (a !== it && touched.includes(a.word));
         const pa = a.parent; const pb = b.parent;
-        if (pa !== pb) moved = true;
+        if (pa !== pb || (pa !== null && was.items[pa].length > 1)) moved = true;
         a = pa === null ? null : was.items[pa][0];
         b = pb === null ? null : is.items[pb][0];
         if (!b) break;
       }
+      // Below another block than it was, a list at the top cannot stand set in.
+      if (it.depth === 0 && (was.order[was.order.indexOf(it) - 1] || {}).word !== (is.order[is.order.indexOf(x) - 1] || {}).word) continue;
       if (!moved && numberless(x.raw) !== numberless(it.raw)) return 'an item nobody touched changed: ' + JSON.stringify(it.raw) + ' is now ' + JSON.stringify(x.raw);
     }
   }

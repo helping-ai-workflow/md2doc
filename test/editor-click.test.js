@@ -23559,6 +23559,7 @@ for (const [what, src, at, keys, want] of [
     ['a child moved up by keys, its parent\'s code above it', '- one\n- bb cc\n' + code('  ') + '\n  - kid\n- two', [at('kid'), 'Control+Shift+ArrowUp'], '- one\n- kid\n- bb cc\n' + code('  ') + '\n- two'],
     ['the last item before another list moved out', '  - one\n  - bb\n    *   kid\n* c\n* d', [at('kid'), 'Control+Shift+ArrowDown'], '  - one\n  - bb\n\n* c\n*   kid\n* d'],
     ['an item moved in a numbered list with tabs', '8.\ta\n\n\tpara\n\n10.\tb\n\t3. kid\n\n11.\tc', [at('c'), 'Control+Shift+ArrowUp'], '8.\ta\n\n\tpara\n\n9.\tc\n\n10.\tb\n\t3. kid'],
+    ['items brought out by a delete, to a list of another marker', '- a\n  + k\n- z', [(page) => blockByText(page, 'a').then((b) => gutterMenu(page, b, '刪除'))], '- k\n- z'],
     ['two items dropped between text and code', '- a\n- b\n' + HELD, [pick('a', 'b', 2), drop('a', '[data-held]')], '- one\n- bb cc\n' + code('  ') + '\n- a\n- b\n- two'],
     ['typed in beside code with a paragraph right below', PARA, [at('one'), N], PARA.replace('one', 'oneN')],
     ['Tab below code that is not closed', LEFT, [at('two'), 'Tab'], LEFT, OPEN],
