@@ -24421,13 +24421,13 @@ check('numbers: a file that was wrong is only reminded of, until 更新編號', 
 }, { md: NUM_MD.replace('圖 2：', '圖 5：') });
 check('numbers: the Markdown pane writes what is typed, and the page reminds after it', DESKTOP, async (page, boot) => {
   await page.keyboard.press('Control+Alt+m'); await quiet(page);
-  await page.evaluate(() => { const t = [...document.querySelectorAll('textarea')].find((x) => x.value.includes('A --> B')); t.focus(); const k = t.value.indexOf('```mermaid'); t.setSelectionRange(k, t.value.indexOf('<a id="fig-sys')); });
+  await page.evaluate(() => { const t = [...document.querySelectorAll('textarea')].find((x) => x.value.includes('A --> B')); t.focus(); const k = t.value.indexOf('```mermaid'); t.setSelectionRange(k, t.value.indexOf('中間一段')); });
   await page.keyboard.press('Delete');
   const md = await saveAndRead(page, boot);
-  assert.strictEqual(md, NUM_MD.replace('```mermaid\ngraph LR\n  A --> B\n```\n\n', ''));
+  assert.strictEqual(md, NUM_MD.replace('```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="fig-sys"></a>圖 1：系統方塊\n\n', ''));
   assert.strictEqual(await noticeText(page), null, 'not while it is typed');
   while (await page.evaluate(() => document.documentElement.hasAttribute('data-ed-view'))) { await page.keyboard.press('Control+Alt+m'); await quiet(page); }
-  assert.strictEqual(await noticeText(page), '3 處編號需要更新');
+  assert.strictEqual(await noticeText(page), '3 處編號需要更新，有 2 處引用找不到目標');
 }, { md: NUM_MD });
 check('numbers: what is typed elsewhere while the numbers redraw is kept, and the caret with it', DESKTOP, async (page, boot) => {
   await page.route('**/api/render', async (route) => { await new Promise((r) => setTimeout(r, 600)); await route.continue(); });
@@ -24455,6 +24455,37 @@ for (const [name, size] of [['1440', { width: 1440, height: 420 }], ['390', { wi
     assert.strictEqual(await saveAndRead(page, boot), NUM_MD.replace('(#tbl-sig)', '(#tbl-gone)'), 'looking at them writes nothing');
   }, { md: NUM_MD.replace('(#tbl-sig)', '(#tbl-gone)') });
 }
+check('numbers: a title that begins with an amount is numbered as it is, and one made a level lower takes that level\'s number', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('## 10 Gb Ethernet'); await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  let md = await saveAndRead(page, boot);
+  assert.ok(md.includes('\n## 2. 10 Gb Ethernet\n') && md.includes('</a>3. 控制') && md.includes('[第 3 節](#sec-ctl)'), md);
+  await gutterMenu(page, await blockByText(page, '3. 控制'), ['轉換成', '標題 3']); await renderIdle(page); await quiet(page);
+  md = await saveAndRead(page, boot);
+  assert.ok(md.includes('### <a id="sec-ctl"></a>2.1 控制') && md.includes('\n## 3. 結尾') && md.includes('[第 2.1 節](#sec-ctl)'), md);
+  assert.strictEqual(await noticeText(page), '已更新 3 處編號');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.ok((await saveAndRead(page, boot)).includes('## <a id="sec-ctl"></a>3. 控制'));
+}, { md: NUM_MD });
+check('numbers: a chapter deleted from over its sections leaves their numbers and says so', DESKTOP, async (page, boot) => {
+  await gutterMenu(page, await blockByText(page, '1. 甲'), '刪除'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '### 1.1 子\n\n### 1.2 丑\n\n## 1. 乙\n');
+  assert.strictEqual(await noticeText(page), '已更新 1 處編號，2 處編號沒有上一層可依，保持不變');
+}, { md: '## 1. 甲\n\n### 1.1 子\n\n### 1.2 丑\n\n## 2. 乙\n' });
+check('numbers: a link to a heading in a quote or a list, or to a footnote, is not red', DESKTOP, async (page) => {
+  assert.strictEqual((await numbersOn(page)).dead, '沒有');
+}, { md: '# T\n\n[引](#引用裡) [單](#清單裡) [註](#fnref-1) [註文](#fn-1) [沒有](#gone)\n\n> ## 引用裡\n\n- ### 清單裡\n\n字[^n]。\n\n[^n]: 註。\n' });
+check('numbers: an anchor of the author\'s, a line above its caption or with name=, is kept and followed', DESKTOP, async (page, boot) => {
+  for (const [cap, text] of [['圖 1：甲', '甲'], ['圖 2：乙', '乙']]) {
+    await focusSurface(page, cap, cap.length); await page.keyboard.type('改'); await quiet(page);
+    assert.ok((await saveAndRead(page, boot)).includes('：' + text + '改'));
+  }
+  await focusSurface(page, '圖 1：甲改', 6); await page.keyboard.press('Escape'); await page.click(await diagramSel(page, 0), { modifiers: ['Shift'], position: { x: 30, y: 20 } });
+  await quiet(page); await page.keyboard.press('Control+d'); await renderIdle(page); await quiet(page);
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.startsWith('見 [圖 1](#a)、[圖 3](#b)。\n') && md.includes('<a id="a"></a>\n圖 1：甲改') && md.includes('<a id="a-2"></a>\n圖 2：甲改') && md.includes('<a name="b"></a>圖 3：乙改'), md);
+}, { md: '見 [圖 1](#a)、[圖 2](#b)。\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="a"></a>\n圖 1：甲\n\n```mermaid\ngraph LR\n  C --> D\n```\n\n<a name="b"></a>圖 2：乙\n' });
 check('numbers: only the blocks that change are drawn anew', DESKTOP, async (page) => {
   await gutterMenu(page, await blockByText(page, '中間一段'), '建立副本'); // the first write of a session draws the whole page
   await page.evaluate(() => { window.__kept = [...document.querySelectorAll('.content > .ed-block')]; });

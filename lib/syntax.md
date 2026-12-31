@@ -76,6 +76,9 @@ The order is in [圖 2-1](#fig-reset), the registers are in [表 2-1](#tbl-ctrl)
 
 - Start the id with `fig-`, `tbl-` or `sec-`; use each id once. Give an anchor only to what something refers to.
 - Only a figure or table with a caption of its own (`圖 N：…` / `表 N：…`) can be referred to by number: write the caption first.
+- Below the picture and above the table is where a caption is read; put the other way round, its number is not kept.
+- `[圖 2][f]` with `[f]: #fig-x` works too; in `[圖 2][]` and `[圖 2]` alone the text is the name, so its number stays as written.
+- Name one target in a link: in `[圖 1 and 2](#fig-x)`, `[圖 1-3](#fig-x)` or `[Section 2 of RFC 793](#sec-x)` no number is moved or checked.
 - The words of the link are yours: `[as 圖 2-1 shows](#fig-reset)`. The number in them is the target's number.
 - In the edit page `@` inserts a reference and its anchor, and the numbers of captions, headings and references move
   along when a figure, a table or a section is added, moved or deleted. Written by hand, they are yours to keep
