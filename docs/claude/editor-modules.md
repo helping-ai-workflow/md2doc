@@ -117,6 +117,8 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
 - **The latest press is read from `held`** (`latest()` in `press-keep.js`), never kept beside it: a second note of "what was pressed last" fell behind the list
   (the same code block pressed again, a field gone back to, a text pressed after a replayed Enter), and words went elsewhere or nowhere.
 - **A selection made while words wait** (two or three presses, the button held down, Shift in the text pressed before) is in that press's own entry.
+- **Blocks selected while something waits are an entry too** (`blocksPicked()`): the action before it works on what was selected at its own press (`pickedSince()`) and leaves the new
+  selection alone, and the keyboard goes to the selected blocks when the entry's turn comes, not to the text the words went into. Before, 引用 moved the selection to its quote and Delete removed that.
 - **An editor being left is not open** (`switching`): its text is on the screen till the render replaces it, and a press on it opens the block again. A place in code that was pressed
   moves with what is written before it (`codePressAt()`'s `tag`).
 - **What opens on a block goes through `openOn(blockEl, run)`**: the block is found again when its turn comes, and refused with the notice when it is gone, never taken for another one.

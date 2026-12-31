@@ -3,7 +3,7 @@
 // work to do, and what is typed, pressed and pasted behind it. The file has to say what the
 // same hand gets from a page that keeps up. `steps` is a list of: '<Key>' a key, '{bar id}' a
 // toolbar button, '{at Text}' a press at the end of that text, '{dbl Text}' '{tri Text}' two and
-// three presses in it, '{drag Text}' one drawn over all of it, '{shift Text}' one near its start with Shift,
+// three presses in it, '{drag Text}' one drawn over all of it, '{over Text Text}' from one to another, '{shift Text}' one near its start with Shift,
 // '{field name}' a 文件資訊 field, '{cap fig|table}' a caption, '{code}' its start, '{code end}', '{math}', '{margin}',
 // '{paste n}' one of PASTES; anything else is typed.
 const DOC = '---\ntitle: Tfm\nauth: Afm\n---\n\n# Head\n\nAlpha.\n\nBeta.\n\nGamma.\n\n- aaa\n- bbb\n- ccc\n\n| h |\n|---|\n| cel |\n\n```js\nlet x;\n```\n\n$$\nq\n$$\n\n```dot\ndigraph { a -> b }\n```\n\nOmega.\n';
@@ -66,6 +66,13 @@ async function step(page, s) {
   if (what === 'drag') {
     return press(TEXT, arg, { x: 3, y: 12 }, async (p) => {
       await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 60, p.y, { steps: 3 }); await page.mouse.move(p.to, p.y); await page.mouse.up();
+    });
+  }
+  if (what === 'over') { // from one text over another, with the button down
+    const [from, to] = arg.split(' ');
+    return press(TEXT, from, { x: 3, y: 12 }, async (p) => {
+      const b = await surface(page, to).boundingBox();
+      await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 10, (p.y + b.y + 12) / 2, { steps: 3 }); await page.mouse.move(b.x + 30, b.y + 12, { steps: 3 }); await page.mouse.up();
     });
   }
   if (what === 'field') return press('.ed-fm-field[data-fm-key="' + arg + '"]');
@@ -213,6 +220,12 @@ const ORDER = [
   [[quote, 'ab', '{drag Gamma.}', 'cd'], { [B]: '> Beta.Xab', [G]: 'cd' }],
   [[quote, 'ab', '{drag Gamma.}', '{wait 1500}', '<Delete>', 'cd'], { [B]: '> Beta.Xab', [G]: 'cd' }],
   [['<Enter>', 'ab', '{at Gamma.}', '{shift Gamma.}', 'cd'], { [B]: 'Beta.X\n\nab', [G]: 'Gcd' }],
+  // blocks selected while words wait: the keyboard is theirs, and the action before leaves them selected
+  [[quote, 'ab', '{over Gamma. aaa}', '<Delete>'], { [B]: '> Beta.Xab', 'Gamma.\n\n- aaa\n': '' }],
+  [[quote, 'ab', '{over Gamma. aaa}', '{wait 1500}', '<Delete>'], { [B]: '> Beta.Xab', 'Gamma.\n\n- aaa\n': '' }],
+  [['ab', '{over Gamma. aaa}', '<Delete>'], { [B]: 'Beta.Xab', 'Gamma.\n\n- aaa\n': '' }],
+  [['{code end}', 'ab', '{over Gamma. aaa}', '{wait 1500}', '<Delete>'], { [C]: 'let x;ab', [B]: 'Beta.X', 'Gamma.\n\n- aaa\n': '' }],
+  [[quote, 'ab', '{over Gamma. aaa}', '<Escape>', '{at Alpha.}', 'cd'], { ['Alpha.\n']: 'Alpha.cd\n', [B]: '> Beta.Xab' }],
   // a cell of the table whose caption is being typed
   [['{cap table}', 'ab', '{at Gamma.}', 'cd', '{at cel}', 'ef'], { [H]: '表 1：ab\n\n' + H, '| cel |': '| celef |', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   [['{cap table}', '{wait 700}', 'ab', '{at cel}', 'ef'], { [H]: '表 1：ab\n\n' + H, '| cel |': '| celef |', [B]: 'Beta.X' }],
