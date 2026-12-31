@@ -6996,12 +6996,12 @@ async function typeInFirstBodyCell(page, text) {
   await page.keyboard.type(text);
 }
 // v3.27.0 (7): 25 items (16 before), in five groups; v3.42.0: + Visio 圖.
-check('slash: "/" in an empty paragraph opens 26 items under the caret', DESKTOP, async (page) => {
+check('slash: "/" in an empty paragraph opens 27 items under the caret', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/');
   const m = await slashMenu(page);
-  assert.strictEqual(m.labels.length, 26);
-  assert.deepStrictEqual(m.labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖', 'Visio 圖']);
+  assert.strictEqual(m.labels.length, 27);
+  assert.deepStrictEqual(m.labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '交叉引用', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖', 'Visio 圖']);
   assert.strictEqual(m.cursor, '文字');
   assert.deepStrictEqual([m.below, m.inView], [true, true]);
   assert.deepStrictEqual(await caretNow(page), { text: '/', offset: 1, transient: true }, 'focus stays in the paragraph');
@@ -7086,7 +7086,7 @@ check('slash: deleting back to the bare / opens the menu again, in a new and in 
     assert.strictEqual((await slashMenu(page)).open, false, 'still closed at "/z"');
     await page.keyboard.press('Backspace'); await quiet(page);
     const m = await slashMenu(page);
-    assert.deepStrictEqual([m.open, m.labels.length], [true, 26]);
+    assert.deepStrictEqual([m.open, m.labels.length], [true, 27]);
     await page.keyboard.type('h2'); await quiet(page);
     assert.deepStrictEqual((await slashMenu(page)).labels, ['標題 2']);
     for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
@@ -7268,7 +7268,7 @@ check('plus: ＋ opens an empty paragraph below with the menu on it', DESKTOP, a
   await plusClick(page, 'Alpha.');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
   const m = await slashMenu(page);
-  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 26, '文字', true]);
+  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 27, '文字', true]);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
 }, { md: BASE_MD });
 check('plus: typing after ＋ filters, Enter inserts', DESKTOP, async (page, boot) => {
@@ -9670,7 +9670,7 @@ check('emptied-para: the first Ctrl+Z after an emptied paragraph was saved as an
 check('slash: ＋\'s menu stays open through an IME composition and filters on its commit (R96)', DESKTOP, async (page) => {
   await plusClick(page, 'Alpha.'); await quiet(page);
   const m0 = await slashMenu(page);
-  assert.deepStrictEqual([m0.open, m0.labels.length], [true, 26], 'guard: the menu is open on all 26 items');
+  assert.deepStrictEqual([m0.open, m0.labels.length], [true, 27], 'guard: the menu is open on all 27 items');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄅ', selectionStart: 1, selectionEnd: 1 });
   await quiet(page);
@@ -9682,7 +9682,7 @@ check('slash: ＋\'s menu stays open through an IME composition and filters on i
   await quiet(page);
   const m3 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length], m2: [m2.open, m2.labels.length], m3: [m3.open, m3.labels] },
-    { m1: [true, 26], m2: [true, 26], m3: [true, ['表格']] });
+    { m1: [true, 27], m2: [true, 27], m3: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 check('slash: after "/" an IME composition keeps the list until its commit, which filters it (R96)', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -9695,7 +9695,7 @@ check('slash: after "/" an IME composition keeps the list until its commit, whic
   await quiet(page);
   const m2 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length, m1.empty], m2: [m2.open, m2.labels] },
-    { m1: [true, 26, null], m2: [true, ['表格']] });
+    { m1: [true, 27, null], m2: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 
 // R97 (I5, R75): the bottom add bar stops above the block under the table:
@@ -15896,14 +15896,14 @@ check('v3180 para: Escape in an empty depth paragraph writes nothing', DESKTOP, 
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), V3180_B12_SRC, 'the bytes on disk');
 }, { md: V3180_B12_SRC });
-check('v3180 para: the "/" menu at depth offers 文字 only', DESKTOP, async (page) => {
+check('v3180 para: the "/" menu at depth offers only what goes in a text', DESKTOP, async (page) => {
   await focusSurface(page, 'two', 3);
   await tb(page, 'insert-before');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu on the depth paragraph');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu on the depth paragraph');
   await page.keyboard.press('Escape'); await quiet(page);
   await focusSurface(page, 'P', 1);
   await page.keyboard.type(' /'); await quiet(page);
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu "/" opens in a committed continuation');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu "/" opens in a committed continuation');
 }, { md: V3180_B12 });
 check('v3180 para: toolbar 表格 in P is off, and a press anyway is refused with the disk unchanged', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 1); await wait(150);
@@ -16221,25 +16221,25 @@ check('v3180 slash: 在上方插入 on a nested item below its sibling, 項目�
 }, { md: V3180_B12_SRC });
 check('v3180 slash: ＋ on a nested item, 文字, still makes the continuation P', DESKTOP, async (page, boot) => {
   await plusClick(page, 'child');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '項目符號列表', '編號列表', '待辦清單'], 'the menu offers 文字 and the list items');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '項目符號列表', '編號列表', '待辦清單', '交叉引用'], 'the menu offers 文字 and the list items');
   await slashPick(page, '文字');
   await page.keyboard.type('P'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n\n  P\n', 'the bytes on disk');
 }, { md: V3180_NEST });
-check('v3180 slash: 在上方插入 on a first child offers 文字 only (no item of its depth above it)', DESKTOP, async (page) => {
+check('v3180 slash: 在上方插入 on a first child offers only what goes in a text (no item of its depth above it)', DESKTOP, async (page) => {
   await focusSurface(page, 'two', 3);
   await tb(page, 'insert-before');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu');
 }, { md: V3180_B12_SRC });
-check('v3180 slash: a depth paragraph below a continuation P offers 文字 only', DESKTOP, async (page) => {
+check('v3180 slash: a depth paragraph below a continuation P offers only what goes in a text', DESKTOP, async (page) => {
   await focusSurface(page, 'P', 1);
   await tb(page, 'insert-after');
   assert.strictEqual(await page.evaluate(() => {
     const t = document.querySelector('.ed-block[data-ed-transient]');
     return t && [t.getAttribute('data-list-para'), t.getAttribute('data-indent')].join(',');
   }), '1,1', 'guard: a depth-1 paragraph');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu');
 }, { md: V3180_B12 });
 // The sweep's predictions for ER S2 Task 7d / 7f, measured here first.
 check('v3180 slash: ＋ on a nested item under an ordered parent, 項目符號列表, writes it at column 3 (ER S2 Task 7d)', DESKTOP, async (page, boot) => {
@@ -16358,7 +16358,7 @@ check('v3180 para: a rich paste of one line in P goes in it, blocks are refused,
 // a heading after the list is made from ＋ on the top-level item.
 check('v3180 slash: ＋ on the top-level item of a list ending in a nested item, 標題 2, H, writes the heading after the list (final review M1)', DESKTOP, async (page, boot) => {
   await plusClick(page, 'alpha');
-  assert.strictEqual((await slashMenu(page)).labels.length, 26, 'the whole menu');
+  assert.strictEqual((await slashMenu(page)).labels.length, 27, 'the whole menu');
   await slashPick(page, '標題 2'); await renderIdle(page); await quiet(page);
   await page.keyboard.type('H'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
@@ -17173,8 +17173,8 @@ check('v3182 K22 guard: text typed before a trailing break goes on before it aft
 const V3181_K12 = '- parent\n  1. c1\n\n     P\n- after\n';
 const V3181_K12_UL = '- parent\n  - c1\n\n    P\n- after\n';
 for (const [md, offered, off] of [
-  [V3181_K12, ['文字', '編號列表', '待辦清單'], '項目符號列表'],
-  [V3181_K12_UL, ['文字', '項目符號列表', '待辦清單'], '編號列表'],
+  [V3181_K12, ['文字', '編號列表', '待辦清單', '交叉引用'], '項目符號列表'],
+  [V3181_K12_UL, ['文字', '項目符號列表', '待辦清單', '交叉引用'], '編號列表'],
 ]) {
   check('v3181 K12: ＋ on a nested item whose last child is a paragraph does not offer ' + off, DESKTOP, async (page, boot) => {
     await plusClick(page, 'c1');
@@ -18505,7 +18505,7 @@ check('v324 raw box: Esc applies a math box', DESKTOP, async (page, boot) => {
 }, { md: '# D\n\n$$\nx^2\n$$\n\nOmega.\n' });
 
 // ── 7: the "/" menu's new items ──
-check('v324 slash: groups, hints, the callout colours and the scroll of the 26-item menu', DESKTOP, async (page) => {
+check('v324 slash: groups, hints, the callout colours and the scroll of the 27-item menu', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/'); await wait(200);
   const m = await page.evaluate(() => {
