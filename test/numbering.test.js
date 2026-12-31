@@ -616,7 +616,7 @@ check('N1 a heading cut and pasted elsewhere, or brought from another chapter, h
   const d = J('## 1. 甲', '### 1.1 a', '## 2. 乙', '### 2.1 x', '### 2.2 y');
   assert.strictEqual(step(d, d + '\n\n## 7. 時脈\n\n### 7.1 來源\n\n### 7.2 頻率'), d + '\n\n## 3. 時脈\n\n### 3.1 來源\n\n### 3.2 頻率');
   assert.strictEqual(step(d, d + '\n\n### 7.1 來源\n\n### 7.2 頻率'), d + '\n\n### 2.3 來源\n\n### 2.4 頻率');
-  assert.strictEqual(step(d, d + '\n\n### 7.1.2 深'), d + '\n\n### 2.3 深', 'one from a deeper level');
+  assert.strictEqual(step(d, d + '\n\n### 2.1.2 深'), d + '\n\n### 2.3 深', 'one from a deeper level');
   assert.strictEqual(step(d, d + '\n\n### 2.5 g'), d + '\n\n### 2.3 g');
   for (const amount of ['802.11 無線', '2.5 倍加速', '2.0 版', '2.0 版本', '1.2.3 版修正', '10.0.0.1 位址', '0.5 秒', '3.3 V 電源', '2.5 mV 雜訊', '1.8 A', '2.4 GHz 模式', '1.5 MHz', '1.5 kHz', '1.5 Hz', '2.5 Gbps', '2.5 Gb Ethernet', '1.5 b/s', '1.5 ns', '1.5 us', '1.5 ms 逾時', '0.5 mm', '1.5 W']) {
     assert.strictEqual(step(d, d + '\n\n### ' + amount), d + '\n\n### 2.3 ' + amount);
@@ -625,9 +625,49 @@ check('N1 a heading cut and pasted elsewhere, or brought from another chapter, h
 
 check('N1 a section about versions or a layout is one', () => {
   const d = J('## 1. 甲', '### 1.1 a', '## 2. 乙', '### 2.1 x');
-  for (const title of ['版本紀錄', '版面配置', '度量', '秒級回應']) assert.strictEqual(step(d, d + '\n\n### 7.1 ' + title), d + '\n\n### 2.2 ' + title);
+  for (const title of ['版本紀錄', '版面配置', '度量', '秒級回應']) assert.strictEqual(step(d, d + '\n\n### 2.7 ' + title), d + '\n\n### 2.2 ' + title);
   const e = J('## 1 版本說明', '## 2 控制');
   assert.strictEqual(step(e, e.replace('## 2', '## 新\n\n## 2')), J('## 1 版本說明', '## 2 新', '## 3 控制'));
+});
+
+check('P2 a typed N.M is a number where it belongs, else words of the title', () => {
+  const d = J('## 1. PHY', '### 1.1 概述');
+  const into = (title) => step(d, d + '\n\n### ' + title).slice(d.length + 2);
+  for (const title of ['2.5 GBASE-T 模式', '2.5 BASE-X', '10.3 BASE-R', '2.5 G 模式', '2.5 Gigabit', '5.0 Gen', '0.3 UI 抖動', '1.5 LSB', '1.5 cycles', '2.5 percent', '1.5 次', '1.5 吋', '5.1 聲道', '2.5 未知單位', '7.1 來源', '7.1.2 深']) {
+    assert.strictEqual(into(title), '### 1.2 ' + title);
+  }
+  // The number due (also in front of what may be a unit), one of this chapter, one with its like in the same paste.
+  assert.deepStrictEqual(['1.2 來源', '1.2 倍頻器', '1.2 UI 設計', '1.7 來源'].map(into), ['### 1.2 來源', '### 1.2 倍頻器', '### 1.2 UI 設計', '### 1.2 來源']);
+  assert.strictEqual(into('7.1 來源\n\n### 7.2 頻率'), '### 1.2 來源\n\n### 1.3 頻率');
+  const s = sitting(J('## 1. 甲', '### 1.1 a', '### 1.2 b', '## 2. 乙', '### 2.1 c'));
+  s.to(s.doc.replace('### 1.2 b\n\n', ''));
+  assert.ok(s.to(s.doc + '\n\n### 1.2 b').endsWith('### 2.1 c\n\n### 2.2 b'), 'taken out before');
+});
+
+check('P3 numbers that hang on a chapter and are not counted: told of when the chapter moves', () => {
+  const put = (doc) => { const s = sitting(doc); s.to(doc.replace('## 2.', '## 新\n\n## 2.')); return s; };
+  const upd = (s) => N.applyEdits(L(s.doc), N.updateAll(L(s.doc), s.left).edits).join('\n');
+  for (const [kids, stale, after] of [
+    [['### 2.4b 限制'], 1, ['### 3.4b 限制']], [['### 2.6.1 甲', '### 2.6.2 乙'], 2, ['### 3.6.1 甲', '### 3.6.2 乙']],
+    [['### 2.3 限制', '### 雜'], 1, ['### 3.3 限制', '### 雜']], [['### 2.5 V 電源', '### 雜'], 0, null],
+  ]) {
+    const s = put(J('## 1. a', '## 2. b', ...kids, '## 3. c'));
+    assert.deepStrictEqual([s.doc, s.stale], [J('## 1. a', '## 2. 新', '## 3. b', ...kids, '## 4. c'), stale]);
+    if (after) assert.strictEqual(upd(s), J('## 1. a', '## 2. 新', '## 3. b', ...after, '## 4. c'));
+  }
+  // It is still told of after another move, and no more once it is right or the chapter is back.
+  const s = put(J('## 1. a', '## 2. b', '### 2.4b 限制', '## 3. c'));
+  assert.strictEqual(N.look(L(J('## 1. a', '## 2. b', '### 2.4b 限制', '## 3. c')), s.left).stale, 0, 'undone');
+  s.to('## 再\n\n' + s.doc);
+  assert.deepStrictEqual([s.stale, upd(s).includes('### 4.4b 限制')], [1, true]);
+  s.to(s.doc.replace('### 2.4b', '### 4.4b'));
+  assert.strictEqual(s.stale, 0);
+});
+
+check('P3 the only section of a chapter goes along, with its references', () => {
+  const doc = J('## 1. a', '## 2. b', '### <a id="s"></a>2.3 限制', '見 [第 2.3 節](#s)、[這裡](#2-3-限制)');
+  const r = settle(L(doc), L(doc.replace('## 2.', '## 新\n\n## 2.')));
+  assert.deepStrictEqual([r.lines.join('\n'), r.stale], [J('## 1. a', '## 2. 新', '## 3. b', '### <a id="s"></a>3.3 限制', '見 [第 3.3 節](#s)、[這裡](#3-3-限制)'), 0]);
 });
 
 check('N1 a single number with only a space behind it: with its own N.x, or just cut out of this document', () => {

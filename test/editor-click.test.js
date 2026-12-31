@@ -24396,8 +24396,10 @@ check('numbers: a chapter typed between two gets its number, a number typed by h
   await focusSurface(page, '中間一段。', 5);
   await page.keyboard.press('Enter'); await quiet(page);
   await page.keyboard.type('## 新章'); await page.keyboard.press('Enter'); await renderIdle(page);
-  await page.keyboard.type('內文'); await quiet(page);
-  assert.ok(/## 2\. 新章\n\n內文\n\n## <a id="sec-ctl"><\/a>3\. 控制[\s\S]*## 4\. 結尾/.test(await saveAndRead(page, boot)));
+  // Letters, not 「內文」: Playwright puts Chinese in with insertText, no key pressed, and its WebKit now and then
+  // puts the second character in front of the first, though the page's caret stands behind it (v3.49.1 too).
+  await page.keyboard.type('body'); await quiet(page);
+  assert.ok(/## 2\. 新章\n\nbody\n\n## <a id="sec-ctl"><\/a>3\. 控制[\s\S]*## 4\. 結尾/.test(await saveAndRead(page, boot)));
   assert.ok((await numbersOn(page)).text.includes('第 3 節'));
   await focusSurface(page, '圖 1：系統方塊', 3); await page.keyboard.press('Backspace'); await page.keyboard.type('7');
   const md = await saveAndRead(page, boot);
@@ -24447,7 +24449,7 @@ for (const [where, text, at, want] of [
   check('numbers: keys typed as the redraw lands stay in order, in ' + where, DESKTOP, async (page, boot) => {
     const net = await holdRenders(page);
     await gutterMenu(page, await diagramSel(page, 0), '刪除', { keepFlight: true });
-    const typed = Array.from('子丑寅卯辰巳午未申酉戌亥天地玄黃宇宙洪荒日月盈昃');
+    const typed = Array.from('abcdefghijklmnopqrstuvwxyz');
     await focusSurface(page, text, at);
     for (const c of typed.slice(0, 4)) await page.keyboard.type(c);
     assert.strictEqual(await page.evaluate(() => window.__ecRenders.out), 1, 'the redraw is still out');
@@ -24461,28 +24463,24 @@ for (const [where, text, at, want] of [
     assert.ok(!md.includes('A --> B') && md.includes('圖 1：** 狀態圖'), 'and the numbers followed: ' + md);
   }, { md: NUM_TYPE_MD });
 }
-// The caret put back at the start between two keys just after the redraw (WebKit, now and then; here by the check).
-for (const [where, text, at] of [['the paragraph an Enter opened'], ['a heading', '3. 結尾', 5], ['a list item', '乙項', 2], ['a table cell', 'clk', 3]]) {
-  check('numbers: a key goes behind the one before it when the redraw moved the caret back, in ' + where, DESKTOP, async (page, boot) => {
-    if (text) {
-      await gutterMenu(page, await diagramSel(page, 0), '刪除');
-      await focusSurface(page, text, at);
-      await page.keyboard.type('先'); await page.keyboard.press('Control+s');
-    } else {
-      await focusSurface(page, '中間一段。', 5);
-      await page.keyboard.press('Enter'); await quiet(page);
-      await page.keyboard.type('## 新章'); await page.keyboard.press('Enter');
-    }
-    await renderIdle(page);
-    const toStart = () => page.evaluate(() => { getSelection().setPosition(document.activeElement, 0); });
-    await page.keyboard.type('內'); await toStart();
-    await page.keyboard.type('文'); await toStart(); await page.keyboard.type('在此');
-    await page.keyboard.press('Home'); await page.keyboard.type('首');
-    await quiet(page);
-    const md = await saveAndRead(page, boot);
-    assert.ok(md.includes(text ? '首' + text + '先內文在此' : '\n\n首內文在此\n\n'), 'and Home is the writer\'s own: ' + md);
-  }, { md: NUM_TYPE_MD });
-}
+check('numbers: words typed at an end while the redraw is out stay there when the next go in at the start', DESKTOP, async (page, boot) => {
+  const net = await holdRenders(page);
+  await gutterMenu(page, await diagramSel(page, 0), '刪除', { keepFlight: true });
+  const press = async (end) => {
+    const at = await page.evaluate((last) => {
+      const e = [...document.querySelectorAll('.ed-wys-armed')].find((x) => x.textContent.startsWith('omega'));
+      const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect();
+      return [last ? b.right - 1 : b.left + 1, b.top + b.height / 2];
+    }, end);
+    await page.mouse.click(...at);
+  };
+  await press(true); await page.keyboard.type('XY');
+  await press(false); await page.keyboard.type('Q');
+  assert.strictEqual(await page.evaluate(() => window.__ecRenders.out), 1, 'the redraw is still out');
+  net.release(); await renderIdle(page); await quiet(page);
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.includes('\n\nQomegaXY\n\n'), md);
+}, { md: NUM_MD.replace('中間一段。', 'omega') });
 for (const [name, size] of [['1440', { width: 1440, height: 420 }], ['390', { width: 390, height: 500 }]]) {
   check('numbers: a click on a reference goes to its target at ' + name + ', a dead one stays and says so', size, async (page, boot) => {
     const mid = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return (r.top + r.bottom) / 2 / innerHeight; }, sel);
@@ -24518,8 +24516,8 @@ check('numbers: a chapter deleted and typed again elsewhere has one number, also
   await focusSurface(page, '完。', 2);
   await page.keyboard.press('Enter'); await quiet(page);
   await page.keyboard.type('## 2 控制'); await page.keyboard.press('Enter'); await renderIdle(page);
-  await page.keyboard.type('內文'); await quiet(page);
-  assert.strictEqual(await saveAndRead(page, boot), '## 1 概述\n\n文。\n\n## 2 時脈\n\n完。\n\n## 3 控制\n\n內文\n');
+  await page.keyboard.type('body'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '## 1 概述\n\n文。\n\n## 2 時脈\n\n完。\n\n## 3 控制\n\nbody\n');
 }, { md: '## 1 概述\n\n文。\n\n## 2 控制\n\n## 3 時脈\n\n完。\n' });
 check('numbers: a number of another level left behind is told of, and 更新編號 takes it away', DESKTOP, async (page, boot) => {
   await gutterMenu(page, await blockByText(page, '2. 乙'), ['轉換成', '標題 3']); await renderIdle(page); await quiet(page);
@@ -24531,6 +24529,17 @@ check('numbers: a number of another level left behind is told of, and 更新編�
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), left);
 }, { md: '## 1. 甲\n\n### x\n\n## 2. 乙\n\n### y\n\n## 3. 丙\n' });
+check('numbers: a number that hangs on a chapter that moved is told of, and 更新編號 puts it right', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '文。', 2);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('## New'); await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await noticeText(page), '已更新 1 處編號，2 處編號需要更新');
+  const md = await saveAndRead(page, boot);
+  assert.ok(/## 2\. New\n[\s]*## 3\. 乙\n\n### 2\.6\.1 子\n\n### 2\.6\.2 丑\n/.test(md), md);
+  assert.strictEqual(await noticeText(page), '2 處編號需要更新', 'still told of after the next step');
+  await pressBanner(page, '更新編號'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), md.replace(/2\.6\./g, '3.6.'));
+}, { md: '## 1. 甲\n\n文。\n\n## 2. 乙\n\n### 2.6.1 子\n\n### 2.6.2 丑\n' });
 check('numbers: a chapter deleted from over its sections leaves their numbers and says so', DESKTOP, async (page, boot) => {
   await gutterMenu(page, await blockByText(page, '1. 甲'), '刪除'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), '### 1.1 子\n\n### 1.2 丑\n\n## 1. 乙\n');
