@@ -117,6 +117,8 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
 - **The latest press is read from `held`** (`latest()` in `press-keep.js`), never kept beside it: a second note of "what was pressed last" fell behind the list
   (the same code block pressed again, a field gone back to, a text pressed after a replayed Enter), and words went elsewhere or nowhere.
 - **A selection made while words wait** (two or three presses, the button held down, Shift in the text pressed before) is in that press's own entry.
+- **Blocks selected while something waits are an entry too** (`blocksPicked()`): the action before it works on what was selected at its own press (`pickedSince()`) and leaves the new
+  selection alone, and the keyboard goes to the selected blocks when the entry's turn comes, not to the text the words went into. Before, 引用 moved the selection to its quote and Delete removed that.
 - **An editor being left is not open** (`switching`): its text is on the screen till the render replaces it, and a press on it opens the block again. A place in code that was pressed
   moves with what is written before it (`codePressAt()`'s `tag`).
 - **What opens on a block goes through `openOn(blockEl, run)`**: the block is found again when its turn comes, and refused with the notice when it is gone, never taken for another one.
@@ -190,7 +192,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
 | `block-keys.js` | The block keys: Ctrl+Shift+↑ / ↓, Ctrl+D, Ctrl+Alt+0 … 4. Presses queue; a paragraph not written yet is written first (`block-move.js`'s `writtenBlock()`) |
-| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save |
+| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save, `heldBlock(` / `lineOfHeld(` for the ends of a block selection and the block a drag started in (a press can write what was typed above it, which moves its line) |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
 | `flight.js` | What is typed while a write is out: held in order, given to the text the render drew (or to the source box a shortcut opened), with the line map that says where a block went |
 | `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |
