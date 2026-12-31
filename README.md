@@ -233,7 +233,7 @@ md2doc 自己下載的檔案不會被 Windows 標成「從網路下載」，所�
   進入後目錄、手機頂列、深淺切換鈕都藏起來，內文維持原本的寬度，比內文寬的表格、程式碼、圖表放寬到完整顯示，
   適合用 FireShot 這類捲動截圖工具拍整頁。按 Esc 離開，重新整理也會回到一般畫面。
 
-### 編輯模式（`--edit`）
+### <a id="edit-mode"></a>編輯模式（`--edit`）
 
 <p align="center"><img src="docs/images/readme/editor.jpg" width="820" alt="編輯頁：上方工具列，表格的一格正在編輯，選取的文字上方浮出格式工具列"></p>
 <p align="center"><sub>點一格就能打字；選取文字浮出 B／I／刪除線／底線／程式碼／連結。存檔旁的 ⤓ 匯出 PDF／HTML；右上角是檔名與存檔狀態（滑過檔名看完整路徑），左邊數著還有幾項圖表未附說明（寬度不夠時只剩圖示與數字）；沒有說明的表格上方、圖表下方顯示淡色的「表 N／圖 N：請輸入說明」。</sub></p>
@@ -433,6 +433,39 @@ date: 2026-12-16
 
 ---
 
+## 檢查文件，讓 AI 代理寫對
+
+```bash
+md2doc --check spec.md              # 只檢查，不轉檔
+md2doc --check --json docs/*.md     # 結果輸出成 JSON，給程式讀
+md2doc --syntax                     # 印出這個版本的寫法說明
+```
+
+`--check` 會實際把圖畫一次，再逐行列出讀者看不到、或顯示成原始碼的內容，並寫出怎麼改：
+
+```text
+spec.md:12: error image-missing: image not found: assets/top.png (looked in /home/me/doc)
+spec.md:30: error page-missing: no page "TX" in assets/mac.vsdx, showing page 1. Its pages: 1 Top, 2 Clock Tree
+spec.md:57: error table-cells: this row has 4 cells but the header has 3: the rest is not shown. A | inside a cell, in code too, is written \|
+md2doc --check: 1 file, 3 errors, 0 warnings
+```
+
+| 結束碼 | 意思 |
+|---|---|
+| 0 | 沒有錯誤（可能有 `warning`） |
+| 1 | 有錯誤 |
+| 2 | 無法檢查，例如找不到檔案 |
+| 3 | 沒有錯誤，但有圖因為沒有可用的瀏覽器而沒檢查 |
+
+它只判斷內容能不能正確顯示，不管章節、用字這類文件規範。
+
+AI 代理寫文件時，先讀 `md2doc --syntax`，寫完跑 `md2doc --check`。用 Claude Code 的話可以安裝這個 repo 附的技能，代理就會自己照這個順序做：
+
+```text
+/plugin marketplace add helping-ai-workflow/md2doc
+/plugin install md2doc@md2doc
+```
+
 ## 常用參數
 
 | 參數 | 作用 |
@@ -486,7 +519,7 @@ WaveDrom 圖裡有資料標籤比它那一段還寬。訊息會說最寬的是�
 
 Markdown 裡的 HTML 會原樣放進轉出的 HTML（這是 Markdown 的規則，很多文件靠它排版），所以**閱讀頁**（`md2doc foo.md` 轉出的 `.html`）
 會執行文件裡的 `<script>`、`onerror` 等，跟打開一個網頁一樣。只轉換、分享你信任的文件。
-**編輯頁**（`--edit`）不同：它能存檔，所以文件裡的任何腳本都不會執行（見[編輯模式](#編輯模式--edit)）。
+**編輯頁**（`--edit`）不同：它能存檔，所以文件裡的任何腳本都不會執行（見[編輯模式](#edit-mode)）。
 
 ### 轉 PDF 時出現 `PDF export needs a browser and none could be started`
 

@@ -32,6 +32,8 @@ function printHelp() {
         '  md2doc <input.md> --out <file.html>        Write to a specific file (no auto-open)',
         '  md2doc <input.md> --out <file.pdf>         Write a PDF (format inferred from extension)',
         '  md2doc <input.md>... --out <dir>/          Write each to <dir>/<stem>.html (no auto-open)',
+        '  md2doc --check <input.md>...               Check only: list what would not show as written',
+        '  md2doc --syntax                            Print how to write Markdown for md2doc',
         '',
         'Flags (--out=<path> works as well as --out <path>):',
         '  --html              Render HTML (default when neither --html/--pdf nor a .pdf file --out is given).',
@@ -51,6 +53,11 @@ function printHelp() {
         '  --port <n>          Pin the editor server port (only with --edit / --new).',
         '  --new <file.md>     Write a new design-spec template to <file.md> (never over an existing',
         '                      file), then open it in the browser editor like --edit.',
+        '  --check             Write no output file; print file:line, level, code and message for each fault.',
+        '                      Exit code: 0 no errors, 1 errors found, 2 could not run, 3 no errors but some',
+        '                      diagrams were not checked (no browser).',
+        '  --json              With --check: print the result as JSON.',
+        '  --syntax            Print the writing guide of this version (Markdown, for people and AI agents).',
         '  --version, -v       Print version.',
         '  --help, -h          Print this help.',
         ''
@@ -74,6 +81,8 @@ function parseArgs(args) {
     let quiet = false;
     let bakeSvg = false;
     let edit = false;
+    let check = false;
+    let json = false;
     let port = null;
     let lang = null;
     let newFile = null;
@@ -88,6 +97,12 @@ function parseArgs(args) {
             printHelp();
             process.exit(0);
         }
+        if (a === '--syntax') {
+            process.stdout.write(fs.readFileSync(path.join(__dirname, '..', 'lib', 'syntax.md'), 'utf8').replace('{{version}}', VERSION));
+            process.exit(0);
+        }
+        if (a === '--check') { check = true; continue; }
+        if (a === '--json') { json = true; continue; }
         if (a === '--html') { html = true; continue; }
         if (a === '--pdf') { pdf = true; continue; }
         if (a === '--open') { openExplicit = true; continue; }
@@ -155,6 +170,15 @@ function parseArgs(args) {
         inputs.push(a);
     }
 
+    if (json && !check) {
+        process.stderr.write('error: --json is only valid with --check\n');
+        process.exit(2);
+    }
+    if (check && (newFile !== null || edit || html || pdf || out !== null || bakeSvg || lang !== null || port !== null || openExplicit !== null)) {
+        process.stderr.write('error: --check only checks; it cannot be combined with --edit/--new/--html/--pdf/--out/--bake-svg/--lang/--port/--open/--no-open\n');
+        process.exit(2);
+    }
+
     if (newFile !== null) {
         if (inputs.length || edit || html || pdf || out !== null || bakeSvg || lang !== null) {
             process.stderr.write('error: --new takes one file name and cannot be combined with other inputs or --edit/--html/--pdf/--out/--bake-svg/--lang\n');
@@ -184,7 +208,7 @@ function parseArgs(args) {
         open = (out === null);
     }
 
-    return { inputs, formats, formatsExplicit, out, open, quiet, bakeSvg, edit, port, lang };
+    return { inputs, formats, formatsExplicit, out, open, quiet, bakeSvg, edit, check, json, port, lang };
 }
 
 function shortHash(absPath) {
@@ -337,7 +361,7 @@ function refuseOverwrites(pairs) {
 // cmd.exe and PowerShell hand `*.md` over as written (a Unix shell expands it
 // first), so a name with * or ? that is not a file is matched here, in the last
 // part of the path only.
-function expandWildcards(inputs) {
+function expandWildcards(inputs, failCode) {
     const out = [];
     for (const input of inputs) {
         const base = path.basename(input);
@@ -350,7 +374,7 @@ function expandWildcards(inputs) {
             names = fs.readdirSync(dir || '.', { withFileTypes: true })
                 .filter((e) => !e.isDirectory() && !e.name.startsWith('.') && re.test(e.name)).map((e) => e.name).sort();
         } catch (e) { /* no such folder: the line below says nothing matched */ }
-        if (names.length === 0) fail('error: no file matches ' + input + '\n', 1);
+        if (names.length === 0) fail('error: no file matches ' + input + '\n', failCode);
         for (const n of names) out.push(dir + n);
     }
     return out;
@@ -403,13 +427,20 @@ function main() {
         return;
     }
 
-    args.inputs = expandWildcards(args.inputs);
+    args.inputs = expandWildcards(args.inputs, args.check ? 2 : 1);
     for (const input of args.inputs) {
         if (!fs.existsSync(input)) {
             process.stderr.write(inputNotFoundMessage(input));
-            process.exit(1);
+            process.exit(args.check ? 2 : 1);
         }
         if (fs.statSync(input).isDirectory()) fail(folderInputMessage(input), 2);
+    }
+
+    if (args.check) {
+        require('../lib/check.js').runCheck(args.inputs, { json: args.json, quiet: args.quiet, version: VERSION })
+            .then((code) => { process.exitCode = code; })
+            .catch((e) => fail(fsErrorMessage(e, 'read', e && e.path) || 'error: could not check: ' + ((e && e.message) || e) + '\n', 2));
+        return;
     }
 
     if (args.edit) {

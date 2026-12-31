@@ -12,6 +12,7 @@ Per-feature implementation notes live in `docs/claude/`, one file per topic. **W
 - [Edit server and export](docs/claude/editor-server.md): The edit server's session token and CSP, the 匯出 button, and how `/api/preview` differs from `/api/render`.
 - [Unsaved work that survives a crash](docs/claude/drafts.md): The drafts the server keeps while the page is edited, how they are read off the page, and what a new kind of editor owes them.
 - [Diagrams on paper and the error box](docs/claude/diagram-page.md): `lib/diagram-page.js`: tall diagrams cut between boxes, wide waveforms folded into rows (PDF and print only), and the one box for a diagram that cannot be drawn, with the source line to change.
+- [`--check`, `--syntax` and the writing skill](docs/claude/check.md): The checker, the writing guide agents read, and what a new piece of syntax or a new warning has to add to them.
 - [Browser click checks and sharding](docs/claude/browser-tests.md): The reader and editor click-through checks and how test runs are sharded and run in parallel.
 
 ## CI Minutes Are Paid (2026-12-16)

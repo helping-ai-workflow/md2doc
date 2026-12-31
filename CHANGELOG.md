@@ -3,6 +3,21 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.50.0 — 2027-01-01
+
+### Added
+
+- `md2doc --check 檔案.md`：只檢查，不轉檔。逐行列出讀者看不到或顯示成原始碼的內容：找不到的圖片、Visio 或 draw.io 檔與分頁、
+  畫不出來的 Mermaid、Graphviz、WaveDrom 圖與公式、拼錯的程式碼區塊名稱、沒有關閉的程式碼區塊、欄數過多而遺失內容的表格列、
+  找不到目標的文件內連結等。有錯誤時結束碼是 1，適合放進自動流程；加上 `--json` 輸出 JSON。
+- `md2doc --syntax`：印出這個版本的寫法說明，給人和 AI 代理參考。
+- 給 AI 代理的技能 `writing-md2doc-markdown`（這個 repo 可以加為 Claude Code 的 plugin）：先讀 `--syntax`，寫完用 `--check` 檢查。
+
+### Fixed
+
+- 文件裡有程式碼區塊的名稱寫成 `Mermaid`（大寫），或內文提到 `class="mermaid"` 時，Mermaid 圖仍會在轉檔時畫好；先前全部改成打開頁面時才畫。
+- 「圖 1：」「表 1：」前面有連結用的標記（`<a id="…"></a>`）時，仍以圖說、表名的樣式顯示。
+
 ## v3.49.1 — 2026-12-31
 
 ### Fixed
