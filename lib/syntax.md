@@ -114,7 +114,9 @@ f_{baud} = \frac{f_{clk}}{16(div + 1)}
 $$
 ```
 
-`$` needs a space, punctuation or a Chinese, Japanese or Korean character on its outer side. Write a dollar sign as `\$`.
+Before the first `$`: a space, the start of the line, or a Chinese, Japanese or Korean character. After the last `$`: a
+space, the end of the line, one of `. , : ? !`, or such a character. So `($x$)` is shown as text: write `( $x$ )`. Put a
+blank line before a `$$` block. Write a dollar sign as `\$`.
 
 ## Document information
 
@@ -164,7 +166,8 @@ See [Reset behaviour](#sec-reset) and [the divider](#divider).
 ## Divider
 ```
 
-- A heading can be linked by its name: lower case, everything but letters, digits and Chinese characters becomes `-`.
+- A heading can be linked by its name: lower case, everything but English letters, digits and
+  Chinese characters becomes `-`. For a heading in another script use an `<a id>`.
 - To link to a figure, a table or a heading whose name may change, put `<a id="..."></a>` before its text and link to
   that. It works on GitHub as well.
 
@@ -181,7 +184,7 @@ One line per fault: `file:line: level code: message`.
 |---|---|
 | `error` | something is missing, not drawn or shown as raw text: fix it |
 | `warning` | it renders, but probably not as meant: look at it |
-| `unchecked` | a drawing could not be judged because no browser could be started |
+| `unchecked` | a drawing could not be judged here, in most cases because no browser could be started |
 
 Exit code: 0 no errors, 1 errors found, 2 the check could not run, 3 no errors but something was not checked.
 

@@ -21,8 +21,8 @@ skill holds no copy of the rules.
    md2doc --check <file.md>
    ```
 
-   Exit code 1: errors found. 2: the check could not run. 3: no errors, but a drawing was not checked because no
-   browser could be started: say so, do not call it a pass. `--json` prints the result for a program.
+   Exit code 1: errors found. 2: the check could not run. 3: no errors, but a drawing was not checked (the line says
+   why, in most cases no browser): say so, do not call it a pass. `--json` prints the result for a program.
 
 If `md2doc` is not installed, or its version does not know `--check`, carry on without it: write ordinary GitHub Markdown and tell the user that
 the document was not checked. Install it (`npm install -g @helping-ai-workflow/md2doc`) only when the user agrees.

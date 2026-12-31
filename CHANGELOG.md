@@ -15,7 +15,8 @@ All notable changes to this project will be documented here. This project adhere
 
 ### Fixed
 
-- 文件裡有程式碼區塊的名稱寫成 `Mermaid`（大寫）時，其他 Mermaid 圖仍會在轉檔時畫好；先前全部改成打開頁面時才畫。
+- 文件裡有程式碼區塊的名稱寫成 `Mermaid`（大寫），或內文提到 `class="mermaid"` 時，Mermaid 圖仍會在轉檔時畫好；先前全部改成打開頁面時才畫。
+- 「圖 1：」「表 1：」前面有連結用的標記（`<a id="…"></a>`）時，仍以圖說、表名的樣式顯示。
 
 ## v3.49.1 — 2026-12-31
 

@@ -54,6 +54,18 @@ const run = (args, env) => spawnSync(process.execPath, [BIN, ...args], { cwd: di
       ['link-target', 'first line\nsee [x](#nowhere)', 1],
       ['link-target', '<a href="#nowhere2">x</a>'],
       ['link-target warning', 'see [x](#選項--edit)'],
+      ['wavedrom-live warning', "```wavedrom\n({ signal: [{ name: 'a', wave: '01'+'.' }] })\n```"],
+      ['table-cells', '| a | b |\n|---|---|\n| `x\\\\|y` | KEEP |', 2],
+      ['path-space', '| a |\n|---|\n| 1 |\n| ![x](my pic.vsdx) |', 3],
+      ['footnote-missing warning', '| a |\n|---|\n| text[^8] |', 2],
+      ['path-space', 'first `![x](my pic.png)`\nthen ![x](my pic.png)', 1],
+      ['image-missing', '<img src="a&amp;b.png">'],
+      ['image-missing', '![x](x.png) and [y](assets/block.png)'],
+      ['math-text warning', 'Rate is\n($x$) here', 1],
+      ['math-text warning', 'Rate is\n$$\nx\n$$', 1],
+      ['fence-open warning', '> ```js\n> y'],
+      ['callout-name warning', '> [!NOTE] Title\n> text'],
+      ['link-target warning', '[x](#選項--edit-1)\n\n## 選項（`--edit`）'],
       ['link-file warning', 'see [x](./none.md)'],
       ['footnote-missing warning', 'text[^9] here'],
       ['callout-name warning', '> [!INFO]\n> text'],
@@ -67,6 +79,8 @@ const run = (args, env) => spawnSync(process.execPath, [BIN, ...args], { cwd: di
     }
     assert.deepStrictEqual(await check(md), want);
     assert.deepStrictEqual(await check(md.replace(/\n/g, '\r\n')), want, 'CRLF: the same lines');
+    const said = await checkMarkdown('![x](https://e.com/a b.png) $x\\_y c.png', path.join(dir, 'doc.md'), { browserRef });
+    assert.ok(said.some((f) => f.message.includes('write (<https://e.com/a b.png>)')), JSON.stringify(said));
     assert.deepStrictEqual(await check('# T\n\n```js\nlet a;\n'), ['3 error fence-open']);
     assert.deepStrictEqual(await check('---\ntitle: a\n**bold** words\n---\n\n# T\n'), ['1 warning front-matter']);
 
@@ -76,7 +90,15 @@ const run = (args, env) => spawnSync(process.execPath, [BIN, ...args], { cwd: di
       '```systemverilog\nassign a = ~b;\n```', '```\n| a | b |\n|---|\n```', '    ![x](none.png)',
       '| a | b |\n|---|---|\n| `x\\|y` | 2 |\n| 1 |', '[a](#t) [b](#) [c](https://example.com/x#y) <a id="z"></a>[d](#z)', '<!-- <a href="#gone">x</a> -->',
       '[pic](assets/block.png)', '````markdown\n```mermaid\nbad [\n```\n````', '> [!note]\n> ok',
+      '| a | b |\n|---|---|\n| 1 | 2 ||\n| 1 | 2 |  |', '<a name="n1" id="n2"></a>[x](#n1) [y](#n2)', '<!-- <img src="gone.png"> -->',
+      '`class="mermaid"` $5 and $6, `$HOME`/$USER', '```html\n<div class="mermaid">\n```', '```text mermaid\nA-->[\n```', '```mermaid\ngraph TD\n  A --> B\n```',
     ].join('\n\n')), []);
+
+    // The same words elsewhere are not the fault: a longer file name, a comment, another kind of block.
+    fs.writeFileSync(path.join(dir, 'max.png'), PNG);
+    assert.deepStrictEqual(await check('<img src="max.png">\n<!-- <img src="x.png"> -->\n\n![x](x.png)\n\n```text\nA-->[\n```\n\n```mermaid\nA-->[\n```\n'),
+      ['4 error image-missing', '10 error mermaid-syntax']);
+    fs.rmSync(path.join(dir, 'max.png'));
 
     // What the guide, the "/" menu and the template write has no fault, and the guide is not stale.
     const guide = fs.readFileSync(path.join(REPO, 'lib', 'syntax.md'), 'utf8');
