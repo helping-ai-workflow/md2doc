@@ -13941,22 +13941,13 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
         // betting on a wall-clock budget (same shape as Finding 6a/6b above).
         await settleEditor(page);
 
-        // T7: the commit this drag triggers moves BOTH tables' start lines, so
-        // there is nothing left to re-resolve against and the drag is dropped
-        // — the right answer, and one that used to happen in complete silence
-        // (the column simply did not move and nothing said why). A dropped
-        // gesture must announce itself.
-        assert.ok(
-          await page.evaluate(() => {
-            const el = document.querySelector('.ed-conflict');
-            return !!el && el.textContent.indexOf('請重試') !== -1;
-          }),
-          'a table gesture dropped because its block could not be re-resolved must ' +
-          'surface a retry banner, got: ' +
-          JSON.stringify(await page.evaluate(() => {
-            const el = document.querySelector('.ed-conflict');
-            return el ? el.textContent : null;
-          })));
+        // The commit this drag triggers moves both tables' lines and ids. Only one table
+        // holds what the dragged one held, so the drag is done there, with nothing to say.
+        // (Two that read the same are refused with a banner: table-anchor-recovery.test.js C.)
+        assert.strictEqual(await page.evaluate(() => {
+          const el = document.querySelector('.ed-conflict');
+          return el ? el.textContent : null;
+        }), null, 'the drag found its table: nothing to retry');
 
         // Proof the window this test is about was actually entered: only
         // ensureTableBurstOpen()'s own switchAwayFrom() could have committed
@@ -13978,6 +13969,8 @@ const seg = require('./tools/segments.js').create('editor-client-runtime');
           'the raw-edit commit must have reached the file, got:\n' + saved);
         assert.ok(saved.includes(tableALines),
           'a gesture on the SECOND table must leave the FIRST table byte-identical, got:\n' + saved);
+        assert.ok(/\|\s*Delta\s*\|\s*Gamma\s*\|\n.*\n\|\s*4\s*\|\s*3\s*\|/.test(saved),
+          'the SECOND table has its column moved, got:\n' + saved);
 
         await page.close();
         console.log('S1: a table gesture never rewrites a DIFFERENT table (block ids renumber; ' +

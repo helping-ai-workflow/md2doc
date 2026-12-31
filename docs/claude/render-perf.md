@@ -51,9 +51,9 @@ and the parity with the live drawing.
   `{ render, base, delta }` (`lib/editor/render-delta.js`: prefix / suffix / middle of parts, blocks
   and the TOC's sections, a kept suffix part's `data-block-id` moved by `idDelta`, a kept block's lines
   by `lineDelta`). The server sends a delta only after `decodesTo(` proved it decodes to the render
-  exactly; anything else is the full `{ parts, blocks, toc, render }`. `client.js`'s
-  `resolveRenderAnswer(` decodes against the base that request sent (`renderBase`, a `snapshot(` the
-  editor never touches) and asks again without a base if a decode ever fails; everything after it reads
+  exactly; anything else is the full `{ parts, blocks, toc, render }`. `resolveRenderAnswer(`
+  (`page/render-request.js`) decodes against the base that request sent (`renderState.base`, a `snapshot(`
+  the editor never touches) and asks again without a base if a decode ever fails; everything after it reads
   the full `j` as before. The draw.io refresh's own `/api/render` sends no base. Rows: `render-delta.test.js`
   (in `npm test`), the delta row of `editor-server.test.js`, `v3300 delta` in `editor-click`.
 - *partsOnly*: `/api/render` renders with `partsOnly` (`renderEdit(…, true)`), which returns right after
@@ -62,7 +62,7 @@ and the parity with the live drawing.
   still renders the page. Also per render: `footnoteDefLineStart(` (spec-syntax.js) replaces a regex
   marked's paragraph `start()` ran over the whole rest of the document, and `dotSvgMemo` lays each distinct
   dot source out once per process.
-- *Gap extras*: `patchableDom(` lets a patch through when `.content` holds, besides the last render's
+- *Gap extras*: `patchableDom(` (`page/render-apply.js`, like `applyPatch(`) lets a patch through when `.content` holds, besides the last render's
   blocks, the transient being committed or a paragraph's or list item's split-off half (id-less children that each
   forced a full redraw, ~0.5–2.4 s on a spec) and every such child sits inside the span the patch replaces
   (`cover(` in `patchmap.js` grows it by up to 3 kept blocks a side: words typed at the start of a split's right
@@ -73,10 +73,10 @@ and the parity with the live drawing.
   Measured on the 2,553-block spec fixture: words and Enter, again and again, 2.0–2.4 s an Enter before `cover(`, 0.5 s
   after (a plain 2,500-block document 0.7–0.9 s, then 0.2 s).
 - *Not done: the first commit after an open* is still a full redraw (0.9 s and 2 s on those two: ~0.3 s layout, the
-  rest arming every block), because `lastParts` is then read off the DOM and is not the server's own strings
-  (`lastPartsIsBootstrapSeed`). What it would take: after the load, while the page is idle and nothing was committed, ask
-  `/api/render` for the parts of `ED.lines`, keep them as `lastParts` when their count and ids match the DOM, and
-  clear the flag. It removes the "first commit is always full" property that the journey suite's primed / unprimed axis
+  rest arming every block), because `renderState.drawnParts` is then read off the DOM and is not the server's own strings
+  (`renderState.partsAreSeeded`). What it would take: after the load, while the page is idle and nothing was committed, ask
+  `/api/render` for the parts of `ED.lines`, keep them with `renderState.drawParts(` when their count and ids match the DOM, which
+  clears the flag. It removes the "first commit is always full" property that the journey suite's primed / unprimed axis
   is built on, so those scenarios need their own way to force a full redraw first.
 - *Baked Mermaid on the edit page*: with `createEditorServer({ mermaidBake: true })` (only
   `lib/editor/cli.js` passes it, like `prerender`; tests that want it pass it, `mermaidBakeWait` draws

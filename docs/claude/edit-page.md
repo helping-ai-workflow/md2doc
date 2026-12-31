@@ -30,7 +30,7 @@ swaps the characters between two burst snapshots and moves the next input out of
 (`moveTypedOutOfMark(`). `![text](path)` becomes a picture the same way (`markElement(`: its own Markdown in `data-md2doc-img`, drawn by the
 next render), and so does a paste that is one link or one picture, whole (`putWords(`, page/paste.js; `written as Markdown:` in
 editor-click). Block keys: `blockKeysKeydown(` (Ctrl+Shift+↑/↓ through `performBlockDrop`,
-Ctrl+D, Ctrl+Alt+0–4), queued on `blockKeyChain`. Plain-text Markdown / TSV paste:
+Ctrl+D, Ctrl+Alt+0–4), each after the one before it (`typeAhead(`). Plain-text Markdown / TSV paste:
 `paste-md.js`'s `plainTextAsMarkdown(`. Plain text with an empty line in it is several paragraphs:
 `pasteParagraphs(` (page/paste.js) puts each in a block of its own through Enter's own commits (`splitBlockAtCaret(`,
 `splitItem(`, a transient's one insertion, a quote's split inside its surface); `paste text:` in editor-click. Enter, Tab and
@@ -96,6 +96,23 @@ asks list-md.js for `refusing` (names of what the replay of the other items' own
   (`listAsItStood(`, page/step-render.js). A list run held for a retry is every member's own run (`setPendingListRun(`): an item converted to another kind
   of list ends the run above it, and a retry that read one run deleted the items below from the file. Keys pressed while a move is out go through
   `typeAhead(`. `strike(` in held-random.js plays random actions that fail and types a word after each: the word is in the file behind the text the caret stood behind.
+- **A structure made while another is held** (a paste of several paragraphs, a run of list items) is not sent: `holdStructure(` puts its part with the others,
+  in one undo step. Two parts of one list run write it once, up to the last line either covers (`endNow(`). A paste goes where the page cannot split
+  (text held already, an empty line): its words go in with `<br>`; whole blocks are not pasted, and the error card says so.
+- **A caption is a paragraph beside its block** (`beside` in its editor, page/captions.js): held, it is written as a line above or below the block as that is
+  by then, so a cell of the same table can be typed in meanwhile.
+- **An editor of its own (code, a 文件資訊 field, a formula, a diagram) does not open over text that cannot be written yet**: `switchAwayFrom()` fails, and
+  `caretBack()` (press-keep.js) gives the caret back to the text it left, so the keys go on there.
+- `test/tools/held-cases.js` lists these, one case a line, with the file wanted: the checks `held cases:` (the draft, the file, Ctrl+Z, Ctrl+Y) and
+  `typed ahead:` (press something, type at once, slow or no renders). A new thing that opens on a press gets a line in `AHEAD`.
+- **Presses take turns** (press-keep.js): something else pressed while keys wait for the first field opens after it, and after its keys. A text pressed then is
+  taken at its turn too (its place is an entry like the keys, and the press itself is stopped); the same thing pressed again is the same opening.
+- **A field of the burst's own (a formula, a link's address) is left through `leaveBurst(`** (held-writes.js), or what is typed elsewhere in an outage is not held.
+  A formula's change has a burst from its first key on (`burstForFormula(`): a save reads it with the field still open.
+- **The draft holds an open editor where its block will be** once what is held is written (`withEditor(`, drafts.js), not where it is now.
+- `wander(` in held-random.js presses any kind of place (文件資訊, captions, formulas, cells, pastes) and types a word at once, drawing at 0–500 ms or not at all
+  (`ONLY=wander node test/tools/held-random.js <first seed> <how many>`). `mix(` does the same random steps without a pause and one at a time and
+  wants one file (the hand that waits is what is right); `keep(` wants every word typed in the file once, in an outage too.
 - **A heading is one line**: `onOneLine(` (convert-md.js) writes a meant break as `<br>` and any other line end as a space, for a commit, a conversion, the
   `# ` shortcut and a paste.
 - **A caret offset behind a picture** is a fraction (`PICTURE`, page/caret-land.js): a picture has no letters, so each one between the last letter and the
@@ -438,9 +455,18 @@ with the caret, can be gone when the gesture goes on. Rules for a control that o
   placed it somewhere, an editor is open, blocks are selected or 截圖模式 is on. It never scrolls the page.
 - **A gesture that ends in the text leaves a caret**: the new cell after a table insert, the nearest one after a delete, the caption
   after Enter, an empty line below an inserted picture.
-- **`typeAhead(open)`** around what opens a field: keys typed before it is open go into it. A press or a focus elsewhere ends that: the
-  field is not opened or focused any more (`still()`), unless keys were kept and the press is on something else in the page that is not a
-  text (the next caption): those are written first. Keys whose target is an input, a textarea or a dialog are never held.
+- **`typeAhead(open)`** around what opens a field: what is typed, pressed and pasted before it is open goes into it, in order. There is one list of what
+  waits (`flightState.held`, editor-modules.md): the press is an entry in it (`flightState.opens()`), what was typed before is replayed before `open()` goes on, what
+  comes after when it is done, where it left the caret. So a second press takes its turn, a save is behind the keys before it, and nothing typed is dropped: if nothing
+  opened, the keys go on in the text that was left. With nothing typed yet a press elsewhere ends it: ask `still()`
+  after every wait, before `switchAwayFrom()` too, or it closes what the later press opened. Keys in the find bar or a dialog are never held.
+- **`structureGesture(run, blockEl)`** (press-keep.js) around what deletes, copies, converts or moves a block (`blockEl` found again when its turn comes), and `trackToolbarEdit(` for the toolbar's:
+  the same for the caret they put back. Typed before that, a key went into the text the drawing took away and was lost (⠿ 刪除 on a server that
+  answers at once lost one). `held order:` (`test/tools/held-order.js`) has the mixed ones: arrows, Enter, Tab, Ctrl+B, Ctrl+Z, Escape, pastes, a save or a second press among the letters.
+  The keys that leave a text or a field (↓, Tab, Enter in a paragraph or a caption, Backspace of a list item, a paste of blocks, Escape in code, a save of a field) go through `typeAhead(…, true)` for the same reason. Checks: `typed after:`
+  A table's ＋ controls go through `structureGesture(` too; the grips' menus do not yet. A press on nothing while words are held keeps the focus and has no click: the browser would give the focus to a cell near it.
+  A write that joins a block into another, or splits a list, says where the lines went (`joinedLineMap(`, `piecesLineMap(` in flight.js), or a held press lands one block off.
+  (`DONE` in `test/tools/held-cases.js`; a new action on a block gets a line there), and `level` in `wander(`.
 
 A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing
 was typed in, after a first and after a later commit, with the button held 120 ms, and all three have to end the same.

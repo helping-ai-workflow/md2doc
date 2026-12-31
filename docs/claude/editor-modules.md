@@ -11,6 +11,8 @@ in a file of its own.**
 |---|---|---|
 | Pure core | `lib/editor/*.js` (`lineops.js`, `inline-md.js`, `find-md.js`, …) | its arguments; loads in node, has its own test |
 | The document | `lib/editor/doc-state.js` | owns the text, the block map, the undo steps and what is on disk; loads in node, has its own test (below) |
+| The screen | `lib/editor/render-state.js` | owns what is drawn, which render requests are out and the redraw that is owed; loads in node, has its own test (below) |
+| What is typed during a write | `lib/editor/flight-state.js` | owns the count of writes that are out and the keys held for them, with their places; loads in node, has its own test (below) |
 | Feature file | `lib/editor/page/*.js` | the DOM, plus exactly what `create(page)` was handed |
 | `client.js` | `lib/editor/client.js` | the rest: the shared variables, and the wiring that hands them out |
 
@@ -22,7 +24,7 @@ neither needs a change for a new file.
 
 - A UMD header (`root.md2docPage<Name> = factory()`), like the pure modules. Nothing runs at load: no DOM read, no listener.
 - A comment that says what the feature is, then the checked parts: `State read:`, `State written:`, `Document:` (what it uses
-  of `docState`, only when it does), `Gives:` (names of what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
+  of `docState`, only when it does), `Render state:` and `Flight state:` (the same for `renderState` and `flightState`), `Gives:` (names of what `create()` returns), and the destructuring at the top of `create(page)`, which is the list of what it needs.
 - `create(page)` runs once. Its body is the code as it stood in `client.js`, at the same indentation, so `git blame -C`
   and `git diff --color-moved` still follow it.
 - Its own state is `let` inside `create()`. Nobody else sees it, unless `create()` returns an accessor for it.
@@ -65,6 +67,64 @@ The comment on each action in the file is the contract; this table is the way in
 - **While a plan runs, `docState` still reads as before the write.** A plan works on the `state` it is given.
 - **A draft is not a write.** `page/drafts.js` works out the text a commit would give from copies and reads `docState` only.
 - Nothing in the page reloads the file into `docState`: 載入新版本 reloads the page, and a restored draft is a `commit`.
+
+## The screen: `lib/editor/render-state.js`
+
+`renderState` (created once in `client.js`, where the page the server sent is first read) is the only place that knows what is on the
+screen. It has the form of `docState`: read by everybody, frozen, no setter, one named action for each change, the arrays frozen in the
+tests. The comment on each action in the file is the contract.
+
+| Group | Read | Actions |
+|---|---|---|
+| What is drawn | `drawnParts`, `partsAreSeeded`, `drawnLines`, `drawnUnclosed`, `drawnContent`; `mayDiffer(content)`, `mayRollBack(content, depth)`, `isStale(seq)` | `drawParts` / `undrawParts`, `setPart`, `landed`, `shown` |
+| The requests | `askedSeq`, `inFlight`, `base` | `request`, `answered`, `dropped`, `adoptBase`, `forgetBase` |
+| The redraw that is owed | `reconciling`, `reconcilePromise`, `reconcileOwed`, `reconcileEpoch`, `carry`, `blocksCommits` | `reconcileStarts`, `reconcileRuns`, `takeReconcileMark`, `captureAtDraw` / `takeCapture`, `reconcileSettled`, `reconcileDrew`, `reconcileFailed`, `keepCarry` / `dropCarry` |
+
+Four things that look as if they could be merged or moved, and cannot:
+
+- **`drawParts()` comes before `.content` is written.** The write takes the focus out of an open editor, and what that sets off runs
+  inside the write.
+- **`landed()` and `shown()` are two moments.** The first is inside the render's own application; the second comes after it, once the
+  scroll position and the caret are back.
+- **`reconciling` is not `reconcilePromise !== null`.** The redraw asks for its render before there is a promise to hold.
+- **One part is replaced with `setPart(i, html)`**, which makes a new array, never by writing in `drawnParts`.
+
+What a render does to variables that are not about drawing (`activeEditor`, `currentBurst`, `transient`, …) is not in it: those belong to
+the features that declare them.
+
+## What is typed during a write: `lib/editor/flight-state.js`
+
+A write asks for a render and then replaces the text it covers, so what is typed meanwhile is held and typed again when it is drawn.
+`flightState` (the form of `renderState`: frozen, no setter, named actions, `held` a new array after every change) knows what is held and
+where it goes; `page/flight.js` reads the events, holds the keys and replays them. The comment at the top of that file is the whole rule.
+
+| Group | Read | Actions |
+|---|---|---|
+| The writes that are out | `commits`, `active` | `begins` / `ends`, `replay(run)`, `place(run)` |
+| A press at work (a field that opens, a block that is moved) | `opening`, `holds`, `nested`, `forField`, `typedAfter(entry)` | `opens(field)` / `opened(entry, tag)` |
+| The keys, in order | `held` | `hold(entry, tagNow)`, `add`, `placeOnSelection`, `take`, `putBack`, `skip`, `drop`, `dropRun`, `dropRunBehindFirst`, `dropAll`, `dropTyping`, `dropForStaleScreen`, `rested` |
+| A press between them | | `press` / `takePress`, `pinFirst(tag)` |
+| Offsets through the replay's own edits | `logLength(surface)`, `mapped(tag, offset)` | `logEdit` |
+| A render that replaced the texts | `drawnOver`, `fallback` | `noteDrawnOver`, `fallBackTo`, `repoint(point)`, `waitAt` / `waited`, `setLineMap`, `addLineMap`, `takeLineMap(lineCount)` |
+
+- **A tag is a place in a text** (its surface, block id, cell and offsets). `repoint` hands out every tag there is; the page gives each its new
+  surface, in the tag itself, so a focus change that waits reads the tag it gave `waitAt`.
+- **A write that moves blocks says where** with `setLineMap` before its render is asked for; the next render takes the map, once.
+- **One list, one order.** A press with something to do first is an entry in `held` (`typeAhead(` in `page/press-keep.js`); the replay stops there until it is done.
+  It was a second list of letters, Enter and Backspace for a while: arrows, Tab, Ctrl+Z and pastes went the other way round it, and an Enter replayed was kept again,
+  for ever. `active` is false while only a press is at work (it opens bursts itself); `holds` is what an input listener asks.
+- **What a press opened keeps the focus.** `work()` in `press-keep.js` gives the caret back for the words behind an action, never where a press comes next.
+- **The latest press is read from `held`** (`latest()` in `press-keep.js`), never kept beside it: a second note of "what was pressed last" fell behind the list
+  (the same code block pressed again, a field gone back to, a text pressed after a replayed Enter), and words went elsewhere or nowhere.
+- **A selection made while words wait** (two or three presses, the button held down, Shift in the text pressed before) is in that press's own entry.
+- **Blocks selected while something waits are an entry too** (`blocksPicked()`): the action before it works on what was selected at its own press (`pickedSince()`) and leaves the new
+  selection alone, and the keyboard goes to the selected blocks when the entry's turn comes, not to the text the words went into. Before, 引用 moved the selection to its quote and Delete removed that.
+- **An editor being left is not open** (`switching`): its text is on the screen till the render replaces it, and a press on it opens the block again. A place in code that was pressed
+  moves with what is written before it (`codePressAt()`'s `tag`).
+- **What opens on a block goes through `openOn(blockEl, run)`**: the block is found again when its turn comes, and refused with the notice when it is gone, never taken for another one.
+- **Words typed for a block that a failed write never made** (分隔線, 表格 out of an open box) go with the notice, not into the box (`dropRunBehindFirst`).
+- **`forField`: what is typed now is for a field a press opens**, so an Escape is that field's own (code and a formula keep their text) and a block's shortcut is not the block's.
+- Text whose write failed is `page/held-writes.js`.
 
 ## Shared state
 
@@ -131,12 +191,18 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `step-render.js` | What a gesture of several writes draws (`editRangeOf(`), and a list put back as it stood when its write could not be drawn (`listAsItStood(`) |
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
-| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save |
+| `block-keys.js` | The block keys: Ctrl+Shift+↑ / ↓, Ctrl+D, Ctrl+Alt+0 … 4. Presses queue; a paragraph not written yet is written first (`block-move.js`'s `writtenBlock()`) |
+| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save, `heldBlock(` / `lineOfHeld(` for the ends of a block selection and the block a drag started in (a press can write what was typed above it, which moves its line) |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
+| `flight.js` | What is typed while a write is out: held in order, given to the text the render drew (or to the source box a shortcut opened), with the line map that says where a block went |
 | `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |
 | `caret-keep.js` | The caret kept across the render of a save, a toolbar press or a history step: a block id and an offset into the text shown |
 | `caret-arrows.js` | ↑ ↓ ← → out of a block or a table cell into the one beside it, at the same x |
 | `diagram-panel.js` | The 編輯圖表 button on a Graphviz / Mermaid block and the panel it opens (source, live preview, its own undo) |
+| `render-request.js` | A render: the text sent to `/api/render`, the answer read (whole or as a delta), then put on the page, dropped for a newer one, or reported as failed. `safeRerenderAll()` is the way in, `rerenderAll()` without its net |
+| `render-apply.js` | A render put on the page: the changed blocks only (`applyPatch()`) or all of it (`applyFullRender()`), and everything that pointed into the replaced blocks let go or pointed at the new ones |
+| `reconcile.js` | The page drawn again from the document when the two may differ (`reconcileScreen()`), the gate every commit passes first (`screenMatchesLines()`), and the typing, the raw box and the focus carried through it |
+| `diagram-engines.js` | Mermaid, WaveDrom, the KaTeX stylesheet, … loaded when the first diagram that needs one appears on a page opened without it |
 | `sheet-toolbar.js` | 「分頁」: which page of a draw.io / Visio file a drawing shows |
 | `drawio-refresh.js` | A draw.io / Visio file changed on disk: its drawing on the page replaced by a fresh one, on the page of the file it was on, never under an open editor or a gesture (which page: the pure `resolveDrawioLanding()`) |
 | `server-link.js` | The heartbeat and the open connection to the edit server: the file changed on disk (reload, or the conflict bar when there is unsaved work), a drawing's file changed, the server gone or back |

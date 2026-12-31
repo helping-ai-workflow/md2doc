@@ -19,6 +19,8 @@ const listRandom = require('./tools/list-random.js');
 const listWritten = require('./tools/list-written.js');
 const heldRandom = require('./tools/held-random.js');
 const renderRandom = require('./tools/render-random.js');
+const heldCases = require('./tools/held-cases.js');
+const heldOrder = require('./tools/held-order.js');
 const assert = require('assert');
 const playwright = require('playwright');
 const shard = require('./tools/shard.js');
@@ -308,9 +310,6 @@ async function holdRenders(page, fail) {
       p.then(() => { st.out--; }, () => { st.out--; });
       return p;
     };
-    for (const type of ['keydown', 'mousedown']) {
-      window.addEventListener(type, (e) => { st.events.push({ type, key: type === 'keydown' ? e.key : null, out: st.out }); }, true);
-    }
   });
   let open = false; let release; let failed = 0; let held = 0;
   const gate = new Promise((r) => { release = r; });
@@ -322,6 +321,16 @@ async function holdRenders(page, fail) {
   });
   await routeLive(page, 'holdRenders');
   return { held: () => held, failed: () => failed, release() { open = true; release(); } };
+}
+// The keys and presses that reached the page while holdRenders()'s probe is in. Before the
+// page's own scripts: a key it holds for an action at work goes to no later listener.
+function recordPresses() {
+  for (const type of ['keydown', 'mousedown']) {
+    window.addEventListener(type, (e) => {
+      const st = window.__ecRenders;
+      if (st) st.events.push({ type, key: type === 'keydown' ? e.key : null, out: st.out });
+    }, true);
+  }
 }
 // `/api/render` fetches the page has out right now (holdRenders()'s probe).
 const rendersOutInPage = (page) => page.evaluate(() => window.__ecRenders.out);
@@ -11233,9 +11242,9 @@ check('degraded-press: a click on a code block straight after typing in a paragr
   assert.strictEqual(await pressTextAcrossRender(page, 'endmodule'), true, 'guard: the paragraph\'s commit render replaced the pressed block before the release');
   await quiet(page);
   assert.deepStrictEqual({ edit: await codeEdit(page), notice: await noticeText(page) },
-    { edit: { text: 'module m;\nendmodule', caret: 0, focused: true }, notice: null }, 'the press opened the code edit');
+    { edit: { text: 'module m;\nendmodule', caret: 14, focused: true }, notice: null }, 'the press opened the code edit, the caret where it was');
   await page.keyboard.type('q'); await page.keyboard.press('Escape'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), CODE_MD.replace('Alpha.', 'Alpha.X').replace('module m;', 'qmodule m;'));
+  assert.strictEqual(await saveAndRead(page, boot), CODE_MD.replace('Alpha.', 'Alpha.X').replace('endmodule', 'endmqodule'));
 }, { md: CODE_MD });
 check('degraded-press: a click on a quote straight after typing in a paragraph opens its box (R50)', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.type('X');
@@ -11254,7 +11263,7 @@ check('degraded-press: a lost click on the first of two identical code blocks op
   await quiet(page);
   assert.strictEqual(await noticeText(page), null);
   await page.keyboard.type('X'); await page.keyboard.press('Escape'); await renderIdle(page);
-  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n```\nXtwin\n```\n\n```\ntwin\n```\n');
+  assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha.X\n\n```\ntwXin\n```\n\n```\ntwin\n```\n');
 }, { md: '# D\n\nAlpha.\n\n```\ntwin\n```\n\n```\ntwin\n```\n' });
 
 // v3.17.0 T10 (ER 'Esc out of a raw editor is recoverable', surfaced by T9a's
@@ -14502,6 +14511,8 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
   assert.deepStrictEqual(lang, ['solid', '2px']);
 }, { md: CODE_MD });
 
+const CHECK_LIMIT_MS = 180000; // far over the slowest check
+const HUNG = 'the check did not end in time: the page hangs, or waits for something that never comes';
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];
@@ -14520,7 +14531,7 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
   }
   let failed = 0; let ran = 0;
   for (const engine of engines) {
-    const browser = await playwright[engine].launch();
+    let browser = await playwright[engine].launch();
     try {
       for (const { c } of shard.selected(checks, engine, only)) {
         ran++;
@@ -14528,23 +14539,31 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
         const context = await browser.newContext(Object.assign({ viewport: c.viewport }, c.opts.ctx));
         const page = await context.newPage();
         const errs = [];
+        let hung = false;
         page.on('pageerror', (e) => errs.push(String(e)));
         trackRenders(page);
         try {
+          await page.addInitScript(recordPresses);
           // v3.33.0: set-up that must happen before the page loads (a faked
           // GitHub, a settings.json) — opts.before(page, boot, context).
           if (c.opts.before) await c.opts.before(page, boot, context);
           await page.goto(boot.url, { waitUntil: 'load' });
           await page.waitForSelector('.ed-toolbar');
           await quiet(page);
-          await c.fn(page, boot);
+          let timer; // a page that hangs is a failure of this check, not the end of the run
+          const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(HUNG)), c.opts.limit || CHECK_LIMIT_MS); });
+          try { await Promise.race([c.fn(page, boot), late]); } finally { clearTimeout(timer); }
           assert.deepStrictEqual(errs, [], 'page errors');
           console.log('ok   [' + engine + '] ' + c.name);
         } catch (e) {
           failed++;
           console.log('FAIL [' + engine + '] ' + c.name + '\n     ' + (e && e.message));
+          hung = !!e && e.message === HUNG;
         } finally {
-          await context.close();
+          if (hung) { // its page may answer nothing any more, not even a close
+            await Promise.race([browser.close().catch(() => {}), wait(5000)]);
+            browser = await playwright[engine].launch();
+          } else await context.close();
           await boot.srv.close();
         }
       }
@@ -23832,6 +23851,158 @@ check('failed render: Ctrl+S with a change held above leaves the caret in its ow
   assert.ok(/\nOmega\.RS\n$/.test(got) && (got.match(/S/g) || []).length === 1, got);
 }, { md: '# D\n\none\n\nx.\n\ntwo\n\nOmega.\n' });
 
+// What is typed while nothing is drawn, and then something else done (test/tools/held-cases.js):
+// all of it is in the draft at once, and in the file once the server is back; Ctrl+Z to the end
+// is the document as it was, Ctrl+Y brings the file back.
+const heldHand = async (page) => {
+  let down = false; let ms = 0;
+  await page.route('**/api/render', async (r) => { if (ms) await wait(ms); return down ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue(); }); // the delay is what is tested
+  const d = {
+    page, quiet: () => quiet(page), down: async () => { down = true; }, up: async () => { down = false; ms = 0; }, slow: async (n) => { ms = n; },
+    click: async (text) => { await page.locator('.content .ed-wys-armed, .content .ed-wys-cell').filter({ hasText: text }).last().click(); await quiet(page); },
+    end: async (text) => { await d.click(text); await page.keyboard.press('End'); },
+    key: (k) => page.keyboard.press(k), type: (text) => page.keyboard.type(text),
+    paste: async (text, html) => { await clipboardEvent(page, 'paste', text, html); await quiet(page); },
+    plus: async (text) => { const b = await blockByText(page, text); await page.hover(b); await page.click(b + ' > .ed-insert'); await quiet(page); await page.keyboard.press('Escape'); await quiet(page); },
+  };
+  return d;
+};
+const typeInOnce = async (page, text, word) => { await focusSurface(page, text, text.length - 1); await page.keyboard.type(word); await page.keyboard.press('Control+s'); await quiet(page); };
+const everyStep = async (page, boot, key) => {
+  let last = null;
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press(key); await quiet(page);
+    const now = await saveAndRead(page, boot);
+    if (now === last) break;
+    last = now;
+  }
+  return last;
+};
+for (const c of heldCases.CASES) {
+  check('held cases: ' + c.name, DESKTOP, async (page, boot) => {
+    const d = await heldHand(page);
+    await c.steps(d); await quiet(page);
+    if (!c.moves) assert.strictEqual(await page.evaluate(() => window.__md2docDrafts.textNow()), c.want, 'the draft, nothing drawn yet');
+    await d.up();
+    if (!c.moves) { await d.click('Omega.'); }
+    await saveAndRead(page, boot);
+    assert.strictEqual(await saveAndRead(page, boot), c.want);
+    assert.strictEqual(await noticeText(page), null, 'written: nothing left to say');
+    assert.strictEqual(await everyStep(page, boot, 'Control+z'), c.md, 'Ctrl+Z to the end');
+    assert.strictEqual(await everyStep(page, boot, 'Control+y'), c.want, 'Ctrl+Y to the end');
+  }, { md: c.md, srv: { configDir: path.join(os.tmpdir(), 'md2doc-edclick-cfg-' + process.pid) } });
+}
+// A press on something else, and keys at once: while the server is slow they wait for what was
+// pressed and go in there; while it draws nothing they go on where the caret was.
+for (const [what, press, wanted, first] of heldCases.AHEAD) {
+  for (const ms of [100, 500].concat(/資訊 field|^code|in a line/.test(what) ? [1500] : [], [null])) {
+    check('typed ahead: ' + what + (ms === null ? ', nothing drawn' : ', renders of ' + ms + ' ms'), DESKTOP, async (page, boot) => {
+      const d = await heldHand(page);
+      await typeInOnce(page, 'Omega.', 'Q'); // the first render of a page is a whole one, the next is not
+      await d.end('Alpha.');
+      if (first) { await first(page); await quiet(page); }
+      await d.type('X');
+      if (ms === null) await d.down(); else await d.slow(ms);
+      await press(page);
+      await page.keyboard.type(heldCases.WORD, { delay: 50 }); // a quick typist: the keys come before, during and after the render
+      await quiet(page);
+      await d.up();
+      if (ms === null) await d.click('OmegaQ.');
+      await saveAndRead(page, boot);
+      const got = await saveAndRead(page, boot);
+      assert.strictEqual(got.split(heldCases.WORD).length, 2, 'every key once and together: ' + got);
+      if (ms === null && !/cell|footnote|paragraph|item|quote/.test(what)) assert.ok(got.includes('\nAlpha.X' + heldCases.WORD + '\n'), got);
+      else assert.ok(got.includes('\nAlpha.X\n') && wanted.test(got), got);
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: heldCases.AHEAD_DOC });
+  }
+  // Another text pressed before the first press has opened anything: each word where it was typed.
+  for (const ms of what === 'a paragraph' ? [] : [400, null]) {
+    check('typed ahead: ' + what + ', then a paragraph pressed at once' + (ms === null ? ', nothing drawn' : ''), DESKTOP, async (page, boot) => {
+      const d = await heldHand(page);
+      await typeInOnce(page, 'Omega.', 'Q');
+      await d.end('Alpha.');
+      if (first) { await first(page); await quiet(page); }
+      await d.type('X');
+      if (ms === null) await d.down(); else await d.slow(ms);
+      await press(page);
+      await page.keyboard.type(heldCases.WORD);
+      await page.locator('.content .ed-wys-armed').filter({ hasText: 'Beta' }).last().click({ force: true });
+      await page.keyboard.press('End');
+      await page.keyboard.type('mnop');
+      await quiet(page);
+      await d.up();
+      if (ms === null) await d.click('OmegaQ.');
+      await saveAndRead(page, boot);
+      const got = await saveAndRead(page, boot);
+      assert.strictEqual(got.split(heldCases.WORD).length, 2, 'the first word once: ' + got);
+      assert.ok(got.includes('\nBeta.mnop\n') && (ms === null || (got.includes('\nAlpha.X\n') && wanted.test(got))), got);
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: heldCases.AHEAD_DOC });
+  }
+}
+
+// The same for a block deleted, copied, converted or moved: the first keys were typed into
+// the text the drawing takes away. Enter among them starts a write of its own.
+for (const [what, text, how, wanted] of heldCases.DONE) {
+  for (const ms of [0, 100, 500]) for (const enter of ms && /刪除|副本|Ctrl/.test(what) ? [false, true] : [false]) {
+    check('typed after: ' + what + ', renders of ' + ms + ' ms' + (enter ? ', with an Enter' : ''), DESKTOP, async (page, boot) => {
+      const d = await heldHand(page);
+      if (Array.isArray(how)) {
+        await d.slow(ms);
+        await gutterMenu(page, await blockByText(page, text), how);
+      } else {
+        await d.end(text);
+        if (!/^Delete/.test(what)) await d.type('X');
+        await d.slow(ms);
+        await how(page);
+      }
+      const word = heldCases.WORD;
+      if (enter) { await page.keyboard.type(word.slice(0, 3), { delay: 30 }); await page.keyboard.press('Enter'); await page.keyboard.type(word.slice(3), { delay: 30 }); }
+      else await page.keyboard.type(word, { delay: 30 });
+      await quiet(page);
+      await d.up();
+      const got = await saveAndRead(page, boot);
+      if (!enter) assert.strictEqual(got, wanted);
+      else assert.strictEqual(got.replace(/\n+(?:- )?(?=defgh)/, ''), wanted);
+      assert.strictEqual(await noticeText(page), null);
+    }, { md: heldCases.DONE_DOC });
+  }
+}
+
+// Anything at all typed and pressed behind an action, in the order it was done.
+for (const c of heldOrder.ORDER) {
+  for (const ms of [0, 10, 100, 500].concat(c.down ? [-1] : [])) {
+    check('held order: ' + c.steps.join(' ') + (ms === -1 ? ', nothing drawn' : ', renders of ' + ms + ' ms'), DESKTOP, async (page, boot) => {
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const d = await heldHand(page);
+      await heldOrder.play(page, d.quiet, async (n) => { if (n === -1) await d.down(); else { await d.up(); await d.slow(n); } }, c, ms);
+      assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), ms === -1 ? c.down : c.slow);
+      assert.strictEqual(await noticeText(page), null);
+      assert.deepStrictEqual(errors, []);
+    }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 30000 });
+  }
+}
+
+for (let seed = 1; seed <= 16; seed++) {
+  check('held order: random steps without a pause and one at a time, one file, seed ' + seed, DESKTOP, async (page, boot) => {
+    const plain = await page.context().newPage();
+    const other = await bootEditor(heldOrder.DOC);
+    try {
+      await heldOrder.guard(plain);
+      await plain.goto(other.url, { waitUntil: 'load' });
+      await plain.waitForSelector('.ed-toolbar'); await settle(plain);
+      const hand = async (p, file) => Object.assign(await heldHand(p), { disk: () => fs.readFileSync(file, 'utf8') });
+      await heldRandom.mix(await hand(page, boot.mdPath), await hand(plain, other.mdPath), seed);
+    } finally { await plain.close(); await other.srv.close(); }
+  }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 60000 });
+  check('held order: random steps, every word typed is in the file once, seed ' + seed, DESKTOP, async (page, boot) => {
+    const d = await heldHand(page);
+    await heldRandom.keep(Object.assign(d, { disk: () => fs.readFileSync(boot.mdPath, 'utf8'), fail: (on) => (on ? d.down() : d.up()) }), seed);
+  }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 60000 });
+}
+
 // A key, a menu item or a paste the server does not draw changes nothing: the caret stands
 // where it was, the next key is typed there and is in the file once the server is back.
 const BB = { items: '- one\n- bb cc\n- two\n- tre', code: '- one\n- bb cc\n\n  ```\n  x\n  ```\n- two', nested: '- one\n  - bb cc\n- two', heading: 'one\n\n## bb cc\n\ntwo', quote: 'one\n\n> bb cc\n\ntwo', para: 'one\n\nbb cc\n\ntwo' };
@@ -23915,6 +24086,16 @@ check('shortcut: # in front of a paragraph with a line break keeps the break in 
   await page.keyboard.type('# '); await quiet(page);
   assert.strictEqual(await commitAndRead(page, boot), '# D\n\n# aa **k**<br>bb\n\nOmega.\n');
 }, { md: '# D\n\naa **k**\\\nbb\n\nOmega.\n' });
+
+for (let seed = 1; seed <= 24; seed++) {
+  check('held writes: something pressed and a word typed at once, renders slow or failing, seed ' + seed, DESKTOP, async (page, boot) => {
+    let down = false; let ms = 0;
+    await page.route('**/api/render', async (r) => { const failing = down; if (!failing && ms) await wait(ms); return failing ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue(); }); // the delay is what is tested
+    await heldRandom.wander({ page, quiet, disk: () => fs.readFileSync(boot.mdPath, 'utf8'), fail: async (on) => { down = on; }, slow: async (n) => { ms = n; },
+      draft: () => page.evaluate(() => window.__md2docDrafts.textNow()),
+      paste: async (t) => { await clipboardEvent(page, 'paste', t); await quiet(page); } }, seed);
+  }, { md: heldRandom.WANDER_DOC, srv: { configDir: path.join(os.tmpdir(), 'md2doc-edclick-cfg-' + process.pid) } });
+}
 
 // Formatted words from a web page or another tab, pasted in the text: one paragraph goes in
 // at the caret; of several the first goes on from the text before it, the last goes on in
@@ -24080,4 +24261,33 @@ for (const how of ['Ctrl+Alt+2', '# typed in front']) {
     await renderIdle(page);
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\n## aa `' + (how === 'Ctrl+Alt+2' ? 'x y' : 'x   y') + '` bb `p\\ q`<br>cc\n\nOmega.\n'); // the page writes a line end in code as a space
   }, { md: '# D\n\naa `x  \ny` bb `p\\\nq`  \ncc\n\nOmega.\n' });
+}
+
+// A drag over text or blocks right after typing in another one: the press writes what was
+// typed, which moves every line below it. What is selected is what the pointer went over.
+const DRAG_MD = '# D\n\nAlpha.\n\n$$\nqq\n$$\n\nDelta.\n\nGamma.\n';
+for (const ms of [0, 400]) {
+  for (const to of ['Delta.', 'Gamma.']) {
+    check('drag right after typing above: “Delta.” to “' + to + '”, a render of ' + ms + ' ms', DESKTOP, async (page, boot) => {
+      await focusSurface(page, 'Alpha.', 6);
+      await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.type('ab');
+      await page.route('**/api/render', async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.continue(); });
+      const mid = (text) => page.evaluate((t) => {
+        const el = [...document.querySelectorAll('.content .ed-wys-armed')].find((b) => b.textContent.trim() === t); // the text: the block has its grip too
+        const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect();
+        return { left: b.left, right: b.right, y: b.top + b.height / 2 };
+      }, text);
+      const a = await mid('Delta.'), b = await mid(to);
+      await page.mouse.move(a.left + 1, a.y); await page.mouse.down();
+      for (let i = 1; i <= 5; i++) { await page.mouse.move(a.left + 1 + (b.right - a.left) * i / 5, a.y + (b.y - a.y) * i / 5); await page.waitForTimeout(15); }
+      await page.mouse.up(); await renderIdle(page); await quiet(page);
+      const picked = await page.evaluate(() => [...document.querySelectorAll('.ed-block.ed-selected')].map((el) => el.querySelector('.ed-wys-armed') ? el.querySelector('.ed-wys-armed').textContent.trim() : el.getAttribute('data-block-type')));
+      assert.deepStrictEqual(picked, to === 'Delta.' ? [] : ['Delta.', 'Gamma.']);
+      await page.keyboard.press('Delete'); await renderIdle(page);
+      const md = await saveAndRead(page, boot);
+      assert.ok(md.includes('$$\nqq\n$$') && md.includes('Alpha.\n\nab\n'), md);
+      if (to === 'Gamma.') assert.ok(!/Delta|Gamma/.test(md), md);
+      else assert.ok(md.includes('Gamma.'), md);
+    }, { md: DRAG_MD });
+  }
 }

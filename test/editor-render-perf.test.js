@@ -12,7 +12,7 @@
 //    /api/render answers a delta against the render the page holds
 //    (lib/editor/render-delta.js), the server skips the page it never sent
 //    (partsOnly), and a patch takes the split's right half away with the span
-//    it replaces (patchableDom() in client.js). Measured after, same machine:
+//    it replaces (patchableDom() in page/render-apply.js). Measured after, same machine:
 //    ~280 ms, ~2.6 KB per answer. Checked here: every commit after the first is
 //    answered as a delta of at most DELTA_BYTES, lands as a patch (a block far
 //    from the edit is the same node after it), and the median from the key to

@@ -10,10 +10,13 @@
 // conversion, the menus, a paste, ...) and a word typed right after it, some at once.
 // Every word typed has to be in the file at the end, once, behind the text the caret
 // stood behind, and so has all the text nothing was done to.
+//
+// wander(), mix(), keep(): see there.
 //   test/editor-click.test.js runs the seeds of the suite;
 //   node test/tools/held-random.js [first seed] [how many] [engine] runs others.
 const assert = require('assert');
 const { random } = require('./list-random.js');
+const order = require('./held-order.js');
 
 const DOC = '# Head\n\nAlpha _one_.\n\nBeta two.\n\n- aaa\n- bbb _it_\n  - kkk\n- ccc\n\n> Quote\n\n| h |\n|---|\n| cell |\n\nUnder\n=====\n\nEnd.\n\n*   star\n*   star2\n\n1) num\n3) num3\n\n>said __q__\n>lazy *z*\n\nh1|h2\n:-|--:\nc1|c2   \n\n```js\nlet x;\n```\n\n1. item\n\n   ~~~\n   inner\n   ~~~\n\n> said\n>\n> ```\n> told\n> ```\n';
 // [the block, by its text at the start; can it be emptied and left so; is it only ever
@@ -175,28 +178,181 @@ async function strike(drive, seed) {
   }
 }
 
-module.exports = { compare, strike, DOC, STRIKE_DOC };
+// ── wander() ───────────────────────────────────────────────────────────────
+// Something pressed and a word typed at once, whatever has to open first (a 文件資訊 field, a
+// caption, a formula, code) and whether the text just left can be written: each step's renders
+// take 0 to 500 ms, or fail. Now and then two paragraphs are pasted first, Enter is pressed, or the text is made a heading.
+// A word is in the file once, whole: in what was pressed, or, where nothing could be written and
+// that did not open, behind the word before it (and the formula that is in). The draft says the file before it is written.
+const WANDER_DOC = '---\ntitle: Tfm\nauth: Vgn\n---\n\n# Head\n\nAlpha.\n\nBeta.\n\n| hh |\n|---|\n| cel |\n\n```js\nlet x;\n```\n\n$$\nq\n$$\n\nIn $m$ line.\n\n```dot\ndigraph { a -> b }\n```\n\n- aaa\n- bbb\n\n> Quote\n\nNote[^1].\n\nOmega.\n\n[^1]: Foot\n';
+const text = (t) => (p) => p.locator('.content .ed-wys-armed, .content .ed-wys-cell').filter({ hasText: t }).last();
+const first = (sel) => (p) => p.locator(sel).first();
+// [what, where it is pressed, its line in the file; what may be done in it]
+const PLACES = [
+  ['title', first('.ed-fm-field[data-fm-key="title"]'), /^title: .*fm/], ['auth', first('.ed-fm-field[data-fm-key="auth"]'), /^auth: .*gn/],
+  ['table caption', first('.ed-block[data-block-type="table"] .ed-cap-slot'), /^表 1：/], ['figure caption', first('.ed-block[data-cap="fig"] .ed-cap-slot'), /^圖 1：/],
+  ['cell', text('el'), /^\| .*el.* \|$/], ['formula', first('.content .katex-display'), /^\S*q\S*$/], ['formula in a line', first('.content .ed-math'), /In \$.*m.*\$.*line\.$/],
+  ['code', (p) => p.locator('.content pre').filter({ hasText: 'et x;' }).first(), /et x;$/],
+  ['Alpha', text('lpha.'), /lpha\./, true], ['Beta', text('eta.'), /eta\./, true], ['item', text('aa'), /^- .*aa/, true], ['item 2', text('bb'), /^- .*bb/, true],
+  ['quote', text('uote'), /^> .*uote/], ['heading', text('ead'), /^# .*ead/], ['footnote', first('.fn-def-t'), /^\[\^1\]: .*oot/],
+];
+function wanders(seed) {
+  const r = random(seed);
+  const steps = [];
+  for (let i = 0, n = 3 + r.int(4); i < n; i++) {
+    const at = r.int(PLACES.length);
+    steps.push({ at, op: PLACES[at][3] ? r.pick(['type', 'type', 'paste', 'enter'].concat(/^[AB]/.test(PLACES[at][0]) ? ['level', 'level'] : [])) : 'type', wait: r.chance(0.3), ms: r.pick([0, 0, 60, 150, 300, 500]), down: r.chance(0.45), word: 'W' + seed + 'x' + i + 'w' });
+  }
+  return steps;
+}
+// `drive`: as play()'s, `slow(ms)`, `paste(text)`, `draft()`.
+async function wander(drive, seed) {
+  const { page, quiet } = drive;
+  const said = [];
+  const put = [];
+  let down = false;
+  let last = null;
+  for (const s of wanders(seed)) {
+    const [what, find, line] = PLACES[s.at];
+    down = down || s.down;                 // away until the end once it is away
+    await drive.fail(down, s.ms); await drive.slow(s.ms);
+    said.push(what + ' ' + s.op + (down ? ' down' : ' ' + s.ms) + (s.wait ? ' wait' : ''));
+    const el = find(page);
+    if (!(await el.count())) { said.push('(gone)'); continue; }
+    // At its very start: a word is never typed inside another. (A table's edges are buttons.)
+    await el.click(Object.assign({ force: true, timeout: 5000 }, what === 'cell' ? {} : { position: what === 'code' ? { x: 14, y: 22 } : { x: 1, y: 6 } }));
+    if (what === 'cell') await page.keyboard.press('Home');
+    if (s.wait || s.op !== 'type') await quiet(page);
+    const behind = what + s.op;
+    if (s.op === 'paste') { await drive.paste('P' + s.word + '\n\nQ' + s.word); }
+    if (s.op === 'level') await page.keyboard.press('Control+Alt+' + (1 + (s.at + put.length) % 3));
+    if (s.op === 'enter') { await page.keyboard.press('End'); await page.keyboard.press('Enter'); }
+    await page.keyboard.type(s.word, { delay: 15 });
+    await quiet(page);
+    put.push({ word: s.word, line: s.op === 'type' ? line : null, op: s.op, down, last, what: behind });
+    last = s.word;
+  }
+  await quiet(page);
+  const draft = drive.draft ? await drive.draft() : null;
+  await drive.fail(false); await drive.slow(0);
+  await page.locator('.content .ed-wys-armed').filter({ hasText: 'Omega.' }).last().click();
+  await quiet(page);
+  for (let i = 0; i < 2; i++) { await page.keyboard.press('Control+s'); await quiet(page); }
+  const file = drive.disk();
+  const at = 'seed ' + seed + ': ' + said.join(', ') + ' (' + await noticeOf(page) + ')\n' + file + '\n';
+  assert.strictEqual(await noticeOf(page), null, at);
+  for (const w of put) {
+    const lines = file.split('\n').filter((l) => l.split(/P(?=W)|Q(?=W)/).join('').includes(w.word));
+    const own = file.split('\n').filter((l) => l.replace(new RegExp('[PQ]' + w.word, 'g'), '').includes(w.word));
+    assert.strictEqual(own.length, 1, at + w.word + ' is in ' + own.length + ' lines, ' + lines.length + ' with what was pasted');
+    if (w.op === 'paste') assert.ok(file.includes('P' + w.word) && file.includes('Q' + w.word + w.word), at + 'the paste before ' + w.word);
+    const kept = w.down && w.last && new RegExp(w.last + '(\\$ )?' + w.word).test(own[0].replace(/[PQ]?W\d+x\dw/g, (x) => (x === w.last || x === w.word ? x : '')));
+    if (w.line) assert.ok(w.line.test(own[0]) || kept, at + w.word + ' is not in ' + w.what);
+  }
+  const bare = file.replace(/[PQ]?W\d+x\dw/g, '').replace(/^(表|圖) 1：$/gm, '').replace(/<br>/g, '').replace(/[^A-Za-z0-9]/g, '');
+  assert.strictEqual(bare, WANDER_DOC.replace(/[^A-Za-z0-9]/g, ''), at + 'the text that was there');
+  if (draft !== null) assert.strictEqual(draft, file, at + 'the draft was not the file');
+}
+
+// ── mix() ──────────────────────────────────────────────────────────────────
+// Everything a hand can do behind an action, in any order and without a pause (held-order.js has
+// the steps), renders of 0 to 500 ms; and the same by a hand that waits after every step. One file.
+const START = ['<Enter>', '<Tab>', '{paste two}', '{paste list}', '{bar quote}', '{bar list}', '{bar check}', '<Control+Alt+2>', '<Control+d>', '<Control+Shift+ArrowUp>', '<Control+Shift+ArrowDown>', '{field title}', '{cap table}', '{cap fig}', '{math}', '{code}'];
+const THEN = ['w', 'w', 'w', 'w', '<Enter>', '<Backspace>', '<Delete>', '<ArrowLeft>', '<ArrowRight>', '<ArrowUp>', '<ArrowDown>', '<Home>', '<End>', '<Tab>', '<Shift+Tab>', '<Shift+Enter>',
+  '<Control+b>', '<Control+Backspace>', '<Control+s>', '<Control+d>', '<Control+Shift+ArrowUp>', '<Control+Alt+3>',
+  '{paste two}', '{paste list}', '{paste marked}', '{paste word}', '{at Gamma.}', '{field auth}', '{cap table}', '{bar quote}', '{bar save}'];
+// In a field some of them are the browser's own, or leave it with the caret nowhere, where the
+// careful hand's next word is lost and the fast one's is not: nothing to compare.
+const BOX = /^\{(?:cap|math|code)/, FIELD = /^\{(?:cap|math|code|field)/;
+const NOT_IN_FIELD = ['<Shift+Enter>', '<Control+Shift+ArrowUp>', '{bar quote}', '{bar save}'], NOT_IN_BOX = NOT_IN_FIELD.concat('<Tab>', '<Shift+Tab>', '<Control+s>');
+function steps(r, start, then, n) {
+  const out = [start];
+  let place = start;
+  for (let i = 0; i < n; i++) {
+    const t = r.pick(then);
+    if ((BOX.test(place) ? NOT_IN_BOX : FIELD.test(place) ? NOT_IN_FIELD : []).includes(t)) continue;
+    if (t === '<Enter>' && (place === '{field auth}' || (place === '{field title}' && out.includes(t)))) continue; // past the last one
+    // Between the two fields only: before the first and past the last the caret is nowhere.
+    if (/Tab>$/.test(t) && place.startsWith('{field') && (t === (place === '{field auth}' ? '<Tab>' : '<Shift+Tab>') || out.slice(out.lastIndexOf(place)).some((x) => /^<(?:Enter|(?:Shift\+)?Tab)>$/.test(x)))) continue;
+    if (t === '<Enter>' && place.startsWith('{cap') && !out.slice(out.lastIndexOf(place)).some((x) => /^(?:w\d|\{paste)/.test(x))) continue; // of an empty caption
+    if (/^<Control\+(?:d|Alt|Shift)/.test(t) && place.startsWith('{cap') && out.lastIndexOf('<Enter>') > out.lastIndexOf(place)) continue; // the caption is a paragraph once it is drawn
+    if (t === '{paste two}' && out.includes('{bar quote}')) continue; // in a quote it is one the page cannot write, and nothing else opens
+    if (t === '{at Gamma.}' || FIELD.test(t)) place = t;
+    out.push(t === 'w' ? 'w' + i + 'v' : t);
+  }
+  return out;
+}
+function mixes(seed) {
+  const r = random(seed);
+  const list = steps(r, r.pick(START), THEN, 3 + r.int(6));
+  // Taken back at once: only right behind the action, and one letter: a word drawn between two of its letters is two steps.
+  if (!FIELD.test(list[0]) && r.chance(0.15)) {
+    const back = r.pick(['<Control+z>', '<Escape>']);
+    // Escape takes back what is held; a hand that waits has its letter undone and the block left as it is then.
+    if (back === '<Escape>') list.splice(1, list.length, ...list.slice(1).filter((t) => /^w\d/.test(t)));
+    if (back !== '<Escape>' || list[0] !== '<Enter>') list.splice(1, 0, 'g', back);
+  }
+  return { at: r.pick(['Beta.', 'Beta.', 'bbb', 'aaa']), steps: list, ms: r.pick([0, 10, 100, 300, 500]) };
+}
+async function mix(fast, careful, seed) {
+  const c = mixes(seed);
+  // What is pressed can be gone by then (a table a key deleted): the same for both hands.
+  const gone = (e) => { if (!/^nothing to press/.test(e.message)) throw e; return e.message; };
+  const go = async (drive, wait) => { const none = await order.play(drive.page, drive.quiet, drive.slow, c, wait ? 0 : c.ms, wait).then(() => '', gone); if (none) return { file: none, notice: none }; return { file: drive.disk(), notice: await noticeOf(drive.page) }; };
+  const [a, b] = await Promise.all([go(fast, false), go(careful, true)]);
+  if (a.file !== b.file) assert.fail('seed ' + seed + ': ' + c.at + ' ' + c.steps.join(' ') + ', ' + c.ms + ' ms (' + a.notice + ' / ' + b.notice + ')\n' + changed(a.file) + '\n' + changed(b.file));
+}
+// The lines that are not as they were.
+const changed = (file) => { const was = order.DOC.split('\n'); return JSON.stringify(file.split('\n').filter((l) => l && !was.includes(l))) + ' gone: ' + JSON.stringify(was.filter((l) => !file.split('\n').includes(l))); };
+
+// ── keep() ─────────────────────────────────────────────────────────────────
+// The same without a key that deletes or takes back, and with renders that fail until the end as
+// well: every word that was typed is in the file, whole, once.
+const KEEP = ['w', 'w', 'w', 'w', '<Enter>', '<Home>', '<End>', '<Shift+Tab>', '<Shift+Enter>', '<Control+b>', '<Control+s>',
+  '<Control+Shift+ArrowUp>', '<Control+Shift+ArrowDown>', '<Control+Alt+3>', '{paste marked}', '{at Gamma.}', '{field auth}', '{cap table}', '{cap fig}', '{bar quote}', '{bar save}'];
+async function keep(hand, seed) {
+  const r = random(seed);
+  const start = r.pick(START.filter((s) => s !== '<Control+d>'));
+  const c = { at: r.pick(['Beta.', 'bbb']), steps: steps(r, start, KEEP, 4 + r.int(6)), ms: r.pick([-1, -1, 0, 10, 100, 500]) };
+  let gone = false;
+  await order.play(hand.page, hand.quiet, async (ms) => { await hand.fail(ms === -1); await hand.slow(Math.max(0, ms)); }, c, c.ms).catch((e) => { gone = /^nothing to press/.test(e.message); if (!gone) throw e; });
+  if (gone) return; // the picture went with an action
+  const file = hand.disk();
+  const not = c.steps.filter((s) => /^w\d+v$/.test(s) && file.replace(/\*\*/g, '').split(s).length !== 2);
+  if (not.length) assert.fail('seed ' + seed + ': ' + c.at + ' ' + c.steps.join(' ') + ', ' + c.ms + ' ms: ' + not.join(' ') + ' (' + await noticeOf(hand.page) + ')\n' + changed(file));
+}
+
+module.exports = { compare, strike, wander, mix, keep, DOC, STRIKE_DOC, WANDER_DOC };
 
 if (require.main === module) {
   const { open, closeAll } = require('./journeys/lib.js');
   const [first, count, engine] = [Number(process.argv[2]) || 1, Number(process.argv[3]) || 40, process.argv[4] || 'chromium'];
   const openPage = async (md) => {
-    const d = await open(md, { engine });
+    const d = await open(md, { engine, drafts: true });
+    if (md === order.DOC) { await order.guard(d.page); await d.reopen(); }
     let bad = false;
     let late = 0;
-    await d.page.route('**/api/render', async (r) => (bad ? (late && await new Promise((q) => setTimeout(q, late)), r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' })) : r.continue()));
-    return { page: d.page, quiet: () => d.quiet(), fail: async (on, ms) => { bad = on; late = ms || 0; }, disk: d.disk, close: d.close,
+    let slow = 0;
+    await d.page.route('**/api/render', async (r) => {
+      const failing = bad;
+      if (failing ? late : slow) await new Promise((q) => setTimeout(q, failing ? late : slow));
+      return failing ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue();
+    });
+    return { page: d.page, quiet: () => d.quiet(), fail: async (on, ms) => { bad = on; late = ms || 0; }, disk: d.disk, close: d.close, slow: async (ms) => { slow = ms; },
+      draft: () => d.page.evaluate(() => (window.__md2docDrafts ? window.__md2docDrafts.textNow() : null)),
       menu: (t, l) => d.menu(t, ...[].concat(l)), plus: (t) => d.plus(t), paste: (t, h) => d.paste(t, h || undefined) };
   };
+  // A page that hangs is a failure too.
+  const within = (run, what) => { let t; return Promise.race([run, new Promise((_, no) => { t = setTimeout(() => no(new Error(what + ' did not end in a minute')), 60000); })]).finally(() => clearTimeout(t)); };
   (async () => {
     let next = first;
     let red = 0;
     await Promise.all([1, 2, 3].map(async () => {
       while (next < first + count) {
         const seed = next++;
-        const both = process.env.ONLY !== 'strike';
-        const hands = [await openPage(STRIKE_DOC)].concat(both ? [await openPage(DOC), await openPage(DOC)] : []);
-        try { await strike(hands[0], seed); if (both) await compare(hands[1], hands[2], seed); } catch (e) { red++; console.log('FAIL ' + String(e.message).slice(0, 900)); } finally { for (const h of hands) await h.close(); }
+        const only = process.env.ONLY; // strike, wander, compare, mix or keep; all of them without it
+        const hands = await Promise.all([STRIKE_DOC, WANDER_DOC, DOC, DOC, order.DOC, order.DOC, order.DOC].map((md, i) => (!only || ['strike', 'wander', 'compare', 'compare', 'mix', 'mix', 'keep'][i] === only ? openPage(md) : null)));
+        try { if (hands[0]) await strike(hands[0], seed); if (hands[1]) await wander(hands[1], seed); if (hands[2]) await compare(hands[2], hands[3], seed); if (hands[4]) await within(mix(hands[4], hands[5], seed), 'seed ' + seed); if (hands[6]) await within(keep(hands[6], seed), 'seed ' + seed); } catch (e) { red++; console.log('FAIL ' + String(e.message).slice(0, 900)); } finally { for (const h of hands) if (h) await h.close(); }
       }
     }));
     console.log('held-random: ' + red + ' of ' + count + ' seeds failed');
