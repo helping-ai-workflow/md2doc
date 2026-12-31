@@ -362,6 +362,17 @@ check('what an id leads to', () => {
   assert.deepStrictEqual([t('s'), t('f'), t('no')], [['sec', '第 1 節', '控制', 0, 0], ['fig', '圖 1', '甲', 2, 4], null]);
 });
 
+check('a caption with its number in bold has a title without the marks', () => {
+  for (const cap of ['**圖 1：** 狀態圖', '**圖 1：狀態**圖', '圖 1：**狀態**圖', '__圖 1：__ 狀態圖']) {
+    assert.deepStrictEqual(N.targets(['![](a.png)', '', cap]).map((t) => [t.label, t.title]), [['圖 1', '狀態圖']], cap);
+  }
+});
+check('the id a new link is written with is no other anchor\'s, promise\'s or heading\'s', () => {
+  const doc = ['<a id="fig-a"></a>', '', '# Fig B', '', '![](a.png)', '', '圖 1：A', '', '![](b.png)', '', '圖 2：B', '', '![](c.png)', '', '<a id="own"></a>圖 3：C'];
+  const ids = N.targets(doc).filter((t) => t.kind === 'fig').map((t) => N.idFor(doc, t));
+  assert.deepStrictEqual(ids, ['fig-a-2', 'fig-b-2', 'own']);
+  assert.strictEqual(N.idFor(doc, N.targets(doc).filter((t) => t.kind === 'fig')[0], ['fig-a-2']), 'fig-a-3');
+});
 check('the rules it shares with the renderer are the renderer\'s', () => {
   const lib = fs.readFileSync(path.join(__dirname, '..', 'lib', 'md2doc.js'), 'utf8');
   const cjk = /const CJK_MATH_NEIGHBOUR = \/(\[.*?\])\//.exec(lib)[1];

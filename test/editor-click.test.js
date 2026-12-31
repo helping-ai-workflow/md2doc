@@ -24474,3 +24474,66 @@ check('numbers: a caption and a heading that are referred to are edited in place
     assert.strictEqual(await saveAndRead(page, boot), md.replace('<a id="fig-sys"></a>圖 1：系統方塊圖\n', '\n').replace('\n\n\n\n中', '\n\n\n中'), 'a caption emptied is an empty line, its anchor gone with it');
   assert.strictEqual((await numbersOn(page)).dead, '圖 1 圖 1');
 }, { md: NUM_MD });
+// v3.51.0: the list of "@" (lib/editor/page/ref-menu.js).
+const refMenu = (page) => page.evaluate(() => { const m = document.querySelector('.ed-ref-menu'); return m && [...m.querySelectorAll('.ed-slash-group, .ed-slash-item, .ed-slash-empty')].map((e) => (e.hasAttribute('data-ed-slash-cursor') ? '>' : '') + e.innerText.replace(/\s+/g, ' ')).join('|'); });
+const REF_MD = NUM_MD.replace('<a id="fig-fsm"></a>', '').replace('[如圖 2 所示](#fig-fsm)', '如後').replace('[圖 2](#fig-fsm)', '後圖');
+check('references: @ lists figures, tables and sections, filters, and Enter writes the link with its anchor in one step', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('見@');
+  assert.strictEqual(await refMenu(page), '圖|>圖 1 系統方塊|圖 2 狀態圖|表|表 1 訊號|章節|規格|第 1 節 概觀|第 2 節 控制|第 3 節 結尾');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+  assert.match(await refMenu(page), />表 1 訊號/);
+  await page.keyboard.type('圖2');
+  assert.strictEqual(await refMenu(page), '圖|>圖 2 狀態圖');
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await refMenu(page), null);
+  await page.keyboard.type('。');
+  const md = await saveAndRead(page, boot);
+  assert.strictEqual(md, REF_MD.replace('中間一段。', '中間一段。見[圖 2](#fig-狀態圖)。').replace('**圖 2：**', '<a id="fig-狀態圖"></a>**圖 2：**'));
+  await tb(page, 'undo');
+  assert.strictEqual(await saveAndRead(page, boot), REF_MD, 'the anchor goes with the link');
+}, { md: REF_MD });
+check('references: Esc keeps what was typed and stays closed; an address, @( and code open nothing', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('@狀'); await page.keyboard.press('Escape');
+  assert.strictEqual(await refMenu(page), null);
+  await page.keyboard.type('態');
+  assert.strictEqual(await refMenu(page), null, 'closed for this @');
+  for (const typed of [' a@', 'b.c @(', 'posedge clk) `x @', '` $a @', '$ ']) { await page.keyboard.type(typed); assert.strictEqual(await refMenu(page), null, typed); }
+  await page.keyboard.type('價 $5 @'); assert.ok(await refMenu(page), 'a price is no formula');
+  await page.keyboard.press('Backspace'); assert.strictEqual(await refMenu(page), null);
+  await page.keyboard.type('@沒有'); assert.strictEqual(await refMenu(page), null, 'nothing matches');
+  assert.match(await saveAndRead(page, boot), /^中間一段。@狀態 a@b\.c @\(posedge clk\) `x @`/m);
+  await focusSurface(page, '1. 概觀', 0); await page.keyboard.press('End'); await page.keyboard.type(' @');
+  assert.strictEqual(await refMenu(page), null, 'not in a heading');
+}, { md: REF_MD });
+check('references: 交叉引用 of the "/" menu opens the list, a click picks, in a paragraph, an item and a cell', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type(' /交叉');
+  assert.strictEqual((await slashMenu(page)).cursor, '交叉引用');
+  await page.keyboard.press('Enter');
+  assert.match(await refMenu(page), /^圖\|>圖 1/);
+  await page.locator('.ed-ref-item', { hasText: '第 2 節' }).click(); await page.keyboard.type('。');
+  await focusSurface(page, '項目', 2); await page.keyboard.type('@訊'); await page.keyboard.press('Tab');
+  await page.locator('td', { hasText: '甲' }).click(); await page.keyboard.press('End'); await page.keyboard.type('@系'); await page.keyboard.press('Enter'); await page.keyboard.type('乙');
+  assert.strictEqual(await saveAndRead(page, boot), REF_MD.replace('中間一段。', '中間一段。 [第 2 節](#sec-ctl)。') + '\n- 項目[表 1](#tab-sig)\n\n| x |\n|---|\n| 甲[圖 1](#fig-sys)乙 |\n');
+}, { md: REF_MD + '\n- 項目\n\n| x |\n|---|\n| 甲 |\n' });
+check('references: 交叉引用 with nothing to refer to says so', DESKTOP, async (page) => {
+  await focusSurface(page, '字', 1); await page.keyboard.type(' /交叉'); await page.keyboard.press('Enter');
+  assert.strictEqual(await refMenu(page), '沒有可以引用的圖、表或章節');
+  await page.keyboard.press('Escape'); assert.strictEqual(await refMenu(page), null);
+}, { md: '字\n' });
+check('references: Chinese composition neither closes the list nor picks from it', DESKTOP, async (page, boot, b) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('@');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄓ', selectionStart: 1, selectionEnd: 1 }); await wait(60);
+  assert.match(await refMenu(page), /^圖\|>圖 1/);
+  await cdp.send('Input.insertText', { text: '狀' });
+  await page.waitForFunction(() => document.querySelectorAll('.ed-ref-item').length === 1, null, { timeout: 3000 });
+  await page.keyboard.press('Enter');
+  assert.match(await saveAndRead(page, boot), /中間一段。\[圖 2\]\(#fig-狀態圖\)/);
+}, { md: REF_MD, engines: ['chromium'] });
+check('references: at 390 the list stays on the screen and a tap picks', PHONE, async (page, boot) => {
+  await focusSurfaceStarting(page, '最後再看', 0); await page.keyboard.press('End'); await page.keyboard.type('見@');
+  const r = await page.evaluate(() => { const b = document.querySelector('.ed-ref-menu').getBoundingClientRect(); return [b.left >= 0, b.right <= innerWidth, b.top >= 0, b.bottom <= innerHeight]; });
+  assert.deepStrictEqual(r, [true, true, true, true]);
+  await page.locator('.ed-ref-item', { hasText: '訊號' }).click();
+  assert.match(await saveAndRead(page, boot), /見\[表 1\]\(#tab-sig\)\n$/);
+}, { md: REF_MD });
