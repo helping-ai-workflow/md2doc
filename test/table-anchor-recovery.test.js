@@ -230,18 +230,19 @@ async function main() {
         'A: 磁碟內容不符: ' + JSON.stringify(r.disk));
       console.log('  A 行數位移（block 數不變）→ 拉列落在自己身上 — OK');
     }
-    // B) 提交同時改了行數與 block 數 → 兩個 handle 都認不回來（startLine 落在
-    //    鄰居身上，identity 擋下），手勢被丟掉並出 banner，兩張表都不准動。
+    // B) 提交同時改了行數與 block 數 → 編號與 startLine 都落在鄰居身上。
+    //    內容只有一張表符合，所以手勢在使用者拖的那張上完成，鄰居不動。
     {
       const r = await runScenario(browser,
         ['P1 l1', 'P1 l2', 'P1 l3', 'P1 l4', 'P1 l5', 'P1 l6', 'P1 l7', 'P1 l8', '']
           .concat(TWIN).concat(['']).concat(OTHER).concat(['']),
         'a\n\nb', 0);
-      assert.deepStrictEqual(r.after, r.before,
-        'B: 手勢認錯表格改寫了內容: ' + JSON.stringify(r.after));
-      assert.ok(r.banner && r.banner.indexOf('請重試') !== -1,
-        'B: 被丟掉的手勢必須出 retry banner, got: ' + JSON.stringify(r.banner));
-      console.log('  B 兩個 handle 都認不回來 → 丟手勢 + banner，兩張表不動 — OK');
+      assert.deepStrictEqual(r.after, [['A|B', '3|4', '1|2'], ['A|B', '5|6', '7|8']],
+        'B: 手勢沒有落在被拖的那張表上: ' + JSON.stringify(r.after));
+      assert.strictEqual(r.banner, null, 'B: 完成的手勢不該出 banner');
+      assert.ok(r.disk.includes('| 3 | 4 |\n| 1 | 2 |') && r.disk.includes('| 5 | 6 |\n| 7 | 8 |'),
+        'B: 磁碟內容不符: ' + JSON.stringify(r.disk));
+      console.log('  B 行數與 block 數都變 → 內容唯一，拉列落在自己身上，鄰居不動 — OK');
     }
     // C) 兩張【逐字相同】的表格：identity 再強也分不出雙胞胎，所以 handle
     //    不准替使用者猜——文件裡有兩張候選時一律拒絕。
