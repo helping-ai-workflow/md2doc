@@ -114,6 +114,11 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
   It was a second list of letters, Enter and Backspace for a while: arrows, Tab, Ctrl+Z and pastes went the other way round it, and an Enter replayed was kept again,
   for ever. `active` is false while only a press is at work (it opens bursts itself); `holds` is what an input listener asks.
 - **What a press opened keeps the focus.** `work()` in `press-keep.js` gives the caret back for the words behind an action, never where a press comes next.
+- **The latest press is read from `held`** (`latest()` in `press-keep.js`), never kept beside it: a second note of "what was pressed last" fell behind the list
+  (the same code block pressed again, a field gone back to, a text pressed after a replayed Enter), and words went elsewhere or nowhere.
+- **A selection made while words wait** (two or three presses, the button held down, Shift in the text pressed before) is in that press's own entry.
+- **An editor being left is not open** (`switching`): its text is on the screen till the render replaces it, and a press on it opens the block again. A place in code that was pressed
+  moves with what is written before it (`codePressAt()`'s `tag`).
 - **What opens on a block goes through `openOn(blockEl, run)`**: the block is found again when its turn comes, and refused with the notice when it is gone, never taken for another one.
 - **Words typed for a block that a failed write never made** (分隔線, 表格 out of an open box) go with the notice, not into the box (`dropRunBehindFirst`).
 - **`forField`: what is typed now is for a field a press opens**, so an Escape is that field's own (code and a formula keep their text) and a block's shortcut is not the block's.

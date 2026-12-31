@@ -23974,10 +23974,13 @@ for (const [what, text, how, wanted] of heldCases.DONE) {
 for (const c of heldOrder.ORDER) {
   for (const ms of [0, 10, 100, 500].concat(c.down ? [-1] : [])) {
     check('held order: ' + c.steps.join(' ') + (ms === -1 ? ', nothing drawn' : ', renders of ' + ms + ' ms'), DESKTOP, async (page, boot) => {
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
       const d = await heldHand(page);
       await heldOrder.play(page, d.quiet, async (n) => { if (n === -1) await d.down(); else { await d.up(); await d.slow(n); } }, c, ms);
       assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), ms === -1 ? c.down : c.slow);
       assert.strictEqual(await noticeText(page), null);
+      assert.deepStrictEqual(errors, []);
     }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 30000 });
   }
 }
