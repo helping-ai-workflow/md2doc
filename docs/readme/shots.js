@@ -141,6 +141,22 @@ async function setDark(page) {
     if (i === 0) await shot(page, 'md-source.jpg', { x: 0, y: 0, width: 1280, height: 400 }, 62);
   }
 
+  // v3.51.0: the list of "@", on a document of its own (the demo has no numbered figures).
+  const refMd = path.join(tmp, 'refs.md');
+  fs.writeFileSync(refMd, ['# UART 傳送器', '', '## 1. 概述', '', '資料通路見[圖 1](#fig-path)，位元順序如後。', '',
+    '```mermaid', 'graph LR', '  HOST[Host] --> BUF[輸入暫存] --> SH[移位暫存器]', '```', '', '<a id="fig-path"></a>圖 1：資料通路', '',
+    '## 2. 控制', '', '```mermaid', 'graph LR', '  IDLE --> START --> DATA --> STOP', '```', '', '圖 2：傳送狀態圖', '',
+    '表 1：介面訊號', '', '| 訊號 | 方向 |', '|---|---|', '| tx_valid | in |', ''].join('\n'));
+  const refSrv = await createEditorServer({ files: [refMd], clientJs });
+  const refPage = await open({ viewport: { width: 1280, height: 640 }, deviceScaleFactor: 1.25 }, refSrv.urlFor(refMd));
+  await refPage.locator('main p', { hasText: '資料通路見' }).click();
+  await refPage.keyboard.press('End');
+  await refPage.keyboard.type('狀態轉換見 @');
+  await wait(500);
+  await shot(refPage, 'references.jpg', { x: 320, y: 44, width: 960, height: 580 }, 70);
+  await refPage.context().close();
+  await refSrv.close();
+
   // Waveform editor.
   await page.keyboard.press('Escape');
   const d = page.locator('.wavedrom-diagram').first();

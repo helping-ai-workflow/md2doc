@@ -20,5 +20,9 @@ where it is not installed.
 - **`skills/writing-md2doc-markdown/`** with `.claude-plugin/` is the Claude Code plugin. It names the two
   commands and holds no syntax rule. No `version` in `plugin.json` on purpose: nothing to bump at a release.
 
+- **Numbers and references** (v3.51.0): `number-order` (a caption or heading out of order) and `reference-number` (a link that says
+  another number than its target) are warnings from `faults(` in `lib/numbering.js`; `link-dead` is a reference whose target is gone,
+  said by a conversion too. See `numbering.md`.
+
 Measured on the 630 `.md` files of paperwork and chipwork (v3.50.0, before `[[…]]` was left out): 12 s in one
 process; the table-cell errors looked at were real (`axis_(s|m)` unescaped in a cell).

@@ -24530,6 +24530,11 @@ check('references: Chinese composition neither closes the list nor picks from it
   await page.keyboard.press('Enter');
   assert.match(await saveAndRead(page, boot), /中間一段。\[圖 2\]\(#fig-狀態圖\)/);
 }, { md: REF_MD, engines: ['chromium'] });
+check('references: in a low window the list is short and leaves the line in sight', { width: 1000, height: 420 }, async (page) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('見@');
+  const r = await page.evaluate(() => { const g = getSelection().getRangeAt(0).cloneRange(); g.setStart(g.startContainer, g.startOffset - 1); const l = g.getBoundingClientRect(); const b = document.querySelector('.ed-ref-menu').getBoundingClientRect(); return [b.top >= l.bottom || b.bottom <= l.top, b.top >= 44, b.bottom <= innerHeight, b.height > 90]; });
+  assert.deepStrictEqual(r, [true, true, true, true]);
+}, { md: REF_MD });
 check('references: at 390 the list stays on the screen and a tap picks', PHONE, async (page, boot) => {
   await focusSurfaceStarting(page, '最後再看', 0); await page.keyboard.press('End'); await page.keyboard.type('見@');
   const r = await page.evaluate(() => { const b = document.querySelector('.ed-ref-menu').getBoundingClientRect(); return [b.left >= 0, b.right <= innerWidth, b.top >= 0, b.bottom <= innerHeight]; });

@@ -1,0 +1,41 @@
+# Numbers and cross references (v3.51.0)
+
+Owner-approved preview, 2027-01-01 (https://claude.ai/artifact/3i1MQKcxcMu6Sp9f3hQzHh, all three questions A). A reference
+is a plain Markdown link, its target an anchor nobody sees: `[圖 2](#fig-fsm)`, `<a id="fig-fsm"></a>圖 2：狀態圖`,
+`## <a id="sec-ctl"></a>2. 控制`.
+
+## Where it is
+
+| Part | File |
+|---|---|
+| The rules, pure (lines in, one-line edits out) | `lib/numbering.js`: `settle(` after a write, `updateAll(` for 更新編號, `look(` / `faults(` to tell, `targets(` for the list of `@` |
+| In the same undo step | `lib/editor/doc-state.js` (`numberAlong(`), an op's `also` in `lineops.js` (line edits outside its own range; they never change the line count) |
+| On the page | `lib/editor/page/numbers.js`; the list `ref-menu.js`, which is a `slashMenu` with its own `refresh` / `keydown` |
+| Blocks kept across the render | `patchmap.js`'s `touch`, `numberPatch(`: a block whose numbers alone moved is changed in place |
+| Reader and PDF | `lib/md2doc.js`: the id goes to the figure itself, so a click lands on the figure; `[WARN]` for a dead link |
+| `--check` | `lib/check.js`: `number-order`, `reference-number` (warnings), `link-dead` |
+
+Tests: `test/numbering.test.js`, `also` rows in `lineops` / `doc-state` / `patchmap`, `numbers:` and `references:` in
+`test/editor-click.test.js`, references in `test/reader-click.test.js`.
+
+## Rules
+
+- **Opening a file changes nothing.** What was wrong before a step stays: that kind is frozen in `settle(`, and the page only
+  reminds (「N 處編號需要更新」, 更新編號). Typing another number or title into a caption, find and replace, and the Markdown pane
+  (`commit(plan, asIs)`) only remind too: they are the author's words.
+- **The style is the document's**: word, separators, colon, bold, 「圖 1」 through or 「圖 3-1」 per chapter. A heading gets a
+  number only when it is new and every other heading of its level has one. `### Figure 3-1: title` is a heading, left alone.
+- **Never touched**: plain 「見圖 2」, code, formulas, html blocks, quotes. A link in a quote is not followed
+  (`if (r.quoted) continue;` in `followRefs(`), so `@` does not open there either: change the two together.
+- **An anchor is written with the text of its first reference** (`idFor(` promises it, `settle(` writes it), and is not taken
+  away with the last one. A copy loses its anchor; the one that was there keeps it.
+- **An anchor in front of a text is not text**: `liftLeadAnchor(` (`lib/md2doc.js`) takes it off the edit page's paragraph or
+  heading and puts it in `data-md2doc-anchor`; `serializeInline(` writes it back. Without that, every caption referred to could
+  only be edited as source. Emptying the text drops it.
+- **No class or title on the text's own elements** for the flash and the red: the serializer would read an edit. They are
+  `CSS.highlights` (`md2doc-number`, `md2doc-ref-dead`); the words over a reference are the block's title.
+- **`@`** opens after anything but a letter, digit, `_`, `.` or `@`, never in a heading, code, a link, an open `` ` `` or `$`.
+  Esc closes it for that `@`. While an input method composes, the list stands still.
+
+Measured (2026-12-31, cloud container): 300 figures, the first deleted: 894 numbers in 0.31-0.41 s with the render, 909 of 911
+blocks kept; `settle(` alone about 20 ms for 600 numbers; `@` in that document 53 ms, then 7-17 ms a character.
