@@ -342,6 +342,26 @@ check('any step on a right document ends in a right one, keeps its lines, and co
   }
 });
 
+check('a caption given to a figure or taken from it counts as a figure put in or taken out', () => {
+  // This document does not count its picture without a caption.
+  const a = ['![](a.png)', '', '圖 1：甲', '', '![](b.png)', '', '![](c.png)', '', '圖 2：丙'];
+  const b = a.slice(0, 6).concat(['圖 2：乙', ''], a.slice(6));
+  assert.deepStrictEqual(settle(a, b).lines.filter((l) => /圖/.test(l)), ['圖 1：甲', '圖 2：乙', '圖 3：丙']);
+  assert.deepStrictEqual(settle(b.slice(0, 9).concat(['圖 3：丙']), a.slice(0, 7).concat(['圖 3：丙'])).stale, 0);
+});
+
+check('a figure left in front of the first chapter belongs to none', () => {
+  const a = '## 1. 甲\n\n![](a.png)\n\n圖 1-1：甲圖\n\n## 2. 乙\n\n![](b.png)\n\n圖 2-1：乙圖'.split('\n');
+  const r = settle(a, a.slice(2));
+  assert.deepStrictEqual([r.lines.filter((l) => /圖 |##/.test(l)), r.stale], [['圖 1-1：甲圖', '## 1. 乙', '圖 1-1：乙圖'], 0]);
+});
+
+check('what an id leads to', () => {
+  const l = '## <a id="s"></a>1. 控制\n\n![](a.png)\n\n<a id="f"></a>圖 1：甲'.split('\n');
+  const t = (id) => { const x = N.targetOf(l, id); return x && [x.kind, x.label, x.title, x.line, x.capLine]; };
+  assert.deepStrictEqual([t('s'), t('f'), t('no')], [['sec', '第 1 節', '控制', 0, 0], ['fig', '圖 1', '甲', 2, 4], null]);
+});
+
 check('the rules it shares with the renderer are the renderer\'s', () => {
   const lib = fs.readFileSync(path.join(__dirname, '..', 'lib', 'md2doc.js'), 'utf8');
   const cjk = /const CJK_MATH_NEIGHBOUR = \/(\[.*?\])\//.exec(lib)[1];

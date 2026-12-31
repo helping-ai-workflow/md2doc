@@ -24321,3 +24321,156 @@ for (const ms of [0, 400]) {
     }, { md: DRAG_MD });
   }
 }
+
+// ── v3.51.0: the numbers of figures, tables and sections follow every write ──
+const NUM_MD = '# 規格\n\n## 1. 概觀\n\n系統如[圖 1](#fig-sys)，狀態見[如圖 2 所示](#fig-fsm)，訊號見[表 1](#tab-sig)，也看[第 2 節](#sec-ctl)。\n\n' +
+  '```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="fig-sys"></a>圖 1：系統方塊\n\n中間一段。\n\n## <a id="sec-ctl"></a>2. 控制\n\n' +
+  '```mermaid\ngraph LR\n  C --> D\n```\n\n<a id="fig-fsm"></a>**圖 2：** 狀態圖\n\n<a id="tab-sig"></a>表 1：訊號\n\n| 名稱 | 寬度 |\n|---|---|\n| clk | 1 |\n\n## 3. 結尾\n\n最後再看[圖 2](#fig-fsm)與[圖 1](#fig-sys)。\n';
+// What the reader of the page sees of them, in order, and what is coloured.
+const numbersOn = (page) => page.evaluate(() => ({
+  text: [...document.querySelectorAll('.content .ed-block')].flatMap((b) => {
+    const e = b.querySelector('.ed-wys-armed');
+    if (!e) return b.getAttribute('data-block-type') === 'code' ? ['▣'] : [];
+    const refs = [...e.querySelectorAll('a[href^="#"]')].map((a) => a.textContent);
+    return refs.length ? refs : /^(圖|表|\d)/.test(e.textContent) ? [e.textContent.split(/[：.]/)[0]] : [];
+  }).join(' '),
+  flash: [...(CSS.highlights.get('md2doc-number') || [])].map((r) => r.toString()).join(' '),
+  dead: [...(CSS.highlights.get('md2doc-ref-dead') || [])].map((r) => r.toString()).join(' '),
+}));
+const NUM_SEEN = '1 圖 1 如圖 2 所示 表 1 第 2 節 ▣ 圖 1 2 ▣ 圖 2 表 1 3 圖 2 圖 1';
+const pressBanner = async (page, label) => { await page.click('.ed-conflict button:text-is("' + label + '")'); await renderIdle(page); await quiet(page); };
+const diagramSel = (page, k) => page.evaluate((n) => '.ed-block[data-block-id="' + [...document.querySelectorAll('.ed-block[data-block-type="code"]')][n].getAttribute('data-block-id') + '"]', k);
+const pickFigure = async (page, k) => { // a diagram with its caption
+  const at = Number(/\d+/.exec(await diagramSel(page, k))[0]);
+  for (const id of [at, at + 1]) {
+    const r = await page.evaluate((i) => { const e = document.querySelector('.ed-block[data-block-id="' + i + '"]'); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + 30, y: b.top + b.height / 2 }; }, id);
+    await page.keyboard.down('Shift'); await page.mouse.click(r.x, r.y); await page.keyboard.up('Shift'); await quiet(page);
+  }
+  assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length), 2, 'guard: the figure and its caption');
+};
+for (const [what, act, seen, notice, flash, dead] of [
+  ['a figure deleted', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Delete'); },
+    '1 圖 1 如圖 1 所示 表 1 第 2 節 2 ▣ 圖 1 表 1 3 圖 1 圖 1', '已更新 3 處編號，有 2 處引用找不到目標', '1 1 1', '圖 1 圖 1'],
+  ['a figure moved by keys', async (page) => { await pickFigure(page, 1); for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+Shift+ArrowUp'); await renderIdle(page); await quiet(page); } },
+    '1 圖 2 如圖 1 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 表 1 3 圖 1 圖 2', '已更新 5 處編號', '2 1 1 2 1 2', '', 1],
+  ['a figure duplicated', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Control+d'); },
+    '1 圖 1 如圖 3 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 ▣ 圖 3 表 1 3 圖 3 圖 1', '已更新 3 處編號', '3 2 3 3', ''],
+  ['a section deleted', async (page) => gutterMenu(page, await blockByText(page, '2. 控制'), '刪除'),
+    '1 圖 1 如圖 2 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 表 1 2 圖 2 圖 1', '已更新 1 處編號，有 1 處引用找不到目標', '2', '第 2 節'],
+  ['a figure copied and pasted above', async (page) => {
+    await pickFigure(page, 1);
+    const c = await clipboardEvent(page, 'copy');
+    await focusSurfaceStarting(page, '系統如', 0); await page.keyboard.press('End');
+    await clipboardEvent(page, 'paste', c.plain, c.html);
+  }, '1 圖 2 如圖 3 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 ▣ 圖 3 表 1 3 圖 3 圖 2', '已更新 6 處編號', '2 3 1 2 3 3 2', ''],
+]) {
+  check('numbers: ' + what + ', and one Ctrl+Z', DESKTOP, async (page, boot) => {
+    assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
+    assert.strictEqual(await noticeText(page), null, 'nothing is said, and nothing written, when a right file opens');
+    await act(page); await renderIdle(page); await quiet(page);
+    const now = await numbersOn(page);
+    assert.deepStrictEqual([now.text, now.dead], [seen, dead]);
+    if (what !== 'a figure moved by keys') { assert.strictEqual(await noticeText(page), notice); assert.strictEqual(now.flash, flash); }
+    const md = await saveAndRead(page, boot);
+    for (const id of ['fig-sys', 'fig-fsm', 'sec-ctl', 'tab-sig']) assert.ok(md.split('id="' + id + '"').length <= 2, 'an id stands once: ' + md);
+    assert.ok(!/圖 \d：\*\*狀/.test(md) && md.includes('：** 狀態圖'), 'the bold stays where it was');
+    for (let i = 0; i < (what === 'a figure moved by keys' ? 4 : 1); i++) { await page.keyboard.press('Control+z'); await renderIdle(page); }
+    await quiet(page);
+    assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
+    assert.strictEqual(await saveAndRead(page, boot), NUM_MD);
+    await page.keyboard.press('Control+y'); await renderIdle(page); await quiet(page);
+    if (what !== 'a figure moved by keys') assert.strictEqual((await numbersOn(page)).text, seen, 'and Ctrl+Y brings all of it');
+  }, { md: NUM_MD });
+}
+check('numbers: 復原 on the notice takes the whole step back, also with the new diagram open', DESKTOP, async (page, boot) => {
+  await focusSurfaceStarting(page, '系統如', 0); await page.keyboard.press('Home');
+  await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.press('ArrowUp');
+  await page.keyboard.type('/mermaid'); await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await noticeText(page), '已更新 6 處編號');
+  assert.ok((await numbersOn(page)).text.startsWith('1 ▣ 圖 2 如圖 3 所示'), (await numbersOn(page)).text);
+  await pressBanner(page, '復原');
+  assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
+  assert.strictEqual(await saveAndRead(page, boot), NUM_MD.replace('系統如', '\n系統如'), 'only the empty line of the Enter before it stays');
+}, { md: NUM_MD });
+check('numbers: a chapter typed between two gets its number, a number typed by hand is left', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('## 新章'); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('內文'); await quiet(page);
+  assert.ok(/## 2\. 新章\n\n內文\n\n## <a id="sec-ctl"><\/a>3\. 控制[\s\S]*## 4\. 結尾/.test(await saveAndRead(page, boot)));
+  assert.ok((await numbersOn(page)).text.includes('第 3 節'));
+  await focusSurface(page, '圖 1：系統方塊', 3); await page.keyboard.press('Backspace'); await page.keyboard.type('7');
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.includes('</a>圖 7：系統方塊') && md.split('[圖 7](#fig-sys)').length === 3, 'a reference says what its caption says: ' + md);
+  assert.strictEqual(await noticeText(page), '已更新 2 處編號，3 處編號需要更新');
+}, { md: NUM_MD });
+check('numbers: a file that was wrong is only reminded of, until 更新編號', DESKTOP, async (page, boot) => {
+  const md = fs.readFileSync(boot.mdPath, 'utf8');
+  assert.strictEqual(await noticeText(page), '1 處編號需要更新');
+  await wait(4500);
+  assert.strictEqual(await noticeText(page), '1 處編號需要更新', 'it stays');
+  await gutterMenu(page, await diagramSel(page, 0), '刪除');
+  const gone = await saveAndRead(page, boot);
+  assert.strictEqual(gone, md.replace('```mermaid\ngraph LR\n  A --> B\n```\n\n', ''), 'only what was deleted is gone');
+  assert.strictEqual(await noticeText(page), '3 處編號需要更新');
+  await pressBanner(page, '更新編號');
+  assert.strictEqual(await noticeText(page), '已更新 3 處編號');
+  assert.strictEqual(await saveAndRead(page, boot), gone.replace('圖 5：', '圖 1：').replace('如圖 2 所', '如圖 1 所').replace('看[圖 2]', '看[圖 1]'));
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), gone);
+}, { md: NUM_MD.replace('圖 2：', '圖 5：') });
+check('numbers: the Markdown pane writes what is typed, and the page reminds after it', DESKTOP, async (page, boot) => {
+  await page.keyboard.press('Control+Alt+m'); await quiet(page);
+  await page.evaluate(() => { const t = [...document.querySelectorAll('textarea')].find((x) => x.value.includes('A --> B')); t.focus(); const k = t.value.indexOf('```mermaid'); t.setSelectionRange(k, t.value.indexOf('<a id="fig-sys')); });
+  await page.keyboard.press('Delete');
+  const md = await saveAndRead(page, boot);
+  assert.strictEqual(md, NUM_MD.replace('```mermaid\ngraph LR\n  A --> B\n```\n\n', ''));
+  assert.strictEqual(await noticeText(page), null, 'not while it is typed');
+  while (await page.evaluate(() => document.documentElement.hasAttribute('data-ed-view'))) { await page.keyboard.press('Control+Alt+m'); await quiet(page); }
+  assert.strictEqual(await noticeText(page), '3 處編號需要更新');
+}, { md: NUM_MD });
+check('numbers: what is typed elsewhere while the numbers redraw is kept, and the caret with it', DESKTOP, async (page, boot) => {
+  await page.route('**/api/render', async (route) => { await new Promise((r) => setTimeout(r, 600)); await route.continue(); });
+  await gutterMenu(page, await diagramSel(page, 0), '刪除', { keepFlight: true });
+  const at = await page.evaluate(() => { const e = [...document.querySelectorAll('.ed-wys-armed')].find((x) => x.textContent.startsWith('最後再看')); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.left + 5, r.top + r.height / 2]; });
+  await page.mouse.click(...at); await page.keyboard.press('End');
+  await page.keyboard.type('打的字', { delay: 80 }); await renderIdle(page); await page.keyboard.type('再打'); await renderIdle(page); await quiet(page);
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.endsWith('最後再看[圖 1](#fig-fsm)與[圖 1](#fig-sys)。打的字再打\n'), md);
+}, { md: NUM_MD });
+for (const [name, size] of [['1440', { width: 1440, height: 420 }], ['390', { width: 390, height: 500 }]]) {
+  check('numbers: a click on a reference goes to its target at ' + name + ', a dead one stays and says so', size, async (page, boot) => {
+    const mid = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return (r.top + r.bottom) / 2 / innerHeight; }, sel);
+    await page.click('a[href="#fig-fsm"]'); await quiet(page);
+    const at = await mid(await diagramSel(page, 1));
+    assert.ok(at > 0.2 && at < 0.8, 'the figure is in the middle: ' + at);
+    assert.strictEqual((await numbersOn(page)).flash, '圖 2： 狀態圖');
+    await page.evaluate(() => scrollTo(0, 0)); await quiet(page);
+    assert.deepStrictEqual([(await numbersOn(page)).dead, await noticeText(page)], ['表 1', null], 'red from the start, no notice');
+    await page.click('a[href="#tab-gone"]'); await quiet(page);
+    assert.strictEqual(await page.evaluate(() => scrollY), 0);
+    const title = () => page.evaluate(() => (document.querySelector('.ed-block[title]') || {}).title);
+    await page.hover('a[href="#tab-gone"]'); assert.strictEqual(await title(), '找不到引用的目標');
+    await page.hover('a[href="#fig-sys"]'); assert.strictEqual(await title(), '圖 1：系統方塊');
+    assert.strictEqual(await saveAndRead(page, boot), NUM_MD.replace('(#tab-sig)', '(#tab-gone)'), 'looking at them writes nothing');
+  }, { md: NUM_MD.replace('(#tab-sig)', '(#tab-gone)') });
+}
+check('numbers: only the blocks that change are drawn anew', DESKTOP, async (page) => {
+  await gutterMenu(page, await blockByText(page, '中間一段'), '建立副本'); // the first write of a session draws the whole page
+  await page.evaluate(() => { window.__kept = [...document.querySelectorAll('.content > .ed-block')]; });
+  await gutterMenu(page, await diagramSel(page, 0), '刪除');
+  assert.deepStrictEqual(await page.evaluate(() => window.__kept.filter((e) => !e.isConnected).length), 2, 'the deleted one, and its caption, which is one no more');
+  assert.ok((await numbersOn(page)).text.startsWith('1 圖 1 如圖 1 所示'));
+}, { md: NUM_MD.replace('系統如', '公式 $x^2$ 與系統如') });
+// lib/md2doc.js liftLeadAnchor(): what a reference leads to does not stand in the way of editing it.
+check('numbers: a caption and a heading that are referred to are edited in place, their anchors kept', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '圖 1：系統方塊', 0); await page.keyboard.type('主'); await page.keyboard.press('Backspace');
+  await page.keyboard.press('End'); await page.keyboard.type('圖'); await saveAndRead(page, boot);
+  await focusSurfaceStarting(page, '2. 控制', 0); await page.keyboard.press('End'); await page.keyboard.type('流程'); await saveAndRead(page, boot);
+  await focusSurface(page, '表 1：訊號', 0); await page.keyboard.press('Control+a'); await page.keyboard.type('表 1：腳位'); await quiet(page);
+  const md = NUM_MD.replace('系統方塊', '系統方塊圖').replace('2. 控制', '2. 控制流程').replace('表 1：訊號', '表 1：腳位');
+  assert.strictEqual(await saveAndRead(page, boot), md);
+  await focusSurface(page, '圖 1：系統方塊圖', 0); await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace');
+    assert.strictEqual(await saveAndRead(page, boot), md.replace('<a id="fig-sys"></a>圖 1：系統方塊圖\n', '\n').replace('\n\n\n\n中', '\n\n\n中'), 'a caption emptied is an empty line, its anchor gone with it');
+  assert.strictEqual((await numbersOn(page)).dead, '圖 1 圖 1');
+}, { md: NUM_MD });

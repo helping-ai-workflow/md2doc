@@ -417,4 +417,29 @@ const opened = () => ({
   assert.throws(() => doc.returnTo({ lines: ['x'], blocks: [], redoTail: [] }, 0), TypeError, 'only a checkpoint it made');
 }
 
+// ── follow: lines that change with a step are part of it ──────────────────
+{
+  const asked = [];
+  // Every line 'n…' becomes 'n' and the count of lines, whatever wrote the step.
+  const follow = (from, to, op) => { asked.push([from.length, to.length, op.startLine]); return to.map((l, line) => ({ line, before: l, after: l[0] === 'n' ? 'n' + to.length : l })).filter((e) => e.before !== e.after); };
+  const doc = create({ lines: ['n5', '', 'one', '', 'n5'], blocks: [block(0, 1), block(1, 3), block(2, 5)], mtimeMs: 1 }, follow);
+  const l0 = doc.lines;
+  const r = doc.commit((st) => commitRangeEdit(st, 3, 3, 'one\ntwo'));
+  assert.deepStrictEqual(doc.lines, ['n6', '', 'one', 'two', '', 'n6']);
+  assert.strictEqual(r.lines, doc.lines, 'the answer is the document');
+  assert.strictEqual(doc.stack.depth, 1);
+  doc.undo(); assert.deepStrictEqual(doc.lines, l0);
+  doc.redo(); assert.deepStrictEqual(doc.lines[5], 'n6');
+  doc.rollback(r); assert.deepStrictEqual(doc.lines, l0, 'a failed render takes them back too');
+  const both = doc.commitBoth((st) => commitRangeEdit(st, 3, 3, 'ONE\nTWO'), (st) => { assert.strictEqual(st.lines[0], 'n6', 'the structure is worked out on the numbered text'); return commitRangeEdit(st, 1, 1, 'n0\nx'); });
+  assert.deepStrictEqual(doc.lines, ['n7', 'x', '', 'ONE', 'TWO', '', 'n7'], 'a line of the step itself too');
+  doc.undo(); assert.deepStrictEqual(doc.lines, both.typed.lines);
+  doc.undo(); assert.deepStrictEqual(doc.lines, l0);
+  const n = asked.length;
+  doc.commit((st) => commitRangeEdit(st, 3, 3, 'a\nb'), true);
+  assert.deepStrictEqual([doc.lines[0], asked.length], ['n5', n], 'written as it is: nobody is asked');
+  assert.strictEqual(doc.commit((st) => commitRangeEdit(st, 3, 4, 'a\nb')).op, null);
+  assert.strictEqual(asked.length, n, 'no step, no question');
+}
+
 console.log('doc-state OK');
