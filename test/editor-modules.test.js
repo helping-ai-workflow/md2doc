@@ -41,7 +41,7 @@ const BROWSER_NAMES = new Set((
   'getComputedStyle fetch alert confirm URL Blob File FileReader Image DataTransfer ClipboardEvent EventSource AbortController ' +
   'Node NodeFilter Element HTMLElement Range Event InputEvent KeyboardEvent MouseEvent CustomEvent ClipboardItem ' +
   'MutationObserver ResizeObserver IntersectionObserver DOMParser XMLSerializer CSS performance ' +
-  'atob scrollY scrollTo TextDecoder ' +
+  'atob scrollY scrollTo TextDecoder Intl ' +
   'marked WaveDrom' // the page's own global scripts
 ).split(' '));
 const RESERVED = new Set((

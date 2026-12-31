@@ -2,8 +2,9 @@
 // Steps pressed one after another without a wait, while the server is slow: a press that has
 // work to do, and what is typed, pressed and pasted behind it. The file has to say what the
 // same hand gets from a page that keeps up. `steps` is a list of: '<Key>' a key, '{bar id}' a
-// toolbar button, '{at Text}' a press at the end of that text,
-// '{field name}' a 文件資訊 field, '{cap fig|table}' a caption, '{code}', '{math}', '{margin}',
+// toolbar button, '{at Text}' a press at the end of that text, '{dbl Text}' '{tri Text}' two and
+// three presses in it, '{drag Text}' one drawn over all of it, '{shift Text}' one near its start with Shift,
+// '{field name}' a 文件資訊 field, '{cap fig|table}' a caption, '{code}' its start, '{code end}', '{math}', '{margin}',
 // '{paste n}' one of PASTES; anything else is typed.
 const DOC = '---\ntitle: Tfm\nauth: Afm\n---\n\n# Head\n\nAlpha.\n\nBeta.\n\nGamma.\n\n- aaa\n- bbb\n- ccc\n\n| h |\n|---|\n| cel |\n\n```js\nlet x;\n```\n\n$$\nq\n$$\n\n```dot\ndigraph { a -> b }\n```\n\nOmega.\n';
 const PASTES = {
@@ -41,7 +42,7 @@ async function step(page, s) {
   // Not under the toolbar: `force` presses whatever is at the point.
   // A render or the caret can move the page between the measurement and the press: guard() keeps
   // one that lands on something else from the page, and it is pressed again.
-  const press = async (css, text, at) => {
+  const press = async (css, text, at, how) => {
     for (let i = 0; i < 40; i++) {
       const p = await page.evaluate(([q, t, o]) => {
         const el = [...document.querySelectorAll(q)].filter((x) => x.textContent.includes(t)).pop();
@@ -49,9 +50,9 @@ async function step(page, s) {
         if (el.closest('.content')) el.scrollIntoView({ block: 'center' });
         const r = el.getBoundingClientRect();
         window.__aim = [q, t]; window.__missed = false;
-        return r.width ? { x: r.left + (o ? o.x : r.width / 2), y: r.top + (o ? o.y : r.height / 2) } : null;
+        return r.width ? { x: r.left + (o ? (o.x < 0 ? r.width + o.x : o.x) : r.width / 2), to: r.right - 1, y: r.top + (o ? o.y : r.height / 2) } : null;
       }, [css, text || '', at]);
-      if (p) await page.mouse.click(p.x, p.y);
+      if (p) await (how ? how(p) : page.mouse.click(p.x, p.y));
       if (p && !(await page.evaluate(() => { const m = window.__missed; window.__aim = null; window.__missed = false; return m; }))) return;
       await new Promise((r) => setTimeout(r, 20)); // not there yet
     }
@@ -59,9 +60,18 @@ async function step(page, s) {
   };
   if (what === 'bar') return press('[data-ed-tb="' + arg + '"]');
   if (what === 'at') { await press('.content .ed-wys-armed, .content .ed-wys-cell', arg); return page.keyboard.press('End'); }
+  const TEXT = '.content .ed-wys-armed, .content .ed-wys-cell';
+  if (what === 'dbl' || what === 'tri') return press(TEXT, arg, { x: 14, y: 12 }, (p) => page.mouse.click(p.x, p.y, { clickCount: what === 'dbl' ? 2 : 3 }));
+  if (what === 'shift') return press(TEXT, arg, { x: 14, y: 12 }, async (p) => { await page.keyboard.down('Shift'); await page.mouse.click(p.x, p.y); await page.keyboard.up('Shift'); });
+  if (what === 'drag') {
+    return press(TEXT, arg, { x: 3, y: 12 }, async (p) => {
+      await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 60, p.y, { steps: 3 }); await page.mouse.move(p.to, p.y); await page.mouse.up();
+    });
+  }
   if (what === 'field') return press('.ed-fm-field[data-fm-key="' + arg + '"]');
-  if (what === 'cap') return press(arg === 'fig' ? '.ed-block[data-cap="fig"] .ed-cap-slot' : '.ed-block[data-block-type="table"] .ed-cap-slot, .ed-block[data-block-type="table"] .ed-cap');
-  if (what === 'code') return press('.content pre', 'let x;', { x: 14, y: 22 });
+  // The same caption once it is a paragraph, too: right of its words.
+  if (what === 'cap') return press(arg === 'fig' ? '.ed-block[data-cap="fig"] .ed-cap-slot, .content .md-caption-below' : '.ed-block[data-block-type="table"] .ed-cap-slot, .content .md-caption-above', '', { x: 200, y: 12 });
+  if (what === 'code') return press('.content pre', 'let x;', { x: arg === 'end' ? 120 : 14, y: 22 });
   if (what === 'math') return press('.content .katex-display');
   if (what === 'margin') return page.mouse.click(1430, 500);
   if (what === 'paste') return clipboard(page, PASTES[arg]);
@@ -110,6 +120,7 @@ const ORDER = [
   [[quote, 'abc def', '<Control+Backspace>', 'g'], { [B]: '> Beta.Xabc g' }, 'Beta.Xabc g'],
   [[quote, 'ab', '<Control+b>', 'cd'], { [B]: '> Beta.Xab**cd**' }, 'Beta.Xab**cd**'],
   [[quote, 'abc', '<Control+z>', 'd'], { [B]: '> Beta.Xd' }, 'Beta.Xd'],
+  [[quote, 'a', '{wait 60}', 'bc', '<Control+z>', 'd'], { [B]: '> Beta.Xd' }, 'Beta.Xd'], // some of it replayed, some not
   [[quote, 'ab', '<Escape>', 'cd'], { [B]: '> Beta.Xcd' }],
   [[dup, '<Enter>', 'ab', '<Tab>', 'cd'], { '- bbb': '- bbbX\n  - abcd\n- bbbX' }, null, 'bbb'],
   [[dup, 'ab', '<Shift+Tab>', 'cd'], { '- bbb': '- bbbXabcd\n- bbbX' }, { '- bbb': '- bbbXabcd' }, 'bbb'],
@@ -117,6 +128,10 @@ const ORDER = [
   [['<Control+Shift+ArrowDown>', '{at Gamma.}', 'ab'], { ['Beta.\n\nGamma.']: 'Gamma.ab\n\nBeta.X' }, { [B]: 'Beta.X', [G]: 'Gamma.ab' }],
   [['<Control+Shift+ArrowUp>', '{at aaa}', 'ab'], { '- aaa\n- bbb': '- bbbX\n- aaaab' }, { '- aaa\n- bbb': '- aaaab\n- bbbX' }, 'bbb'],
   [['<ArrowDown>', 'cd', '{bar save}'], { '- bbb\n- ccc': '- bbbX\n- ccccd' }, null, 'bbb'],
+  // the text that is pressed joins another, or gets another line, before the words are typed
+  [['<Control+Alt+2>', '<Delete>', '{at Gamma.}', 'cd'], { 'Beta.\n\nGamma.': '## Beta.XGamma.cd' }],
+  [['<Home>', '<Backspace>', '<Backspace>', 'ab', '{at ccc}', 'cd'], { '- aaa\n- bbb\n- ccc': '- aaaabbbbX\n- ccccd' }, null, 'bbb'],
+  [['<Enter>', '<Enter>', 'ab', '{bar save}', '{bar save}', '{field auth}', 'cd'], { '- bbb\n- ccc': '- bbbX\n\nab\n\n- ccc', [U]: U + 'cd' }, null, 'bbb'],
   [['<ArrowDown>', 'cd', '{margin}'], { '- bbb\n- ccc': '- bbbX\n- ccccd' }, null, 'bbb'],
   [['<ArrowDown>', 'cd', '{at Gamma.}', 'ef'], { '- bbb\n- ccc': '- bbbX\n- ccccd', [G]: 'Gamma.ef' }, null, 'bbb'],
   // one toolbar button after the other
@@ -147,6 +162,7 @@ const ORDER = [
   [['{cap table}', 'ab', '<ArrowLeft>', 'c'], { [H]: '表 1：acb\n\n' + H, [B]: 'Beta.X' }, 'Beta.Xacb'],
   [['{cap table}', 'ab', '<Enter>', 'cd'], { [H]: '表 1：abcd\n\n' + H, [B]: 'Beta.X' }, 'Beta.Xabcd'],
   [['{cap fig}', 'ab', '{cap table}', 'cd'], { [H]: '表 1：cd\n\n' + H, [F]: F + '\n圖 1：ab\n', [B]: 'Beta.X' }, 'Beta.Xabcd'],
+  [['{cap table}', 'abc', '{margin}'], { [H]: '表 1：abc\n\n| h |', [B]: 'Beta.X' }, 'Beta.Xabc'],
   [['{cap fig}', 'abc', '{margin}'], { [F]: F + '\n圖 1：abc\n', [B]: 'Beta.X' }, 'Beta.Xabc'],
   [['{cap fig}', 'abc', '<Control+f>'], { [F]: F + '\n圖 1：abc\n', [B]: 'Beta.X' }, 'Beta.Xabc'],
   [['{code}', 'ab', '<Enter>', 'cd'], { [C]: 'ab\ncdlet x;', [B]: 'Beta.X' }, 'Beta.Xabcd'],
@@ -172,6 +188,36 @@ const ORDER = [
   [['{cap table}', '{wait 700}', 'ab', '<Enter>', 'cd'], { [H]: '表 1：abcd\n\n' + H, [B]: 'Beta.X' }],
   [['{code}', '{wait 700}', 'ab', '<Escape>', 'cd'], { [C + '\n```']: 'ablet x;\n```\n\ncd', [B]: 'Beta.X' }],
   [[dup, 'ab', '{cap table}', 'cd'], { [H]: '表 1：cd\n\n' + H, '- bbb': '- bbbXab\n- bbbX' }, null, 'bbb'],
+  // the same thing pressed again after some words, or a field or a text gone back to
+  [['{code end}', 'ab', '{code end}', 'cd'], { [C]: 'let x;abcd', [B]: 'Beta.X' }],
+  [['{code end}', 'ab', '{code}', 'cd'], { [C]: 'cdlet x;ab', [B]: 'Beta.X' }],
+  [['{code end}', 'ab', '{code end}', '{wait 1500}', 'cd'], { [C]: 'let x;abcd', [B]: 'Beta.X' }],
+  [['{math}', 'ab', '{math}', 'cd'], { ['$$\nq']: '$$\nqabcd', [B]: 'Beta.X' }],
+  [['{field title}', 'ab', '{field auth}', 'cd', '{field title}', 'ef'], { [T]: T + 'abef', [U]: U + 'cd', [B]: 'Beta.X' }],
+  [['{field title}', 'ab', '{at Gamma.}', 'cd', '{field title}', 'ef'], { [T]: T + 'abef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  [['{field auth}', 'ab', '{at Gamma.}', '{field auth}', 'cd'], { [U]: U + 'abcd', [B]: 'Beta.X' }],
+  [['{code end}', 'ab', '{at Gamma.}', 'cd', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  [['{math}', 'ab', '{at Gamma.}', 'cd', '{math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  [['{cap table}', 'ab', '{at Gamma.}', 'cd', '{cap table}', 'ef'], { [H]: '表 1：abef\n\n' + H, [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  // the same with the first one open for a while: it is still on the screen while its words are written
+  [['{code end}', '{wait 1500}', 'ab', '{at Gamma.}', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X' }],
+  [['{code end}', '{wait 1500}', 'ab', '{at Gamma.}', 'cd', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  [['{math}', '{wait 1500}', 'ab', '{at Gamma.}', '{math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X' }],
+  [['{field title}', '{wait 1500}', 'ab', '{at Gamma.}', '{field title}', 'ef'], { [T]: T + 'abef', [B]: 'Beta.X' }],
+  [['{cap table}', '{wait 1500}', 'ab', '{at Gamma.}', '{cap table}', 'ef'], { [H]: '表 1：abef\n\n' + H, [B]: 'Beta.X' }],
+  // a selection made while words wait: by words, lines, the button down, Shift
+  [['<Enter>', 'ab', '{dbl Gamma.}', 'cd'], { [B]: 'Beta.X\n\nab', [G]: 'cd.' }],
+  [['<Enter>', 'ab', '{dbl Gamma.}', '{wait 1500}', '<Control+b>'], { [B]: 'Beta.X\n\nab', [G]: '**Gamma**.' }],
+  [[quote, 'ab', '{dbl Gamma.}', 'cd'], { [B]: '> Beta.Xab', [G]: 'cd.' }],
+  [['<Enter>', 'ab', '{tri Gamma.}', 'cd'], { [B]: 'Beta.X\n\nab', [G]: 'cd' }],
+  [[quote, 'ab', '{drag Gamma.}', 'cd'], { [B]: '> Beta.Xab', [G]: 'cd' }],
+  [[quote, 'ab', '{drag Gamma.}', '{wait 1500}', '<Delete>', 'cd'], { [B]: '> Beta.Xab', [G]: 'cd' }],
+  [['<Enter>', 'ab', '{at Gamma.}', '{shift Gamma.}', 'cd'], { [B]: 'Beta.X\n\nab', [G]: 'Gcd' }],
+  // a cell of the table whose caption is being typed
+  [['{cap table}', 'ab', '{at Gamma.}', 'cd', '{at cel}', 'ef'], { [H]: '表 1：ab\n\n' + H, '| cel |': '| celef |', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  [['{cap table}', '{wait 700}', 'ab', '{at cel}', 'ef'], { [H]: '表 1：ab\n\n' + H, '| cel |': '| celef |', [B]: 'Beta.X' }],
+  // a text pressed after an Enter that was replayed
+  [['<Control+s>', 'ab', '<Enter>', 'cd', '{wait 550}', '{at Gamma.}', 'ef'], { [B]: 'Beta.Xab\n\ncd', [G]: 'Gamma.ef' }],
 ].map(([steps, slow, down, at]) => ({ steps, at, slow: file(slow), down: down ? file(typeof down === 'string' ? { [B]: down } : down) : null }));
 function file(lines) {
   let out = DOC.replace('Omega.', 'Omega.Q');

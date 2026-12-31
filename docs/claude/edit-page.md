@@ -463,7 +463,9 @@ with the caret, can be gone when the gesture goes on. Rules for a control that o
 - **`structureGesture(run, blockEl)`** (press-keep.js) around what deletes, copies, converts or moves a block (`blockEl` found again when its turn comes), and `trackToolbarEdit(` for the toolbar's:
   the same for the caret they put back. Typed before that, a key went into the text the drawing took away and was lost (⠿ 刪除 on a server that
   answers at once lost one). `held order:` (`test/tools/held-order.js`) has the mixed ones: arrows, Enter, Tab, Ctrl+B, Ctrl+Z, Escape, pastes, a save or a second press among the letters.
-  The keys that leave a text or a field (↓, Tab, Enter in a caption, Escape in code, a save of a field) go through `typeAhead(…, true)` for the same reason. Checks: `typed after:`
+  The keys that leave a text or a field (↓, Tab, Enter in a paragraph or a caption, Backspace of a list item, a paste of blocks, Escape in code, a save of a field) go through `typeAhead(…, true)` for the same reason. Checks: `typed after:`
+  A table's ＋ controls go through `structureGesture(` too; the grips' menus do not yet. A press on nothing while words are held keeps the focus and has no click: the browser would give the focus to a cell near it.
+  A write that joins a block into another, or splits a list, says where the lines went (`joinedLineMap(`, `piecesLineMap(` in flight.js), or a held press lands one block off.
   (`DONE` in `test/tools/held-cases.js`; a new action on a block gets a line there), and `level` in `wander(`.
 
 A new control gets a row in `FP_CONTROLS` (`test/editor-click.test.js`, 「first press after typing: …」): pressed on a page nothing

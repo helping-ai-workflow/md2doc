@@ -310,9 +310,6 @@ async function holdRenders(page, fail) {
       p.then(() => { st.out--; }, () => { st.out--; });
       return p;
     };
-    for (const type of ['keydown', 'mousedown']) {
-      window.addEventListener(type, (e) => { st.events.push({ type, key: type === 'keydown' ? e.key : null, out: st.out }); }, true);
-    }
   });
   let open = false; let release; let failed = 0; let held = 0;
   const gate = new Promise((r) => { release = r; });
@@ -324,6 +321,16 @@ async function holdRenders(page, fail) {
   });
   await routeLive(page, 'holdRenders');
   return { held: () => held, failed: () => failed, release() { open = true; release(); } };
+}
+// The keys and presses that reached the page while holdRenders()'s probe is in. Before the
+// page's own scripts: a key it holds for an action at work goes to no later listener.
+function recordPresses() {
+  for (const type of ['keydown', 'mousedown']) {
+    window.addEventListener(type, (e) => {
+      const st = window.__ecRenders;
+      if (st) st.events.push({ type, key: type === 'keydown' ? e.key : null, out: st.out });
+    }, true);
+  }
 }
 // `/api/render` fetches the page has out right now (holdRenders()'s probe).
 const rendersOutInPage = (page) => page.evaluate(() => window.__ecRenders.out);
@@ -14536,6 +14543,7 @@ const HUNG = 'the check did not end in time: the page hangs, or waits for someth
         page.on('pageerror', (e) => errs.push(String(e)));
         trackRenders(page);
         try {
+          await page.addInitScript(recordPresses);
           // v3.33.0: set-up that must happen before the page loads (a faked
           // GitHub, a settings.json) — opts.before(page, boot, context).
           if (c.opts.before) await c.opts.before(page, boot, context);
@@ -23966,10 +23974,13 @@ for (const [what, text, how, wanted] of heldCases.DONE) {
 for (const c of heldOrder.ORDER) {
   for (const ms of [0, 10, 100, 500].concat(c.down ? [-1] : [])) {
     check('held order: ' + c.steps.join(' ') + (ms === -1 ? ', nothing drawn' : ', renders of ' + ms + ' ms'), DESKTOP, async (page, boot) => {
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
       const d = await heldHand(page);
       await heldOrder.play(page, d.quiet, async (n) => { if (n === -1) await d.down(); else { await d.up(); await d.slow(n); } }, c, ms);
       assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), ms === -1 ? c.down : c.slow);
       assert.strictEqual(await noticeText(page), null);
+      assert.deepStrictEqual(errors, []);
     }, { md: heldOrder.DOC, before: heldOrder.guard, limit: 30000 });
   }
 }

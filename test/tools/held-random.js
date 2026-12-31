@@ -272,6 +272,8 @@ function steps(r, start, then, n) {
     const t = r.pick(then);
     if ((BOX.test(place) ? NOT_IN_BOX : FIELD.test(place) ? NOT_IN_FIELD : []).includes(t)) continue;
     if (t === '<Enter>' && (place === '{field auth}' || (place === '{field title}' && out.includes(t)))) continue; // past the last one
+    // Between the two fields only: before the first and past the last the caret is nowhere.
+    if (/Tab>$/.test(t) && place.startsWith('{field') && (t === (place === '{field auth}' ? '<Tab>' : '<Shift+Tab>') || out.slice(out.lastIndexOf(place)).some((x) => /^<(?:Enter|(?:Shift\+)?Tab)>$/.test(x)))) continue;
     if (t === '<Enter>' && place.startsWith('{cap') && !out.slice(out.lastIndexOf(place)).some((x) => /^(?:w\d|\{paste)/.test(x))) continue; // of an empty caption
     if (/^<Control\+(?:d|Alt|Shift)/.test(t) && place.startsWith('{cap') && out.lastIndexOf('<Enter>') > out.lastIndexOf(place)) continue; // the caption is a paragraph once it is drawn
     if (t === '{paste two}' && out.includes('{bar quote}')) continue; // in a quote it is one the page cannot write, and nothing else opens
@@ -294,7 +296,9 @@ function mixes(seed) {
 }
 async function mix(fast, careful, seed) {
   const c = mixes(seed);
-  const go = async (drive, wait) => { await order.play(drive.page, drive.quiet, drive.slow, c, wait ? 0 : c.ms, wait); return { file: drive.disk(), notice: await noticeOf(drive.page) }; };
+  // What is pressed can be gone by then (a table a key deleted): the same for both hands.
+  const gone = (e) => { if (!/^nothing to press/.test(e.message)) throw e; return e.message; };
+  const go = async (drive, wait) => { const none = await order.play(drive.page, drive.quiet, drive.slow, c, wait ? 0 : c.ms, wait).then(() => '', gone); if (none) return { file: none, notice: none }; return { file: drive.disk(), notice: await noticeOf(drive.page) }; };
   const [a, b] = await Promise.all([go(fast, false), go(careful, true)]);
   if (a.file !== b.file) assert.fail('seed ' + seed + ': ' + c.at + ' ' + c.steps.join(' ') + ', ' + c.ms + ' ms (' + a.notice + ' / ' + b.notice + ')\n' + changed(a.file) + '\n' + changed(b.file));
 }
@@ -310,7 +314,9 @@ async function keep(hand, seed) {
   const r = random(seed);
   const start = r.pick(START.filter((s) => s !== '<Control+d>'));
   const c = { at: r.pick(['Beta.', 'bbb']), steps: steps(r, start, KEEP, 4 + r.int(6)), ms: r.pick([-1, -1, 0, 10, 100, 500]) };
-  await order.play(hand.page, hand.quiet, async (ms) => { await hand.fail(ms === -1); await hand.slow(Math.max(0, ms)); }, c, c.ms);
+  let gone = false;
+  await order.play(hand.page, hand.quiet, async (ms) => { await hand.fail(ms === -1); await hand.slow(Math.max(0, ms)); }, c, c.ms).catch((e) => { gone = /^nothing to press/.test(e.message); if (!gone) throw e; });
+  if (gone) return; // the picture went with an action
   const file = hand.disk();
   const not = c.steps.filter((s) => /^w\d+v$/.test(s) && file.replace(/\*\*/g, '').split(s).length !== 2);
   if (not.length) assert.fail('seed ' + seed + ': ' + c.at + ' ' + c.steps.join(' ') + ', ' + c.ms + ' ms: ' + not.join(' ') + ' (' + await noticeOf(hand.page) + ')\n' + changed(file));

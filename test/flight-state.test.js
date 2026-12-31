@@ -69,6 +69,30 @@ const shown = (fs) => fs.held.map((en) => (en.data || en.key || en.kind) + (en.p
   assert.deepStrictEqual(shown(fs), ['focus'], 'a run ends at a press');
 }
 
+// ── the first one's surface is gone ───────────────────────────────────────
+{
+  const fs = create();
+  fs.unpinFirst();
+  fs.hold(text('a'), () => tag(A, 1)); fs.pinFirst(tag(A, 1));
+  fs.unpinFirst();
+  assert.strictEqual(fs.held[0].pos.surface, A, 'found: it keeps its place');
+  fs.repoint((pos) => { pos.surface = null; });
+  fs.unpinFirst();
+  assert.strictEqual(fs.held[0].pos, null, 'it goes on where the caret is');
+}
+
+// ── a press that opened nothing: what was typed for it ────────────────────
+{
+  const fs = create();
+  const press = fs.opens();
+  assert.strictEqual(fs.dropRunBehindFirst(), false, 'nothing typed');
+  fs.hold(text('W'), () => tag(A, 1)); fs.add({ kind: 'save' });
+  fs.press(); fs.hold(text('x'), () => tag(B, 2));
+  assert.strictEqual(fs.dropRunBehindFirst(), true);
+  assert.deepStrictEqual(fs.held.map((en) => en.kind), ['focus', 'save', 'text'], 'the save and what was typed at a press stay');
+  assert.strictEqual(fs.held[0], press);
+}
+
 // ── nothing outside can write it ──────────────────────────────────────────
 {
   const fs = create();
