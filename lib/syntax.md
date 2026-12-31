@@ -61,20 +61,21 @@ A reference is a link. Its target is an `<a id>` in front of the caption or the 
 ```markdown
 ## <a id="sec-reset"></a>2. Reset
 
-The order is in [圖 2-1](#fig-reset), the registers are in [表 2-1](#tab-ctrl), and [第 2 節](#sec-reset) has the rest.
+The order is in [圖 2-1](#fig-reset), the registers are in [表 2-1](#tbl-ctrl), and [第 2 節](#sec-reset) has the rest.
 
 ![Reset sequence](assets/block.png)
 
 <a id="fig-reset"></a>圖 2-1：重置順序
 
-<a id="tab-ctrl"></a>表 2-1：控制暫存器
+<a id="tbl-ctrl"></a>表 2-1：控制暫存器
 
 | Name | Offset |
 |---|---|
 | `CTRL` | 0x00 |
 ```
 
-- Start the id with `fig-`, `tab-` or `sec-`; use each id once. Give an anchor only to what something refers to.
+- Start the id with `fig-`, `tbl-` or `sec-`; use each id once. Give an anchor only to what something refers to.
+- Only a figure or table with a caption of its own (`圖 N：…` / `表 N：…`) can be referred to by number: write the caption first.
 - The words of the link are yours: `[as 圖 2-1 shows](#fig-reset)`. The number in them is the target's number.
 - In the edit page `@` inserts a reference and its anchor, and the numbers of captions, headings and references move
   along when a figure, a table or a section is added, moved or deleted. Written by hand, they are yours to keep

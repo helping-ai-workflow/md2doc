@@ -24323,9 +24323,9 @@ for (const ms of [0, 400]) {
 }
 
 // ── v3.51.0: the numbers of figures, tables and sections follow every write ──
-const NUM_MD = '# 規格\n\n## 1. 概觀\n\n系統如[圖 1](#fig-sys)，狀態見[如圖 2 所示](#fig-fsm)，訊號見[表 1](#tab-sig)，也看[第 2 節](#sec-ctl)。\n\n' +
+const NUM_MD = '# 規格\n\n## 1. 概觀\n\n系統如[圖 1](#fig-sys)，狀態見[如圖 2 所示](#fig-fsm)，訊號見[表 1](#tbl-sig)，也看[第 2 節](#sec-ctl)。\n\n' +
   '```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="fig-sys"></a>圖 1：系統方塊\n\n中間一段。\n\n## <a id="sec-ctl"></a>2. 控制\n\n' +
-  '```mermaid\ngraph LR\n  C --> D\n```\n\n<a id="fig-fsm"></a>**圖 2：** 狀態圖\n\n<a id="tab-sig"></a>表 1：訊號\n\n| 名稱 | 寬度 |\n|---|---|\n| clk | 1 |\n\n## 3. 結尾\n\n最後再看[圖 2](#fig-fsm)與[圖 1](#fig-sys)。\n';
+  '```mermaid\ngraph LR\n  C --> D\n```\n\n<a id="fig-fsm"></a>**圖 2：** 狀態圖\n\n<a id="tbl-sig"></a>表 1：訊號\n\n| 名稱 | 寬度 |\n|---|---|\n| clk | 1 |\n\n## 3. 結尾\n\n最後再看[圖 2](#fig-fsm)與[圖 1](#fig-sys)。\n';
 // What the reader of the page sees of them, in order, and what is coloured.
 const numbersOn = (page) => page.evaluate(() => ({
   text: [...document.querySelectorAll('.content .ed-block')].flatMap((b) => {
@@ -24372,7 +24372,7 @@ for (const [what, act, seen, notice, flash, dead] of [
     assert.deepStrictEqual([now.text, now.dead], [seen, dead]);
     if (what !== 'a figure moved by keys') { assert.strictEqual(await noticeText(page), notice); assert.strictEqual(now.flash, flash); }
     const md = await saveAndRead(page, boot);
-    for (const id of ['fig-sys', 'fig-fsm', 'sec-ctl', 'tab-sig']) assert.ok(md.split('id="' + id + '"').length <= 2, 'an id stands once: ' + md);
+    for (const id of ['fig-sys', 'fig-fsm', 'sec-ctl', 'tbl-sig']) assert.ok(md.split('id="' + id + '"').length <= 2, 'an id stands once: ' + md);
     assert.ok(!/圖 \d：\*\*狀/.test(md) && md.includes('：** 狀態圖'), 'the bold stays where it was');
     for (let i = 0; i < (what === 'a figure moved by keys' ? 4 : 1); i++) { await page.keyboard.press('Control+z'); await renderIdle(page); }
     await quiet(page);
@@ -24447,13 +24447,13 @@ for (const [name, size] of [['1440', { width: 1440, height: 420 }], ['390', { wi
     assert.strictEqual((await numbersOn(page)).flash, '圖 2： 狀態圖');
     await page.evaluate(() => scrollTo(0, 0)); await quiet(page);
     assert.deepStrictEqual([(await numbersOn(page)).dead, await noticeText(page)], ['表 1', null], 'red from the start, no notice');
-    await page.click('a[href="#tab-gone"]'); await quiet(page);
+    await page.click('a[href="#tbl-gone"]'); await quiet(page);
     assert.strictEqual(await page.evaluate(() => scrollY), 0);
     const title = () => page.evaluate(() => (document.querySelector('.ed-block[title]') || {}).title);
-    await page.hover('a[href="#tab-gone"]'); assert.strictEqual(await title(), '找不到引用的目標');
+    await page.hover('a[href="#tbl-gone"]'); assert.strictEqual(await title(), '找不到引用的目標');
     await page.hover('a[href="#fig-sys"]'); assert.strictEqual(await title(), '圖 1：系統方塊');
-    assert.strictEqual(await saveAndRead(page, boot), NUM_MD.replace('(#tab-sig)', '(#tab-gone)'), 'looking at them writes nothing');
-  }, { md: NUM_MD.replace('(#tab-sig)', '(#tab-gone)') });
+    assert.strictEqual(await saveAndRead(page, boot), NUM_MD.replace('(#tbl-sig)', '(#tbl-gone)'), 'looking at them writes nothing');
+  }, { md: NUM_MD.replace('(#tbl-sig)', '(#tbl-gone)') });
 }
 check('numbers: only the blocks that change are drawn anew', DESKTOP, async (page) => {
   await gutterMenu(page, await blockByText(page, '中間一段'), '建立副本'); // the first write of a session draws the whole page
@@ -24513,7 +24513,7 @@ check('references: 交叉引用 of the "/" menu opens the list, a click picks, i
   await page.locator('.ed-ref-item', { hasText: '第 2 節' }).click(); await page.keyboard.type('。');
   await focusSurface(page, '項目', 2); await page.keyboard.type('@訊'); await page.keyboard.press('Tab');
   await page.locator('td', { hasText: '甲' }).click(); await page.keyboard.press('End'); await page.keyboard.type('@系'); await page.keyboard.press('Enter'); await page.keyboard.type('乙');
-  assert.strictEqual(await saveAndRead(page, boot), REF_MD.replace('中間一段。', '中間一段。 [第 2 節](#sec-ctl)。') + '\n- 項目[表 1](#tab-sig)\n\n| x |\n|---|\n| 甲[圖 1](#fig-sys)乙 |\n');
+  assert.strictEqual(await saveAndRead(page, boot), REF_MD.replace('中間一段。', '中間一段。 [第 2 節](#sec-ctl)。') + '\n- 項目[表 1](#tbl-sig)\n\n| x |\n|---|\n| 甲[圖 1](#fig-sys)乙 |\n');
 }, { md: REF_MD + '\n- 項目\n\n| x |\n|---|\n| 甲 |\n' });
 check('references: 交叉引用 with nothing to refer to says so', DESKTOP, async (page) => {
   await focusSurface(page, '字', 1); await page.keyboard.type(' /交叉'); await page.keyboard.press('Enter');
@@ -24530,6 +24530,23 @@ check('references: Chinese composition neither closes the list nor picks from it
   await page.keyboard.press('Enter');
   assert.match(await saveAndRead(page, boot), /中間一段。\[圖 2\]\(#fig-狀態圖\)/);
 }, { md: REF_MD, engines: ['chromium'] });
+const REF_QUOTE_MD = REF_MD + '\n> [!NOTE]\n> 甲，見[圖 1](#fig-sys)。\n>\n> 乙\n\n> 引言\n';
+check('references: @ in a callout and a quote, and a figure deleted moves the link there, one Ctrl+Z', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '引言', 2); await page.keyboard.type('@狀'); await page.keyboard.press('Enter');
+  const md = REF_QUOTE_MD.replace('> 引言', '> 引言[圖 2](#fig-狀態圖)').replace('**圖 2：**', '<a id="fig-狀態圖"></a>**圖 2：**');
+  assert.strictEqual(await saveAndRead(page, boot), md);
+  await page.locator('.ed-quote-body p', { hasText: '乙' }).click(); await page.keyboard.press('End'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('@');
+  assert.match(await refMenu(page), /^圖\|>圖 1/, 'at the start of a line');
+  await page.keyboard.press('Enter'); await saveAndRead(page, boot);
+  const with3 = await saveAndRead(page, boot);
+  assert.match(with3, /> 乙<br>\[圖 1\]\(#fig-sys\)\n/);
+  await page.evaluate(() => document.activeElement.blur()); await quiet(page);
+  await pickFigure(page, 0); await page.keyboard.press('Delete'); await quiet(page);
+  const less = await saveAndRead(page, boot);
+  assert.ok(less.includes('> 引言[圖 1](#fig-狀態圖)'), less);
+  await page.keyboard.press('Control+z'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), with3);
+}, { md: REF_QUOTE_MD });
 check('references: in a low window the list is short and leaves the line in sight', { width: 1000, height: 420 }, async (page) => {
   await focusSurface(page, '中間一段。', 5); await page.keyboard.type('見@');
   const r = await page.evaluate(() => { const g = getSelection().getRangeAt(0).cloneRange(); g.setStart(g.startContainer, g.startOffset - 1); const l = g.getBoundingClientRect(); const b = document.querySelector('.ed-ref-menu').getBoundingClientRect(); return [b.top >= l.bottom || b.bottom <= l.top, b.top >= 44, b.bottom <= innerHeight, b.height > 90]; });
@@ -24540,5 +24557,5 @@ check('references: at 390 the list stays on the screen and a tap picks', PHONE, 
   const r = await page.evaluate(() => { const b = document.querySelector('.ed-ref-menu').getBoundingClientRect(); return [b.left >= 0, b.right <= innerWidth, b.top >= 0, b.bottom <= innerHeight]; });
   assert.deepStrictEqual(r, [true, true, true, true]);
   await page.locator('.ed-ref-item', { hasText: '訊號' }).click();
-  assert.match(await saveAndRead(page, boot), /見\[表 1\]\(#tab-sig\)\n$/);
+  assert.match(await saveAndRead(page, boot), /見\[表 1\]\(#tbl-sig\)\n$/);
 }, { md: REF_MD });

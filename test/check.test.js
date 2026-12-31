@@ -92,7 +92,8 @@ const run = (args, env) => spawnSync(process.execPath, [BIN, ...args], { cwd: di
     assert.deepStrictEqual(told.filter((f) => f.line > 3).map((f) => f.message), [
       'figure 3 should be 2 going by the figures before it; 1 more after it are off', 'section 3 should be 2 going by the sections before it']);
     assert.strictEqual(told[1].message, '[圖 1](#fig-b) names 1, but its target is 3');
-    assert.deepStrictEqual(await check('> [圖 1](#fig-b) `[圖 1](#fig-b)`\n\n' + pic + '圖 1：a\n\n' + pic + '<a id="fig-b"></a>圖 2：b\n'), [], 'a quote and code are left alone');
+    assert.deepStrictEqual(await check('> `[圖 1](#fig-b)`\n\n' + pic + '圖 1：a\n\n' + pic + '<a id="fig-b"></a>圖 2：b\n'), [], 'code is left alone');
+    assert.deepStrictEqual(await check('> [圖 1](#fig-b)\n\n' + pic + '圖 1：a\n\n' + pic + '<a id="fig-b"></a>圖 2：b\n'), ['1 warning reference-number'], 'a link in a quote is one');
 
     // Written right, or not a fault: nothing said.
     assert.deepStrictEqual(await check([

@@ -1316,11 +1316,11 @@ check('sidebar I1: hovering the rail shows every label beside the track, the act
 for (const [name, view, top] of [['desktop', DESKTOP, 0], ['phone', PHONE, 52]]) {
   check('reference: a click jumps to the figure, the table caption, the section (' + name + ')', view, async (page) => {
     const fill = filler(1, 14);
-    const url = fixtureUrl('refs-' + name, ['# T', '', '[圖 1](#fig-狀態) [圖 2](#fig-w) [圖 3](#fig-p) [表 1](#tab-a) [第 2 節](#sec-b)', '', fill, '',
+    const url = fixtureUrl('refs-' + name, ['# T', '', '[圖 1](#fig-狀態) [圖 2](#fig-w) [圖 3](#fig-p) [表 1](#tbl-a) [第 2 節](#sec-b)', '', fill, '',
       '\x60\x60\x60dot', 'digraph { a -> b }', '\x60\x60\x60', '', '<a id="fig-狀態"></a>圖 1：a', '', fill, '',
       '\x60\x60\x60wavedrom', '{ signal: [{ name: "clk", wave: "p..." }] }', '\x60\x60\x60', '', '<a id="fig-w"></a>圖 2：b', '', fill, '',
       '![dot](dot.png)', '', '<a id="fig-p"></a>圖 3：c', '', fill, '',
-      '<a id="tab-a"></a>表 1：d', '', '| A |', '|---|', '| 1 |', '', fill, '', '## <a id="sec-b"></a>2. B', '', fill, '', fill]);
+      '<a id="tbl-a"></a>表 1：d', '', '| A |', '|---|', '| 1 |', '', fill, '', '## <a id="sec-b"></a>2. B', '', fill, '', fill]);
     await page.goto(url, { waitUntil: 'load' }); await loaded(page);
     const want = { '圖 1': '.graphviz', '圖 2': '[id^="WaveDrom_Display"]', '圖 3': 'p.md-image', '表 1': '.md-caption-above', '第 2 節': 'h2' };
     const got = {};

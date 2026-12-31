@@ -29,13 +29,13 @@ const DOC = `
 
 ## 1. 概述
 
-方塊圖見 [圖 1](#fig-block)，訊號見 [表 1](#tab-io)。
+方塊圖見 [圖 1](#fig-block)，訊號見 [表 1](#tbl-io)。
 
 ![](block.png)
 
 <a id="fig-block"></a>圖 1：傳送器方塊圖
 
-<a id="tab-io"></a>表 1：介面訊號
+<a id="tbl-io"></a>表 1：介面訊號
 
 | 訊號 | 說明 |
 |---|---|
@@ -249,10 +249,19 @@ check('a picture whose title is its caption', () => {
 
 check('never touched: code, formulas, comments, html, quotes, plain mentions, text without a number', () => {
   const rest = '見圖 1。`[圖 1](#fig-a)` 與 $[圖 1](#fig-a)$ <!-- [圖 1](#fig-a) --> \\[圖 1](#fig-a) ![圖 1](#fig-a) [UART 1](#fig-a) [這裡](#fig-a)\n\n' +
-    '```\n[圖 1](#fig-a)\n\n圖 1：甲\n```\n\n- 項\n\n      [圖 1](#fig-a)\n\n  ```c\n  [圖 1](#fig-a)\n  ```\n\n$$\n[圖 1](#fig-a)\n$$\n\n<p><a href="#fig-a">圖 1</a> [圖 1](#fig-a)</p>\n\n> [圖 1](#fig-a)\n>\n> 圖 1：甲';
+    '```\n[圖 1](#fig-a)\n\n圖 1：甲\n```\n\n- 項\n\n      [圖 1](#fig-a)\n\n  ```c\n  [圖 1](#fig-a)\n  ```\n\n$$\n[圖 1](#fig-a)\n$$\n\n<p><a href="#fig-a">圖 1</a> [圖 1](#fig-a)</p>\n\n> 圖 1：甲\n>\n>     [圖 1](#fig-a)\n>\n> ```\n> [圖 1](#fig-a)\n> ```\n>\n> `[圖 1](#fig-a)` $[圖 1](#fig-a)$\n>\n> <p>[圖 1](#fig-a)</p>\n>\n> ## 1. 引\n\n' +
+    '### Figure 9-2:\n\n### Figure 9-3: 名\n\n*Figure 3-2 名*\n\n*Figure 3-2: 名*\n\n§3.5 Figure 3-2';
   const a = '![](a.png)\n\n<a id="fig-a"></a>圖 1：甲\n\n' + rest;
   const b = '![](n.png)\n\n圖 1：新\n\n' + a;
   assert.strictEqual(step(a, b), b.replace('</a>圖 1：甲', '</a>圖 2：甲'));
+});
+
+check('a link in a quote or a callout follows, its captions and headings do not', () => {
+  const a = '![](a.png)\n\n<a id="fig-a"></a>圖 1：甲\n\n> [!NOTE]\n> 見[圖 1](#fig-a)與圖 1。\n>\n> - 也看[圖 1](#fig-a)\n>\n> 圖 1：引用裡的\n\n- 項\n\n  > [圖 1](#fig-a)';
+  const r = settle(L(a), L('![](n.png)\n\n圖 1：新\n\n' + a));
+  assert.strictEqual(r.lines.join('\n'), '![](n.png)\n\n圖 1：新\n\n' + a.replace('</a>圖 1：', '</a>圖 2：').split('[圖 1](').join('[圖 2]('));
+  assert.strictEqual(r.changed, 4);
+  assert.strictEqual(N.faults(L(a.replace('見[圖 1]', '見[圖 5]'))).length, 1, '--check reads it too');
 });
 
 check('front matter and $$ blocks hold no headings and no figures', () => {
@@ -279,7 +288,7 @@ check('the anchor of a new reference is written with it, once, and an author\'s 
   const h = a.replace('見 。', '見 [第 1 節](#sec-甲)。');
   assert.ok(step(a, h, { pending: new Map([['sec-甲', 2]]) }).includes('## <a id="sec-甲"></a>1. 甲'));
   assert.strictEqual(N.newId('fig', '狀態圖', new Map([['fig-狀態圖', 1]])), 'fig-狀態圖-2');
-  assert.strictEqual(N.newId('tab', 'UART TX 介面', new Map()), 'tab-uart-tx-介面');
+  assert.strictEqual(N.newId('tab', 'UART TX 介面', new Map()), 'tbl-uart-tx-介面');
   assert.strictEqual(N.targets(L('![](a.png)\n\n<a id="mine"></a>圖 1：甲'))[0].id, 'mine');
 });
 
@@ -299,7 +308,7 @@ check('any step on a right document ends in a right one, keeps its lines, and co
       const name = 'n' + rnd(1000000);
       units.splice(at, 0, k === 0 ? { t: 'h', d: 2 + rnd(2), name } : k === 1 ? { t: 'f', name, id: rnd(2) ? 'fig-' + name : '' } : k === 2 ? { t: 't', name, id: rnd(2) ? 'tab-' + name : '' } : { t: 'p', name });
     };
-    units.push({ t: 'h', d: 2, name: 'first' }, { t: 'f', name: 'f0', id: 'fig-f0' }, { t: 't', name: 't0', id: 'tab-t0' }, { t: 'h', d: 3, name: 'sub' });
+    units.push({ t: 'h', d: 2, name: 'first' }, { t: 'f', name: 'f0', id: 'fig-f0' }, { t: 't', name: 't0', id: 'tbl-t0' }, { t: 'h', d: 3, name: 'sub' });
     for (let i = 0; i < 12; i++) add(rnd(units.length) + 1);
     const text = (list) => {
       let f = 0; let t = 0; let c = 0; let s = 0;

@@ -25,8 +25,8 @@ Tests: `test/numbering.test.js`, `also` rows in `lineops` / `doc-state` / `patch
   (`commit(plan, asIs)`) only remind too: they are the author's words.
 - **The style is the document's**: word, separators, colon, bold, 「圖 1」 through or 「圖 3-1」 per chapter. A heading gets a
   number only when it is new and every other heading of its level has one. `### Figure 3-1: title` is a heading, left alone.
-- **Never touched**: plain 「見圖 2」, code, formulas, html blocks, quotes. A link in a quote is not followed
-  (`if (r.quoted) continue;` in `followRefs(`), so `@` does not open there either: change the two together.
+- **Never touched**: plain 「見圖 2」, code, formulas, html blocks, `*Figure 3-2 …*`, `§3.5 Figure 3-2`,
+  and in a quote or a callout its captions and headings. A link to a place in the file is followed there too, and `@` opens there.
 - **An anchor is written with the text of its first reference** (`idFor(` promises it, `settle(` writes it), and is not taken
   away with the last one. A copy loses its anchor; the one that was there keeps it.
 - **An anchor in front of a text is not text**: `liftLeadAnchor(` (`lib/md2doc.js`) takes it off the edit page's paragraph or

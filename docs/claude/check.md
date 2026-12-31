@@ -16,6 +16,10 @@ where it is not installed.
 - **Levels.** `error`: something written is missing, not drawn or shown as raw text. `warning`: it renders, but
   probably not as meant; anything that could be deliberate is a warning, because plugin gates fail on errors.
   `unchecked`: no browser to judge it with; exit code 3, so that a gate never takes it for a pass.
+- **Graphviz crashes** (v3.50.1, `layDot` in lib/md2doc.js). Graphviz 16.1.2 breaks down on some `splines=ortho`
+  graphs, and only a fresh engine says so; one that drew such lines before loses an edge without a word. Each such
+  graph gets a fresh engine, and one that breaks it is drawn with polyline edges (`graphviz-lines`, a warning). When
+  a new version no longer crashes, `test/md2doc.test.js` says so and the detour can go.
 - **What it does not judge**: chapters, wording, caption style, `[[ref-id]]` lists. Those are the project's rules.
 - **`skills/writing-md2doc-markdown/`** with `.claude-plugin/` is the Claude Code plugin. It names the two
   commands and holds no syntax rule. No `version` in `plugin.json` on purpose: nothing to bump at a release.

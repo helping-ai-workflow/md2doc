@@ -825,6 +825,48 @@ console.log('md2doc dot WASM test passed');
   assert.match(svg, /^<svg[\s\S]*Helvetica/, 'bare svg in Helvetica, got ' + svg.slice(0, 60));
   assert.ok(!/<\?xml|<!DOCTYPE|<!--/.test(svg), 'no xml declaration, doctype or comment');
   await assert.rejects(() => renderDotSvg('digraph {'), /syntax error/, 'the engine error is thrown');
+  // The engine crashes on this one, but only a fresh engine does: one that drew
+  // right-angle lines before (`square`) drew it with an arrow to nowhere.
+  const crash = `digraph {
+  rankdir=LR; splines=ortho; nodesep=0.8; ranksep=1.2;
+  node [shape=box];
+  core [label="shared event_counter\\nCOUNTERS=12\\nWORD_WIDTH=32"];
+  store [label="value memory unit\\n12 words x 32-bit"];
+  regs [label="register interface\\ncommand / status"];
+  events -> core [xlabel="event_valid / event_data"];
+  core -> store [xlabel="read / write request"];
+  store -> core [xlabel="registered read data"];
+  regs -> core [xlabel="control / command"];
+  core -> regs [xlabel="read data / done"];
+}`;
+  const { Graphviz } = require('@hpcc-js/wasm-graphviz');
+  const engine = await Graphviz.load();
+  assert.throws(() => engine.dot(crash), /unreachable/, 'the engine is mended: drop the polyline drawing in layDot');
+  Graphviz.unload();
+  const { renderMarkdown } = require('../lib/md2doc.js');
+  const square = 'digraph { splines=ortho; a -> b }';
+  const before = await renderDotSvg(square);
+  let told = 0;
+  const drawn = await renderDotSvg(crash, () => told++);
+  assert.strictEqual(told, 1);
+  assert.strictEqual((drawn.match(/class="edge"/g) || []).length, 5);
+  // Every arrow ends at the edge of a box: no line to nowhere.
+  const nums = (str) => str.trim().split(/[ ,]+/).map(Number);
+  const boxes = [...drawn.matchAll(/class="node"[\s\S]*?points="([^"]+)"/g)].map((m) => nums(m[1]))
+    .map((n) => [Math.min(...n.filter((_, i) => !(i % 2))), Math.max(...n.filter((_, i) => !(i % 2))), Math.min(...n.filter((_, i) => i % 2)), Math.max(...n.filter((_, i) => i % 2))]);
+  assert.strictEqual(boxes.length, 4);
+  for (const m of drawn.matchAll(/class="edge"[\s\S]*?points="([^"]+)"/g)) {
+    const n = nums(m[1]);
+    const near = boxes.some((b) => n.some((x, i) => !(i % 2) && x > b[0] - 3 && x < b[1] + 3 && n[i + 1] > b[2] - 3 && n[i + 1] < b[3] + 3));
+    assert.ok(near, 'an arrow ends at no box: ' + m[1]);
+  }
+  told = 0;
+  const together = await Promise.all([square, crash, square, crash].map((s) => renderDotSvg(s, () => told++)));
+  assert.deepStrictEqual([told, together], [2, [before, drawn, before, drawn]], 'laid out at once, each by a fresh engine');
+  assert.strictEqual(await renderDotSvg(square), before, 'the diagrams after it are drawn as before');
+  const report = [];
+  await renderMarkdown('```dot\n' + crash + '\n```\n\n```dot\n' + square + '\n```', __filename, { noTheme: true, report: (r) => report.push(r) });
+  assert.deepStrictEqual(report.map((r) => r.code), ['graphviz-lines']);
   console.log('md2doc renderDotSvg test passed');
 })().catch((err) => { console.error((err && err.stack) || err); process.exit(1); });
 

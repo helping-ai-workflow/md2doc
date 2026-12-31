@@ -282,8 +282,8 @@ function pdfStructTypes(pdfPath) {
 function pdfReferenceChecks(tmp) {
   const md = path.join(tmp, 'refs.md');
   const pic = '```dot\ndigraph { a -> b }\n```\n\n';
-  fs.writeFileSync(md, '# T\n\n[圖 1](#fig-狀態) [圖 2](#fig-b) [表 1](#tab-a) [x](#fig-gone)\n\n' + pic + '<a id="fig-狀態"></a>圖 1：Alpha\n\n' +
-    '```wavedrom\n{ signal: [{ name: "clk", wave: "p..." }] }\n```\n\n<a id="fig-b"></a>圖 2：Bravo\n\n<a id="tab-a"></a>表 1：Charlie\n\n| A |\n|---|\n| 1 |\n', 'utf8');
+  fs.writeFileSync(md, '# T\n\n[圖 1](#fig-狀態) [圖 2](#fig-b) [表 1](#tbl-a) [x](#fig-gone)\n\n' + pic + '<a id="fig-狀態"></a>圖 1：Alpha\n\n' +
+    '```wavedrom\n{ signal: [{ name: "clk", wave: "p..." }] }\n```\n\n<a id="fig-b"></a>圖 2：Bravo\n\n<a id="tbl-a"></a>表 1：Charlie\n\n| A |\n|---|\n| 1 |\n', 'utf8');
   const pdf = path.join(tmp, 'refs.pdf');
   const said = run([md, '--out', pdf]).stderr.split('\n').filter((l) => /^\[WARN\]/.test(l));
   assert.deepStrictEqual(said, ['[WARN] line 3: [x](#fig-gone) leads nowhere: nothing in this file has that id']);
@@ -297,7 +297,7 @@ function pdfReferenceChecks(tmp) {
   const words = [...bbox.matchAll(/yMin="([\d.]+)"[^>]*>([^<]*)</g)].map((m) => ({ y: page - Number(m[1]), t: m[2] }));
   const topOf = (t) => words.filter((w) => w.t.includes(t)).pop().y;
   assert.ok(y['fig-狀態'] > topOf('Alpha') + 40 && y['fig-b'] > topOf('Bravo') + 15, 'above the pictures: ' + JSON.stringify([y, topOf('Alpha'), topOf('Bravo')]));
-  assert.ok(Math.abs(y['tab-a'] - topOf('Charlie')) < 12, 'at the table\'s caption: ' + JSON.stringify([y, topOf('Charlie')]));
+  assert.ok(Math.abs(y['tbl-a'] - topOf('Charlie')) < 12, 'at the table\'s caption: ' + JSON.stringify([y, topOf('Charlie')]));
 }
 
 // DS-930-style AI / assistive readability: every PDF md2doc prints is tagged
