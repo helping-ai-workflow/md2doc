@@ -86,6 +86,15 @@ async function step(page, s) {
   if (what === 'cap') return press(arg === 'fig' ? '.ed-block[data-cap="fig"] .ed-cap-slot, .content .md-caption-below' : '.ed-block[data-block-type="table"] .ed-cap-slot, .content .md-caption-above', '', { x: 200, y: 12 });
   if (what === 'code') return press('.content pre', 'let x;', { x: arg === 'end' ? 120 : 14, y: 22 });
   if (what === 'math') return press('.content .katex-display');
+  if (what === 'hold') { // the button comes up as soon as an edit has taken the pressed formula off the page: no click follows
+    return press('.content .katex-display', '', null, async (p) => {
+      await page.mouse.move(p.x, p.y);
+      await page.evaluate(([x, y]) => { window.__held = document.elementFromPoint(x, y); }, [p.x, p.y]);
+      await page.mouse.down();
+      await page.evaluate(async () => { for (let i = 0; i < 300 && window.__held.isConnected; i++) await new Promise((r) => setTimeout(r, 5)); });
+      await page.mouse.up();
+    });
+  }
   if (what === 'margin') return page.mouse.click(1430, 500);
   if (what === 'paste') return clipboard(page, PASTES[arg]);
   if (what === 'wait') return new Promise((r) => setTimeout(r, Number(arg))); // the pace is what is tested
@@ -211,6 +220,7 @@ const ORDER = [
   [['{field auth}', 'ab', '{at Gamma.}', '{field auth}', 'cd'], { [U]: U + 'abcd', [B]: 'Beta.X' }],
   [['{code end}', 'ab', '{at Gamma.}', 'cd', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   [['{math}', 'ab', '{at Gamma.}', 'cd', '{math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  [['{math}', 'ab', '{at Gamma.}', 'cd', '{hold math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   [['{cap table}', 'ab', '{at Gamma.}', 'cd', '{cap table}', 'ef'], { [H]: '表 1：abef\n\n' + H, [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   // the same with the first one open for a while: it is still on the screen while its words are written
   [['{code end}', '{wait 1500}', 'ab', '{at Gamma.}', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X' }],
