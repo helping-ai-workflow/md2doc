@@ -84,6 +84,16 @@ const run = (args, env) => spawnSync(process.execPath, [BIN, ...args], { cwd: di
     assert.deepStrictEqual(await check('# T\n\n```js\nlet a;\n'), ['3 error fence-open']);
     assert.deepStrictEqual(await check('---\ntitle: a\n**bold** words\n---\n\n# T\n'), ['1 warning front-matter']);
 
+    // v3.51.0: numbers and references. One finding per series, on its first wrong line.
+    const pic = '![x](assets/block.png)\n\n';
+    const NUM = '## <a id="sec-a"></a>1. A\n\n[圖 1](#fig-b) [圖 2](#fig-b) [第 1 節](#sec-a) [圖 9](#fig-gone)\n\n' + pic + '圖 1：a\n\n' + pic + '<a id="fig-b"></a>圖 3：b\n\n' + pic + '圖 4：c\n\n## 3. B\n';
+    assert.deepStrictEqual(await check(NUM), ['3 error link-target', '3 warning reference-number', '3 warning reference-number', '11 warning number-order', '17 warning number-order']);
+    const told = await checkMarkdown(NUM, path.join(dir, 'doc.md'), { browserRef });
+    assert.deepStrictEqual(told.filter((f) => f.line > 3).map((f) => f.message), [
+      'figure 3 should be 2 going by the figures before it; 1 more after it are off', 'section 3 should be 2 going by the sections before it']);
+    assert.strictEqual(told[1].message, '[圖 1](#fig-b) names 1, but its target is 3');
+    assert.deepStrictEqual(await check('> [圖 1](#fig-b) `[圖 1](#fig-b)`\n\n' + pic + '圖 1：a\n\n' + pic + '<a id="fig-b"></a>圖 2：b\n'), [], 'a quote and code are left alone');
+
     // Written right, or not a fault: nothing said.
     assert.deepStrictEqual(await check([
       '# T', '`![x](a b.png)` `[^1]` `$\\frac{$` always @(posedge clk) [[ieee-802, §4]]',

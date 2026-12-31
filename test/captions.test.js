@@ -40,6 +40,22 @@ check('an image is captioned by a title, by alt text, or by a 圖 N： paragraph
   assert.deepStrictEqual(planOf('![](a.png)\n\n說明在這裡\n').needs, ['fig1@![](a.png)'], 'any other paragraph is not a caption');
   assert.deepStrictEqual(planOf('文字 ![](a.png) 文字\n').figures, 0, 'an image inside text is not a figure');
 });
+check('v3.51.0: a placeholder begins the way the document numbers, told on the block only where that is not 圖 N：', async () => {
+  const t = '\n| A |\n|---|\n| 1 |\n\n';
+  const attrs = async (md) => ((await renderMarkdown(md, path.join(__dirname, 'x.md'), { editMode: true })).bodyHtml.match(/ data-cap="[^>]*/g) || []);
+  assert.deepStrictEqual(await attrs('# 1. A\n\n表 1-1：a\n' + t + '# 2. B\n\n表 2-1：b\n' + t + 'x\n' + t + '![](a.png)\n'), [
+    ' data-cap="tab" data-cap-n="3" data-cap-prefix="表 2-2："', ' data-cap="fig" data-cap-n="1" data-cap-prefix="圖 2-1："']);
+  assert.deepStrictEqual(await attrs('Table 1: a\n' + t + 'x\n' + t), [' data-cap="tab" data-cap-n="2" data-cap-prefix="Table 2: "']);
+  assert.deepStrictEqual(await attrs('表 1：a\n' + t + 'x\n' + t), [' data-cap="tab" data-cap-n="2"']);
+});
+check('v3.51.0: a conversion says which reference leads nowhere, with its line; the edit page render does not', async () => {
+  const md = '\uFEFF# T\r\n\r\nSee [圖 2](#fig-gone), [T](#t), [x](#here), `[y](#none)` and [n](#fnref-1).\r\n\r\n<a id="here"></a>text\r\n';
+  const said = [];
+  await renderMarkdown(md, path.join(__dirname, 'x.md'), { report: (r) => said.push([r.code, r.message]) });
+  await renderMarkdown(md, path.join(__dirname, 'x.md'), { editMode: true, report: (r) => said.push(r) });
+  assert.deepStrictEqual(said.map((x) => x[0]), ['link-dead', 'link-dead']);
+  assert.strictEqual(said[0][1], '[WARN] line 3: [圖 2](#fig-gone) leads nowhere: nothing in this file has that id');
+});
 check('a table is captioned only by a 表 N： / Table N: paragraph right above it', () => {
   const t = '| A |\n|---|\n| 1 |\n';
   assert.deepStrictEqual(planOf('表 1：欄位\n\n' + t), { needs: [], caps: ['above:表 1：欄位'], figures: 0, tables: 1 });
