@@ -3,6 +3,14 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.50.1 — 2027-01-01
+
+### Fixed
+
+- 用直角線（`splines=ortho`）的 Graphviz 圖，有些會讓畫圖引擎當掉。先前這樣的圖可能少一條線、箭頭指向空白處，同一次轉檔或
+  同一個編輯頁裡後面的圖也可能畫不出來，而且沒有任何提示。現在這種圖改用一般的線畫，每條線都在，並顯示警告；其他圖不受影響。
+- `md2doc --check` 一次檢查多個檔案時，不會再把畫圖引擎的問題算到別的檔案上。
+
 ## v3.50.0 — 2027-01-01
 
 ### Added
