@@ -7185,8 +7185,9 @@ check('slash: "/表" then Enter during a slow render inserts the table', DESKTOP
   await page.keyboard.press('End'); await page.keyboard.press('Enter');   // a commit is now in flight
   await page.keyboard.type('/表'); await page.keyboard.press('Enter');
   await renderIdle(page);
+  // Between the Enter's render and the table's nothing is out, and the empty paragraph is there.
+  assert.strictEqual(await until(() => transientCount(page), (n) => n === 0), 0);
   assert.strictEqual((await slashMenu(page)).open, false);
-  assert.strictEqual(await transientCount(page), 0);
   await typeInFirstBodyCell(page, 'x');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha. x\n\n' + TABLE_3X2_X + '\n\nOmega.\n');
 }, { md: BASE_MD });
@@ -24035,7 +24036,7 @@ for (const [doc, what, at, act] of STRUCK) {
     await act(page); await quiet(page);
     const stood = await page.evaluate(() => { const a = document.activeElement; const s = getSelection(); const r = document.createRange(); r.setStart(a, 0); if (!a.contains(s.focusNode)) return [a.textContent, null]; r.setEnd(s.focusNode, s.focusOffset); return [a.textContent, r.toString()]; });
     assert.ok(/bb cc/.test(stood[0]) && stood[1] !== null, 'the caret is still in its own block: ' + JSON.stringify(stood));
-    assert.ok(await noticeText(page), 'the failure is said');
+    assert.ok(await until(() => noticeText(page), Boolean), 'the failure is said'); // the answer can be in and not read yet
     await page.keyboard.type('N'); await quiet(page);
     await back();
     await armedLine(page, 'Omega.').click(); await quiet(page);
