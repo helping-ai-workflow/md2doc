@@ -618,9 +618,16 @@ check('N1 a heading cut and pasted elsewhere, or brought from another chapter, h
   assert.strictEqual(step(d, d + '\n\n### 7.1 來源\n\n### 7.2 頻率'), d + '\n\n### 2.3 來源\n\n### 2.4 頻率');
   assert.strictEqual(step(d, d + '\n\n### 7.1.2 深'), d + '\n\n### 2.3 深', 'one from a deeper level');
   assert.strictEqual(step(d, d + '\n\n### 2.5 g'), d + '\n\n### 2.3 g');
-  for (const amount of ['3.3 V 電源', '2.5 mV 雜訊', '1.8 A', '2.4 GHz 模式', '1.5 MHz', '1.5 kHz', '1.5 Hz', '2.5 Gbps', '2.5 Gb Ethernet', '1.5 b/s', '1.5 ns', '1.5 us', '1.5 ms 逾時', '0.5 mm', '1.5 W']) {
+  for (const amount of ['802.11 無線', '2.5 倍加速', '2.0 版', '2.0 版本', '1.2.3 版修正', '10.0.0.1 位址', '0.5 秒', '3.3 V 電源', '2.5 mV 雜訊', '1.8 A', '2.4 GHz 模式', '1.5 MHz', '1.5 kHz', '1.5 Hz', '2.5 Gbps', '2.5 Gb Ethernet', '1.5 b/s', '1.5 ns', '1.5 us', '1.5 ms 逾時', '0.5 mm', '1.5 W']) {
     assert.strictEqual(step(d, d + '\n\n### ' + amount), d + '\n\n### 2.3 ' + amount);
   }
+});
+
+check('N1 a section about versions or a layout is one', () => {
+  const d = J('## 1. 甲', '### 1.1 a', '## 2. 乙', '### 2.1 x');
+  for (const title of ['版本紀錄', '版面配置', '度量', '秒級回應']) assert.strictEqual(step(d, d + '\n\n### 7.1 ' + title), d + '\n\n### 2.2 ' + title);
+  const e = J('## 1 版本說明', '## 2 控制');
+  assert.strictEqual(step(e, e.replace('## 2', '## 新\n\n## 2')), J('## 1 版本說明', '## 2 新', '## 3 控制'));
 });
 
 check('N1 a single number with only a space behind it: with its own N.x, or just cut out of this document', () => {

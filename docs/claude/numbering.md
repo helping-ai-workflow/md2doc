@@ -35,7 +35,7 @@ Tests: `test/numbering.test.js`, `also` rows in `lineops` / `doc-state` / `patch
     Below the top each chapter is asked for itself: N.1, N.2 under chapter N are numbers whatever the other chapters do. The only
     `3.2` of a file, out of its place, is none. Each row begins at 0 or 1 as it was written (`starts`), `01` keeps its width (`pad`).
   - *A new heading* (`sameHeadings(`) begins with a number when it is written just like its level (`sig`), or has several parts
-    where the level has them (7.1.2 pasted among 3.1, 3.2), but for an amount (`3.3 V`). A single one with only a space behind it counts when its
+    where the level has them (7.1.2 pasted among 3.1, 3.2), but for an amount (`3.3 V`, 「2.5 倍」, 「2.0 版」, `802.11`). A single one with only a space behind it counts when its
     own `7.1` came with it, when the same heading was just taken out of this document (`gone`, kept by page/numbers.js), or when it is the
     very number due there. Else the whole is its title: `## 3 10 Gb Ethernet`. Every other heading
     is what it was before the step, so one moved to another level takes that level's number, with its references;
