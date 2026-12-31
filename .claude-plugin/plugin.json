@@ -1,0 +1,6 @@
+{
+  "name": "md2doc",
+  "description": "Teaches an agent to write Markdown that md2doc can show, and to check it with md2doc --check",
+  "author": { "name": "helping-ai-workflow" },
+  "license": "MIT"
+}

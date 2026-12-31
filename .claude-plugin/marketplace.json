@@ -1,0 +1,12 @@
+{
+  "name": "md2doc",
+  "description": "md2doc's writing skill",
+  "owner": { "name": "helping-ai-workflow" },
+  "plugins": [
+    {
+      "name": "md2doc",
+      "description": "Teaches an agent to write Markdown that md2doc can show, and to check it with md2doc --check",
+      "source": "./"
+    }
+  ]
+}
