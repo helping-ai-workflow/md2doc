@@ -34,6 +34,12 @@ const guard = (page) => page.addInitScript(() => {
     }, true);
   }
 });
+// A page that is slow to replay: what it does right after a render comes `ms` later, so that the
+// next press lands before the held keys are replayed. Else that takes luck: once in 60 or less.
+const late = (page, ms) => page.addInitScript((n) => {
+  const set = window.setTimeout;
+  window.setTimeout = (run, at, ...rest) => set(run, at || n, ...rest);
+}, ms);
 async function step(page, s) {
   const key = /^<(.+)>$/.exec(s);
   if (key) return page.keyboard.press(key[1]);
@@ -231,11 +237,21 @@ const ORDER = [
   [['{cap table}', '{wait 700}', 'ab', '{at cel}', 'ef'], { [H]: '表 1：ab\n\n' + H, '| cel |': '| celef |', [B]: 'Beta.X' }],
   // a text pressed after an Enter that was replayed
   [['<Control+s>', 'ab', '<Enter>', 'cd', '{wait 550}', '{at Gamma.}', 'ef'], { [B]: 'Beta.Xab\n\ncd', [G]: 'Gamma.ef' }],
-].map(([steps, slow, down, at]) => ({ steps, at, slow: file(slow), down: down ? file(typeof down === 'string' ? { [B]: down } : down) : null }));
+  // ↓ from right behind bold text that was pasted: the column is kept
+  [['{paste marked}', '<ArrowDown>', 'ab'], { '- bbb\n- ccc': '- bbbXmm **nn**\n- cccab' }, null, 'bbb'],
+].map(asCase);
+// The same on a page that is slow to replay (late()): pressed between the render and the keys before it.
+const LATE = [
+  [['<Tab>', '{at Gamma.}', '<ArrowLeft>', '<Shift+Enter>', '{wait 440}', '{field auth}', '{wait 600}', 'ab'], { '- bbb': '  - bbbX', [G]: 'Gamma<br>.', [U]: U + 'ab' }, null, 'bbb'],
+  ...[470, 480, 490].map((n) => [[dup, '<Home>', '<ArrowUp>', quote, '{wait ' + n + '}', '{field auth}', '{wait 600}', 'ab'], { '- aaa\n- bbb': '> aaa\n\n- bbbX\n- bbbX', [U]: U + 'ab' }, null, 'bbb']),
+  [['<Enter>', '<Delete>', '{wait 160}', up, 'ab'], { ['Beta.\n\nGamma.']: 'abGamma.\n\nBeta.X' }],
+  [['<Control+Alt+3>', '<Delete>', '<Delete>', '<Backspace>'], { '- ccc\n\n| h |\n|---|\n| cel |\n': '\n### cccX\n' }, null, 'ccc'],
+].map(asCase);
+function asCase([steps, slow, down, at]) { return { steps, at, slow: file(slow), down: down ? file(typeof down === 'string' ? { [B]: down } : down) : null }; }
 function file(lines) {
   let out = DOC.replace('Omega.', 'Omega.Q');
   for (const [was, now] of Object.entries(lines)) { if (out.split(was).length !== 2) throw new Error('not once: ' + was); out = out.replace(was, () => now); }
   return out;
 }
 
-module.exports = { DOC, ORDER, guard, play, step };
+module.exports = { DOC, ORDER, LATE, guard, late, play, step };

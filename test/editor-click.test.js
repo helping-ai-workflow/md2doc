@@ -23985,6 +23985,17 @@ for (const c of heldOrder.ORDER) {
   }
 }
 
+for (const c of heldOrder.LATE) {
+  check('held order, the replay late: ' + c.steps.join(' '), DESKTOP, async (page, boot) => {
+    const d = await heldHand(page);
+    // Between two renders of such a page nothing is out, and keys still wait.
+    const quietLate = async () => { for (let n = -1; n !== renderCounters.get(page).total;) { n = renderCounters.get(page).total; await d.quiet(); await wait(1000); } };
+    await heldOrder.play(page, quietLate, d.slow, c, 100);
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), c.slow);
+    assert.strictEqual(await noticeText(page), null);
+  }, { md: heldOrder.DOC, before: async (page) => { await heldOrder.guard(page); await heldOrder.late(page, 250); }, limit: 60000 });
+}
+
 for (let seed = 1; seed <= 16; seed++) {
   check('held order: random steps without a pause and one at a time, one file, seed ' + seed, DESKTOP, async (page, boot) => {
     const plain = await page.context().newPage();
