@@ -508,6 +508,31 @@ check('a restore over a changed file, undone: the page saves as before; redone: 
   assert.strictEqual(read(t), THEIRS.replace(/^# Title/m, '# Title new'));
   assert.deepStrictEqual((await until(() => offers(page), (o) => o.length === 1 && o[0].changedOnDisk)).map((o) => [o.id, o.changedOnDisk]), [[offer.id, true]]);
 }));
+// The list asked for by the first undo answers while the redo is not drawn yet, and the second
+// undo comes before it is.
+check('a restore undone, redone and undone while the list is late: the draft is offered again', reopened(change, async (page, t, offer, text) => {
+  const held = { '/api/draft/list': [], '/api/render': [] };
+  const holding = new Set();
+  await page.route((u) => u.pathname in held, (r) => { const p = new URL(r.request().url()).pathname; if (holding.has(p)) held[p].push(r); else r.continue(); });
+  const letGo = async (p) => { holding.delete(p); await Promise.all(held[p].splice(0).map((r) => r.continue())); };
+  assert.strictEqual(await restore(page, offer.id), true);
+  holding.add('/api/draft/list');
+  await page.keyboard.press('Control+z');
+  assert.strictEqual(await clean(page), true);
+  assert.strictEqual(await until(() => held['/api/draft/list'].length, (n) => n > 0), 1, 'guard: the list is asked for');
+  holding.add('/api/render');
+  await page.keyboard.press('Control+y');
+  await until(() => held['/api/render'].length, (n) => n > 0);
+  assert.strictEqual(await textNow(page), text, 'guard: redone, and not drawn');
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/draft/list');
+  await letGo('/api/draft/list');
+  await (await answered).finished();
+  await page.keyboard.press('Control+z');
+  await wait(100); // the key is read
+  await letGo('/api/render');
+  assert.strictEqual(await until(() => textNow(page), (x) => x !== text) !== text, true, 'guard: undone');
+  assert.deepStrictEqual((await offered(page, 1)).map((o) => o.id), [offer.id]);
+}));
 check('a conflict answered with 仍要覆寫 writes the restored draft', reopened(change, async (page, t, offer, text) => {
   assert.strictEqual(await restore(page, offer.id), true);
   assert.strictEqual(await save(page), 409);

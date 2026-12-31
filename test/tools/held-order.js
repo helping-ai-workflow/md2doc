@@ -3,7 +3,7 @@
 // work to do, and what is typed, pressed and pasted behind it. The file has to say what the
 // same hand gets from a page that keeps up. `steps` is a list of: '<Key>' a key, '{bar id}' a
 // toolbar button, '{at Text}' a press at the end of that text, '{dbl Text}' '{tri Text}' two and
-// three presses in it, '{drag Text}' one drawn over all of it, '{over Text Text}' from one to another, '{shift Text}' one near its start with Shift,
+// three presses in it, '{drag Text}' one drawn over all of it, '{over Text Text}' from one to another, '{slow Text Text}' the same without haste, '{shift Text}' one near its start with Shift,
 // '{field name}' a 文件資訊 field, '{cap fig|table}' a caption, '{code}' its start, '{code end}', '{math}', '{margin}',
 // '{paste n}' one of PASTES; anything else is typed.
 const DOC = '---\ntitle: Tfm\nauth: Afm\n---\n\n# Head\n\nAlpha.\n\nBeta.\n\nGamma.\n\n- aaa\n- bbb\n- ccc\n\n| h |\n|---|\n| cel |\n\n```js\nlet x;\n```\n\n$$\nq\n$$\n\n```dot\ndigraph { a -> b }\n```\n\nOmega.\n';
@@ -34,6 +34,12 @@ const guard = (page) => page.addInitScript(() => {
     }, true);
   }
 });
+// A page that is slow to replay: what it does right after a render comes `ms` later, so that the
+// next press lands before the held keys are replayed. Else that takes luck: once in 60 or less.
+const late = (page, ms) => page.addInitScript((n) => {
+  const set = window.setTimeout;
+  window.setTimeout = (run, at, ...rest) => set(run, at || n, ...rest);
+}, ms);
 async function step(page, s) {
   const key = /^<(.+)>$/.exec(s);
   if (key) return page.keyboard.press(key[1]);
@@ -68,11 +74,14 @@ async function step(page, s) {
       await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 60, p.y, { steps: 3 }); await page.mouse.move(p.to, p.y); await page.mouse.up();
     });
   }
-  if (what === 'over') { // from one text over another, with the button down
+  if (what === 'over' || what === 'slow') { // from one text over another, with the button down; at a hand's pace
     const [from, to] = arg.split(' ');
     return press(TEXT, from, { x: 3, y: 12 }, async (p) => {
       const b = await surface(page, to).boundingBox();
-      await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 10, (p.y + b.y + 12) / 2, { steps: 3 }); await page.mouse.move(b.x + 30, b.y + 12, { steps: 3 }); await page.mouse.up();
+      const pause = () => (what === 'slow' ? new Promise((r) => setTimeout(r, 100)) : null);
+      await page.mouse.move(p.x, p.y); await page.mouse.down(); await pause();
+      await page.mouse.move(p.x + 10, (p.y + b.y + 12) / 2, { steps: 3 }); await pause();
+      await page.mouse.move(b.x + 30, b.y + 12, { steps: 3 }); await pause(); await page.mouse.up(); await pause();
     });
   }
   if (what === 'field') return press('.ed-fm-field[data-fm-key="' + arg + '"]');
@@ -80,6 +89,15 @@ async function step(page, s) {
   if (what === 'cap') return press(arg === 'fig' ? '.ed-block[data-cap="fig"] .ed-cap-slot, .content .md-caption-below' : '.ed-block[data-block-type="table"] .ed-cap-slot, .content .md-caption-above', '', { x: 200, y: 12 });
   if (what === 'code') return press('.content pre', 'let x;', { x: arg === 'end' ? 120 : 14, y: 22 });
   if (what === 'math') return press('.content .katex-display');
+  if (what === 'hold') { // the button comes up as soon as an edit has taken the pressed formula off the page: no click follows
+    return press('.content .katex-display', '', null, async (p) => {
+      await page.mouse.move(p.x, p.y);
+      await page.evaluate(([x, y]) => { window.__held = document.elementFromPoint(x, y); }, [p.x, p.y]);
+      await page.mouse.down();
+      await page.evaluate(async () => { for (let i = 0; i < 300 && window.__held.isConnected; i++) await new Promise((r) => setTimeout(r, 5)); });
+      await page.mouse.up();
+    });
+  }
   if (what === 'margin') return page.mouse.click(1430, 500);
   if (what === 'paste') return clipboard(page, PASTES[arg]);
   if (what === 'wait') return new Promise((r) => setTimeout(r, Number(arg))); // the pace is what is tested
@@ -205,11 +223,13 @@ const ORDER = [
   [['{field auth}', 'ab', '{at Gamma.}', '{field auth}', 'cd'], { [U]: U + 'abcd', [B]: 'Beta.X' }],
   [['{code end}', 'ab', '{at Gamma.}', 'cd', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   [['{math}', 'ab', '{at Gamma.}', 'cd', '{math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
+  [['{math}', 'ab', '{at Gamma.}', 'cd', '{hold math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   [['{cap table}', 'ab', '{at Gamma.}', 'cd', '{cap table}', 'ef'], { [H]: '表 1：abef\n\n' + H, [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   // the same with the first one open for a while: it is still on the screen while its words are written
   [['{code end}', '{wait 1500}', 'ab', '{at Gamma.}', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X' }],
   [['{code end}', '{wait 1500}', 'ab', '{at Gamma.}', 'cd', '{code end}', 'ef'], { [C]: 'let x;abef', [B]: 'Beta.X', [G]: 'Gamma.cd' }],
   [['{math}', '{wait 1500}', 'ab', '{at Gamma.}', '{math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X' }],
+  [['{math}', '{wait 1500}', 'ab', '{at Gamma.}', '{hold math}', 'ef'], { ['$$\nq']: '$$\nqabef', [B]: 'Beta.X' }],
   [['{field title}', '{wait 1500}', 'ab', '{at Gamma.}', '{field title}', 'ef'], { [T]: T + 'abef', [B]: 'Beta.X' }],
   [['{cap table}', '{wait 1500}', 'ab', '{at Gamma.}', '{cap table}', 'ef'], { [H]: '表 1：abef\n\n' + H, [B]: 'Beta.X' }],
   // a selection made while words wait: by words, lines, the button down, Shift
@@ -224,6 +244,7 @@ const ORDER = [
   [[quote, 'ab', '{over Gamma. aaa}', '<Delete>'], { [B]: '> Beta.Xab', 'Gamma.\n\n- aaa\n': '' }],
   [[quote, 'ab', '{over Gamma. aaa}', '{wait 1500}', '<Delete>'], { [B]: '> Beta.Xab', 'Gamma.\n\n- aaa\n': '' }],
   [['ab', '{over Gamma. aaa}', '<Delete>'], { [B]: 'Beta.Xab', 'Gamma.\n\n- aaa\n': '' }],
+  [['ab', '{slow Gamma. aaa}', '<Delete>'], { [B]: 'Beta.Xab', 'Gamma.\n\n- aaa\n': '' }],
   [['{code end}', 'ab', '{over Gamma. aaa}', '{wait 1500}', '<Delete>'], { [C]: 'let x;ab', [B]: 'Beta.X', 'Gamma.\n\n- aaa\n': '' }],
   [[quote, 'ab', '{over Gamma. aaa}', '<Escape>', '{at Alpha.}', 'cd'], { ['Alpha.\n']: 'Alpha.cd\n', [B]: '> Beta.Xab' }],
   // a cell of the table whose caption is being typed
@@ -231,11 +252,24 @@ const ORDER = [
   [['{cap table}', '{wait 700}', 'ab', '{at cel}', 'ef'], { [H]: '表 1：ab\n\n' + H, '| cel |': '| celef |', [B]: 'Beta.X' }],
   // a text pressed after an Enter that was replayed
   [['<Control+s>', 'ab', '<Enter>', 'cd', '{wait 550}', '{at Gamma.}', 'ef'], { [B]: 'Beta.Xab\n\ncd', [G]: 'Gamma.ef' }],
-].map(([steps, slow, down, at]) => ({ steps, at, slow: file(slow), down: down ? file(typeof down === 'string' ? { [B]: down } : down) : null }));
+  // a paste right behind an undo in a quote; ↑ to 文件資訊 selects it, and the key behind is not for the text left
+  [[quote, 'g', '<Control+z>', '{wait 300}', '{paste word}'], { [B]: '> Beta.Xww' }],
+  [['<Control+Shift+ArrowUp>', '<Control+Shift+ArrowUp>', '<ArrowUp>', '<Control+Backspace>', '<Control+Backspace>'], { ['# Head\n\n' + A]: 'Beta.X\n\n# Head\n\nAlpha.' }],
+  // ↓ from right behind bold text that was pasted: the column is kept
+  [['{paste marked}', '<ArrowDown>', 'ab'], { '- bbb\n- ccc': '- bbbXmm **nn**\n- cccab' }, null, 'bbb'],
+].map(asCase);
+// The same on a page that is slow to replay (late()): pressed between the render and the keys before it.
+const LATE = [
+  [['<Tab>', '{at Gamma.}', '<ArrowLeft>', '<Shift+Enter>', '{wait 440}', '{field auth}', '{wait 600}', 'ab'], { '- bbb': '  - bbbX', [G]: 'Gamma<br>.', [U]: U + 'ab' }, null, 'bbb'],
+  ...[470, 480, 490].map((n) => [[dup, '<Home>', '<ArrowUp>', quote, '{wait ' + n + '}', '{field auth}', '{wait 600}', 'ab'], { '- aaa\n- bbb': '> aaa\n\n- bbbX\n- bbbX', [U]: U + 'ab' }, null, 'bbb']),
+  [['<Enter>', '<Delete>', '{wait 160}', up, 'ab'], { ['Beta.\n\nGamma.']: 'abGamma.\n\nBeta.X' }],
+  [['<Control+Alt+3>', '<Delete>', '<Delete>', '<Backspace>'], { '- ccc\n\n| h |\n|---|\n| cel |\n': '\n### ccc\n' }, null, 'ccc'],
+].map(asCase);
+function asCase([steps, slow, down, at]) { return { steps, at, slow: file(slow), down: down ? file(typeof down === 'string' ? { [B]: down } : down) : null }; }
 function file(lines) {
   let out = DOC.replace('Omega.', 'Omega.Q');
   for (const [was, now] of Object.entries(lines)) { if (out.split(was).length !== 2) throw new Error('not once: ' + was); out = out.replace(was, () => now); }
   return out;
 }
 
-module.exports = { DOC, ORDER, guard, play, step };
+module.exports = { DOC, ORDER, LATE, guard, late, play, step };

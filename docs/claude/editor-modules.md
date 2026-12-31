@@ -119,6 +119,8 @@ where it goes; `page/flight.js` reads the events, holds the keys and replays the
 - **A selection made while words wait** (two or three presses, the button held down, Shift in the text pressed before) is in that press's own entry.
 - **Blocks selected while something waits are an entry too** (`blocksPicked()`): the action before it works on what was selected at its own press (`pickedSince()`) and leaves the new
   selection alone, and the keyboard goes to the selected blocks when the entry's turn comes, not to the text the words went into. Before, 引用 moved the selection to its quote and Delete removed that.
+- **Between a render and the replay the page looks ready and is not**: no write is out, and keys still wait. What opens or acts on a press asks `flightState.holds`, not only `commitsSettled()`, and
+  looks at the block the caret is in after they are replayed. `late()` in `test/tools/held-order.js` makes that moment long (`held order, the replay late:`, and `LATE=60` for `held-random.js`).
 - **An editor being left is not open** (`switching`): its text is on the screen till the render replaces it, and a press on it opens the block again. A place in code that was pressed
   moves with what is written before it (`codePressAt()`'s `tag`).
 - **What opens on a block goes through `openOn(blockEl, run)`**: the block is found again when its turn comes, and refused with the notice when it is gone, never taken for another one.

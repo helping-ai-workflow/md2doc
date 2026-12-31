@@ -2405,8 +2405,8 @@ function countInCode(source, needle) {
   const pure = src.slice(src.indexOf('function diagramPanelHasUncommittedText()'), src.indexOf('function reapDiagramPanel()'));
   assert.ok(pure.length > 0 && pure.indexOf('liveDiagramPanel') === -1, 'diagramPanelHasUncommittedText() is a pure read');
   assert.strictEqual(src.split('reapDiagramPanel();').length - 1, 2, 'both render tails reap before setDirty()');
-  // M1: one gutter-band predicate, declared once, read by the router and the release path.
-  assert.strictEqual(src.split('pressInGutterBand(').length - 1, 3, 'M1: declaration + router + mouseup');
+  // M1: one gutter-band predicate, declared once, read by the router, the press and the release.
+  assert.strictEqual(src.split('pressInGutterBand(').length - 1, 4, 'M1: declaration + router + press + release');
   // M2: the release path's flag is cleared after its task.
   assert.ok(src.indexOf('setTimeout(() => { degradedReleaseOpened = false; }, 0);') !== -1, 'M2: cleared with setTimeout(0)');
 }

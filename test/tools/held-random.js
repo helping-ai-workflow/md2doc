@@ -14,6 +14,7 @@
 // wander(), mix(), keep(): see there.
 //   test/editor-click.test.js runs the seeds of the suite;
 //   node test/tools/held-random.js [first seed] [how many] [engine] runs others.
+//   LATE=60: on a page that is slow to replay (held-order.js, late()).
 const assert = require('assert');
 const { random } = require('./list-random.js');
 const order = require('./held-order.js');
@@ -300,6 +301,7 @@ async function mix(fast, careful, seed) {
   const gone = (e) => { if (!/^nothing to press/.test(e.message)) throw e; return e.message; };
   const go = async (drive, wait) => { const none = await order.play(drive.page, drive.quiet, drive.slow, c, wait ? 0 : c.ms, wait).then(() => '', gone); if (none) return { file: none, notice: none }; return { file: drive.disk(), notice: await noticeOf(drive.page) }; };
   const [a, b] = await Promise.all([go(fast, false), go(careful, true)]);
+  if (b.file === b.notice) return; // gone for the hand that waits, not yet for the fast one: nothing to compare
   if (a.file !== b.file) assert.fail('seed ' + seed + ': ' + c.at + ' ' + c.steps.join(' ') + ', ' + c.ms + ' ms (' + a.notice + ' / ' + b.notice + ')\n' + changed(a.file) + '\n' + changed(b.file));
 }
 // The lines that are not as they were.
@@ -329,16 +331,20 @@ if (require.main === module) {
   const [first, count, engine] = [Number(process.argv[2]) || 1, Number(process.argv[3]) || 40, process.argv[4] || 'chromium'];
   const openPage = async (md) => {
     const d = await open(md, { engine, drafts: true });
-    if (md === order.DOC) { await order.guard(d.page); await d.reopen(); }
+    if (md === order.DOC) { await order.guard(d.page); if (process.env.LATE) await order.late(d.page, Number(process.env.LATE)); await d.reopen(); }
     let bad = false;
     let late = 0;
     let slow = 0;
+    let drawn = 0;
     await d.page.route('**/api/render', async (r) => {
+      drawn++;
       const failing = bad;
       if (failing ? late : slow) await new Promise((q) => setTimeout(q, failing ? late : slow));
       return failing ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : r.continue();
     });
-    return { page: d.page, quiet: () => d.quiet(), fail: async (on, ms) => { bad = on; late = ms || 0; }, disk: d.disk, close: d.close, slow: async (ms) => { slow = ms; },
+    // Between two renders of a late page nothing is out, and keys still wait.
+    const quiet = async () => { for (let n = -1; n !== drawn;) { n = drawn; await d.quiet(); if (process.env.LATE) await new Promise((q) => setTimeout(q, 4 * process.env.LATE)); } };
+    return { page: d.page, quiet, fail: async (on, ms) => { bad = on; late = ms || 0; }, disk: d.disk, close: d.close, slow: async (ms) => { slow = ms; },
       draft: () => d.page.evaluate(() => (window.__md2docDrafts ? window.__md2docDrafts.textNow() : null)),
       menu: (t, l) => d.menu(t, ...[].concat(l)), plus: (t) => d.plus(t), paste: (t, h) => d.paste(t, h || undefined) };
   };

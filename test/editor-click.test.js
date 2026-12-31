@@ -7185,8 +7185,9 @@ check('slash: "/表" then Enter during a slow render inserts the table', DESKTOP
   await page.keyboard.press('End'); await page.keyboard.press('Enter');   // a commit is now in flight
   await page.keyboard.type('/表'); await page.keyboard.press('Enter');
   await renderIdle(page);
+  // Between the Enter's render and the table's nothing is out, and the empty paragraph is there.
+  assert.strictEqual(await until(() => transientCount(page), (n) => n === 0), 0);
   assert.strictEqual((await slashMenu(page)).open, false);
-  assert.strictEqual(await transientCount(page), 0);
   await typeInFirstBodyCell(page, 'x');
   assert.strictEqual(await saveAndRead(page, boot), '# D\n\nAlpha. x\n\n' + TABLE_3X2_X + '\n\nOmega.\n');
 }, { md: BASE_MD });
@@ -23985,6 +23986,31 @@ for (const c of heldOrder.ORDER) {
   }
 }
 
+// A block selected with the arrow keys has no caret left in the text above or below it: a key only the
+// browser answers (Ctrl+Backspace) was that text's, in WebKit, once in six at full speed.
+for (const [name, md, at, key] of [
+  ['↑ onto 文件資訊', '---\ntitle: T\n---\n\nBeta.\n', 'Beta.', 'ArrowUp'],
+  ['↓ onto a code block', 'Beta.\n\n```js\nx\n```\n', 'Beta.', 'ArrowDown'],
+]) {
+  check('block selection: ' + name + ' leaves no caret in the text', DESKTOP, async (page) => {
+    await page.locator('.content .ed-wys-armed').filter({ hasText: at }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press(key);
+    await page.waitForSelector('.content > .ed-block.ed-selected');
+    assert.strictEqual(await page.evaluate(() => window.getSelection().rangeCount), 0);
+  }, { md });
+}
+for (const c of heldOrder.LATE) {
+  check('held order, the replay late: ' + c.steps.join(' '), DESKTOP, async (page, boot) => {
+    const d = await heldHand(page);
+    // Between two renders of such a page nothing is out, and keys still wait.
+    const quietLate = async () => { for (let n = -1; n !== renderCounters.get(page).total;) { n = renderCounters.get(page).total; await d.quiet(); await wait(1000); } };
+    await heldOrder.play(page, quietLate, d.slow, c, 100);
+    assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), c.slow);
+    assert.strictEqual(await noticeText(page), null);
+  }, { md: heldOrder.DOC, before: async (page) => { await heldOrder.guard(page); await heldOrder.late(page, 250); }, limit: 60000 });
+}
+
 for (let seed = 1; seed <= 16; seed++) {
   check('held order: random steps without a pause and one at a time, one file, seed ' + seed, DESKTOP, async (page, boot) => {
     const plain = await page.context().newPage();
@@ -24021,10 +24047,14 @@ for (const [doc, what, at, act] of STRUCK) {
   check('failed render: ' + what + ' (' + doc + '), the next key is typed where the caret stands', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'bb cc', at);
     const back = await failRendersNow(page);
+    const c = renderCounters.get(page), sent = c.total;
     await act(page); await quiet(page);
     const stood = await page.evaluate(() => { const a = document.activeElement; const s = getSelection(); const r = document.createRange(); r.setStart(a, 0); if (!a.contains(s.focusNode)) return [a.textContent, null]; r.setEnd(s.focusNode, s.focusOffset); return [a.textContent, r.toString()]; });
     assert.ok(/bb cc/.test(stood[0]) && stood[1] !== null, 'the caret is still in its own block: ' + JSON.stringify(stood));
-    assert.ok(await noticeText(page), 'the failure is said');
+    if (!await until(() => noticeText(page), Boolean)) { // the answer can be in and not read yet
+      const now = await page.evaluate(() => [document.title, ...[...document.querySelectorAll('.ed-block')].map((b) => b.getAttribute('data-indent') + ' ' + b.textContent)]);
+      assert.fail('the failure is said: ' + JSON.stringify({ rendersAsked: c.total - sent, stood, now }));
+    }
     await page.keyboard.type('N'); await quiet(page);
     await back();
     await armedLine(page, 'Omega.').click(); await quiet(page);
