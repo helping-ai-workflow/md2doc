@@ -460,6 +460,9 @@ with the caret, can be gone when the gesture goes on. Rules for a control that o
   comes after when it is done, where it left the caret. So a second press takes its turn, a save is behind the keys before it, and nothing typed is dropped: if nothing
   opened, the keys go on in the text that was left. With nothing typed yet a press elsewhere ends it: ask `still()`
   after every wait, before `switchAwayFrom()` too, or it closes what the later press opened. Keys in the find bar or a dialog are never held.
+- **A typed character goes behind the one before it** for two seconds after a redraw (`strayedFrom(` in flight.js), also when the caret was put back at
+  the start of that text by something that is not the writer. Playwright's WebKit saved 「內文」 as 「文內」 in 4 of 110 runs; the cause was not found (not in Chromium,
+  not in WebKitGTK 2.52 in 554 runs). A key other than a letter, a press or a changed text ends it. `keys typed as the redraw lands`, `a key goes behind` in editor-click.
 - **`structureGesture(run, blockEl)`** (press-keep.js) around what deletes, copies, converts or moves a block (`blockEl` found again when its turn comes), and `trackToolbarEdit(` for the toolbar's:
   the same for the caret they put back. Typed before that, a key went into the text the drawing took away and was lost (⠿ 刪除 on a server that
   answers at once lost one). `held order:` (`test/tools/held-order.js`) has the mixed ones: arrows, Enter, Tab, Ctrl+B, Ctrl+Z, Escape, pastes, a save or a second press among the letters.

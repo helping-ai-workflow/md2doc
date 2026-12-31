@@ -154,11 +154,11 @@ check('a number the author types is the author\'s', () => {
   assert.deepStrictEqual(settle(L(DOC), L(DOC.replace('### 2.2 時序', '### 時序'))).edits, []);
 });
 
-check('headings without numbers stay without; a new one gets a number only when all others of its level have one', () => {
+check('headings without numbers stay without; a new one is numbered as the one beside it is', () => {
   const plain = '# T\n\n## A\n\n## B';
   assert.strictEqual(step(plain, plain + '\n\n## C'), plain + '\n\n## C');
   const part = '## 1. A\n\n## 2. B\n\n## 附錄';
-  assert.strictEqual(step(part, '## 新\n\n' + part), '## 新\n\n' + part);
+  assert.strictEqual(step(part, '## 新\n\n' + part), '## 1. 新\n\n## 2. A\n\n## 3. B\n\n## 附錄');
   assert.strictEqual(step('## 1. A\n\n## 2. B', '## 新\n\n## 1. A\n\n## 2. B'), '## 1. 新\n\n## 2. A\n\n## 3. B');
   assert.strictEqual(step('## 1. A\n\n## 2. B', '## 1. A\n\n##\n\n## 2. B'), '## 1. A\n\n##\n\n## 2. B', 'an empty one waits for its words');
   assert.strictEqual(step('## 1. A\n\n##\n\n## 2. B', '## 1. A\n\n## 新\n\n## 2. B'), '## 1. A\n\n## 2. 新\n\n## 3. B');
@@ -174,7 +174,7 @@ check('a number at the head of a title is not always a section number', () => {
 });
 
 check('the forms a heading\'s number is written in are kept', () => {
-  const forms = [['1. A', '2. B', '新', '1. 新'], ['1 A', '2 B', '新', '1 新'], ['1、A', '2、B', '新', '1、新'], ['第 1 章 A', '第 2 章 B', '新', '第 1 章 新'], ['Chapter 1: A', 'Chapter 2: B', 'New', 'Chapter 1: New']];
+  const forms = [['1. A', '2. B', '新', '1. 新'], ['1 甲 A', '2 B', '新', '1 新'], ['1、A', '2、B', '新', '1、新'], ['第 1 章 A', '第 2 章 B', '新', '第 1 章 新'], ['Chapter 1: A', 'Chapter 2: B', 'New', 'Chapter 1: New']];
   for (const [a, b, n, want] of forms) {
     const out = step(`## ${a}\n\n## ${b}`, `## ${n}\n\n## ${a}\n\n## ${b}`).split('\n\n');
     assert.strictEqual(out[0], '## ' + want);
@@ -367,18 +367,17 @@ check('F1 a new title that begins with an amount or a year keeps it, behind its 
   into('## 1. A\n\n## 2. B', '## 2024 年計畫', '## 3. 2024 年計畫');
   into('## 1. A\n\n## 2. B', '## 3 Gb Ethernet', '## 3. 3 Gb Ethernet');
   into('## 1. A\n\n### 1.1 x', '### 3.3 V rail', '### 1.2 3.3 V rail');
-  into('## 1 A\n\n## 2 B', '## 10 Gb Ethernet', '## 3 10 Gb Ethernet');
-  into('## 1 A\n\n## 2 B', '## 3 C', '## 3 C');
-  into('## 1 A\n\n## 2 B', '## 2 C', '## 3 C');
+  into('## 1 甲\n\n## 2 乙', '## 10 Gb Ethernet', '## 3 10 Gb Ethernet');
+  into('## 1 甲\n\n## 2 乙', '## 3 C', '## 3 C');
   into('## 1. A\n\n## 2. B', '## 9. C', '## 3. C');
   // One put in where the heading first was empty, as the edit page does it.
   assert.strictEqual(step('## 1. A\n\n##\n\n## 2. B', '## 1. A\n\n## 10 Gb Ethernet\n\n## 2. B'), '## 1. A\n\n## 2. 10 Gb Ethernet\n\n## 3. B');
   // One that is there goes on being a title.
-  const a = '## 1 A\n\n## 2 B\n\n## 10 Gb Ethernet';
+  const a = '## 1 甲\n\n## 2 乙\n\n## 10 Gb Ethernet';
   assert.strictEqual(N.look(L(a)).stale, 0);
-  assert.strictEqual(step(a, a.replace('## 2 B', '## 2 新\n\n## 2 B')), '## 1 A\n\n## 2 新\n\n## 3 B\n\n## 10 Gb Ethernet');
+  assert.strictEqual(step(a, a.replace('## 2 乙', '## 2 新\n\n## 2 乙')), a.replace('## 2 乙', '## 2 新\n\n## 2 乙'), 'one of them is an amount: none of them is touched');
   const b = '## 1. A\n\n## 2. B\n\n## 3 Gb Ethernet';
-  assert.strictEqual(step(b, '## 0 dB\n\n' + b), '## 0 dB\n\n' + b, 'not every other heading has a number');
+  assert.strictEqual(step(b, '## 0 dB\n\n' + b), '## 1. 0 dB\n\n## 2. A\n\n## 3. B\n\n## 3 Gb Ethernet');
 });
 
 check('F2 a document without numbers is not taken for one with them', () => {
@@ -595,6 +594,162 @@ check('any step on a right document of any kind ends in the document written ane
     steps++;
   }
   console.log('     ' + steps + ' steps on ' + KINDS.length + ' kinds of document');
+});
+
+// ── the second review (N1 to N7) ──
+// Steps of one sitting: each knows what the ones before it took out or left behind, as the page does.
+const sitting = (doc) => {
+  const at = { doc, gone: [], left: [], stale: 0 };
+  at.to = (next) => {
+    const r = settle(L(at.doc), L(next), { gone: at.gone, left: at.left });
+    Object.assign(at, { doc: r.lines.join('\n'), gone: r.gone.concat(at.gone), left: r.left, stale: r.stale });
+    return at.doc;
+  };
+  return at;
+};
+const J = (...parts) => parts.join('\n\n');
+
+check('N1 a heading cut and pasted elsewhere, or brought from another chapter, has one number', () => {
+  const s = sitting(J('## 1. 甲', '### 1.1 aa', '### 1.2 bb', '## 2. 乙', '### 2.1 cc'));
+  s.to(s.doc.replace('### 1.1 aa\n\n', ''));
+  assert.strictEqual(s.to(s.doc + '\n\n### 1.1 aa'), J('## 1. 甲', '### 1.1 bb', '## 2. 乙', '### 2.1 cc', '### 2.2 aa'));
+  const d = J('## 1. 甲', '### 1.1 a', '## 2. 乙', '### 2.1 x', '### 2.2 y');
+  assert.strictEqual(step(d, d + '\n\n## 7. 時脈\n\n### 7.1 來源\n\n### 7.2 頻率'), d + '\n\n## 3. 時脈\n\n### 3.1 來源\n\n### 3.2 頻率');
+  assert.strictEqual(step(d, d + '\n\n### 7.1 來源\n\n### 7.2 頻率'), d + '\n\n### 2.3 來源\n\n### 2.4 頻率');
+  assert.strictEqual(step(d, d + '\n\n### 7.1.2 深'), d + '\n\n### 2.3 深', 'one from a deeper level');
+  assert.strictEqual(step(d, d + '\n\n### 2.5 g'), d + '\n\n### 2.3 g');
+  for (const amount of ['3.3 V 電源', '2.5 mV 雜訊', '1.8 A', '2.4 GHz 模式', '1.5 MHz', '1.5 kHz', '1.5 Hz', '2.5 Gbps', '2.5 Gb Ethernet', '1.5 b/s', '1.5 ns', '1.5 us', '1.5 ms 逾時', '0.5 mm', '1.5 W']) {
+    assert.strictEqual(step(d, d + '\n\n### ' + amount), d + '\n\n### 2.3 ' + amount);
+  }
+});
+
+check('N1 a single number with only a space behind it: with its own N.x, or just cut out of this document', () => {
+  const d = J('## 1 概述', '### 1.1 a', '## 2 控制', '### 2.1 b', '## 3 測試');
+  assert.strictEqual(step(d, d + '\n\n## 7 時脈\n\n### 7.1 來源'), d + '\n\n## 4 時脈\n\n### 4.1 來源');
+  assert.strictEqual(step(d, d + '\n\n## 7 時脈'), d + '\n\n## 4 7 時脈');
+  assert.strictEqual(step(d, d + '\n\n## 4 時脈'), d + '\n\n## 4 時脈', 'the very number that belongs there');
+  const s = sitting(d);
+  s.to(s.doc.replace('## 2 控制\n\n', ''));
+  assert.strictEqual(s.to(s.doc + '\n\n## 2 控制'), J('## 1 概述', '### 1.1 a', '### 1.2 b', '## 2 測試', '## 3 控制'));
+  const other = sitting(d);
+  other.to(other.doc.replace('## 2 控制\n\n', ''));
+  assert.ok(other.to(other.doc + '\n\n## 2 控制器').endsWith('\n\n## 3 2 控制器'), 'not the same words');
+});
+
+check('N2 amounts and versions as titles are no numbers', () => {
+  for (const [a, b, c] of [['1 lane 模式', '2 lane 模式', '4 lane 模式'], ['1 lane 模式', '2 lane 模式', '3 lane 模式'], ['1 lane', '2 lanes', '3 lanes'], ['1.0 初版', '1.1 修正', '1.2 新增'],
+    ['0 dBm', '1 dBm', '2 dBm'], ['1 V 電源', '2 甲', '3 乙'], ['1 甲', '2 乙', '4 丙']]) {
+    const doc = J('# T', '## ' + a, '## ' + b, '## ' + c);
+    quiet(doc);
+    for (const gone of [a, b, c]) assert.strictEqual(step(doc, doc.replace('\n\n## ' + gone, '')), doc.replace('\n\n## ' + gone, ''));
+  }
+  // The same with a mark, or with the numbers of a chapter above them, are numbers.
+  assert.strictEqual(step(J('## 1. 1 lane', '## 2. 2 lanes', '## 3. 4 lanes'), J('## 2. 2 lanes', '## 3. 4 lanes')), J('## 1. 2 lanes', '## 2. 4 lanes'));
+  assert.strictEqual(step(J('# 1 甲', '## 1.0 初', '## 1.1 次'), J('# 1 甲', '## 1.1 次')), J('# 1 甲', '## 1.0 次'));
+});
+
+check('N3 other numbers in a reference do not keep its own from following', () => {
+  const doc = '## 1. 甲\n\n## <a id="b"></a>2. 乙\n\n![](a.png)\n\n<a id="f"></a>圖 1：波形\n\n![](c.png)\n\n圖 2：丙\n\n';
+  const after = (line) => step(doc + line, '## 新\n\n![](n.png)\n\n圖 1：新\n\n' + doc + line).split('\n').pop();
+  for (const [from, to] of [['圖 1 的 AXI4 時序', '圖 2 的 AXI4 時序'], ['圖 1 I2C', '圖 2 I2C'], ['圖 1：rx0 波形', '圖 2：rx0 波形'], ['圖 1（第 3 頁）', '圖 2（第 3 頁）'], ['見 AXI4 的圖 1', '見 AXI4 的圖 2']]) {
+    assert.strictEqual(after('[' + from + '](#f)'), '[' + to + '](#f)');
+  }
+  assert.strictEqual(after('[chapter 2, 10 Gb](#b)'), '[chapter 3, 10 Gb](#b)');
+  for (const same of ['[圖 1a](#f)', '[圖 1 至 3](#f)', '[圖 1-3](#f)', '[圖 1、2](#f)', '[圖 1 與圖 2](#f)', '[圖 2 的 AXI4](#f)', '[RFC 793 Section 2](#b)', '[RFC 793, Section 2](#b)', '[Section 2 of RFC 793](#b)', '[Section 2 of the 2019 edition](#b)']) assert.strictEqual(after(same), same);
+});
+
+check('N4 whether a level is numbered is asked chapter by chapter', () => {
+  const plain = ['### 一', '### 二', '### 三', '### 四', '### 五', '### 六'];
+  const d = J('## 1. 安裝', '## 2. 設定', '## 3. 工具', ...plain, '## 4. 檢查', '### 4.1 a', '### 4.2 b', '### 4.3 c', '### 4.4 d', '## 5. 完');
+  assert.deepStrictEqual(N.faults(L(d)), []);
+  assert.strictEqual(step(d, d.replace('## 2.', '## 新\n\n## 2.')), J('## 1. 安裝', '## 2. 新', '## 3. 設定', '## 4. 工具', ...plain, '## 5. 檢查', '### 5.1 a', '### 5.2 b', '### 5.3 c', '### 5.4 d', '## 6. 完'));
+  assert.strictEqual(step(d, d.replace('### 4.2', '### 新\n\n### 4.2').replace('### 二', '### 新二\n\n### 二')),
+    d.replace('### 4.4', '### 4.5').replace('### 4.3', '### 4.4').replace('### 4.2', '### 4.2 新\n\n### 4.3').replace('### 二', '### 新二\n\n### 二'));
+});
+
+check('N6 behind a numbered heading a new one is numbered, behind one without it is not', () => {
+  for (const end of ['參考資料', '附錄 A']) {
+    const d = J('## 1. 甲', '## 2. 乙', '## ' + end);
+    assert.strictEqual(step(d, d.replace('## 2.', '## 新\n\n## 2.')), J('## 1. 甲', '## 2. 新', '## 3. 乙', '## ' + end));
+    assert.strictEqual(step(d, d.replace('## ' + end, '## 新\n\n## ' + end)), J('## 1. 甲', '## 2. 乙', '## 3. 新', '## ' + end));
+    assert.strictEqual(step(d, d + '\n\n## 新'), d + '\n\n## 新');
+  }
+});
+
+check('N6 a number of another level that a move left behind is told of, and 更新編號 takes it away', () => {
+  const s = sitting(J('## 1. 甲', '### x', '## 2. 乙', '### y', '## 3. 丙'));
+  assert.strictEqual(s.to(s.doc.replace('## 2.', '### 2.')), J('## 1. 甲', '### x', '### 2. 乙', '### y', '## 2. 丙'));
+  assert.strictEqual(s.stale, 1);
+  assert.strictEqual(N.look(L(s.doc), s.left).stale, 1, 'still so later');
+  assert.strictEqual(N.look(L(s.doc)).stale, 0, 'nobody knows when the file is only opened');
+  assert.strictEqual(N.applyEdits(L(s.doc), N.updateAll(L(s.doc), s.left).edits).join('\n'), J('## 1. 甲', '### x', '### 乙', '### y', '## 2. 丙'));
+  s.to(s.doc.replace('### 2. 乙', '### 乙'));
+  assert.strictEqual(s.stale, 0, 'gone once it is written away');
+});
+
+check('N7 a part of a longer text, a section continued and a lone 3.2 are not reported', () => {
+  const F = (n) => '![](a' + n + '.png)\n\n圖 ' + n + '：x';
+  const T = (n) => '表 ' + n + '：x\n\n| a |\n|---|\n| 1 |';
+  for (const doc of [J(F(5), F(6), F(7)), J(F(12)), J(T(3), T(4)), J('## 1. a', '## 2. b', '## 2. b (continued)', '## 3. c'), J('## 1. a', '## 2. b', '## 2. b（續）', '## 3. c'),
+    J('# T', '### 3.2 只有這個', '文字'), J('## 1. a', '### 3.2 只有這個', '## 2. b')]) {
+    assert.deepStrictEqual([N.faults(L(doc)), N.look(L(doc)).stale], [[], 0], doc);
+  }
+  assert.deepStrictEqual(N.faults(L(J(F(5), F(7)))).map((x) => [x.num, x.want]), [['7', '6']], 'a gap is still one');
+  // The excerpt goes on counting from where it began, and a continued section goes with its first part.
+  assert.strictEqual(step(J(F(5), F(6)), J(F(5), '![](n.png)\n\n圖 6：新', F(6))), J(F(5), '![](n.png)\n\n圖 6：新', F(6).replace('圖 6', '圖 7')));
+  assert.strictEqual(step(J('## 1. a', '## 2. b', '## 2. b（續）', '## 3. c'), J('## 1. a', '## 新', '## 2. b', '## 2. b（續）', '## 3. c')), J('## 1. a', '## 2. 新', '## 3. b', '## 3. b（續）', '## 4. c'));
+});
+
+check('N5 one chapter with only a space behind its number says nothing about the next', () => {
+  assert.strictEqual(step('## 1 概述', '## 1 概述\n\n## 新'), '## 1 概述\n\n## 新');
+  assert.strictEqual(step('## 1. 概述', '## 1. 概述\n\n## 新'), '## 1. 概述\n\n## 2. 新');
+});
+
+check('random steps on chapters numbered and not, with an appendix without a number', () => {
+  let seed = 20270101;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+  let name = 0;
+  // A chapter: { t, own: its headings are numbered, kids }. As it should be written; `raw` one was just typed.
+  const write = (doc, mark) => {
+    const out = ['# 文件'];
+    let n = 0;
+    for (const c of doc.chapters) {
+      n++;
+      out.push(c.raw ? '## ' + c.t : `## ${n}${mark} ${c.t}`);
+      c.kids.forEach((k, i) => out.push(k.raw || !c.own ? '### ' + k.t : `### ${n}.${i + 1} ${k.t}`));
+      out.push('內文。');
+    }
+    return J(...out, '## 參考資料', '結尾。');
+  };
+  let steps = 0;
+  for (let k = 0; k < 60; k++) {
+    const mark = k % 2 ? '.' : '';
+    const kid = () => ({ t: '子' + ++name + '題' });
+    const chapter = (own) => ({ t: '章' + ++name + '題', own, kids: Array.from({ length: 2 + rnd(4) }, kid) });
+    const doc = { chapters: Array.from({ length: 3 + rnd(3) }, (_, i) => chapter(i % 2 === k % 4 % 2)) };
+    const s = sitting(write(doc, mark));
+    for (let i = 0; i < 12; i++) {
+      const at = rnd(doc.chapters.length);
+      const c = doc.chapters[at];
+      const how = rnd(4);
+      if (how === 0) { // a chapter typed behind this one: the headings above stay, so what is below is the next one's
+        const fresh = { t: '章' + ++name + '題', own: false, kids: [], raw: true };
+        doc.chapters.splice(at + 1, 0, fresh);
+      } else if (how === 1 && doc.chapters.length > 3 && doc.chapters.filter((x) => x.own).length > (c.own ? 1 : 0)) doc.chapters.splice(at, 1);
+      else if (how === 2 && c.kids.length) c.kids.splice(1 + rnd(c.kids.length), 0, Object.assign(kid(), { raw: true }));
+      else if (c.kids.length > 2) c.kids.splice(rnd(c.kids.length), 1);
+      else continue;
+      // What the write leaves: every heading that was there as it stood.
+      const was = new Map(L(s.doc).filter((l) => /^#/.test(l)).map((l) => [/\S+$/.exec(l)[0], l]));
+      const typed = write(doc, mark).split('\n').map((l) => { const t = /^#/.test(l) && /\S+$/.exec(l)[0]; return t && was.has(t) ? was.get(t) : l; }).join('\n');
+      for (const x of doc.chapters) { delete x.raw; x.kids.forEach((y) => delete y.raw); }
+      s.to(typed);
+      assert.strictEqual(s.doc, write(doc, mark), 'after\n' + typed);
+      assert.deepStrictEqual([s.stale, N.faults(L(s.doc))], [0, []]);
+      steps++;
+    }
+  }
+  assert.ok(steps > 400, steps + ' steps');
 });
 
 check('a caption given to a figure or taken from it counts as a figure put in or taken out', () => {

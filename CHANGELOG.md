@@ -20,6 +20,10 @@ All notable changes to this project will be documented here. This project adhere
 
 - 在編輯頁點文件內的連結會直接跳到目標（圖、表、章節），閱讀頁與 PDF 點「圖 2」會跳到圖本身。改連結時，把游標移進連結，小卡上照樣有「開啟」「編輯」「移除」。
 
+### Fixed
+
+- 段落或標題剛改完、畫面正在更新時接著打字，字的順序不會再顛倒。
+
 ## v3.50.1 — 2027-01-01
 
 ### Fixed
