@@ -23986,6 +23986,20 @@ for (const c of heldOrder.ORDER) {
   }
 }
 
+// A block selected with the arrow keys has no caret left in the text above or below it: a key only the
+// browser answers (Ctrl+Backspace) was that text's, in WebKit, once in six at full speed.
+for (const [name, md, at, key] of [
+  ['↑ onto 文件資訊', '---\ntitle: T\n---\n\nBeta.\n', 'Beta.', 'ArrowUp'],
+  ['↓ onto a code block', 'Beta.\n\n```js\nx\n```\n', 'Beta.', 'ArrowDown'],
+]) {
+  check('block selection: ' + name + ' leaves no caret in the text', DESKTOP, async (page) => {
+    await page.locator('.content .ed-wys-armed').filter({ hasText: at }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press(key);
+    await page.waitForSelector('.content > .ed-block.ed-selected');
+    assert.strictEqual(await page.evaluate(() => window.getSelection().rangeCount), 0);
+  }, { md });
+}
 for (const c of heldOrder.LATE) {
   check('held order, the replay late: ' + c.steps.join(' '), DESKTOP, async (page, boot) => {
     const d = await heldHand(page);
