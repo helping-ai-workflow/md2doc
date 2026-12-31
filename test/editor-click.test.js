@@ -24047,10 +24047,14 @@ for (const [doc, what, at, act] of STRUCK) {
   check('failed render: ' + what + ' (' + doc + '), the next key is typed where the caret stands', DESKTOP, async (page, boot) => {
     await focusSurface(page, 'bb cc', at);
     const back = await failRendersNow(page);
+    const c = renderCounters.get(page), sent = c.total;
     await act(page); await quiet(page);
     const stood = await page.evaluate(() => { const a = document.activeElement; const s = getSelection(); const r = document.createRange(); r.setStart(a, 0); if (!a.contains(s.focusNode)) return [a.textContent, null]; r.setEnd(s.focusNode, s.focusOffset); return [a.textContent, r.toString()]; });
     assert.ok(/bb cc/.test(stood[0]) && stood[1] !== null, 'the caret is still in its own block: ' + JSON.stringify(stood));
-    assert.ok(await until(() => noticeText(page), Boolean), 'the failure is said'); // the answer can be in and not read yet
+    if (!await until(() => noticeText(page), Boolean)) { // the answer can be in and not read yet
+      const now = await page.evaluate(() => [document.title, ...[...document.querySelectorAll('.ed-block')].map((b) => b.getAttribute('data-indent') + ' ' + b.textContent)]);
+      assert.fail('the failure is said: ' + JSON.stringify({ rendersAsked: c.total - sent, stood, now }));
+    }
     await page.keyboard.type('N'); await quiet(page);
     await back();
     await armedLine(page, 'Omega.').click(); await quiet(page);
