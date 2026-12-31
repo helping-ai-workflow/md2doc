@@ -19,6 +19,7 @@ All notable changes to this project will be documented here. This project adhere
 另外：
 
 - 在 Safari 以滑鼠拖曳選取多個區塊後按 Delete，會刪除選取的區塊；先前可能把游標所在的項目與下一項合併。
+- 還原草稿後連續按 Ctrl+Z、Ctrl+Y、Ctrl+Z，草稿會重新出現在提示列；先前更新較慢時可能不再出現，要重新開啟文件才看得到。
 - 在引用中按 Ctrl+Z 後貼上文字，不再多出一個段落。
 - 貼上結尾是粗體的文字後按 ↑／↓，游標會維持原本的水平位置，不會跳到行首。
 
