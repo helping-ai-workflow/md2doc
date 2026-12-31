@@ -24251,3 +24251,32 @@ for (const how of ['Ctrl+Alt+2', '# typed in front']) {
     assert.strictEqual(await saveAndRead(page, boot), '# D\n\n## aa `' + (how === 'Ctrl+Alt+2' ? 'x y' : 'x   y') + '` bb `p\\ q`<br>cc\n\nOmega.\n'); // the page writes a line end in code as a space
   }, { md: '# D\n\naa `x  \ny` bb `p\\\nq`  \ncc\n\nOmega.\n' });
 }
+
+// A drag over text or blocks right after typing in another one: the press writes what was
+// typed, which moves every line below it. What is selected is what the pointer went over.
+const DRAG_MD = '# D\n\nAlpha.\n\n$$\nqq\n$$\n\nDelta.\n\nGamma.\n';
+for (const ms of [0, 400]) {
+  for (const to of ['Delta.', 'Gamma.']) {
+    check('drag right after typing above: “Delta.” to “' + to + '”, a render of ' + ms + ' ms', DESKTOP, async (page, boot) => {
+      await focusSurface(page, 'Alpha.', 6);
+      await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.type('ab');
+      await page.route('**/api/render', async (route) => { await new Promise((r) => setTimeout(r, ms)); await route.continue(); });
+      const mid = (text) => page.evaluate((t) => {
+        const el = [...document.querySelectorAll('.content .ed-wys-armed')].find((b) => b.textContent.trim() === t); // the text: the block has its grip too
+        const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect();
+        return { left: b.left, right: b.right, y: b.top + b.height / 2 };
+      }, text);
+      const a = await mid('Delta.'), b = await mid(to);
+      await page.mouse.move(a.left + 1, a.y); await page.mouse.down();
+      for (let i = 1; i <= 5; i++) { await page.mouse.move(a.left + 1 + (b.right - a.left) * i / 5, a.y + (b.y - a.y) * i / 5); await page.waitForTimeout(15); }
+      await page.mouse.up(); await renderIdle(page); await quiet(page);
+      const picked = await page.evaluate(() => [...document.querySelectorAll('.ed-block.ed-selected')].map((el) => el.querySelector('.ed-wys-armed') ? el.querySelector('.ed-wys-armed').textContent.trim() : el.getAttribute('data-block-type')));
+      assert.deepStrictEqual(picked, to === 'Delta.' ? [] : ['Delta.', 'Gamma.']);
+      await page.keyboard.press('Delete'); await renderIdle(page);
+      const md = await saveAndRead(page, boot);
+      assert.ok(md.includes('$$\nqq\n$$') && md.includes('Alpha.\n\nab\n'), md);
+      if (to === 'Gamma.') assert.ok(!/Delta|Gamma/.test(md), md);
+      else assert.ok(md.includes('Gamma.'), md);
+    }, { md: DRAG_MD });
+  }
+}

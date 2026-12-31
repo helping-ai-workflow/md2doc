@@ -182,7 +182,7 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `convert-span.js` | 轉換成 over a selection of mixed blocks, or of items of two lists |
 | `block-move.js` | What a ⠿ action takes with it (an html element with blank lines in it is several blocks), and one step of ⠿ 上移 / 下移, Ctrl+Shift+↑ / ↓. The rules are the pure `lib/editor/block-units.js` (`test/block-units.test.js`) |
 | `block-keys.js` | The block keys: Ctrl+Shift+↑ / ↓, Ctrl+D, Ctrl+Alt+0 … 4. Presses queue; a paragraph not written yet is written first (`block-move.js`'s `writtenBlock()`) |
-| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save |
+| `find-block.js` | The block a gesture named, found again after a render replaced its node: by its place followed through the edits since, or by unique content. `blockElSaved(` is the one for a caret kept across a save, `heldBlock(` / `lineOfHeld(` for the ends of a block selection and the block a drag started in (a press can write what was typed above it, which moves its line) |
 | `caret-land.js` | Where the caret goes after an undo, a redo or a paste redrew what it stood in |
 | `flight.js` | What is typed while a write is out: held in order, given to the text the render drew (or to the source box a shortcut opened), with the line map that says where a block went |
 | `caret-place.js` | The caret and the selection in one surface: where it stands, put at the start or the end, kept as offsets and put back, text or a line break inserted there, the surface cut in two there. Commits nothing |
