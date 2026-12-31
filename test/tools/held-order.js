@@ -110,6 +110,7 @@ const ORDER = [
   [[quote, 'abc def', '<Control+Backspace>', 'g'], { [B]: '> Beta.Xabc g' }, 'Beta.Xabc g'],
   [[quote, 'ab', '<Control+b>', 'cd'], { [B]: '> Beta.Xab**cd**' }, 'Beta.Xab**cd**'],
   [[quote, 'abc', '<Control+z>', 'd'], { [B]: '> Beta.Xd' }, 'Beta.Xd'],
+  [[quote, 'a', '{wait 60}', 'bc', '<Control+z>', 'd'], { [B]: '> Beta.Xd' }, 'Beta.Xd'], // some of it replayed, some not
   [[quote, 'ab', '<Escape>', 'cd'], { [B]: '> Beta.Xcd' }],
   [[dup, '<Enter>', 'ab', '<Tab>', 'cd'], { '- bbb': '- bbbX\n  - abcd\n- bbbX' }, null, 'bbb'],
   [[dup, 'ab', '<Shift+Tab>', 'cd'], { '- bbb': '- bbbXabcd\n- bbbX' }, { '- bbb': '- bbbXabcd' }, 'bbb'],
