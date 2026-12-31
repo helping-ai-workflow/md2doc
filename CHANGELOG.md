@@ -3,6 +3,23 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.49.1 — 2026-12-31
+
+### Fixed
+
+編輯頁更新較慢，或按鍵連續而沒有間隔時：
+
+- 以 ↑／↓ 選取區塊（文件資訊、表格、程式碼）後立刻按 Ctrl+Backspace：先前可能刪除原本段落的文字，現在不會更動該段落。
+- 按 Delete 選取下方的表格後，接著按下的按鍵作用在選取的表格，不再略過。
+- 畫面剛更新完時點選文件資訊的欄位，接著輸入的文字會寫入該欄位，不會寫入原本的段落。
+- 按 Enter 後立刻以 Ctrl+Shift+↑／↓ 移動區塊，移動不再遺失。
+- 按方向鍵後立刻按工具列，會作用在按下時的段落。
+
+另外：
+
+- 在引用中按 Ctrl+Z 後貼上文字，不再多出一個段落。
+- 貼上結尾是粗體的文字後按 ↑／↓，游標會維持原本的水平位置，不會跳到行首。
+
 ## v3.49.0 — 2026-12-31
 
 ### Fixed
