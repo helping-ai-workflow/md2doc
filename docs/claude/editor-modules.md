@@ -241,6 +241,8 @@ match both; one that expects no match (`[]`, `-1`) goes on passing without check
 | `code-chips.js` | The chips over a fenced code block: its language (and the menu that changes it) and copy |
 | `code-edit-session.js` | The in-place edit of a fenced code block: opening it at the click, its keys, its own undo history and colours, its commit, cancel and re-anchor |
 | `reenter-hold.js` | Ctrl+S or a language pick in an open code edit or raw box: commit, open it again at the same caret, and the keys typed meanwhile held and replayed; a new paragraph's gesture claiming those keys; the ``` shortcut's held keys |
+| `numbers.js` | The numbers of figures, tables and sections that moved with a step: the notice, 更新編號, the flash, dead references in red, a click on a reference (`numbering.md`) |
+| `ref-menu.js` | The list a typed "@" or 交叉引用 opens, and the link it writes (`numbering.md`) |
 | `slash-menu.js` | The "/" menu: when a typed "/" opens it, the query and the filtered list, its place at the caret, its keys, and what picking an item does with the paragraph it was opened in |
 | `item-landing.js` | A paragraph that held only "/query" replaced by the picked item's lines, as one step, and where the caret goes once an inserted item is on the page |
 | `quote-body.js` | A quote or a callout edited in place: which ones can be, how its lines are read and written with the `>` column, the code inside it, its task boxes. The line rules are pure (`test/quote-body.test.js`) |

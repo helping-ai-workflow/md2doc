@@ -6996,12 +6996,12 @@ async function typeInFirstBodyCell(page, text) {
   await page.keyboard.type(text);
 }
 // v3.27.0 (7): 25 items (16 before), in five groups; v3.42.0: + Visio 圖.
-check('slash: "/" in an empty paragraph opens 26 items under the caret', DESKTOP, async (page) => {
+check('slash: "/" in an empty paragraph opens 27 items under the caret', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/');
   const m = await slashMenu(page);
-  assert.strictEqual(m.labels.length, 26);
-  assert.deepStrictEqual(m.labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖', 'Visio 圖']);
+  assert.strictEqual(m.labels.length, 27);
+  assert.deepStrictEqual(m.labels, ['文字', '標題 1', '標題 2', '標題 3', '標題 4', '項目符號列表', '編號列表', '待辦清單', '引用', '程式碼', '分隔線', '表格', '圖片', '折疊區塊', '交叉引用', '備註', '提示', '重要', '警告', '注意', 'Mermaid 圖', 'Graphviz 圖', 'WaveDrom 波形', '數學公式', '暫存器欄位', 'draw.io 圖', 'Visio 圖']);
   assert.strictEqual(m.cursor, '文字');
   assert.deepStrictEqual([m.below, m.inView], [true, true]);
   assert.deepStrictEqual(await caretNow(page), { text: '/', offset: 1, transient: true }, 'focus stays in the paragraph');
@@ -7086,7 +7086,7 @@ check('slash: deleting back to the bare / opens the menu again, in a new and in 
     assert.strictEqual((await slashMenu(page)).open, false, 'still closed at "/z"');
     await page.keyboard.press('Backspace'); await quiet(page);
     const m = await slashMenu(page);
-    assert.deepStrictEqual([m.open, m.labels.length], [true, 26]);
+    assert.deepStrictEqual([m.open, m.labels.length], [true, 27]);
     await page.keyboard.type('h2'); await quiet(page);
     assert.deepStrictEqual((await slashMenu(page)).labels, ['標題 2']);
     for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
@@ -7268,7 +7268,7 @@ check('plus: ＋ opens an empty paragraph below with the menu on it', DESKTOP, a
   await plusClick(page, 'Alpha.');
   assert.deepStrictEqual(await blockList(page), ['heading:D', 'paragraph:Alpha.', '~paragraph:', 'paragraph:Omega.']);
   const m = await slashMenu(page);
-  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 26, '文字', true]);
+  assert.deepStrictEqual([m.open, m.labels.length, m.cursor, m.inView], [true, 27, '文字', true]);
   assert.deepStrictEqual(await caretNow(page), { text: '', offset: 0, transient: true });
 }, { md: BASE_MD });
 check('plus: typing after ＋ filters, Enter inserts', DESKTOP, async (page, boot) => {
@@ -9670,7 +9670,7 @@ check('emptied-para: the first Ctrl+Z after an emptied paragraph was saved as an
 check('slash: ＋\'s menu stays open through an IME composition and filters on its commit (R96)', DESKTOP, async (page) => {
   await plusClick(page, 'Alpha.'); await quiet(page);
   const m0 = await slashMenu(page);
-  assert.deepStrictEqual([m0.open, m0.labels.length], [true, 26], 'guard: the menu is open on all 26 items');
+  assert.deepStrictEqual([m0.open, m0.labels.length], [true, 27], 'guard: the menu is open on all 27 items');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: 'ㄅ', selectionStart: 1, selectionEnd: 1 });
   await quiet(page);
@@ -9682,7 +9682,7 @@ check('slash: ＋\'s menu stays open through an IME composition and filters on i
   await quiet(page);
   const m3 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length], m2: [m2.open, m2.labels.length], m3: [m3.open, m3.labels] },
-    { m1: [true, 26], m2: [true, 26], m3: [true, ['表格']] });
+    { m1: [true, 27], m2: [true, 27], m3: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 check('slash: after "/" an IME composition keeps the list until its commit, which filters it (R96)', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
@@ -9695,7 +9695,7 @@ check('slash: after "/" an IME composition keeps the list until its commit, whic
   await quiet(page);
   const m2 = await slashMenu(page);
   assert.deepStrictEqual({ m1: [m1.open, m1.labels.length, m1.empty], m2: [m2.open, m2.labels] },
-    { m1: [true, 26, null], m2: [true, ['表格']] });
+    { m1: [true, 27, null], m2: [true, ['表格']] });
 }, { md: '# D\n\nAlpha.\n\nOmega.\n', engines: ['chromium'] });
 
 // R97 (I5, R75): the bottom add bar stops above the block under the table:
@@ -15896,14 +15896,14 @@ check('v3180 para: Escape in an empty depth paragraph writes nothing', DESKTOP, 
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), V3180_B12_SRC, 'the bytes on disk');
 }, { md: V3180_B12_SRC });
-check('v3180 para: the "/" menu at depth offers 文字 only', DESKTOP, async (page) => {
+check('v3180 para: the "/" menu at depth offers only what goes in a text', DESKTOP, async (page) => {
   await focusSurface(page, 'two', 3);
   await tb(page, 'insert-before');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu on the depth paragraph');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu on the depth paragraph');
   await page.keyboard.press('Escape'); await quiet(page);
   await focusSurface(page, 'P', 1);
   await page.keyboard.type(' /'); await quiet(page);
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu "/" opens in a committed continuation');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu "/" opens in a committed continuation');
 }, { md: V3180_B12 });
 check('v3180 para: toolbar 表格 in P is off, and a press anyway is refused with the disk unchanged', DESKTOP, async (page, boot) => {
   await focusSurface(page, 'P', 1); await wait(150);
@@ -16221,25 +16221,25 @@ check('v3180 slash: 在上方插入 on a nested item below its sibling, 項目�
 }, { md: V3180_B12_SRC });
 check('v3180 slash: ＋ on a nested item, 文字, still makes the continuation P', DESKTOP, async (page, boot) => {
   await plusClick(page, 'child');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '項目符號列表', '編號列表', '待辦清單'], 'the menu offers 文字 and the list items');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '項目符號列表', '編號列表', '待辦清單', '交叉引用'], 'the menu offers 文字 and the list items');
   await slashPick(page, '文字');
   await page.keyboard.type('P'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
   assert.strictEqual(await saveAndRead(page, boot), '# Doc\n\n- alpha\n  - child\n\n  P\n', 'the bytes on disk');
 }, { md: V3180_NEST });
-check('v3180 slash: 在上方插入 on a first child offers 文字 only (no item of its depth above it)', DESKTOP, async (page) => {
+check('v3180 slash: 在上方插入 on a first child offers only what goes in a text (no item of its depth above it)', DESKTOP, async (page) => {
   await focusSurface(page, 'two', 3);
   await tb(page, 'insert-before');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu');
 }, { md: V3180_B12_SRC });
-check('v3180 slash: a depth paragraph below a continuation P offers 文字 only', DESKTOP, async (page) => {
+check('v3180 slash: a depth paragraph below a continuation P offers only what goes in a text', DESKTOP, async (page) => {
   await focusSurface(page, 'P', 1);
   await tb(page, 'insert-after');
   assert.strictEqual(await page.evaluate(() => {
     const t = document.querySelector('.ed-block[data-ed-transient]');
     return t && [t.getAttribute('data-list-para'), t.getAttribute('data-indent')].join(',');
   }), '1,1', 'guard: a depth-1 paragraph');
-  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字'], 'the menu');
+  assert.deepStrictEqual((await slashMenu(page)).labels, ['文字', '交叉引用'], 'the menu');
 }, { md: V3180_B12 });
 // The sweep's predictions for ER S2 Task 7d / 7f, measured here first.
 check('v3180 slash: ＋ on a nested item under an ordered parent, 項目符號列表, writes it at column 3 (ER S2 Task 7d)', DESKTOP, async (page, boot) => {
@@ -16358,7 +16358,7 @@ check('v3180 para: a rich paste of one line in P goes in it, blocks are refused,
 // a heading after the list is made from ＋ on the top-level item.
 check('v3180 slash: ＋ on the top-level item of a list ending in a nested item, 標題 2, H, writes the heading after the list (final review M1)', DESKTOP, async (page, boot) => {
   await plusClick(page, 'alpha');
-  assert.strictEqual((await slashMenu(page)).labels.length, 26, 'the whole menu');
+  assert.strictEqual((await slashMenu(page)).labels.length, 27, 'the whole menu');
   await slashPick(page, '標題 2'); await renderIdle(page); await quiet(page);
   await page.keyboard.type('H'); await quiet(page);
   assert.strictEqual(await noticeText(page), null, 'no notice');
@@ -17173,8 +17173,8 @@ check('v3182 K22 guard: text typed before a trailing break goes on before it aft
 const V3181_K12 = '- parent\n  1. c1\n\n     P\n- after\n';
 const V3181_K12_UL = '- parent\n  - c1\n\n    P\n- after\n';
 for (const [md, offered, off] of [
-  [V3181_K12, ['文字', '編號列表', '待辦清單'], '項目符號列表'],
-  [V3181_K12_UL, ['文字', '項目符號列表', '待辦清單'], '編號列表'],
+  [V3181_K12, ['文字', '編號列表', '待辦清單', '交叉引用'], '項目符號列表'],
+  [V3181_K12_UL, ['文字', '項目符號列表', '待辦清單', '交叉引用'], '編號列表'],
 ]) {
   check('v3181 K12: ＋ on a nested item whose last child is a paragraph does not offer ' + off, DESKTOP, async (page, boot) => {
     await plusClick(page, 'c1');
@@ -18505,7 +18505,7 @@ check('v324 raw box: Esc applies a math box', DESKTOP, async (page, boot) => {
 }, { md: '# D\n\n$$\nx^2\n$$\n\nOmega.\n' });
 
 // ── 7: the "/" menu's new items ──
-check('v324 slash: groups, hints, the callout colours and the scroll of the 26-item menu', DESKTOP, async (page) => {
+check('v324 slash: groups, hints, the callout colours and the scroll of the 27-item menu', DESKTOP, async (page) => {
   await focusSurface(page, 'Alpha.', 6); await page.keyboard.press('Enter'); await renderIdle(page);
   await page.keyboard.type('/'); await wait(200);
   const m = await page.evaluate(() => {
@@ -24321,3 +24321,344 @@ for (const ms of [0, 400]) {
     }, { md: DRAG_MD });
   }
 }
+
+// ── v3.51.0: the numbers of figures, tables and sections follow every write ──
+const NUM_MD = '# 規格\n\n## 1. 概觀\n\n系統如[圖 1](#fig-sys)，狀態見[如圖 2 所示](#fig-fsm)，訊號見[表 1](#tbl-sig)，也看[第 2 節](#sec-ctl)。\n\n' +
+  '```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="fig-sys"></a>圖 1：系統方塊\n\n中間一段。\n\n## <a id="sec-ctl"></a>2. 控制\n\n' +
+  '```mermaid\ngraph LR\n  C --> D\n```\n\n<a id="fig-fsm"></a>**圖 2：** 狀態圖\n\n<a id="tbl-sig"></a>表 1：訊號\n\n| 名稱 | 寬度 |\n|---|---|\n| clk | 1 |\n\n## 3. 結尾\n\n最後再看[圖 2](#fig-fsm)與[圖 1](#fig-sys)。\n';
+// What the reader of the page sees of them, in order, and what is coloured.
+const numbersOn = (page) => page.evaluate(() => ({
+  text: [...document.querySelectorAll('.content .ed-block')].flatMap((b) => {
+    const e = b.querySelector('.ed-wys-armed');
+    if (!e) return b.getAttribute('data-block-type') === 'code' ? ['▣'] : [];
+    const refs = [...e.querySelectorAll('a[href^="#"]')].map((a) => a.textContent);
+    return refs.length ? refs : /^(圖|表|\d)/.test(e.textContent) ? [e.textContent.split(/[：.]/)[0]] : [];
+  }).join(' '),
+  flash: [...(CSS.highlights.get('md2doc-number') || [])].map((r) => r.toString()).join(' '),
+  dead: [...(CSS.highlights.get('md2doc-ref-dead') || [])].map((r) => r.toString()).join(' '),
+}));
+const NUM_SEEN = '1 圖 1 如圖 2 所示 表 1 第 2 節 ▣ 圖 1 2 ▣ 圖 2 表 1 3 圖 2 圖 1';
+const pressBanner = async (page, label) => { await page.click('.ed-conflict button:text-is("' + label + '")'); await renderIdle(page); await quiet(page); };
+const diagramSel = (page, k) => page.evaluate((n) => '.ed-block[data-block-id="' + [...document.querySelectorAll('.ed-block[data-block-type="code"]')][n].getAttribute('data-block-id') + '"]', k);
+const pickFigure = async (page, k) => { // a diagram with its caption
+  const at = Number(/\d+/.exec(await diagramSel(page, k))[0]);
+  for (const id of [at, at + 1]) {
+    const r = await page.evaluate((i) => { const e = document.querySelector('.ed-block[data-block-id="' + i + '"]'); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + 30, y: b.top + b.height / 2 }; }, id);
+    await page.keyboard.down('Shift'); await page.mouse.click(r.x, r.y); await page.keyboard.up('Shift'); await quiet(page);
+  }
+  assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length), 2, 'guard: the figure and its caption');
+};
+for (const [what, act, seen, notice, flash, dead] of [
+  ['a figure deleted', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Delete'); },
+    '1 圖 1 如圖 1 所示 表 1 第 2 節 2 ▣ 圖 1 表 1 3 圖 1 圖 1', '已更新 3 處編號，有 2 處引用找不到目標', '1 1 1', '圖 1 圖 1'],
+  ['a figure moved by keys', async (page) => { await pickFigure(page, 1); for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+Shift+ArrowUp'); await renderIdle(page); await quiet(page); } },
+    '1 圖 2 如圖 1 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 表 1 3 圖 1 圖 2', '已更新 5 處編號', '2 1 1 2 1 2', '', 1],
+  ['a figure duplicated', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Control+d'); },
+    '1 圖 1 如圖 3 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 ▣ 圖 3 表 1 3 圖 3 圖 1', '已更新 3 處編號', '3 2 3 3', ''],
+  ['a section deleted', async (page) => gutterMenu(page, await blockByText(page, '2. 控制'), '刪除'),
+    '1 圖 1 如圖 2 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 表 1 2 圖 2 圖 1', '已更新 1 處編號，有 1 處引用找不到目標', '2', '第 2 節'],
+  ['a figure copied and pasted above', async (page) => {
+    await pickFigure(page, 1);
+    const c = await clipboardEvent(page, 'copy');
+    await focusSurfaceStarting(page, '系統如', 0); await page.keyboard.press('End');
+    await clipboardEvent(page, 'paste', c.plain, c.html);
+  }, '1 圖 2 如圖 3 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 ▣ 圖 3 表 1 3 圖 3 圖 2', '已更新 6 處編號', '2 3 1 2 3 3 2', ''],
+]) {
+  check('numbers: ' + what + ', and one Ctrl+Z', DESKTOP, async (page, boot) => {
+    assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
+    assert.strictEqual(await noticeText(page), null, 'nothing is said, and nothing written, when a right file opens');
+    await act(page); await renderIdle(page); await quiet(page);
+    const now = await numbersOn(page);
+    assert.deepStrictEqual([now.text, now.dead], [seen, dead]);
+    if (what !== 'a figure moved by keys') { assert.strictEqual(await noticeText(page), notice); assert.strictEqual(now.flash, flash); }
+    const md = await saveAndRead(page, boot);
+    for (const id of ['fig-sys', 'fig-fsm', 'sec-ctl', 'tbl-sig']) assert.ok(md.split('id="' + id + '"').length <= 2, 'an id stands once: ' + md);
+    assert.ok(!/圖 \d：\*\*狀/.test(md) && md.includes('：** 狀態圖'), 'the bold stays where it was');
+    for (let i = 0; i < (what === 'a figure moved by keys' ? 4 : 1); i++) { await page.keyboard.press('Control+z'); await renderIdle(page); }
+    await quiet(page);
+    assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
+    assert.strictEqual(await saveAndRead(page, boot), NUM_MD);
+    await page.keyboard.press('Control+y'); await renderIdle(page); await quiet(page);
+    if (what !== 'a figure moved by keys') assert.strictEqual((await numbersOn(page)).text, seen, 'and Ctrl+Y brings all of it');
+  }, { md: NUM_MD });
+}
+check('numbers: 復原 on the notice takes the whole step back, also with the new diagram open', DESKTOP, async (page, boot) => {
+  await focusSurfaceStarting(page, '系統如', 0); await page.keyboard.press('Home');
+  await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.press('ArrowUp');
+  await page.keyboard.type('/mermaid'); await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await noticeText(page), '已更新 6 處編號');
+  assert.ok((await numbersOn(page)).text.startsWith('1 ▣ 圖 2 如圖 3 所示'), (await numbersOn(page)).text);
+  await pressBanner(page, '復原');
+  assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
+  assert.strictEqual(await saveAndRead(page, boot), NUM_MD.replace('系統如', '\n系統如'), 'only the empty line of the Enter before it stays');
+}, { md: NUM_MD });
+check('numbers: a chapter typed between two gets its number, a number typed by hand is left', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('## 新章'); await page.keyboard.press('Enter'); await renderIdle(page);
+  // Letters, not 「內文」: Playwright puts Chinese in with insertText, no key pressed, and its WebKit now and then
+  // puts the second character in front of the first, though the page's caret stands behind it (v3.49.1 too).
+  await page.keyboard.type('body'); await quiet(page);
+  assert.ok(/## 2\. 新章\n\nbody\n\n## <a id="sec-ctl"><\/a>3\. 控制[\s\S]*## 4\. 結尾/.test(await saveAndRead(page, boot)));
+  assert.ok((await numbersOn(page)).text.includes('第 3 節'));
+  await focusSurface(page, '圖 1：系統方塊', 3); await page.keyboard.press('Backspace'); await page.keyboard.type('7');
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.includes('</a>圖 7：系統方塊') && md.split('[圖 7](#fig-sys)').length === 3, 'a reference says what its caption says: ' + md);
+  assert.strictEqual(await noticeText(page), '已更新 2 處編號，3 處編號需要更新');
+}, { md: NUM_MD });
+check('numbers: a file that was wrong is only reminded of, until 更新編號', DESKTOP, async (page, boot) => {
+  const md = fs.readFileSync(boot.mdPath, 'utf8');
+  assert.strictEqual(await noticeText(page), '1 處編號需要更新');
+  await wait(4500);
+  assert.strictEqual(await noticeText(page), '1 處編號需要更新', 'it stays');
+  await gutterMenu(page, await diagramSel(page, 0), '刪除');
+  const gone = await saveAndRead(page, boot);
+  assert.strictEqual(gone, md.replace('```mermaid\ngraph LR\n  A --> B\n```\n\n', ''), 'only what was deleted is gone');
+  assert.strictEqual(await noticeText(page), '2 處編號需要更新', 'the only figure left may be the fifth of a longer text');
+  await pressBanner(page, '更新編號');
+  assert.strictEqual(await noticeText(page), '已更新 2 處編號');
+  assert.strictEqual(await saveAndRead(page, boot), gone.replace('如圖 2 所', '如圖 5 所').replace('看[圖 2]', '看[圖 5]'));
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), gone);
+}, { md: NUM_MD.replace('圖 2：', '圖 5：') });
+check('numbers: the Markdown pane writes what is typed, and the page reminds after it', DESKTOP, async (page, boot) => {
+  await page.keyboard.press('Control+Alt+m'); await quiet(page);
+  await page.evaluate(() => { const t = [...document.querySelectorAll('textarea')].find((x) => x.value.includes('A --> B')); t.focus(); t.setSelectionRange(t.value.indexOf('## <a id="sec-ctl"'), t.value.indexOf('## 3.')); });
+  await page.keyboard.press('Delete');
+  const md = await saveAndRead(page, boot);
+  assert.strictEqual(md, NUM_MD.slice(0, NUM_MD.indexOf('## <a id="sec-ctl"')) + NUM_MD.slice(NUM_MD.indexOf('## 3.')));
+  assert.strictEqual(await noticeText(page), null, 'not while it is typed');
+  while (await page.evaluate(() => document.documentElement.hasAttribute('data-ed-view'))) { await page.keyboard.press('Control+Alt+m'); await quiet(page); }
+  assert.strictEqual(await noticeText(page), '1 處編號需要更新，有 4 處引用找不到目標');
+}, { md: NUM_MD });
+check('numbers: what is typed elsewhere while the numbers redraw is kept, and the caret with it', DESKTOP, async (page, boot) => {
+  await page.route('**/api/render', async (route) => { await new Promise((r) => setTimeout(r, 600)); await route.continue(); });
+  await gutterMenu(page, await diagramSel(page, 0), '刪除', { keepFlight: true });
+  const at = await page.evaluate(() => { const e = [...document.querySelectorAll('.ed-wys-armed')].find((x) => x.textContent.startsWith('最後再看')); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.left + 5, r.top + r.height / 2]; });
+  await page.mouse.click(...at); await page.keyboard.press('End');
+  await page.keyboard.type('打的字', { delay: 80 }); await renderIdle(page); await page.keyboard.type('再打'); await renderIdle(page); await quiet(page);
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.endsWith('最後再看[圖 1](#fig-fsm)與[圖 1](#fig-sys)。打的字再打\n'), md);
+}, { md: NUM_MD });
+// Typed on and on while the numbers' redraw is asked for, lands and has landed, one key after the other.
+const NUM_TYPE_MD = NUM_MD.replace('中間一段。', '中間一段。\n\n- 甲項\n- 乙項');
+for (const [where, text, at, want] of [
+  ['the middle of a paragraph', '中間一段。', 2, '中間#一段。'], ['a heading', '3. 結尾', 4, '3. 結#尾'],
+  ['a list item', '乙項', 1, '- 乙#項'], ['a table cell', 'clk', 1, '| c#lk'],
+]) {
+  check('numbers: keys typed as the redraw lands stay in order, in ' + where, DESKTOP, async (page, boot) => {
+    const net = await holdRenders(page);
+    await gutterMenu(page, await diagramSel(page, 0), '刪除', { keepFlight: true });
+    const typed = Array.from('abcdefghijklmnopqrstuvwxyz');
+    await focusSurface(page, text, at);
+    for (const c of typed.slice(0, 4)) await page.keyboard.type(c);
+    assert.strictEqual(await page.evaluate(() => window.__ecRenders.out), 1, 'the redraw is still out');
+    net.release();
+    for (const c of typed.slice(4, 20)) await page.keyboard.type(c);
+    await renderIdle(page);
+    for (const c of typed.slice(20)) await page.keyboard.type(c);
+    await quiet(page);
+    const md = await saveAndRead(page, boot);
+    assert.ok(md.includes(want.replace('#', typed.join(''))), md);
+    assert.ok(!md.includes('A --> B') && md.includes('圖 1：** 狀態圖'), 'and the numbers followed: ' + md);
+  }, { md: NUM_TYPE_MD });
+}
+check('numbers: words typed at an end while the redraw is out stay there when the next go in at the start', DESKTOP, async (page, boot) => {
+  const net = await holdRenders(page);
+  await gutterMenu(page, await diagramSel(page, 0), '刪除', { keepFlight: true });
+  const press = async (end) => {
+    const at = await page.evaluate((last) => {
+      const e = [...document.querySelectorAll('.ed-wys-armed')].find((x) => x.textContent.startsWith('omega'));
+      const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect();
+      return [last ? b.right - 1 : b.left + 1, b.top + b.height / 2];
+    }, end);
+    await page.mouse.click(...at);
+  };
+  await press(true); await page.keyboard.type('XY');
+  await press(false); await page.keyboard.type('Q');
+  assert.strictEqual(await page.evaluate(() => window.__ecRenders.out), 1, 'the redraw is still out');
+  net.release(); await renderIdle(page); await quiet(page);
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.includes('\n\nQomegaXY\n\n'), md);
+}, { md: NUM_MD.replace('中間一段。', 'omega') });
+for (const [name, size] of [['1440', { width: 1440, height: 420 }], ['390', { width: 390, height: 500 }]]) {
+  check('numbers: a click on a reference goes to its target at ' + name + ', a dead one stays and says so', size, async (page, boot) => {
+    const mid = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return (r.top + r.bottom) / 2 / innerHeight; }, sel);
+    await page.click('a[href="#fig-fsm"]'); await quiet(page);
+    const at = await mid(await diagramSel(page, 1));
+    assert.ok(at > 0.2 && at < 0.8, 'the figure is in the middle: ' + at);
+    assert.strictEqual((await numbersOn(page)).flash, '圖 2： 狀態圖');
+    await page.evaluate(() => scrollTo(0, 0)); await quiet(page);
+    assert.deepStrictEqual([(await numbersOn(page)).dead, await noticeText(page)], ['表 1', null], 'red from the start, no notice');
+    await page.click('a[href="#tbl-gone"]'); await quiet(page);
+    assert.strictEqual(await page.evaluate(() => scrollY), 0);
+    const title = () => page.evaluate(() => (document.querySelector('.ed-block[title]') || {}).title);
+    await page.hover('a[href="#tbl-gone"]'); assert.strictEqual(await title(), '找不到引用的目標');
+    await page.hover('a[href="#fig-sys"]'); assert.strictEqual(await title(), '圖 1：系統方塊');
+    assert.strictEqual(await saveAndRead(page, boot), NUM_MD.replace('(#tbl-sig)', '(#tbl-gone)'), 'looking at them writes nothing');
+  }, { md: NUM_MD.replace('(#tbl-sig)', '(#tbl-gone)') });
+}
+check('numbers: a title that begins with an amount is numbered as it is, and one made a level lower takes that level\'s number', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('## 10 Gb Ethernet'); await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  let md = await saveAndRead(page, boot);
+  assert.ok(md.includes('\n## 2. 10 Gb Ethernet\n') && md.includes('</a>3. 控制') && md.includes('[第 3 節](#sec-ctl)'), md);
+  await gutterMenu(page, await blockByText(page, '3. 控制'), ['轉換成', '標題 3']); await renderIdle(page); await quiet(page);
+  md = await saveAndRead(page, boot);
+  assert.ok(md.includes('### <a id="sec-ctl"></a>2.1 控制') && md.includes('\n## 3. 結尾') && md.includes('[第 2.1 節](#sec-ctl)'), md);
+  assert.strictEqual(await noticeText(page), '已更新 3 處編號');
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.ok((await saveAndRead(page, boot)).includes('## <a id="sec-ctl"></a>3. 控制'));
+}, { md: NUM_MD });
+check('numbers: a chapter deleted and typed again elsewhere has one number, also with only a space behind it', DESKTOP, async (page, boot) => {
+  await gutterMenu(page, await blockByText(page, '2 控制'), '刪除'); await renderIdle(page); await quiet(page);
+  await focusSurface(page, '完。', 2);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('## 2 控制'); await page.keyboard.press('Enter'); await renderIdle(page);
+  await page.keyboard.type('body'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '## 1 概述\n\n文。\n\n## 2 時脈\n\n完。\n\n## 3 控制\n\nbody\n');
+}, { md: '## 1 概述\n\n文。\n\n## 2 控制\n\n## 3 時脈\n\n完。\n' });
+check('numbers: a number of another level left behind is told of, and 更新編號 takes it away', DESKTOP, async (page, boot) => {
+  await gutterMenu(page, await blockByText(page, '2. 乙'), ['轉換成', '標題 3']); await renderIdle(page); await quiet(page);
+  const left = '## 1. 甲\n\n### x\n\n### 2. 乙\n\n### y\n\n## 2. 丙\n';
+  assert.strictEqual(await saveAndRead(page, boot), left);
+  assert.strictEqual(await noticeText(page), '已更新 1 處編號，1 處編號需要更新');
+  await pressBanner(page, '更新編號'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), left.replace('### 2. 乙', '### 乙'));
+  await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), left);
+}, { md: '## 1. 甲\n\n### x\n\n## 2. 乙\n\n### y\n\n## 3. 丙\n' });
+check('numbers: a number that hangs on a chapter that moved is told of, and 更新編號 puts it right', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '文。', 2);
+  await page.keyboard.press('Enter'); await quiet(page);
+  await page.keyboard.type('## New'); await page.keyboard.press('Enter'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await noticeText(page), '已更新 1 處編號，2 處編號需要更新');
+  const md = await saveAndRead(page, boot);
+  assert.ok(/## 2\. New\n[\s]*## 3\. 乙\n\n### 2\.6\.1 子\n\n### 2\.6\.2 丑\n/.test(md), md);
+  assert.strictEqual(await noticeText(page), '2 處編號需要更新', 'still told of after the next step');
+  await pressBanner(page, '更新編號'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), md.replace(/2\.6\./g, '3.6.'));
+}, { md: '## 1. 甲\n\n文。\n\n## 2. 乙\n\n### 2.6.1 子\n\n### 2.6.2 丑\n' });
+check('numbers: a chapter deleted from over its sections leaves their numbers and says so', DESKTOP, async (page, boot) => {
+  await gutterMenu(page, await blockByText(page, '1. 甲'), '刪除'); await renderIdle(page); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), '### 1.1 子\n\n### 1.2 丑\n\n## 1. 乙\n');
+  assert.strictEqual(await noticeText(page), '已更新 1 處編號，2 處編號沒有上一層可依，保持不變');
+}, { md: '## 1. 甲\n\n### 1.1 子\n\n### 1.2 丑\n\n## 2. 乙\n' });
+check('numbers: a link to a heading in a quote or a list, or to a footnote, is not red', DESKTOP, async (page) => {
+  assert.strictEqual((await numbersOn(page)).dead, '沒有');
+}, { md: '# T\n\n[引](#引用裡) [單](#清單裡) [註](#fnref-1) [註文](#fn-1) [沒有](#gone)\n\n> ## 引用裡\n\n- ### 清單裡\n\n字[^n]。\n\n[^n]: 註。\n' });
+check('numbers: an anchor of the author\'s, a line above its caption or with name=, is kept and followed', DESKTOP, async (page, boot) => {
+  for (const [cap, text] of [['圖 1：甲', '甲'], ['圖 2：乙', '乙']]) {
+    await focusSurface(page, cap, cap.length); await page.keyboard.type('改'); await quiet(page);
+    assert.ok((await saveAndRead(page, boot)).includes('：' + text + '改'));
+  }
+  await focusSurface(page, '圖 1：甲改', 6); await page.keyboard.press('Escape'); await page.click(await diagramSel(page, 0), { modifiers: ['Shift'], position: { x: 30, y: 20 } });
+  await quiet(page); await page.keyboard.press('Control+d'); await renderIdle(page); await quiet(page);
+  const md = await saveAndRead(page, boot);
+  assert.ok(md.startsWith('見 [圖 1](#a)、[圖 3](#b)。\n') && md.includes('<a id="a"></a>\n圖 1：甲改') && md.includes('<a id="a-2"></a>\n圖 2：甲改') && md.includes('<a name="b"></a>圖 3：乙改'), md);
+}, { md: '見 [圖 1](#a)、[圖 2](#b)。\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="a"></a>\n圖 1：甲\n\n```mermaid\ngraph LR\n  C --> D\n```\n\n<a name="b"></a>圖 2：乙\n' });
+check('numbers: only the blocks that change are drawn anew', DESKTOP, async (page) => {
+  await gutterMenu(page, await blockByText(page, '中間一段'), '建立副本'); // the first write of a session draws the whole page
+  await page.evaluate(() => { window.__kept = [...document.querySelectorAll('.content > .ed-block')]; });
+  await gutterMenu(page, await diagramSel(page, 0), '刪除');
+  assert.deepStrictEqual(await page.evaluate(() => window.__kept.filter((e) => !e.isConnected).length), 2, 'the deleted one, and its caption, which is one no more');
+  assert.ok((await numbersOn(page)).text.startsWith('1 圖 1 如圖 1 所示'));
+}, { md: NUM_MD.replace('系統如', '公式 $x^2$ 與系統如') });
+// lib/md2doc.js liftLeadAnchor(): what a reference leads to does not stand in the way of editing it.
+check('numbers: a caption and a heading that are referred to are edited in place, their anchors kept', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '圖 1：系統方塊', 0); await page.keyboard.type('主'); await page.keyboard.press('Backspace');
+  await page.keyboard.press('End'); await page.keyboard.type('圖'); await saveAndRead(page, boot);
+  await focusSurfaceStarting(page, '2. 控制', 0); await page.keyboard.press('End'); await page.keyboard.type('流程'); await saveAndRead(page, boot);
+  await focusSurface(page, '表 1：訊號', 0); await page.keyboard.press('Control+a'); await page.keyboard.type('表 1：腳位'); await quiet(page);
+  const md = NUM_MD.replace('系統方塊', '系統方塊圖').replace('2. 控制', '2. 控制流程').replace('表 1：訊號', '表 1：腳位');
+  assert.strictEqual(await saveAndRead(page, boot), md);
+  await focusSurface(page, '圖 1：系統方塊圖', 0); await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace');
+    assert.strictEqual(await saveAndRead(page, boot), md.replace('<a id="fig-sys"></a>圖 1：系統方塊圖\n', '\n').replace('\n\n\n\n中', '\n\n\n中'), 'a caption emptied is an empty line, its anchor gone with it');
+  assert.strictEqual((await numbersOn(page)).dead, '圖 1 圖 1');
+}, { md: NUM_MD });
+// v3.51.0: the list of "@" (lib/editor/page/ref-menu.js).
+const refMenu = (page) => page.evaluate(() => { const m = document.querySelector('.ed-ref-menu'); return m && [...m.querySelectorAll('.ed-slash-group, .ed-slash-item, .ed-slash-empty')].map((e) => (e.hasAttribute('data-ed-slash-cursor') ? '>' : '') + e.innerText.replace(/\s+/g, ' ')).join('|'); });
+const REF_MD = NUM_MD.replace('<a id="fig-fsm"></a>', '').replace('[如圖 2 所示](#fig-fsm)', '如後').replace('[圖 2](#fig-fsm)', '後圖');
+check('references: @ lists figures, tables and sections, filters, and Enter writes the link with its anchor in one step', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('見@');
+  assert.strictEqual(await refMenu(page), '圖|>圖 1 系統方塊|圖 2 狀態圖|表|表 1 訊號|章節|規格|第 1 節 概觀|第 2 節 控制|第 3 節 結尾');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+  assert.match(await refMenu(page), />表 1 訊號/);
+  await page.keyboard.type('圖2');
+  assert.strictEqual(await refMenu(page), '圖|>圖 2 狀態圖');
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await refMenu(page), null);
+  await page.keyboard.type('。');
+  const md = await saveAndRead(page, boot);
+  assert.strictEqual(md, REF_MD.replace('中間一段。', '中間一段。見[圖 2](#fig-狀態圖)。').replace('**圖 2：**', '<a id="fig-狀態圖"></a>**圖 2：**'));
+  await tb(page, 'undo');
+  assert.strictEqual(await saveAndRead(page, boot), REF_MD, 'the anchor goes with the link');
+}, { md: REF_MD });
+check('references: Esc keeps what was typed and stays closed; an address, @( and code open nothing', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('@狀'); await page.keyboard.press('Escape');
+  assert.strictEqual(await refMenu(page), null);
+  await page.keyboard.type('態');
+  assert.strictEqual(await refMenu(page), null, 'closed for this @');
+  for (const typed of [' a@', 'b.c @(', 'posedge clk) `x @', '` $a @', '$ ']) { await page.keyboard.type(typed); assert.strictEqual(await refMenu(page), null, typed); }
+  await page.keyboard.type('價 $5 @'); assert.ok(await refMenu(page), 'a price is no formula');
+  await page.keyboard.press('Backspace'); assert.strictEqual(await refMenu(page), null);
+  await page.keyboard.type('@沒有'); assert.strictEqual(await refMenu(page), null, 'nothing matches');
+  assert.match(await saveAndRead(page, boot), /^中間一段。@狀態 a@b\.c @\(posedge clk\) `x @`/m);
+  await focusSurface(page, '1. 概觀', 0); await page.keyboard.press('End'); await page.keyboard.type(' @');
+  assert.strictEqual(await refMenu(page), null, 'not in a heading');
+}, { md: REF_MD });
+check('references: 交叉引用 of the "/" menu opens the list, a click picks, in a paragraph, an item and a cell', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type(' /交叉');
+  assert.strictEqual((await slashMenu(page)).cursor, '交叉引用');
+  await page.keyboard.press('Enter');
+  assert.match(await refMenu(page), /^圖\|>圖 1/);
+  await page.locator('.ed-ref-item', { hasText: '第 2 節' }).click(); await page.keyboard.type('。');
+  await focusSurface(page, '項目', 2); await page.keyboard.type('@訊'); await page.keyboard.press('Tab');
+  await page.locator('td', { hasText: '甲' }).click(); await page.keyboard.press('End'); await page.keyboard.type('@系'); await page.keyboard.press('Enter'); await page.keyboard.type('乙');
+  assert.strictEqual(await saveAndRead(page, boot), REF_MD.replace('中間一段。', '中間一段。 [第 2 節](#sec-ctl)。') + '\n- 項目[表 1](#tbl-sig)\n\n| x |\n|---|\n| 甲[圖 1](#fig-sys)乙 |\n');
+}, { md: REF_MD + '\n- 項目\n\n| x |\n|---|\n| 甲 |\n' });
+check('references: 交叉引用 with nothing to refer to says so', DESKTOP, async (page) => {
+  await focusSurface(page, '字', 1); await page.keyboard.type(' /交叉'); await page.keyboard.press('Enter');
+  assert.strictEqual(await refMenu(page), '沒有可以引用的圖、表或章節');
+  await page.keyboard.press('Escape'); assert.strictEqual(await refMenu(page), null);
+}, { md: '字\n' });
+check('references: Chinese composition neither closes the list nor picks from it', DESKTOP, async (page, boot, b) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('@');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ㄓ', selectionStart: 1, selectionEnd: 1 }); await wait(60);
+  assert.match(await refMenu(page), /^圖\|>圖 1/);
+  await cdp.send('Input.insertText', { text: '狀' });
+  await page.waitForFunction(() => document.querySelectorAll('.ed-ref-item').length === 1, null, { timeout: 3000 });
+  await page.keyboard.press('Enter');
+  assert.match(await saveAndRead(page, boot), /中間一段。\[圖 2\]\(#fig-狀態圖\)/);
+}, { md: REF_MD, engines: ['chromium'] });
+const REF_QUOTE_MD = REF_MD + '\n> [!NOTE]\n> 甲，見[圖 1](#fig-sys)。\n>\n> 乙\n\n> 引言\n';
+check('references: @ in a callout and a quote, and a figure deleted moves the link there, one Ctrl+Z', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '引言', 2); await page.keyboard.type('@狀'); await page.keyboard.press('Enter');
+  const md = REF_QUOTE_MD.replace('> 引言', '> 引言[圖 2](#fig-狀態圖)').replace('**圖 2：**', '<a id="fig-狀態圖"></a>**圖 2：**');
+  assert.strictEqual(await saveAndRead(page, boot), md);
+  await page.locator('.ed-quote-body p', { hasText: '乙' }).click(); await page.keyboard.press('End'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('@');
+  assert.match(await refMenu(page), /^圖\|>圖 1/, 'at the start of a line');
+  await page.keyboard.press('Enter'); await saveAndRead(page, boot);
+  const with3 = await saveAndRead(page, boot);
+  assert.match(with3, /> 乙<br>\[圖 1\]\(#fig-sys\)\n/);
+  await page.evaluate(() => document.activeElement.blur()); await quiet(page);
+  await pickFigure(page, 0); await page.keyboard.press('Delete'); await quiet(page);
+  const less = await saveAndRead(page, boot);
+  assert.ok(less.includes('> 引言[圖 1](#fig-狀態圖)'), less);
+  await page.keyboard.press('Control+z'); await quiet(page);
+  assert.strictEqual(await saveAndRead(page, boot), with3);
+}, { md: REF_QUOTE_MD });
+check('references: in a low window the list is short and leaves the line in sight', { width: 1000, height: 420 }, async (page) => {
+  await focusSurface(page, '中間一段。', 5); await page.keyboard.type('見@');
+  const r = await page.evaluate(() => { const g = getSelection().getRangeAt(0).cloneRange(); g.setStart(g.startContainer, g.startOffset - 1); const l = g.getBoundingClientRect(); const b = document.querySelector('.ed-ref-menu').getBoundingClientRect(); return [b.top >= l.bottom || b.bottom <= l.top, b.top >= 44, b.bottom <= innerHeight, b.height > 90]; });
+  assert.deepStrictEqual(r, [true, true, true, true]);
+}, { md: REF_MD });
+check('references: at 390 the list stays on the screen and a tap picks', PHONE, async (page, boot) => {
+  await focusSurfaceStarting(page, '最後再看', 0); await page.keyboard.press('End'); await page.keyboard.type('見@');
+  const r = await page.evaluate(() => { const b = document.querySelector('.ed-ref-menu').getBoundingClientRect(); return [b.left >= 0, b.right <= innerWidth, b.top >= 0, b.bottom <= innerHeight]; });
+  assert.deepStrictEqual(r, [true, true, true, true]);
+  await page.locator('.ed-ref-item', { hasText: '訊號' }).click();
+  assert.match(await saveAndRead(page, boot), /見\[表 1\]\(#tbl-sig\)\n$/);
+}, { md: REF_MD });

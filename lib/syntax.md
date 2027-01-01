@@ -54,6 +54,40 @@ All of them use the picture syntax. The text in `[ ]` describes the picture for 
 - N may have parts, as in `圖 3-1：` or `Table 3.1:`. Number figures and tables separately, in order.
 - A diagram fence is a figure too: its caption goes right below the fence.
 
+## References to figures, tables and sections
+
+A reference is a link. Its target is an `<a id>` in front of the caption or the heading text.
+
+```markdown
+## <a id="sec-reset"></a>2. Reset
+
+The order is in [圖 2-1](#fig-reset), the registers are in [表 2-1](#tbl-ctrl), and [第 2 節](#sec-reset) has the rest.
+
+![Reset sequence](assets/block.png)
+
+<a id="fig-reset"></a>圖 2-1：重置順序
+
+<a id="tbl-ctrl"></a>表 2-1：控制暫存器
+
+| Name | Offset |
+|---|---|
+| `CTRL` | 0x00 |
+```
+
+- Start the id with `fig-`, `tbl-` or `sec-`; use each id once. Give an anchor only to what something refers to.
+- Only a figure or table with a caption of its own (`圖 N：…` / `表 N：…`) can be referred to by number: write the caption first.
+- Below the picture and above the table is where a caption is read; put the other way round, its number is not kept.
+- `[圖 2][f]` with `[f]: #fig-x` works too; in `[圖 2][]` and `[圖 2]` alone the text is the name, so its number stays as written.
+- Name one target in a link: in `[圖 1 and 2](#fig-x)`, `[圖 1-3](#fig-x)` or `[Section 2 of RFC 793](#sec-x)` no number is moved or checked.
+- Write a reference as a Markdown link: the number in an HTML `<a href="#fig-x">圖 2</a>` is not moved.
+- Number chapters with a mark (`## 1. Title`). With only a space (`## 1 Title`) a lone chapter, a gap, two equal titles or an amount
+  (`## 1 lane`, `## 2 lanes`; `## 3 V supply`) make it a title: no number of that level is kept.
+- The words of the link are yours: `[as 圖 2-1 shows](#fig-reset)`. The number in them is the target's number.
+- In the edit page `@` inserts a reference and its anchor, and the numbers of captions, headings and references move
+  along when a figure, a table or a section is added, moved or deleted. Written by hand, they are yours to keep
+  right: `--check` warns about a number out of order and about a reference whose number is not its target's, and a
+  reference to nothing is an error.
+
 ## Timing diagrams
 
 ````markdown
@@ -168,8 +202,7 @@ See [Reset behaviour](#sec-reset) and [the divider](#divider).
 
 - A heading can be linked by its name: lower case, everything but English letters, digits and
   Chinese characters becomes `-`. For a heading in another script use an `<a id>`.
-- To link to a figure, a table or a heading whose name may change, put `<a id="..."></a>` before its text and link to
-  that. It works on GitHub as well.
+- For a heading whose name may change, put `<a id="..."></a>` before its text and link to that. It works on GitHub as well.
 
 ## Checking
 

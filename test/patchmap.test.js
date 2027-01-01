@@ -171,4 +171,17 @@ eq(stripBlockId('<div data-block-id="0" data-block-id="11">'), '<div>',
   eq(JSON.stringify(els.map((e) => Object.keys(e.a).length)), '[3,1,1]', 'set, taken off, and only items');
 }
 
+// ── v3.51.0: a part the page can bring up to date itself counts as kept ──
+{
+  const oldParts = ['h', 'fig 1', 'a', 'b', 'fig 2', 'z'].map((t, i) => P(i, 'paragraph', t));
+  const newParts = ['h', 'NEW', 'fig 2', 'a', 'b', 'fig 3', 'z'].map((t, i) => P(i, 'paragraph', t));
+  const blocks = (n) => Array.from({ length: n }, (_, i) => B(i, 'paragraph', i + 1, i + 1));
+  const input = { oldBlocks: blocks(6), newBlocks: blocks(7), oldParts, newParts };
+  eq(patchmap(input).replaceSpan.newParts.length, 5, 'unasked, all between is replaced');
+  const asked = [];
+  const r = patchmap(Object.assign({ touch: (i, k) => { asked.push([i, k]); return /fig/.test(oldParts[i]) && /fig/.test(newParts[k]); } }, input));
+  eq([r.keepPrefix, r.keepSuffix, r.replaceSpan.oldStart, r.replaceSpan.oldEnd, r.replaceSpan.newParts], [1, 5, 1, 0, [newParts[1]]], 'only the new block is put in');
+  eq(asked, [[1, 1], [4, 5], [1, 2]], 'and only of parts that differ');
+}
+
 console.log(`patchmap.test.js OK (${checks} checks)`);

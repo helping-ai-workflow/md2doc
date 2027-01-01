@@ -705,4 +705,20 @@ assert.strictEqual(st.dirtyDepth, -1, 'undo past save point re-dirties');
   assert.strictEqual(stack.since(m0).length, 2, 'an earlier mark still stands');
 }
 
+// ── v3.51.0: lines a step changed beside its range (the numbers that moved) go with it ──
+{
+  const stack = new UndoStack();
+  const l0 = ['a', 'fig 1', 'b', 'fig 2'];
+  const op = { startLine: 1, endLine: 1, before: ['a'], after: ['a', 'NEW'], also: [{ line: 2, before: 'fig 1', after: 'fig 2' }, { line: 4, before: 'fig 2', after: 'fig 3' }] };
+  const l1 = ['a', 'NEW', 'fig 2', 'b', 'fig 3'];
+  const m0 = stack.markOf(l0, () => true);
+  stack.push(op);
+  assert.deepStrictEqual(stack.undo(l1).lines, l0, 'one undo takes all of it back');
+  assert.deepStrictEqual(stack.redo(l0).lines, l1, 'one redo brings all of it');
+  assert.strictEqual(stack.markOf(l1, (l) => l.join() === l0.join()).depth, 0, 'the text before it is read with them back');
+  assert.deepStrictEqual(followSpan(stack.since(m0), 2, 3), { startLine: 3, endLine: 4, wrote: new Map([[0, 'fig 2']]) }, 'a block whose number moved is found, with what it says now');
+  assert.deepStrictEqual(followSpan(stack.since(m0), 3, 3), { startLine: 4, endLine: 4 });
+  assert.deepStrictEqual(stack.discardTop(l1).lines, l0);
+}
+
 console.log('lineops.test.js OK');

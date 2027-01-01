@@ -27,8 +27,8 @@ function freezeState(root) {
   for (const [name, arrays] of Object.entries(HELD)) {
     if (!root[name]) continue;
     const made = root[name].create;
-    const create = (opened) => {
-      const state = made(opened);
+    const create = (opened, ...rest) => {
+      const state = made(opened, ...rest);
       const read = (key) => (key === LIST_ONLY ? Object.freeze(state[key]) : deep(state[key]));
       const held = () => arrays.forEach(read);
       // A commit function is handed the same arrays, and commitBoth()'s second one
