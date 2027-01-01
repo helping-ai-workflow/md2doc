@@ -102,6 +102,18 @@ only('a paragraph gone whose picture has another address since', '# T\n\nsee ![p
   console.log('  a definition that came, and the same picture under another name OK');
 }
 
+// The definition written in a quote or an item.
+for (const [where, put] of [['a quote', (d) => '> [p][i]\n>\n> ' + d + '\n'], ['an item', (d) => '- [p][i]\n\n  ' + d + '\n- b\n'], ['a quote in an item', (d) => '- x\n\n  > [p][i]\n  >\n  > ' + d + '\n'], ['a callout', (d) => '> [!NOTE]\n> [p][i]\n>\n> ' + d + '\n'], ['the first line of a quote', (d) => '> ' + d + '\n>\n> [p][i]\n']]) {
+  only('the address of a link in ' + where, '# T\n\n' + put('[i]: a.html'), '# T\n\n' + put('[i]: b.html'), ['連結 [i]｜a.html → b.html']);
+  for (const [a, b] of [[put('[i]: a.html'), put('').replace(/^[> ]+$/gm, (l) => l.trimEnd())], [put('').replace(/^[> ]+$/gm, (l) => l.trimEnd()), put('[i]: a.html')]]) {
+    const list = compare(a, b).changes;
+    assert.strictEqual(list.length, 1, where + ': ' + list.map((c) => c.text));
+    assert.deepStrictEqual(compare(a, undo(b, list[0])).changes, [], where);
+  }
+}
+only('a quote gone with the address in it', 'x\n\n> [p][i]\n>\n> [i]: a.html\n\ny\n', 'x\n\ny\n', ['文件開頭｜刪除引用「p」']);
+only('a quote new with the address in it', 'x\n\ny\n', 'x\n\n> [p][i]\n>\n> [i]: a.html\n\ny\n', ['文件開頭｜新增引用「p」']);
+
 // A fence further in, or further out: a line goes back in the indent of the fence as it stands.
 {
   const sole = (name, a, b, left, want) => {
@@ -119,6 +131,28 @@ only('a paragraph gone whose picture has another address since', '# T\n\nsee ![p
   sole('a list that starts elsewhere', '1. a\n2. b\n', '5. a\n6. b\n', '1. a\n6. b\n', ['編號從 1 開始 → 從 5 開始']);
   sole('a list in an item that starts elsewhere', '- x\n\n  1. a\n  2. b\n', '- x\n\n  4. a\n  5. b\n', '- x\n\n  1. a\n  5. b\n', ['編號從 1 開始 → 從 4 開始']);
   sole('another start and a new first item', '3. aa bb\n', '1. zz yy\n2. aa bb\n', '3. aa bb\n', ['編號從 3 開始 → 從 1 開始', '新增一項「zz yy」']);
+  // Another width of the number: what stands under the words of the item moves along, and no item falls out.
+  for (const [x, y] of [[9, 10], [10, 9], [1, 100], [100, 1]]) {
+    for (const [what, put] of [['', (t) => t], [' in a quote', (t) => t.replace(/^/gm, '> ').replace(/ +$/gm, '').replace(/\n>$/, '\n')], [' in an item', (t) => '- top\n\n' + t.replace(/^(?=.)/gm, '  ')]]) {
+      const doc = (n, more) => { const p = ' '.repeat(String(n).length + 2); return put(n + '. a\n\n' + p + 'cont\n\n' + p + '- x\n' + p + '  - deep\n' + (n + 1) + '. b' + (more || '') + '\n'); };
+      const name = x + ' to ' + y + what;
+      const press = (a, b, text) => {
+        const list = compare(a, b).changes;
+        const c = list.find((k) => k.text === text);
+        assert.ok(c, name + ': ' + list.map((k) => k.text));
+        const next = undo(b, c);
+        assert.deepStrictEqual(compare(a, next).changes.map((k) => k.text), list.filter((k) => k !== c).map((k) => k.text), name + ': only that one goes\n' + next);
+        return next;
+      };
+      press(doc(x), doc(y, ' more'), '編號從 ' + x + ' 開始 → 從 ' + y + ' 開始');
+      // The first item gone, the first item new: the one behind it takes the number.
+      const two = doc(x);
+      const first = (t, n) => put(n + '. zz yy\n\n' + ' '.repeat(String(n).length + 2) + 'qq ww\n') + (what === ' in an item' ? t.slice(7) : t);
+      press(first(two, y), two, '刪除一項「zz yy qq ww」');
+      press(two, first(two, y), '新增一項「zz yy qq ww」');
+    }
+  }
+  console.log('  a number of another width OK');
   none('the numbers after the first', '1. a\n1. b\n1. c\n', '1. a\n2. b\n9. c\n');
 }
 

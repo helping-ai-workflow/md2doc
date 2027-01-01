@@ -18228,10 +18228,13 @@ check('v324 file name: the status slot shows the file name, the whole path in it
 for (const w of [1080, 1280]) {
   check('v324 file name: at ' + w + 'px the name sits clear of every toolbar button and every button still takes its press', { width: w, height: 900 }, async (page) => {
     const b = await v24Bar(page);
-    assert.strictEqual(b.more, null, 'the whole row fits at ' + w + 'px: no ⋯');
-    if (b.fname) assert.ok(b.fname.l >= b.lastRight + 8, 'the name starts right of the last button: ' + JSON.stringify({ name: b.fname, last: b.lastRight }));
+    // v3.53.0: with 版本與審閱 the row is a button wider; beside the name at 1080px its tail goes under ⋯.
+    const end = (x) => Math.max(x.lastRight, x.more ? x.more.r : 0);
+    if (w === 1280) assert.strictEqual(b.more, null, 'the whole row fits at ' + w + 'px: no ⋯');
+    else assert.ok(b.fname && b.more && b.overflowed.length <= 2, 'at most the last two under ⋯: ' + b.overflowed);
+    if (b.fname) assert.ok(b.fname.l >= end(b) + 8, 'the name starts right of the last button: ' + JSON.stringify({ name: b.fname, last: b.lastRight }));
     const missed = await page.evaluate(() => [...document.querySelectorAll('.ed-toolbar-btn')].filter((x) => {
-      const r = x.getBoundingClientRect(); if (r.right > innerWidth) return false;
+      const r = x.getBoundingClientRect(); if (!r.width || r.right > innerWidth) return false; // under ⋯, or off the screen
       return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== x && !x.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
     }).map((x) => x.getAttribute('data-ed-tb')));
     assert.deepStrictEqual(missed, [], 'every on-screen button is what its centre hits');
@@ -18240,7 +18243,7 @@ for (const w of [1080, 1280]) {
     await page.locator('.ed-block', { hasText: 'Omega.' }).click(); await renderIdle(page); await quiet(page);
     const d = await v24Bar(page);
     assert.ok(/有未儲存的變更/.test(d.stateText || ''), 'dirty: ' + d.stateText);
-    if (d.fname) assert.ok(d.fname.l >= d.lastRight + 8, 'dirty: the name starts right of the last button: ' + JSON.stringify({ name: d.fname, last: d.lastRight }));
+    if (d.fname) assert.ok(d.fname.l >= end(d) + 8, 'dirty: the name starts right of the last button: ' + JSON.stringify({ name: d.fname, last: d.lastRight }));
   }, { md: V24_MD });
 }
 check('v324 file name: hidden below 1080px', { width: 1079, height: 900 }, async (page) => {
@@ -18272,7 +18275,7 @@ for (const vp of [{ width: 600, height: 900 }, PHONE]) {
     });
     assert.strictEqual(m.w, 200);
     assert.ok(Math.abs(m.right - m.btnRight) <= 1 || m.right <= vp.width - 4, 'right-aligned to ⋯ (or held inside the viewport): ' + JSON.stringify(m));
-    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['304px', 'auto', 'true']);
+    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['340px', 'auto', 'true']);
     const titles = Object.fromEntries(require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => [x.id, x.title]));
     assert.deepStrictEqual(m.rows, b.overflowed.map((id) => ({ id, label: titles[id], icon: true })), 'one row per moved button: its icon and title');
     // A row runs its button: the last moved one is 鍵盤快捷鍵 (the row's end).
@@ -25091,6 +25094,71 @@ check('compare: 正在比較… can be left, by × and by Esc, while the server 
     await page.keyboard.type(leave === 'x' ? 'A' : 'B');
   }
   assert.ok((await page.innerText('main.content')).includes('不變的AB第 2 段。'), 'the caret was kept');
+}, CMP);
+for (const leave of ['Escape', '×']) {
+  const press = (page, v) => (leave === '×' ? v.click('.cmp-close') : page.keyboard.press('Escape'));
+  const gone = async (page) => assert.strictEqual(await until(() => page.locator('.ed-compare').count(), (n) => n === 0), 0, 'closed');
+  check('compare: 還原, Ctrl+Z and ' + leave + ' at once: taken back, and nothing is said to have failed', DESKTOP, async (page, boot) => {
+    await page.route('**/api/render', async (route) => { await wait(400); await route.continue(); });
+    await routeLive(page, 'render late');
+    let v = await openCompare(page);
+    await v.click('.cmp-list button');
+    v = await cmpNext(page, () => v.click('.cmp-pop button'));
+    const sent = page.waitForRequest((r) => r.url().includes('/api/render'));
+    await page.keyboard.press('Control+z'); await sent;
+    await press(page, v); await gone(page);
+    await wait(700); await quiet(page);
+    assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+    await page.click('main.content h1'); await page.keyboard.press('End'); await page.keyboard.type('X');
+    assert.strictEqual(await saveAndRead(page, boot), CMP_NEW.replace('# 規格', '# 規格X'), 'the 還原 was taken back');
+  }, CMP);
+  check('compare: closed by ' + leave + ' while the picked file is sent: nothing is said to have failed', DESKTOP, async (page, boot) => {
+    let asked = 0;
+    await page.route('**/api/compare/file', () => { asked++; }); // never answered
+    await routeLive(page, 'file held');
+    const v = await openCompare(page);
+    fs.writeFileSync(path.join(path.dirname(boot.mdPath), 'b.md'), '# b\n');
+    await v.click('.cmp-old');
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), v.click('.cmp-pick button:last-child')]);
+    await fc.setFiles(path.join(path.dirname(boot.mdPath), 'b.md'));
+    await until(() => asked, (n) => n > 0);
+    await press(page, v); await gone(page); await quiet(page);
+    assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+    await openCompare(page);
+  }, CMP);
+}
+check('compare: a picked file that cannot be sent is said once, and 重試 sends it', DESKTOP, async (page, boot) => {
+  let fail = true;
+  await page.route('**/api/compare/file', (route) => (fail ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no room"}' }) : route.continue()));
+  await routeLive(page, 'file refused');
+  const v = await openCompare(page);
+  fs.writeFileSync(path.join(path.dirname(boot.mdPath), 'b.md'), CMP_NEW);
+  await v.click('.cmp-old');
+  const [fc] = await Promise.all([page.waitForEvent('filechooser'), v.click('.cmp-pick button:last-child')]);
+  await fc.setFiles(path.join(path.dirname(boot.mdPath), 'b.md'));
+  await page.waitForSelector('.ed-conflict');
+  assert.ok((await page.innerText('.ed-conflict')).includes('無法比較：no room'), await page.innerText('.ed-conflict'));
+  assert.strictEqual(await cmpCount(v), '共 8 處', 'what was shown stays');
+  fail = false;
+  const next = await cmpNext(page, () => page.click('.ed-conflict button:has-text("重試")'));
+  assert.strictEqual(await cmpCount(next), '沒有差異');
+  assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+}, CMP);
+for (const leave of ['x', 'esc']) check('compare: left by ' + leave + ' while the open edit is still being written: gone at once, and the page takes the keys', DESKTOP, async (page, boot) => {
+  const r = await holdRenders(page);
+  await focusSurface(page, '不變的第 2 段。', 3);
+  await page.keyboard.type('Q');
+  await page.click('[data-ed-tb="review"]'); await page.click('[data-review="compare"]');
+  await until(() => r.held(), (n) => n > 0);
+  if (leave === 'x') await page.click('.ed-compare-close'); else await page.keyboard.press('Escape');
+  assert.strictEqual(await page.locator('.ed-compare').count(), 0, 'at once');
+  if (leave === 'esc') await page.keyboard.type('W'); // the page's own again, written or not
+  r.release(); await renderIdle(page); await quiet(page);
+  if (leave === 'x') await page.keyboard.type('W');
+  assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+  assert.strictEqual(await saveAndRead(page, boot), CMP_NEW.replace('不變的第 2 段', '不變的QW第 2 段'), 'the caret was kept');
+  const v = await openCompare(page);
+  assert.strictEqual(await cmpCount(v), '共 9 處', 'and it opens again');
 }, CMP);
 check('compare: printing prints the comparison by Ctrl+P, the document by the browser\'s menu', DESKTOP, async (page) => {
   const pages = async () => (await page.pdf()).toString('latin1').split(/\/Type\s*\/Page\b/).length - 1;
