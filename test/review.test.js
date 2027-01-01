@@ -271,7 +271,7 @@ test('import: nothing of a hostile copy but text, in bounds', () => {
   assert.deepStrictEqual([data.comments.map((c) => c.id), unread], [['__proto__', 'd'], 8]);
   const [x, d] = data.comments;
   assert.deepStrictEqual([x.author.length, x.quote.length, x.suggest.length, x.place, x.review, x.status, x.evil, x.replies.length, x.replies[0].from], [100, 5000, 100000, null, '', 'open', undefined, 1, 'author']);
-  assert.deepStrictEqual([d.text, d.author, d.date, d.place], ['ab\uFFFD', '（未具名）', undefined, null]);
+  assert.deepStrictEqual([d.text, d.author, d.date, d.place], ['ab\uFFFD', '未署名', undefined, null]);
   const s = review.importData(storeWith(P, []), data, 'spec').store;
   assert(review.parseStore(review.stringify(s)).store, 'what was taken in can be read back');
   assert.strictEqual(({}).text, undefined);
@@ -301,6 +301,12 @@ test('view: places, 套用 only where it can be written, no source sent along', 
   assert.strictEqual(places.find(readDocument(now).text, v[0].place), v[0].index);
   assert.deepStrictEqual(review.applyPlan(s, now, 'c1').after, ['| `clk` | 時脈 |']);
   assert.strictEqual(review.applyPlan(s, now, 'c3'), null);
+});
+test('a block of bold keys under the title, which the page shows without its colons', () => {
+  const t = '# 規格\n\n**版本:** 0.3\n**作者：** 甲\n\n內文\n';
+  const shown = { key: '版本0.3作者', before: '規格', after: '甲內文', nth: 0, of: 1 };
+  const w = review.locate(storeWith(t, [comment('c1', { place: shown })]), t)[0];
+  assert.deepStrictEqual([w.place && w.place.key, w.line], ['版本:0.3作者', 2]);
 });
 test('act: done, open and reply; an unknown comment or an empty reply is nothing', () => {
   const s = storeWith(P, [comment('c1')]);
