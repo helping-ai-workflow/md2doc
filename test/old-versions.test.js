@@ -113,7 +113,8 @@ function repo(name) {
     const v2 = await V.readVersion(doc, 'sent:r2');
     assert.strictEqual(v2.text, 'second\n');
     assert.strictEqual(String(await v2.picture('p.png')), 'P', 'a picture untouched since');
-    assert.strictEqual(await (await V.readVersion(doc, 'sent:r1')).picture('p.png'), null, 'one written later is not the old one');
+    assert.strictEqual(await (await V.readVersion(doc, 'sent:r1')).picture('p.png'), false, 'one written later is not the old one');
+    assert.strictEqual(await v2.picture('never.png'), null, 'one that is not there');
     console.log('  without Git, and what was sent for review OK');
   }
   {
