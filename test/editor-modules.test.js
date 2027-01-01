@@ -37,7 +37,7 @@ const BROWSER_NAMES = new Set((
   'window document navigator location sessionStorage localStorage self globalThis console module require ' +
   'Array Object String Number Boolean Math JSON Date RegExp Map Set WeakMap WeakSet Symbol Promise Error TypeError ' +
   'Uint8Array Infinity NaN undefined isNaN isFinite parseInt parseFloat encodeURIComponent decodeURIComponent ' +
-  'setTimeout clearTimeout crypto setInterval clearInterval requestAnimationFrame cancelAnimationFrame queueMicrotask ' +
+  'setTimeout clearTimeout addEventListener scrollBy scrollX innerWidth innerHeight getSelection crypto setInterval clearInterval requestAnimationFrame cancelAnimationFrame queueMicrotask ' +
   'getComputedStyle fetch alert confirm URL Blob File FileReader Image DataTransfer ClipboardEvent EventSource AbortController ' +
   'Node NodeFilter Element HTMLElement Range Event InputEvent KeyboardEvent MouseEvent CustomEvent ClipboardItem ' +
   'MutationObserver ResizeObserver IntersectionObserver DOMParser XMLSerializer CSS performance ' +

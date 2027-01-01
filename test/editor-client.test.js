@@ -1543,7 +1543,8 @@ function countInCode(source, needle) {
   // v3.49.0: 33 before; a block move's is landRowCommit()'s now.
   // v3.51.0: 更新編號 (page/numbers.js) is one more.
   // v3.53.0: 還原成舊版 (page/compare.js) is one more.
-  assert.strictEqual(rollbacks, 34, 'thirty-four lines take a failed write back; found ' + rollbacks);
+  // v3.54.0: 套用 (page/review-panel.js) is one more.
+  assert.strictEqual(rollbacks, 35, 'thirty-five lines take a failed write back; found ' + rollbacks);
 }
 
 // -- S4 Task 3: planBlockMove() / commitBlockMove() --------------------------

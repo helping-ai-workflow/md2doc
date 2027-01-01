@@ -14514,6 +14514,8 @@ check('v3390 colour: the code language list outlines the keyboard\'s row', DESKT
 
 const CHECK_LIMIT_MS = 180000; // far over the slowest check
 const HUNG = 'the check did not end in time: the page hangs, or waits for something that never comes';
+require('./tools/review-edit.js')(check, { quiet, until, wait, DESKTOP, PHONE });
+
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];

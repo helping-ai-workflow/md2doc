@@ -3774,6 +3774,9 @@ for (const [label, view] of [['desktop', DESKTOP], ['phone', { width: 390, heigh
   });
 }
 
+// The HTML a colleague comments in (lib/review-copy.js).
+require('./tools/review-copy.js')(check, { fixtureUrl, loaded, settle, until, tmpDir, DESKTOP, PHONE });
+
 (async () => {
   const engines = (process.env.MD2DOC_ENGINES || 'chromium,webkit').split(',').map((s) => s.trim()).filter(Boolean);
   const only = process.argv[2];

@@ -18,6 +18,9 @@ const path = require('path');
 const playwright = require('playwright');
 const { execFileSync } = require('child_process');
 const { createEditorServer } = require('../../lib/editor/server.js');
+const review = require('../../lib/review.js');
+const { placeAt } = require('../../lib/review-place.js');
+const { readDocument } = require('../../lib/review-text.js');
 
 const repo = path.resolve(__dirname, '..', '..');
 const demo = path.join(__dirname, 'demo.md');
@@ -174,6 +177,28 @@ async function setDark(page) {
   await shot(cmpPage, 'compare.jpg', { x: 0, y: 0, width: 1280, height: 620 }, 70);
   await cmpPage.context().close();
   await cmpSrv.close();
+
+  // v3.54.0: comments of two colleagues beside the text, one chosen.
+  const revMd = path.join(tmp, 'review.md');
+  const revText = ['---', '版本: v1.3', '---', '', '# UART 傳送器', '', '## 1. 概述', '',
+    '本模組把平行資料轉成串列輸出，鮑率固定為 115200。', '', '啟動時先送出一個低電位的起始位元，接著由低位元開始送出資料。', '',
+    '表 1：介面訊號', '', '| 訊號 | 方向 | 說明 |', '|---|---|---|', '| `tx_valid` | in | 資料有效 |', '| `tx_ready` | out | 可以接收下一筆 |', '',
+    '## 2. 重置', '', '- 非同步重置，同步釋放', '- 重置期間 `txd` 保持高電位', ''].join('\n');
+  const read = readDocument(revText).text;
+  const say = (n, author, quote, text, suggest) => ({ id: 'c-' + n, review: 'r-1', by: 'p-' + author, author, date: '2027-01-02T00:00:00.000Z', quote, text,
+    ...(suggest ? { suggest } : {}), status: 'open', place: placeAt(read, read.indexOf(quote.replace(/\s/g, '')), quote.replace(/\s/g, '').length) });
+  fs.writeFileSync(revMd, revText);
+  fs.writeFileSync(path.join(tmp, 'review.comments.json'), review.stringify({ version: 1,
+    reviews: [{ id: 'r-1', label: 'v1.3', date: '2027-01-02T00:00:00.000Z', source: revText }], comments: [
+      say(1, '審閱者甲', '鮑率固定為 115200', '客戶要能改鮑率。', '鮑率由 baud_div 設定'),
+      say(2, '審閱者乙', '可以接收下一筆', 'FIFO 滿的時候呢？')] }));
+  const revSrv = await createEditorServer({ files: [revMd], clientJs });
+  const revPage = await open({ viewport: { width: 1280, height: 640 }, deviceScaleFactor: 1.25 }, revSrv.urlFor(revMd));
+  await revPage.locator('.rv-card').first().click();
+  await wait(600);
+  await shot(revPage, 'review.jpg', undefined, 70);
+  await revPage.context().close();
+  await revSrv.close();
 
   // Waveform editor.
   await page.keyboard.press('Escape');

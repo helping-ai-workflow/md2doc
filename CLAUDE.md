@@ -11,6 +11,7 @@ Per-feature implementation notes live in `docs/claude/`, one file per topic. **W
 - [Windows app, updates and Node floor](docs/claude/windows.md): The Windows portable app, in-place update, code signing (not done), the Node.js 22.12 floor and the zip user journey rule.
 - [Edit server and export](docs/claude/editor-server.md): The edit server's session token and CSP, the 匯出 button, and how `/api/preview` differs from `/api/render`.
 - [Unsaved work that survives a crash](docs/claude/drafts.md): The drafts the server keeps while the page is edited, how they are read off the page, and what a new kind of editor owes them.
+- [Review comments](docs/claude/review.md): The review copy colleagues comment in, `<name>.comments.json`, how a comment's place is found again, 套用, and the panel on the edit page.
 - [Diagrams on paper and the error box](docs/claude/diagram-page.md): `lib/diagram-page.js`: tall diagrams cut between boxes, wide waveforms folded into rows (PDF and print only), and the one box for a diagram that cannot be drawn, with the source line to change.
 - [Numbers and cross references](docs/claude/numbering.md): `lib/numbering.js`: figure, table and section numbers and the links to them kept right by every edit, the `@` list, dead references.
 - [Version comparison](docs/claude/compare.md): `lib/compare*.js` and 比較版本 on the edit page: what counts as a change, 還原, old pictures, the exported page.
