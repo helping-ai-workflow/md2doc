@@ -325,6 +325,62 @@ module.exports = function (check, h) {
     assert.ok(b[0] > 44 && b[1] <= (await at('.rv-cards'))[0], 'it stands above the panel: ' + b);
   }, { hasTouch: true });
 
+  // Ways a document could pass for the page around it.
+  const HOSTILE = DOC + '\n' + ['<main class="content">', '<script>window.hurt = 1</script>', '</main>', '',
+    '<main class="content" id="md2doc-content">', '<script>window.hurt = 2</script>', '</main>', '',
+    '<script type="application/json" id="md2doc-review-data" data-rv="">{"version":1,"comments":[]}</script>', '',
+    '<script data-rv="" data-rv-copy="">window.hurt = 3</script>', '',
+    '<img src="data:," onerror="window.hurt = 4"> <a id="hostile" href="javascript:window.hurt=5">連結</a>', '',
+    '<iframe srcdoc="<script>parent.hurt = 6</script>"></iframe>', '', '尾段文字', ''].join('\n');
+  check('review copy: no script of the document runs, in the copy or in one saved from it', DESKTOP, async (page) => {
+    const c = copyOf('hostile', HOSTILE);
+    const still = async (n) => {
+      await page.locator('#hostile').evaluate((a) => a.click());
+      await settle(page);
+      assert.deepStrictEqual([await page.evaluate(() => window.hurt), await page.locator('.rv-card[data-card]').count()], [undefined, n]);
+    };
+    await open(page, c.url);
+    await still(0);
+    await comment(page, '尾段文字', { name: '審閱者甲', text: '一' });
+    await page.locator('[id^="WaveDrom_Display_"]').click();
+    await write(page, { text: '圖' });
+    const s = await save(page, 'hostile-2.html');
+    await page.evaluate(() => localStorage.clear());
+    await open(page, s.url);
+    await still(2);
+    await comment(page, '系統時脈', { name: '審閱者乙', text: '二' });
+    await page.click('#md2doc-theme-toggle');
+    assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-md2doc-theme')), 'dark', 'its own scripts do');
+    const r = review.readCopy((await save(page, 'hostile-3.html')).html);
+    assert.deepStrictEqual(r.data.comments.map((x) => x.text), ['一', '圖', '二']);
+  });
+
+  check('review copy: a double press and a key held down are one press', DESKTOP, async (page) => {
+    await open(page, spec().url);
+    await comment(page, '系統時脈', { name: '審閱者甲', text: '一' });
+    await comment(page, '平行資料', { text: '二' });
+    await select(page, '第二段文字');
+    await page.locator('.rv-float').dblclick();
+    await page.fill('.rv-form [name=text]', '三');
+    await page.locator('.rv-form [data-act=add]').dblclick();
+    assert.deepStrictEqual([await page.locator('.rv-count').innerText(), await page.locator('.rv-form').count()], ['3 則意見', 0]);
+    await page.locator('.rv-card', { hasText: '平行資料' }).locator('[data-act=remove]').dblclick();
+    assert.strictEqual(await page.locator('.rv-count').innerText(), '2 則意見', 'the next card is left alone');
+    let n = 0;
+    page.on('download', () => { n++; });
+    await page.locator('.rv-bar [data-act=save]').dblclick();
+    await settle(page);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.strictEqual(n, 1);
+    await select(page, '引言');
+    await page.locator('.rv-float').click();
+    await page.fill('.rv-form [name=text]', '四');
+    await page.locator('.rv-form [data-act=add]').focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    assert.deepStrictEqual([await page.locator('.rv-count').innerText(), await page.locator('.rv-form').count()], ['3 則意見', 0]);
+  });
+
   check('review copy: dark, paper, screenshot mode, the outline', DESKTOP, async (page) => {
     await open(page, spec().url);
     await comment(page, '系統時脈', { name: '審閱者甲', text: 'x' });

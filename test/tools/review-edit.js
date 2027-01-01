@@ -380,6 +380,102 @@ module.exports = function (check, h) {
     assert.strictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), '<<<<<<< HEAD\n' + before);
   }, { md: DOC, before: beside(DOC, [on(DOC, '系統時脈'), on(DOC, '第二段文字', { c: { suggest: '第二段的文字' } })]) });
 
+  const THREE = [on(DOC, '第二段文字', { c: { suggest: '第二段說明' } }), on(DOC, '系統時脈', { c: { suggest: '主時脈' } }), on(DOC, '最後一段', { c: { suggest: '末段' } })];
+  check('review: a double press and a key held down act once, and never on the next comment', DESKTOP, async (page, boot) => {
+    await opened(page);
+    const acts = [];
+    page.on('request', (r) => { if (/\/api\/review$/.test(r.url())) { const b = r.postDataJSON(); if (b.do === 'act' || b.do === 'plan') acts.push(b.do); } });
+    const button = (quote, act) => page.locator('.rv-card', { hasText: quote }).locator('[data-act=' + act + ']');
+    // three presses, the later ones when the cards have moved
+    const hammer = async (b) => { const r = await b.boundingBox(); for (let i = 0; i < 4; i++) { await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2); await wait(200); } await quiet(page); };
+    await hammer(button('第二段文字', 'apply'));
+    await until(() => head(page), (v) => v === '待處理 2 則');
+    assert.deepStrictEqual([await head(page), acts], ['待處理 2 則', ['plan']]);
+    await hammer(button('系統時脈', 'done'));
+    assert.deepStrictEqual([await head(page), acts], ['待處理 1 則', ['plan', 'act']]);
+    await button('最後一段', 'reply').click();
+    await page.keyboard.type('好');
+    for (let i = 0; i < 4; i++) { await page.keyboard.down('Control'); await page.keyboard.down('Enter'); }
+    await page.keyboard.up('Enter'); await page.keyboard.up('Control');
+    await until(() => disk(boot).comments[2].replies, (v) => !!v);
+    await button('最後一段', 'reply').click();
+    await page.keyboard.type('再回');
+    await button('最後一段', 'send').dblclick();
+    await wait(300);
+    assert.deepStrictEqual(disk(boot).comments[2].replies.map((r) => r.text), ['好', '再回']);
+    await button('最後一段', 'done').focus();
+    for (let i = 0; i < 5; i++) { await page.keyboard.down('Enter'); await wait(60); }
+    await page.keyboard.up('Enter');
+    await until(() => head(page), (v) => v === '待處理 0 則');
+    assert.deepStrictEqual(disk(boot).comments.map((c) => c.status), ['open', 'done', 'done'], 'the applied one waits for a save');
+    assert.strictEqual(md(boot), DOC);
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  check('review: the server failing or gone: told once, the card closes, what was written stays', DESKTOP, async (page, boot) => {
+    await opened(page);
+    let n = 0;
+    let how = '500';
+    await page.route('**/api/review', (r) => { n++; return how === '500' ? r.fulfill({ status: 500, body: 'oops' }) : r.abort(); });
+    const was = fs.readFileSync(jsonOf(boot), 'utf8');
+    await page.locator('.rv-card', { hasText: '最後一段' }).locator('[data-act=reply]').click();
+    await page.keyboard.type('寫到一半');
+    for (how of ['500', 'gone']) {
+      for (const act of ['send', 'done', 'apply']) {
+        n = 0;
+        const card = page.locator('.rv-card', { hasText: act === 'send' ? '最後一段' : '第二段文字' });
+        await wait(550);
+        await card.locator('[data-act=' + act + ']').click();
+        await until(() => said(page), (v) => !!v);
+        await wait(1200);
+        assert.deepStrictEqual([await said(page), n], [['error', '編輯伺服器沒有回應，意見沒有更新。'], 1], how + ' ' + act);
+        await page.locator('.ed-conflict button').last().click();
+        await wait(300);
+        assert.deepStrictEqual([await said(page), n], [null, 1], 'closed, and not back');
+        assert.strictEqual(await page.locator('.rv-card textarea').inputValue(), '寫到一半');
+      }
+    }
+    // an edit asks once for the places, in silence
+    n = 0;
+    await page.locator('.content p', { hasText: '最後一段' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('加字');
+    await wait(1500);
+    assert.ok(n <= 3, 'asked ' + n + ' times');
+    assert.strictEqual(await said(page), null);
+    assert.strictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), was);
+    await page.unroute('**/api/review');
+    await page.locator('.rv-card [data-act=send]').click();
+    await until(() => disk(boot).comments[2].replies, (v) => !!v);
+    assert.strictEqual(disk(boot).comments[2].replies[0].text, '寫到一半');
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  for (const [name, times] of [['split view', 1], ['source alone', 2]]) {
+    check('review: taken in from the ' + name + ': what was being typed is there, and the caret', DESKTOP, async (page, boot) => {
+      for (let i = 0; i < times; i++) { await page.locator('[data-ed-tb="view-mode"]').click(); await quiet(page); await wait(200); }
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type('\n新的一段');
+      await take(page, ['a.html', copyOf([on(DOC, '系統時脈')])]);
+      await opened(page);
+      assert.strictEqual(await page.locator('.rv-panel').isVisible(), true);
+      assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), '新的一段');
+      await page.keyboard.press('End');
+      await page.keyboard.type('，接著');
+      await page.locator('.rv-card').click({ position: { x: 20, y: 12 } });
+      await press(page, '系統時脈', 'done');
+      await page.locator('.rv-head [data-act=close]').click(); // back in the paragraph, though a card was pressed
+      await page.keyboard.type('打字');
+      // by keyboard: from the text to the panel, ✕, and back in the text
+      await menu(page, 'open');
+      await until(() => page.locator('.rv-panel').isVisible(), (v) => v);
+      await page.locator('.rv-head [data-act=close]').focus();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('End');
+      await page.keyboard.type('。');
+      await save(page);
+      assert.strictEqual(md(boot), DOC + '\n新的一段，接著打字。');
+    }, { md: DOC });
+  }
+
   check('review: the four rows of 版本與審閱, by mouse and by keyboard', DESKTOP, async (page) => {
     let asked = null; // listened for from the start: the browser is told to hand it over a moment later
     page.on('filechooser', (c) => { asked = c; });

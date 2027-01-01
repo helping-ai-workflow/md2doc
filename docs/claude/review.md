@@ -15,7 +15,7 @@ text on the edit page. The comments live in `<name>.comments.json` beside the do
 | `lib/editor/review-file.js`, `page/review-panel.js` | `POST /api/review`, and the panel |
 | `test/review.test.js`, `test/review-file.test.js` (`npm test`); `test/tools/review-copy.js`, `review-edit.js` (reader-click, editor-click) | The rules, then both pages as their users work them |
 
-**The ordinary export is not touched.** The review copy is that HTML with parts put in by `review-copy.js`; nothing in `lib/md2doc.js` knows of it.
+**The ordinary export is not touched.** The review copy is that HTML with parts put in by `review-copy.js`.
 
 **Finding the place again.** One rule above the others: when it is not certain, the comment says 「原文已修改」 and stays in the
 list. A mark on the wrong words is worse than no mark. Three readers of the text have to agree, character for character: the
@@ -44,6 +44,13 @@ another name) is refused.
 **The file may change under an open page** (a `git pull`, another window). Every request reads it again and changes only the
 comment it names, so nothing is written over; one that is gone is told of. 處理意見 in the menu asks as the menu opens.
 匯出審閱版 sends what is on the screen, saved or not: the HTML and `source` are made from that one text, and the notice says so.
+
+**No script of the document runs in a review copy** (the ordinary page runs them): its policy lets through only what carries
+the nonce `review-copy.js` puts on md2doc's own. The document may hold the template's own words (`<main class="content" …>`,
+a second data block), so the column begins at the first and ends at the last, and `review-tool.js` finds its blocks by nonce.
+
+**One press acts once**: `onePress()` in `review-ui.js` swallows a second press at the same spot within half a second and a
+held Enter, because the cards move after the first. A new button that acts belongs in the selector its caller passes.
 
 **Marks** are CSS highlights, so nothing is put into the document (on the edit page a node there would be written to the
 `.md`). Pictures get a box laid over them. Nothing of it is printed, or in a screenshot, in either page.

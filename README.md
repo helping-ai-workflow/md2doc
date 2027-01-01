@@ -558,6 +558,7 @@ WaveDrom 圖裡有資料標籤比它那一段還寬。訊息會說最寬的是�
 
 Markdown 裡的 HTML 會原樣放進轉出的 HTML（這是 Markdown 的規則，很多文件靠它排版），所以**閱讀頁**（`md2doc foo.md` 轉出的 `.html`）
 會執行文件裡的 `<script>`、`onerror` 等，跟打開一個網頁一樣。只轉換、分享你信任的文件。
+**審閱版**（[請同事留意見](#review)）會在很多人之間傳來傳去，所以文件裡的腳本一律不執行。
 **編輯頁**（`--edit`）不同：它能存檔，所以文件裡的任何腳本都不會執行（見[編輯模式](#edit-mode)）。
 
 ### 轉 PDF 時出現 `PDF export needs a browser and none could be started`
