@@ -852,6 +852,19 @@ check('the rules it shares with the renderer are the renderer\'s', () => {
   assert.ok(N.MATH.source.includes(cjk), 'the characters a formula may stand beside');
 });
 
+check('a figure and a table with their captions, as the lines that move together', () => {
+  const at = (md) => N.units(md.split('\n')).map((u) => [u.line, u.from, u.to]);
+  assert.deepStrictEqual(at('![](a.png)\n\n圖 1：甲\n\n表 1：乙\n\n| a |\n|---|\n| 1 |\n'), [[0, 0, 3], [6, 4, 9]]);
+  assert.deepStrictEqual(at('![](a.png)\n\n文字\n\n| a |\n|---|\n'), [], 'none has one');
+  assert.deepStrictEqual(at('<a id="f"></a>\n\n![](a.png)\n\n圖 1：甲\n'), [[2, 0, 5]], 'an anchor on a line of its own');
+  for (const wrap of ['<div align="center">', '<div style="page-break-before: always"></div>', '<div>\n<a id="f"></a>']) {
+    const from = wrap.split('\n').length + 1;
+    assert.deepStrictEqual(at(wrap + '\n\n![](a.png)\n\n文字\n\n</div>\n'), [], 'html in front is not the figure\'s: ' + wrap);
+    assert.deepStrictEqual(at(wrap + '\n\n![](a.png)\n\n圖 1：甲\n'), [[from, from, from + 3]], wrap);
+  }
+  assert.deepStrictEqual(at('<a id="f"></a>\n\n<div>\n\n![](a.png)\n\n圖 1：甲\n\n</div>\n'), [[4, 4, 7]], 'an anchor outside the element stays there');
+  assert.deepStrictEqual(at('圖 1：甲\n\n![](a.png)\n\n圖 2：乙\n\n![](b.png)\n'), [[2, 0, 3], [6, 4, 7]], 'captions above, in the whole document');
+});
 check('a document of 300 figures is read and settled quickly', () => {
   let s = '# Doc\n\n';
   for (let i = 1; i <= 300; i++) s += (i % 10 === 1 ? `## ${(i - 1) / 10 + 1}. 章\n\n` : '') + `說明 [圖 ${i}](#fig-${i})${'文字'.repeat(60)}\n\n![](a${i}.png)\n\n<a id="fig-${i}"></a>圖 ${i}：第 ${i} 張\n\n`;

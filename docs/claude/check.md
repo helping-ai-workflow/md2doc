@@ -20,6 +20,9 @@ where it is not installed.
   graphs, and only a fresh engine says so; one that drew such lines before loses an edge without a word. Each such
   graph gets a fresh engine, and one that breaks it is drawn with polyline edges (`graphviz-lines`, a warning). When
   a new version no longer crashes, `test/md2doc.test.js` says so and the detour can go.
+- **Other tools read it** (since 2027-01-01): the paperwork and chipwork plugins run `--version`, `--syntax` and
+  `--check --json`. The JSON's fields (`version`, `errors`, `warnings`, `unchecked`, `files[].findings[]` with `line`,
+  `level`, `code`, `message`) and the exit codes 0-3 are an interface: tell those plugins' owner before changing one.
 - **What it does not judge**: chapters, wording, caption style, `[[ref-id]]` lists. Those are the project's rules.
 - **`skills/writing-md2doc-markdown/`** with `.claude-plugin/` is the Claude Code plugin. It names the two
   commands and holds no syntax rule. No `version` in `plugin.json` on purpose: nothing to bump at a release.

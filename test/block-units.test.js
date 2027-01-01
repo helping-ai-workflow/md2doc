@@ -139,6 +139,27 @@ const LIST = [p(), li(0), li(1), li(1), li(0), para(1), li(0), p()];
   ['a block there goes past it', [li(0), li(1), para(1), li(0)], 2, false, 3, undefined],
 ].forEach(([what, recs, at, item, to, base]) => assert.deepStrictEqual(U.landingOf(recs, at, item), { at: to, base }, what));
 
+// ── a figure or a table and its caption (v3.52.0) ────────────────────────
+// 0 p, 1 figure, 2 its caption, 3 p, 4 a table's name, 5 the table, 6 p
+const UNITS = [{ at: 1, lo: 1, hi: 2 }, { at: 5, lo: 4, hi: 5 }];
+[
+  ['the figure takes its caption', 1, 1, [1, 2]],
+  ['the table takes its name', 5, 5, [4, 5]],
+  ['a caption goes alone', 2, 2, [2, 2]],
+  ['a name goes alone', 4, 4, [4, 4]],
+  ['a selection that ends at the figure', 0, 1, [0, 2]],
+  ['and one over both', 1, 5, [1, 5]],
+].forEach(([what, i, j, want]) => assert.deepStrictEqual(U.withCaptions(UNITS, i, j), want, what));
+assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6].map((at) => U.besideCaption(UNITS, at)), [0, 1, 3, 3, 4, 4, 6], 'nothing is dropped between the two');
+assert.deepStrictEqual([1, 2, 3, 4].map((at) => U.besideCaption([{ at: 2, lo: 1, hi: 3 }], at)), [1, 1, 4, 4], 'anchor, figure, caption: below the figure is below all');
+const SEVEN = [p(), p(), p(), p(), p(), p(), p()];
+const PAIRS = UNITS.map((u) => [u.lo, u.hi]);
+[
+  ['a paragraph past a figure and its caption', 3, 3, -1, { at: 1, base: 0, from: 3, to: 1 }],
+  ['a figure and its caption past a table and its name', 1, 2, 1, { at: 4, base: 0, from: 1, to: 2 }],
+  ['a caption alone past its own figure only', 2, 2, -1, { at: 1, base: 0, from: 2, to: 1 }],
+].forEach(([what, i, j, dir, want]) => assert.deepStrictEqual(U.stepOf(SEVEN, PAIRS, i, j, dir), want, what));
+
 // ── how the page loads it ────────────────────────────────────────────────
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'lib', 'editor', 'block-units.js'), 'utf8');
 assert.ok(!/<\/script/i.test(SRC), 'block-units.js is interpolated into a script tag');

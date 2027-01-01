@@ -24351,7 +24351,7 @@ const pickFigure = async (page, k) => { // a diagram with its caption
 for (const [what, act, seen, notice, flash, dead] of [
   ['a figure deleted', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Delete'); },
     '1 圖 1 如圖 1 所示 表 1 第 2 節 2 ▣ 圖 1 表 1 3 圖 1 圖 1', '已更新 3 處編號，有 2 處引用找不到目標', '1 1 1', '圖 1 圖 1'],
-  ['a figure moved by keys', async (page) => { await pickFigure(page, 1); for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+Shift+ArrowUp'); await renderIdle(page); await quiet(page); } },
+  ['a figure moved by keys', async (page) => { await pickFigure(page, 1); for (let i = 0; i < 3; i++) { await page.keyboard.press('Control+Shift+ArrowUp'); await renderIdle(page); await quiet(page); } },
     '1 圖 2 如圖 1 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 表 1 3 圖 1 圖 2', '已更新 5 處編號', '2 1 1 2 1 2', '', 1],
   ['a figure duplicated', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Control+d'); },
     '1 圖 1 如圖 3 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 ▣ 圖 3 表 1 3 圖 3 圖 1', '已更新 3 處編號', '3 2 3 3', ''],
@@ -24374,7 +24374,7 @@ for (const [what, act, seen, notice, flash, dead] of [
     const md = await saveAndRead(page, boot);
     for (const id of ['fig-sys', 'fig-fsm', 'sec-ctl', 'tbl-sig']) assert.ok(md.split('id="' + id + '"').length <= 2, 'an id stands once: ' + md);
     assert.ok(!/圖 \d：\*\*狀/.test(md) && md.includes('：** 狀態圖'), 'the bold stays where it was');
-    for (let i = 0; i < (what === 'a figure moved by keys' ? 4 : 1); i++) { await page.keyboard.press('Control+z'); await renderIdle(page); }
+    for (let i = 0; i < (what === 'a figure moved by keys' ? 3 : 1); i++) { await page.keyboard.press('Control+z'); await renderIdle(page); }
     await quiet(page);
     assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
     assert.strictEqual(await saveAndRead(page, boot), NUM_MD);
@@ -24382,6 +24382,88 @@ for (const [what, act, seen, notice, flash, dead] of [
     if (what !== 'a figure moved by keys') assert.strictEqual((await numbersOn(page)).text, seen, 'and Ctrl+Y brings all of it');
   }, { md: NUM_MD });
 }
+// v3.52.0 (owner choice 1A): a figure's ⠿ takes its caption along, a table's its name; the caption's own ⠿ the caption alone.
+const FIG1 = '```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="fig-sys"></a>圖 1：系統方塊\n\n';
+const FIG2 = '```mermaid\ngraph LR\n  C --> D\n```\n\n<a id="fig-fsm"></a>**圖 2：** 狀態圖\n\n';
+const TAB1 = '<a id="tbl-sig"></a>表 1：訊號\n\n| 名稱 | 寬度 |\n|---|---|\n| clk | 1 |\n\n';
+const MID = '中間一段。\n\n';
+const CAP1 = '<a id="fig-sys"></a>圖 1：系統方塊\n\n';
+const swap = (a, b) => NUM_MD.replace(a + b, b + a);
+const onTable = (page) => page.evaluate(() => '.ed-block[data-block-id="' + document.querySelector('.content table').closest('.ed-block').getAttribute('data-block-id') + '"]');
+for (const [what, act, want] of [
+  ['⠿ 刪除 on a figure', async (page) => gutterMenu(page, await diagramSel(page, 1), '刪除'), NUM_MD.replace(FIG2, '')],
+  ['⠿ 下移 on a figure', async (page) => gutterMenu(page, await diagramSel(page, 0), '下移'), swap(FIG1, MID)],
+  ['⠿ 下移 on a figure above a table: past the table and its name', async (page) => gutterMenu(page, await diagramSel(page, 1), '下移'), swap(FIG2, TAB1)],
+  ['⠿ 上移 on a table: past the figure and its caption', async (page) => gutterMenu(page, await onTable(page), '上移'), swap(FIG2, TAB1)],
+  ['⠿ 刪除 on a table', async (page) => gutterMenu(page, await onTable(page), '刪除'), NUM_MD.replace(TAB1, '')],
+  ['⠿ 上移 on the paragraph below a figure: past both', async (page) => gutterMenu(page, await blockByText(page, '中間一段'), '上移'), swap(FIG1, MID)],
+  ['⠿ 下移 on the caption: it alone', async (page) => gutterMenu(page, await blockByText(page, '系統方塊'), '下移'), swap(CAP1, MID)],
+  ['⠿ 刪除 on the caption: it alone', async (page) => gutterMenu(page, await blockByText(page, '系統方塊'), '刪除'), NUM_MD.replace(CAP1, '')],
+  ['⠿ 建立副本 on a figure', async (page) => gutterMenu(page, await diagramSel(page, 1), '建立副本'), NUM_MD.replace(FIG2, FIG2 + FIG2.replace('<a id="fig-fsm"></a>', '').replace('圖 2', '圖 3'))],
+  ['a figure dragged to the end', async (page) => {
+    await page.hover(await diagramSel(page, 1)); await settle(page);
+    const h = await page.evaluate((q) => { const b = document.querySelector(q + ' > .ed-handle').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, await diagramSel(page, 1));
+    await page.mouse.move(h.x, h.y); await page.mouse.down();
+    const y = await page.evaluate(() => { const all = document.querySelectorAll('.content .ed-block'); return all[all.length - 1].getBoundingClientRect().bottom - 2; });
+    await page.mouse.move(h.x, (h.y + y) / 2, { steps: 4 }); await page.mouse.move(h.x, y, { steps: 4 }); await settle(page); await page.mouse.up();
+  }, NUM_MD.replace(FIG2, '') + '\n' + FIG2.replace(/\n$/, '')],
+  ['a paragraph dropped between a figure and its caption: below both', async (page) => dragBlock(page, '中間一段', '狀態圖'), NUM_MD.replace(MID, '').replace(FIG2, FIG2 + MID)],
+  ['Ctrl+X on a figure alone', async (page) => {
+    const r = await page.evaluate((q) => { const e = document.querySelector(q); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + 30, y: b.top + b.height / 2 }; }, await diagramSel(page, 1));
+    await page.keyboard.down('Shift'); await page.mouse.click(r.x, r.y); await page.keyboard.up('Shift'); await quiet(page);
+    assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length), 1, 'guard: the figure alone');
+    assert.strictEqual((await clipboardEvent(page, 'cut')).plain, FIG2.trim());
+  }, NUM_MD.replace(FIG2, '')],
+]) {
+  check('caption together: ' + what + ', one Ctrl+Z', { width: 1280, height: 1500 }, async (page, boot) => {
+    await act(page); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), NUM_MD);
+  }, { md: NUM_MD });
+}
+const FIG_PIC = '![甲](pic.png)\n\n';
+const FIG_CAP = '圖 1：甲\n\n';
+for (const [what, act, md, want] of [
+  ['Delete on a figure first in a <div>: the figure alone', async (page) => { // its ⠿ stands under the <div>'s
+    const r = await page.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return { x: b.left + 30, y: b.top + b.height / 2 }; }, await diagramSel(page, 0));
+    await page.keyboard.down('Shift'); await page.mouse.click(r.x, r.y); await page.keyboard.up('Shift'); await quiet(page);
+    assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length), 1, 'guard: the figure alone');
+    await page.keyboard.press('Delete');
+  },
+    '# D\n\n<div align="center">\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nA paragraph.\n\n</div>\n\nOmega.\n', (md) => md.replace(/```mermaid[\s\S]*?```\n\n/, '')],
+  ['⠿ 刪除 on a figure whose caption is past the </div>', async (page) => gutterMenu(page, await diagramSel(page, 0), '刪除'),
+    '# D\n\n<div align="center">\n\nA paragraph.\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n</div>\n\n圖 1：甲\n\nOmega.\n', (md) => md.replace(/```mermaid[\s\S]*?```\n\n/, '')],
+  ['⠿ 上移 on a list item below a figure: past both', async (page) => gutterMenu(page, await blockByText(page, 'aaa'), '上移'),
+    '# D\n\n' + FIG1 + '- aaa\n- bbb\n', () => '# D\n\n- aaa\n\n' + FIG1 + '- bbb\n'],
+  ['⠿ 下移 on a list item above a table: past its name too', async (page) => gutterMenu(page, await blockByText(page, 'bbb'), '下移'),
+    '# D\n\n- aaa\n- bbb\n\n' + TAB1 + 'Omega.\n', () => '# D\n\n- aaa\n\n' + TAB1 + '- bbb\n\nOmega.\n'],
+  ['a paragraph dropped below a figure with an anchor line in front', async (page) => {
+    const at = await page.evaluate(() => { const c = [...document.querySelectorAll('.content .ed-block')].find((b) => b.textContent.includes('圖 1：甲')); return c.getBoundingClientRect().top + 2; });
+    await page.hover(await blockByText(page, 'Para X')); await settle(page);
+    const h = await page.evaluate((q) => { const b = document.querySelector(q + ' > .ed-handle').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, await blockByText(page, 'Para X'));
+    await page.mouse.move(h.x, h.y); await page.mouse.down(); await page.mouse.move(h.x, (h.y + at) / 2, { steps: 4 }); await page.mouse.move(h.x, at, { steps: 4 }); await settle(page); await page.mouse.up();
+  }, '# D\n\nPara X\n\n<a id="fig-x"></a>\n\n' + FIG_PIC + FIG_CAP + 'Omega.\n', () => '# D\n\n<a id="fig-x"></a>\n\n' + FIG_PIC + FIG_CAP + 'Para X\n\nOmega.\n'],
+  ['建立副本 on a named table twice by Ctrl+D', async (page) => {
+    for (let i = 0; i < 2; i++) {
+      if (!i) { await page.click('.content td'); await quiet(page); }
+      assert.ok(await page.evaluate(() => !!document.activeElement.closest('td, th')), 'the caret is in the table, press ' + (i + 1));
+      await page.keyboard.press('Control+d'); await renderIdle(page); await quiet(page);
+    }
+    await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  }, '# D\n\n表 1：訊號\n\n| a |\n|---|\n| 1 |\n\nOmega.\n', () => '# D\n\n表 1：訊號\n\n| a |\n|---|\n| 1 |\n\n表 2：訊號\n\n| a |\n|---|\n| 1 |\n\nOmega.\n'],
+]) {
+  check('caption together: ' + what + ', and one Ctrl+Z', { width: 1280, height: 1500 }, async (page, boot) => {
+    await act(page); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), want(md));
+    await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
+check('caption together: MD 原始碼 of a figure is the figure\'s own source', DESKTOP, async (page) => {
+  await gutterMenu(page, await diagramSel(page, 0), 'MD 原始碼');
+  assert.strictEqual(await page.$eval('.ed-raw textarea, textarea.ed-raw', (t) => t.value.trim()), FIG1.split('\n\n')[0]);
+}, { md: NUM_MD });
 check('numbers: 復原 on the notice takes the whole step back, also with the new diagram open', DESKTOP, async (page, boot) => {
   await focusSurfaceStarting(page, '系統如', 0); await page.keyboard.press('Home');
   await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.press('ArrowUp');
@@ -24413,10 +24495,10 @@ check('numbers: a file that was wrong is only reminded of, until 更新編號', 
   assert.strictEqual(await noticeText(page), '1 處編號需要更新', 'it stays');
   await gutterMenu(page, await diagramSel(page, 0), '刪除');
   const gone = await saveAndRead(page, boot);
-  assert.strictEqual(gone, md.replace('```mermaid\ngraph LR\n  A --> B\n```\n\n', ''), 'only what was deleted is gone');
-  assert.strictEqual(await noticeText(page), '2 處編號需要更新', 'the only figure left may be the fifth of a longer text');
+  assert.strictEqual(gone, md.replace(FIG1, ''), 'only the figure and its caption are gone');
+  assert.strictEqual(await noticeText(page), '有 2 處引用找不到目標，2 處編號需要更新', 'the only figure left may be the fifth of a longer text');
   await pressBanner(page, '更新編號');
-  assert.strictEqual(await noticeText(page), '已更新 2 處編號');
+  assert.strictEqual(await noticeText(page), '已更新 2 處編號，有 2 處引用找不到目標');
   assert.strictEqual(await saveAndRead(page, boot), gone.replace('如圖 2 所', '如圖 5 所').replace('看[圖 2]', '看[圖 5]'));
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), gone);

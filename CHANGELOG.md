@@ -3,6 +3,14 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v3.52.0 — 2027-01-01
+
+### Changed
+
+- **圖和圖說、表和表名一起動。** 用圖或表的 ⠿（或選取後用鍵盤）移動、刪除、複製、剪下、建立副本時，它的圖說或表名跟著一起，一次 Ctrl+Z 還原。
+  圖說自己的 ⠿ 照樣只動圖說。別的區塊上移、下移時一次越過整組，也不會被放到圖和圖說中間。
+- 網址連結和文件內的引用一樣，改成 md2doc 的藍色、不加底線，滑鼠移上去才出現底線；看過的連結不再變紫色。編輯頁、閱讀頁、PDF 相同。
+
 ## v3.51.0 — 2027-01-01
 
 ### Added
