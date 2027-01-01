@@ -11,6 +11,7 @@ text on the edit page. The comments live in `<name>.comments.json` beside the do
 | `lib/review-apply.js` | `planOf`: what 套用 writes, or why it is not offered |
 | `lib/review.js` | The file, merging a returned copy, `view()`, done marks and replies |
 | `lib/review-copy.js`, `review-tool.js` | The review copy: made from the ordinary HTML, and its tools |
+| `lib/review-balance.js` | The end tags a document leaves out, put behind it in the review copy |
 | `lib/review-ui.js`, `review-css.js` | What both pages share: the text of a page, marks, a card, the look |
 | `lib/editor/review-file.js`, `page/review-panel.js` | `POST /api/review`, and the panel |
 | `test/review.test.js`, `test/review-file.test.js` (`npm test`); `test/tools/review-copy.js`, `review-edit.js` (reader-click, editor-click) | The rules, then both pages as their users work them |
@@ -35,10 +36,21 @@ newer words (`forget()`). Several presses are done one after the other (`apply()
 save is told what is applied (`untold()`); only that copy, not the file.
 Known limit: one applied, not saved, and brought back from a crash draft reads 「原文已修改」.
 
-**The file.** `{ version, reviews: [{ id, label, date, source }], comments }`. `source` is the whole Markdown that was sent
+**The file.** `{ version, reviews: [{ id, label, date, source }], comments, removed }` (`removed` only when there is one). `source` is the whole Markdown that was sent
 (the last 10 kept); 比較版本 reads it. Made by the first export or import, never by opening. Written whole through
 `writeDocument()`, keys in a fixed order, unknown keys kept. One that cannot be read is told of and never written over. The
 same text exported again uses the last entry.
+
+What it would grow beyond 64 MB (`MAX_BYTES`, also the most that is read) costs it the oldest `source` first; then the write is
+refused. Too large and damaged are told apart.
+
+**A comment deleted by its writer** after it was sent is named in the copy (`removed: [{ id, by, date }]`; the next person's copy
+passes it on). 匯入意見 takes it out when `by` is its writer's and the author has done nothing with it; otherwise it stays and
+says 「審閱者已撤回」. The file remembers it, so an older copy does not bring it back. That a copy lacks a comment means nothing.
+
+**套用 is worked out for one row or item**, not the whole table or list (`stretchOf()`): each way of writing it is read again, and
+the page asks for every comment after every edit. 600 rows with 100 suggestions: 37 ms after a changed cell. A single paragraph
+or code block of hundreds of lines with that many suggestions is still read whole each time.
 
 **What comes back is data.** The edit page takes only the text of `#md2doc-review-data` out of a returned HTML, never runs or
 inserts the page; `review.js` checks its shape and `LIMITS`; all of it is shown with `textContent`. Into a page it goes
@@ -52,6 +64,8 @@ comment it names, so nothing is written over; one that is gone is told of. 處�
 **No script of the document runs in a review copy** (the ordinary page runs them): its policy lets through only what carries
 the nonce `review-copy.js` puts on md2doc's own. The document may hold the template's own words (`<main class="content" …>`,
 a second data block), so the column begins at the first and ends at the last, and `review-tool.js` finds its blocks by nonce.
+What the document leaves open (`<a name="x">`, a `<table>`, a `<!--`) is closed behind it, or the tools would stand inside it or be
+swallowed. When they do not start, the page says so (`toldOfFailure()`).
 
 **One press acts once**: `onePress()` in `review-ui.js` swallows a second press at the same spot within half a second and a
 held Enter, because the cards move after the first. A new button that acts belongs in the selector its caller passes.

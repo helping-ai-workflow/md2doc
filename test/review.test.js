@@ -231,6 +231,13 @@ test('store: a damaged file is an error, whatever is wrong with it', () => {
     '{"version":1,"reviews":[{"id":"a b","source":""}],"comments":[]}', '{"version":1,"reviews":[{"id":"a"}],"comments":[]}']) {
     assert(review.parseStore(t).error, t);
   }
+  // what test() would take for an id, and words that are none
+  const c = { id: 'a', text: 'x', author: 'x' };
+  for (const bad of [{ id: undefined }, { id: null }, { id: ['a'] }, { id: true }, { by: 5 }, { review: ['r'] }, { suggest: {} }, { quote: 1 }, { status: [] }]) {
+    assert.strictEqual(review.parseStore(JSON.stringify({ version: 1, reviews: [], comments: [Object.assign({}, c, bad)] })).error, 'shape', JSON.stringify(bad));
+  }
+  for (const r of [{ source: '' }, { id: null, source: '' }, { id: ['r'], source: '' }, { id: 'r', source: '', label: 3 }]) assert.strictEqual(review.parseStore(JSON.stringify({ version: 1, reviews: [r], comments: [] })).error, 'shape', JSON.stringify(r));
+  for (const r of [{}, [1], [{ id: 'a' }], [{ id: ['a'], by: 'x', date: 'x' }]]) assert.strictEqual(review.parseStore(JSON.stringify({ version: 1, reviews: [], comments: [], removed: r })).error, 'shape');
   assert.strictEqual(review.parseStore('{"version":2,"reviews":[],"comments":[]}').error, 'newer');
   assert.deepStrictEqual(review.parseStore('\uFEFF' + review.stringify(review.newStore())).store, review.newStore());
 });
@@ -251,7 +258,26 @@ test('newReview: the label, the last ten, the same text again, places in the new
   assert(!('source' in sent.data.review));
 });
 
+test('newReview: a comment with nothing written in it stays in the file and out of the copy', () => {
+  const s = review.parseStore(JSON.stringify(storeWith(P, [comment('c1', { text: '  ', place: placeOf(P, '低電位有效') }), comment('c2', { place: placeOf(P, '輸出') })]))).store;
+  const r = review.newReview(s, P, { id: 'r2', date: '2027-01-02T00:00:00.000Z', day: '2027-01-02', name: 'spec' });
+  assert.deepStrictEqual([r.data.comments.map((c) => c.id), r.store.comments.map((c) => c.id)], [['c2'], ['c1', 'c2']]);
+});
+
 // ── a returned copy ──
+test('import: what its writer deleted goes, unless the author has dealt with it; nobody else can', () => {
+  const at = '2027-01-05T00:00:00.000Z';
+  const s = storeWith(P, [comment('c1'), comment('c2', { replies: [{ id: 'a1', from: 'author', text: '好' }] }), comment('c3', { status: 'done', done: at }), comment('c4'), comment('c5'), comment('c6', { edited: '2027-01-06T00:00:00.000Z' })]);
+  const removed = ['c1', 'c2', 'c3', 'c5', 'c6', 'c9'].map((id) => ({ id, by: 'w1', date: at })).concat({ id: 'c4', by: 'w2', date: at }, { id: 'c4', by: ['w1'], date: at }, { id: 'c4', date: at }, null);
+  const r = review.importData(s, dataWith([], { removed }), 'spec', new Set(['c5']));
+  assert.strictEqual(r.withdrawn, 4);
+  assert.deepStrictEqual(r.store.comments.map((c) => [c.id, c.withdrawn]), [['c2', at], ['c3', at], ['c4', undefined], ['c5', at], ['c6', undefined]]);
+  assert.strictEqual(review.importData(r.store, dataWith([], { removed }), 'spec').withdrawn, 0, 'told once only');
+  // a copy with it, from before; then one written anew
+  assert.deepStrictEqual([review.importData(r.store, dataWith([comment('c1')]), 'spec').added, review.importData(r.store, dataWith([comment('c1', { edited: '2027-01-07T00:00:00.000Z' })]), 'spec').added], [0, 1]);
+  assert.strictEqual(review.importData(s, dataWith([]), 'spec').withdrawn, 0, 'not in the copy is not deleted');
+  assert.deepStrictEqual(review.parseStore(review.stringify(r.store)).store, JSON.parse(JSON.stringify(r.store)));
+});
 test('import: added once, the writer\'s newer words taken, the author\'s marks kept', () => {
   const store = storeWith(P, []);
   const c = comment('c1', { place: placeOf(P, '低電位有效') });
@@ -349,6 +375,28 @@ test('200 comments on a long document are placed in a moment', () => {
   assert(v.every((c) => c.index >= 0), 'all found');
   console.log('  200 comments on ' + d.length + ' characters: ' + Math.round(ms) + ' ms');
   assert(ms < 5000, ms + ' ms');
+});
+
+test('a table of 600 rows with 100 suggestions: one cell changed, everything told in a moment', () => {
+  const rows = Array.from({ length: 600 }, (_, i) => '| sig_' + i + ' | 第' + i + '列說明文字 | **粗**與 `code` |');
+  const text = '# 標題\n\n| a | b | c |\n|---|---|---|\n' + rows.join('\n') + '\n\n後面\n';
+  const s = storeWith(text, Array.from({ length: 100 }, (_, i) => comment('c' + i, { place: placeOf(text, '第' + i * 6 + '列說明'), suggest: '改成的說明' })));
+  review.view(s, text);
+  const now = text.replace('第3列說明', '第3列另外說明');
+  const t0 = process.hrtime.bigint();
+  const v = review.view(s, now);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert(v.every((c) => c.canApply));
+  const p = review.applyPlan(s, now, 'c50');
+  assert.deepStrictEqual([p.startLine, p.before, p.after], [304, [rows[300]], [rows[300].replace('第300列說明', '改成的說明')]]);
+  console.log('  600 rows, 100 suggestions: ' + Math.round(ms) + ' ms');
+  assert(ms < 300, ms + ' ms');
+});
+test('closersFor: what a document leaves open, and nothing for what it closes', () => {
+  const { closersFor } = require('../lib/review-balance.js');
+  for (const [html, want] of [['<p>a < b <b>x</b> <a href="a>b">y</a> <!-- <b> --> <!--> <br/><img alt="<i>">', ''], ['<script>"<b>"</script><style>a<b{}</style><textarea><b></textarea>', ''], ['<svg/><svg><g/></svg>', ''],
+    ['<a name=top>', '</a>'], ['<b><I>', '</i></b>'], ['<table><tr><td><b>', '</b></td></table>'], ['<!-- x', '-->'], ['<b><!--', '--></b>'], ['<textarea>x</texta', '</textarea>'], ['<script>a</b>', '</script>'],
+    ['<div title="x>y', '">'], ['<select', '></select>'], ['<?php', '>'], ['</b><b>', '</b>']]) assert.strictEqual(closersFor(html), want, html);
 });
 
 console.log('review: ' + n + ' tests passed');

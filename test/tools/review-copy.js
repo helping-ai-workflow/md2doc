@@ -355,6 +355,62 @@ module.exports = function (check, h) {
     assert.deepStrictEqual(r.data.comments.map((x) => x.text), ['一', '圖', '二']);
   });
 
+  // What the document leaves open would go on over the tools behind it.
+  const OPEN = { 'a name': '<a name="top">', 'a id in a line': '文字 <a id="x">錨點', b: '<b>粗', font: '<font color="red">紅', table: '<table><tr><td>格', select: '<select><option>選',
+    comment: '<!-- 沒關', textarea: '<textarea>框', 'open quote': '<div title="沒關>字', svg: '<svg width="9" height="9"><g>', script: '<script>window.hurt = 1', template: '<template><p>樣板',
+    plaintext: '<plaintext>純文字', noscript: '<noscript><p>請開啟 &amp; <b>腳本</b></p></noscript>', 'noscript open': '<noscript><p>請開啟 <!-- x', several: '<i><table><tr><td><b><a href="#x">' };
+  for (const [what, tag] of Object.entries(OPEN)) {
+    check('review copy: a document with an end tag missing is commented on and saved: ' + what, DESKTOP, async (page) => {
+      const c = copyOf('open-' + what.replace(/ /g, '-'), DOC + '\n' + tag + '\n');
+      await open(page, c.url);
+      assert.strictEqual(await page.locator('.rv-bar').isVisible(), true);
+      assert.strictEqual(await page.locator('.rv-failed').count(), 0);
+      assert.strictEqual(await page.evaluate(() => !!document.querySelector('.rv-cards').closest('main')), false, 'the tools stand beside the document');
+      await comment(page, '系統時脈', { name: '審閱者甲', text: '一' });
+      const one = await save(page, 'open-1.html');
+      await page.evaluate(() => localStorage.clear());
+      await open(page, one.url);
+      assert.deepStrictEqual([await page.locator('.rv-card[data-card]').count(), (await marked(page))[0]], [1, ['系統時脈']]);
+      await page.evaluate(() => window.md2docReview.file());
+      const two = await save(page, 'open-2.html');
+      assert.strictEqual(two.html, one.html, 'saved again, it is the same file');
+      assert.strictEqual(review.readCopy(two.html).data.comments[0].text, '一');
+      assert.strictEqual(await page.evaluate(() => window.hurt), undefined);
+      if (what === 'noscript') assert.ok(two.html.includes(tag), 'its source as it was written');
+    });
+  }
+
+  check('review copy: when the tools cannot start the page says so', DESKTOP, async (page) => {
+    const c = copyOf('broken', DOC);
+    const out = path.join(tmpDir, 'broken-2.html');
+    fs.writeFileSync(out, c.html && fs.readFileSync(c.out, 'utf8').replace('"version":1,"name"', '"version":1;"name"'));
+    await page.goto('file://' + encodeURI(out), { waitUntil: 'load' });
+    assert.strictEqual(await page.locator('.rv-failed').innerText(), '無法顯示意見工具，這個檔案不能留意見。請告訴傳給您的人。');
+    assert.strictEqual(await page.evaluate(() => { const r = document.querySelector('.rv-failed').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).className; }), 'rv-note rv-failed', 'nothing stands over it');
+  });
+
+  check('review copy: a comment deleted after it was sent is told of, 復原 takes that back, the next person passes it on', DESKTOP, async (page) => {
+    await open(page, spec().url);
+    await comment(page, '系統時脈', { name: '審閱者甲', text: '一' });
+    await comment(page, '平行資料', { text: '二' });
+    const sent = review.readCopy((await save(page, 'gone-1.html')).html).data;
+    assert.deepStrictEqual(sent.removed, []);
+    const gone = page.locator('.rv-card', { hasText: '系統時脈' }).locator('[data-act=remove]');
+    await gone.click();
+    await page.locator('.rv-note button').click();
+    assert.deepStrictEqual(review.readCopy(await page.evaluate(() => window.md2docReview.file())).data.removed, []);
+    await new Promise((r) => setTimeout(r, 600));
+    await gone.click();
+    const s = await save(page, 'gone-2.html');
+    const was = sent.comments.find((c) => c.text === '一');
+    const told = review.readCopy(s.html).data;
+    assert.deepStrictEqual([told.comments.map((c) => c.text), told.removed.map((r) => [r.id, r.by])], [['二'], [[was.id, was.by]]]);
+    await page.evaluate(() => localStorage.clear());
+    await open(page, s.url);
+    await comment(page, '引言', { name: '審閱者乙', text: '三' });
+    assert.deepStrictEqual(review.readCopy((await save(page, 'gone-3.html')).html).data.removed, told.removed);
+  });
+
   check('review copy: a double press and a key held down are one press', DESKTOP, async (page) => {
     await open(page, spec().url);
     await comment(page, '系統時脈', { name: '審閱者甲', text: '一' });

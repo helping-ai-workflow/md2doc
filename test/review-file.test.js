@@ -6,6 +6,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const review = require('../lib/review.js');
+const { answer } = require('../lib/editor/review-file.js');
 const { createEditorServer, sessionCookieFor } = require('../lib/editor/server.js');
 
 const MD = '---\nversion: v1.3\n---\n\n# 傳送器\n\n同步重置，低電位有效。\n';
@@ -20,6 +21,28 @@ const block = (v) => 'id="md2doc-review-data">' + review.scriptJson(v) + '</scri
 const disk = () => JSON.parse(fs.readFileSync(json, 'utf8'));
 let passed = 0;
 const ok = (name) => { passed++; console.log('ok   ' + name); };
+
+// The limit itself is 64 MB; the same rules with a small one.
+async function sizes() {
+  const own = path.join(dir, 'big.md');
+  const file = path.join(dir, 'big.comments.json');
+  const written = [];
+  const ask = (body, max) => answer({ docPath: own, body, max, write: (f, bytes) => { fs.writeFileSync(f, bytes); written.push(bytes.length); }, runExport: async (finish) => ({ html: finish(fs.readFileSync(copy, 'utf8')) }) });
+  const code = (p) => p.then(() => null, (e) => e.error);
+  const text = (i) => '# 第 ' + i + ' 版\n\n' + '內容'.repeat(1000) + '\n';
+  for (let i = 1; i <= 6; i++) await ask({ do: 'export', text: text(i) }, 20000);
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8')).reviews.map((x) => x.source);
+  assert.ok(Math.max(...written) <= 20000 && kept.length > 1 && kept.length < 6, 'kept ' + kept.length);
+  assert.deepStrictEqual(kept, [1, 2, 3, 4, 5, 6].map(text).slice(-kept.length), 'the oldest went');
+  assert.strictEqual((await ask({ do: 'view', text: '' }, 20000)).comments.length, 0, 'and it is read again');
+  const was = fs.readFileSync(file, 'utf8');
+  assert.strictEqual(await code(ask({ do: 'export', text: '長'.repeat(20000) }, 20000)), 'full');
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), was);
+  assert.strictEqual(await code(ask({ do: 'view', text: '' }, 5000)), 'too large', 'not damaged');
+  assert.strictEqual(await code(ask({ do: 'act', text: '', acts: [] }, 5000)), 'too large');
+  fs.unlinkSync(file);
+  ok('a file about to grow too large loses its oldest texts; one that is too large is told of as that');
+}
 
 (async () => {
   const srv = await createEditorServer({ files: [md], clientJs: '' });
@@ -54,6 +77,7 @@ const ok = (name) => { passed++; console.log('ok   ' + name); };
   const sent = review.readCopy(html).data;
   assert.deepStrictEqual([sent.name, sent.review.label, sent.comments], ['uart', 'v1.3', []]);
   ok('匯出審閱版 writes the copy and the file of comments beside the document');
+  await sizes();
 
   const back = { version: 1, name: 'uart', review: sent.review, comments: [COMMENT({ review: sent.review.id })] };
   r = await post({ do: 'import', copy: block(back) });

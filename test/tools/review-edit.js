@@ -581,6 +581,23 @@ module.exports = function (check, h) {
     assert.deepStrictEqual([states(boot)[0], md(boot)], ['done', DOC.replace('第二段文字', '第二段說明')]);
   }, { md: DOC, before: beside(DOC, THREE) });
 
+  check('review again: a colleague deletes what was sent: it goes, or says so when it was dealt with', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await press(page, '第二段文字', 'apply'); // not saved
+    await press(page, '最後一段', 'reply');
+    await page.keyboard.type('好');
+    await press(page, '最後一段', 'send');
+    const removed = disk(boot).comments.map((c) => ({ id: c.id, by: c.by, date: '2027-01-09T00:00:00.000Z' }));
+    await take(page, ['a.html', copyOf([], { removed })]);
+    assert.deepStrictEqual(await said(page), ['notice', '已匯入 0 則意見，撤回 3 則。']);
+    assert.deepStrictEqual(disk(boot).comments.map((c) => [c.quote, !!c.withdrawn]), [['第二段文字', true], ['最後一段', true]]);
+    const now = await cards(page);
+    assert.deepStrictEqual([now.length, now.filter((t) => t.includes('審閱者已撤回')).length], [2, 2]);
+    await take(page, ['b.html', copyOf([on(DOC, '系統時脈')])]);
+    assert.deepStrictEqual(await said(page), ['notice', '沒有新的意見，這份之前已經匯入過了。'], 'an older copy does not bring it back');
+    assert.strictEqual(await page.locator('.rv-card').count(), 2);
+  }, { md: DOC, before: beside(DOC, THREE) });
+
   const WIDE = '前言\n\n| 欄 | ' + 'abcdefghijklmnopq'.split('').map((c) => c.repeat(18)).join(' | ') + ' |\n|' + '---|'.repeat(18) + '\n| 列 | ' + 'abcdefghijklmnopq'.split('').map((c) => c + '_' + 'v'.repeat(18)).join(' | ') + ' |\n';
   check('review again: a press on a card brings a cell far to the right into sight', DESKTOP, async (page) => {
     await opened(page);
