@@ -12,7 +12,7 @@ follows the redirect. A node-side client must send the cookie: in-process test h
 (cli-edit, windows-bundle, `windows/smoke.js`, `windows/wsl-smoke.js`) take the token from the printed
 URL. The edit page is served with `editPageCsp(` (`script-src 'nonce-…' 'strict-dynamic'`, no
 `unsafe-inline`, no `unsafe-eval`): every script md2doc injects carries the nonce, the template's own
-get it from `nonceOwnScripts(` (everything outside `<main class="content">`, found by its exact
+get it from `nonceOwnScripts(` in `lib/page-nonce.js` (everything outside `<main class="content">`, found by its exact
 template anchors), and the document's own HTML never does. So a new inline `<script>` on the edit page
 must go through the inject list or the template (outside `<main>`), never an inline `on…=` attribute,
 and nothing may `eval`: edit mode draws WaveDrom with `md2docWaveNoEval` (the codec's
@@ -34,7 +34,7 @@ it in a CHILD process, `node lib/md2doc.js <doc.md> <tmp out> --stdin` (the CLI'
 `busy` (EBUSY; EPERM / EACCES on an existing file on Windows: a PDF reader holds it, 409),
 `unwritable` (403), a child exit 3 (`EXIT_NO_BROWSER`, `printPdf` could not start a browser) is
 `no-browser` (503). `POST /api/export-open` `{ id, what: 'file'|'folder' }` opens only a file this
-server exported (by the id `/api/export` answered): `openViewer` / `revealInFolder` (`lib/editor/open.js`,
+server exported (by the id `/api/export` or `/api/compare/export` answered; the latter's child gets `--page`, a finished page: [compare.md](compare.md)): `openViewer` / `revealInFolder` (`lib/editor/open.js`,
 Explorer `/select,` on Windows). `exportHooks` on `createEditorServer` are the test seams (copyFile,
 spawnChild, tempRoot, openFile, reveal). The PDF itself (CLI and 匯出 alike): `printPdf(` runs
 `PRINT_EXTRAS_FN` in the page first (inserts the contents page `nav.ptoc` for ≥ 3 H2–H4, reads the
