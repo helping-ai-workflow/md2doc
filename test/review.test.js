@@ -308,6 +308,15 @@ test('a block of bold keys under the title, which the page shows without its col
   const w = review.locate(storeWith(t, [comment('c1', { place: shown })]), t)[0];
   assert.deepStrictEqual([w.place && w.place.key, w.line], ['版本:0.3作者', 2]);
 });
+test('a picture in a line that was changed is still that picture, another one is not', () => {
+  const t = '文字旁的 ![甲](a.png) 和 ![乙](b.png) 圖片。\n';
+  const at = readDocument(t).text.indexOf(places.OBJ);
+  const s = storeWith(t, [comment('c1', { place: places.placeAt(readDocument(t).text, at, 1) })]);
+  const where = (now) => { const w = review.locate(s, now)[0]; return w.index; };
+  assert.strictEqual(where('在' + t), at + 1);
+  assert.strictEqual(where(t.replace('a.png', 'c.png')), -1);
+  assert.strictEqual(where('改寫 ![乙](b.png) 圖片。\n'), -1);
+});
 test('act: done, open and reply; an unknown comment or an empty reply is nothing', () => {
   const s = storeWith(P, [comment('c1')]);
   const done = review.act(s, { id: 'c1', act: 'done', applied: true, at: '2027-01-03T00:00:00.000Z' });

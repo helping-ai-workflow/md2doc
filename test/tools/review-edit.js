@@ -1,0 +1,356 @@
+'use strict';
+// 處理意見 on the edit page (lib/editor/page/review-panel.js), worked as the author
+// works it. Registered by test/editor-click.test.js. Notes: docs/claude/review.md.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const review = require('../../lib/review.js');
+const places = require('../../lib/review-place.js');
+const { readDocument } = require('../../lib/review-text.js');
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+const DOC = ['---', 'version: v1.3', '---', '', '# 傳送器規格', '',
+  '把**平行資料**轉成`串列`輸出，鮑率固定為 115200。', '',
+  '第二段文字，tx_valid 保持不變。', '',
+  '- 第一項', '  - 裡面一項', '',
+  '> 引言', '> - 引言裡的項目', '',
+  '> [!NOTE]', '> 提示的內文', '',
+  '表 1：介面訊號', '',
+  '| 訊號 | 說明 |', '|---|---|', '| `clk` | 系統時脈 |', '| `rst_n` | 同步重置，低電位有效 |', '',
+  '文字旁的 ![小圖](assets/a.png) 圖片。', '',
+  '```wavedrom', '{ signal: [{ name: "clk", wave: "p..." }] }', '```', '',
+  '圖 1：交握時序', '',
+  '最後一段。', ''].join('\n');
+const ASSETS = { 'assets/a.png': PNG };
+
+module.exports = function (check, h) {
+  const { quiet, until, wait, DESKTOP, PHONE } = h;
+  const jsonOf = (boot) => path.join(path.dirname(boot.mdPath), 'doc.comments.json');
+  const disk = (boot) => JSON.parse(fs.readFileSync(jsonOf(boot), 'utf8'));
+  const md = (boot) => fs.readFileSync(boot.mdPath, 'utf8');
+  // A comment on the n-th `quote` of `text`, as the review copy writes one.
+  function on(text, quote, o = {}) {
+    const key = quote.replace(/\s+/g, '');
+    let i = -1;
+    const t = readDocument(text).text;
+    for (let k = 0; k <= (o.nth || 0); k++) i = t.indexOf(key, i + 1);
+    assert.ok(i >= 0, quote);
+    return Object.assign({ id: 'c-' + i, review: 'r-1', by: 'p-1', author: '審閱者甲', date: '2027-01-02T00:00:00.000Z',
+      quote: key === places.OBJ ? '圖' : quote, text: '意見', status: 'open', place: places.placeAt(t, i, key.length) }, o.c);
+  }
+  const copyOf = (comments, o) => '<!DOCTYPE html><script>window.ran = 1</script><script type="application/json" id="md2doc-review-data">' +
+    review.scriptJson(Object.assign({ version: 1, name: 'doc', review: { id: 'r-1', label: 'v1.3' }, comments }, o)) + '</script>';
+  const storeOf = (text, comments) => review.stringify({ version: 1, reviews: [{ id: 'r-1', label: 'v1.3', date: '2027-01-02T00:00:00.000Z', source: text }], comments });
+  // The file beside the document before the page is opened.
+  const beside = (text, comments) => async (page, boot) => { fs.writeFileSync(jsonOf(boot), storeOf(text, comments)); };
+  const files = (...list) => list.map(([name, html]) => ({ name, mimeType: 'text/html', buffer: Buffer.from(html) }));
+  const take = async (page, ...list) => { await page.setInputFiles('[data-review-import]', files(...list)); await quiet(page); await wait(100); };
+  const said = (page) => page.evaluate(() => { const e = document.querySelector('.ed-conflict'); return e ? [e.getAttribute('data-level'), e.querySelector('.ed-msg-text').textContent] : null; });
+  const head = (page) => page.locator('.rv-head b').innerText();
+  const cards = (page) => page.locator('.rv-panel .rv-card').evaluateAll((l) => l.map((c) => c.innerText.replace(/\s*\n+\s*/g, ' | ')));
+  const marked = (page) => page.evaluate(() => ['rv-mark', 'rv-on'].map((n) => [...(CSS.highlights.get(n) || [])].map((r) => r.toString().replace(/\s+/g, ' ')).sort()));
+  const press = async (page, quote, act) => { await page.locator('.rv-panel .rv-card', { hasText: quote }).locator('[data-act=' + act + ']').click(); await quiet(page); await wait(400); };
+  const save = async (page) => { await page.keyboard.press('Control+s'); await quiet(page); await wait(100); await quiet(page); };
+  const opened = (page) => page.waitForSelector('.rv-panel .rv-card');
+
+  check('review: the whole way, two colleagues, one edited document, and a second round', DESKTOP, async (page, boot) => {
+    const dir = path.dirname(boot.mdPath);
+    const was = md(boot);
+    await page.evaluate(() => window.__md2docReview.send());
+    assert.deepStrictEqual(await said(page), ['notice', '已匯出 doc（審閱版）.html']);
+    assert.strictEqual(md(boot), was);
+    const url = (f) => 'file://' + encodeURI(path.join(dir, f));
+    // one colleague after the other, in the file the one before saved
+    const write = async (from, to, name, list) => {
+      const p = await page.context().newPage();
+      await p.goto(url(from));
+      await p.waitForSelector('.rv-bar');
+      await p.evaluate(() => localStorage.clear());
+      await p.reload();
+      for (const [text, words, suggest] of list) {
+        await p.evaluate((want) => {
+          const ui = window.md2docReviewUi;
+          const t = ui.readPage(document.getElementById('md2doc-content'));
+          const r = ui.rangeOf(t, t.text.indexOf(want), want.length);
+          r.startContainer.parentElement.scrollIntoView({ block: 'center' });
+          getSelection().removeAllRanges();
+          getSelection().addRange(r);
+        }, text);
+        await p.click('.rv-float');
+        await p.fill('.rv-form [name=name]', name);
+        await p.fill('.rv-form [name=text]', words);
+        if (suggest) await p.fill('.rv-form [name=suggest]', suggest);
+        await p.click('.rv-form [data-act=add]');
+      }
+      const [d] = await Promise.all([p.waitForEvent('download'), p.click('.rv-bar [data-act=save]')]);
+      await d.saveAs(path.join(dir, to));
+      await p.close();
+    };
+    await write('doc（審閱版）.html', 'a.html', '審閱者甲', [['同步重置', '幾個週期？', '同步重置至少維持 2 個週期'], ['固定為115200', '可以改嗎？', '由 baud_div 設定']]);
+    await write('a.html', 'b.html', '審閱者乙', [['第二段文字', '太短了'], ['引言裡的項目', '', '引言裡的第一項']]);
+    // meanwhile the author goes on writing
+    await page.locator('.content p', { hasText: '第二段文字' }).click({ position: { x: 3, y: 10 } });
+    await page.keyboard.press('Home');
+    await page.keyboard.type('改寫過的');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Delete');
+    await save(page);
+    await page.setInputFiles('[data-review-import]', [path.join(dir, 'b.html'), path.join(dir, 'a.html')]);
+    await quiet(page);
+    await until(() => said(page), (v) => v && /匯入/.test(v[1]));
+    assert.deepStrictEqual(await said(page), ['notice', '已匯入 4 則意見。']);
+    assert.strictEqual(await head(page), '待處理 4 則');
+    assert.deepStrictEqual(await cards(page), [
+      '審閱者甲 | 固定為 115200 | 可以改嗎？ | 建議改成：由 baud_div 設定 | 套用標示完成回覆',
+      '審閱者乙 | 引言裡的項目 | 建議改成：引言裡的第一項 | 套用標示完成回覆',
+      '審閱者甲 | 同步重置 | 幾個週期？ | 建議改成：同步重置至少維持 2 個週期 | 套用標示完成回覆',
+      '審閱者乙 | 第二段文字 | 原文已修改 | 太短了 | 標示完成回覆',
+    ].map((s) => s.replace(/套用標示完成回覆/, '套用 | 標示完成 | 回覆').replace(/ 標示完成回覆/, ' 標示完成 | 回覆')));
+    const edited = md(boot);
+    await press(page, '同步重置', 'apply');
+    assert.deepStrictEqual(await said(page), ['notice', '已套用建議，按「復原」可以取消。']);
+    assert.strictEqual(await page.locator('.content td', { hasText: '至少維持' }).innerText(), '同步重置至少維持 2 個週期，低電位有效');
+    await press(page, '固定為', 'apply');
+    assert.strictEqual(await head(page), '待處理 2 則');
+    assert.strictEqual(md(boot), edited, 'nothing is saved by it');
+    await page.locator('[data-ed-tb="undo"]').click();
+    await quiet(page);
+    await until(() => head(page), (v) => v === '待處理 3 則');
+    assert.ok(/固定為 115200/.test(await page.locator('.content').innerText()), 'one step takes one suggestion back');
+    await press(page, '第二段文字', 'reply');
+    await page.keyboard.type('已經重寫');
+    await page.locator('.rv-panel [data-act=send]').click();
+    await quiet(page);
+    await press(page, '第二段文字', 'done');
+    await save(page);
+    assert.strictEqual(md(boot), edited.replace('同步重置', '同步重置至少維持 2 個週期'));
+    assert.deepStrictEqual(disk(boot).comments.map((c) => [c.quote, c.status, c.applied]),
+      [['同步重置', 'done', true], ['固定為 115200', 'open', undefined], ['第二段文字', 'done', undefined], ['引言裡的項目', 'open', undefined]]);
+    await page.reload();
+    await opened(page);
+    assert.strictEqual(await head(page), '待處理 2 則');
+    await page.evaluate(() => window.__md2docReview.send());
+    const p = await page.context().newPage();
+    await p.goto(url('doc（審閱版）.html'));
+    await p.waitForSelector('.rv-card');
+    const again = await p.locator('.rv-card').evaluateAll((l) => l.map((c) => c.innerText.replace(/\s*\n+\s*/g, ' | ')));
+    assert.strictEqual(again.length, 4);
+    assert.ok(again.some((c) => /^審閱者乙 已完成 \| 第二段文字 \| 太短了 \| 作者：已經重寫( \| 編輯 \| 刪除)?$/.test(c)), again.join('\n'));
+    assert.ok(again.slice(0, 2).every((c) => !/已完成/.test(c)) && again.slice(2).every((c) => /已完成/.test(c)));
+    await p.close();
+  }, { md: DOC, assets: ASSETS });
+
+  const EVERY = [['傳送器規格'], ['平行資料轉成串列輸出'], ['裡面一項'], ['引言裡的項目'], ['提示的內文'], ['表1：介面訊號'], ['系統時脈'], ['交握時序']];
+  check('review: every kind of text is marked where it stands, and 套用 writes only that', DESKTOP, async (page, boot) => {
+    await opened(page);
+    assert.deepStrictEqual((await marked(page))[0].map((t) => t.replace(/\s/g, '')).filter((t) => !/最後一段/.test(t)).sort(), EVERY.map((e) => e[0]).sort());
+    assert.strictEqual(await page.locator('.rv-layer > div').count(), 2, 'the two pictures are outlined');
+    let want = DOC;
+    for (const [quote] of EVERY) {
+      await press(page, quote, 'apply');
+      if (quote === '平行資料轉成串列輸出') { want = want.replace('**平行資料**', '**並列資料**'); continue; } // the rest keeps its look
+      const src = quote.replace('表1', '表 1');
+      want = want.replace(src, src + '新');
+    }
+    await save(page);
+    assert.strictEqual(md(boot), want);
+    assert.strictEqual(await head(page), '待處理 3 則');
+    // where nothing can be written safely the words are there to copy
+    assert.strictEqual(await page.locator('.rv-card', { hasText: '最後一段' }).locator('[data-act=apply]').count(), 0);
+    assert.strictEqual(await page.locator('.rv-card', { hasText: '最後一段' }).locator('[data-act=copy]').count(), 1);
+  }, { md: DOC, assets: ASSETS, limit: 120000, before: beside(DOC, EVERY.map(([q]) => on(DOC, q, { c: { suggest: q === '平行資料轉成串列輸出' ? '並列資料轉成串列輸出' : q.replace('表1', '表 1') + '新' } }))
+    .concat(on(DOC, places.OBJ), on(DOC, places.OBJ, { nth: 1 }), on(DOC, places.OBJ + '圖1：交握時序最後一段', { c: { suggest: '兩段合成一段' } }))) });
+
+  check('review: a paragraph whose picture is commented is written as it was', DESKTOP, async (page, boot) => {
+    await opened(page);
+    assert.strictEqual(await page.locator('.rv-layer > div').count(), 1);
+    await page.locator('.content p', { hasText: '文字旁的' }).click({ position: { x: 4, y: 12 } });
+    await page.keyboard.press('Home');
+    await page.keyboard.type('在');
+    await save(page);
+    assert.strictEqual(md(boot), DOC.replace('文字旁的', '在文字旁的'));
+    await page.locator('.content p img').click();
+    await quiet(page);
+    assert.strictEqual(await page.locator('.rv-card.rv-sel').count(), 1, 'a press on the picture chooses its card');
+  }, { md: DOC, assets: ASSETS, before: beside(DOC, [on(DOC, places.OBJ)]) });
+
+  check('review: a press on a mark chooses its card, a press on a card goes to its mark; the caret is where it was pressed', DESKTOP, async (page) => {
+    await opened(page);
+    const mid = (n) => page.evaluate((k) => { const r = [...CSS.highlights.get('rv-mark')][k].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, n);
+    await page.mouse.click(...await mid(0));
+    await wait(150);
+    assert.ok(/第二段/.test(await page.locator('.rv-card.rv-sel').innerText()));
+    assert.deepStrictEqual(await marked(page), [['最後一段'], ['第二段文字']]);
+    await page.keyboard.type('X');
+    assert.ok(/第二X段文字|第二段X文字|第二段文X字|第X二段文字/.test(await page.locator('.content').innerText()), 'the text takes the typing');
+    await page.keyboard.press('Control+z');
+    await quiet(page);
+    await page.locator('.rv-card', { hasText: '最後一段' }).click({ position: { x: 100, y: 12 } });
+    await until(() => page.evaluate(() => { const r = [...CSS.highlights.get('rv-on')][0].getBoundingClientRect(); return r.top > 50 && r.bottom < innerHeight; }), (v) => v);
+    assert.deepStrictEqual((await marked(page))[1], ['最後一段']);
+  }, { md: DOC.replace('\n最後一段', '\n' + '補充的一段。\n\n'.repeat(40) + '最後一段'), before: (page, boot) => beside(md(boot), [on(md(boot), '第二段文字'), on(md(boot), '最後一段')])(page, boot) });
+
+  check('review: marks follow the writing; a comment whose words are gone says so and comes back with them', DESKTOP, async (page) => {
+    await opened(page);
+    await page.locator('.content p', { hasText: '第二段文字' }).click({ position: { x: 3, y: 10 } });
+    await page.keyboard.press('Home');
+    await page.keyboard.type('在前面加字，');
+    await wait(500);
+    assert.deepStrictEqual(await marked(page), [[], ['第二段文字']], 'still being typed');
+    await page.locator('.content p', { hasText: '最後一段' }).click();
+    await quiet(page); await wait(500); await quiet(page);
+    assert.deepStrictEqual(await marked(page), [['第二段文字'], []], 'written');
+    await page.locator('.content p', { hasText: '第二段文字' }).click({ clickCount: 3 });
+    await page.keyboard.type('整段換掉');
+    await page.locator('.content p', { hasText: '最後一段' }).click();
+    await until(() => page.locator('.rv-gone').count(), (v) => v === 1);
+    assert.deepStrictEqual(await marked(page), [[], []]);
+    await page.locator('[data-ed-tb="undo"]').click();
+    await until(() => page.locator('.rv-gone').count(), (v) => v === 0);
+    assert.deepStrictEqual((await marked(page))[0], ['第二段文字']);
+  }, { md: DOC, before: beside(DOC, [on(DOC, '第二段文字')]) });
+
+  check('review: what is being typed when 套用 is pressed is written too, as its own step', DESKTOP, async (page) => {
+    await opened(page);
+    await page.locator('.content p', { hasText: '第二段文字' }).click({ position: { x: 3, y: 10 } });
+    await page.keyboard.press('End');
+    await page.keyboard.type('加上這句');
+    await press(page, '第二段文字', 'apply');
+    const text = () => page.locator('.content p', { hasText: 'tx_valid' }).innerText();
+    assert.strictEqual(await text(), '第二段說明，tx_valid 保持不變。加上這句');
+    await page.keyboard.press('Control+z');
+    await quiet(page);
+    assert.strictEqual(await text(), '第二段文字，tx_valid 保持不變。加上這句');
+    await page.keyboard.press('Control+y');
+    await quiet(page);
+    await until(() => head(page), (v) => v === '待處理 0 則');
+  }, { md: DOC, before: beside(DOC, [on(DOC, '第二段文字', { c: { suggest: '第二段說明' } })]) });
+
+  check('review: 標示完成, 重新開啟 and replies are kept at once; an applied one only once the document is saved', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await press(page, '系統時脈', 'done');
+    assert.deepStrictEqual(disk(boot).comments.map((c) => c.status), ['open', 'done']);
+    assert.ok(/^審閱者甲 已完成/.test((await cards(page))[1]), 'below');
+    await press(page, '系統時脈', 'open');
+    assert.deepStrictEqual(disk(boot).comments.map((c) => c.status), ['open', 'open']);
+    await press(page, '第二段文字', 'apply');
+    assert.strictEqual(disk(boot).comments[0].status, 'open');
+    await save(page);
+    assert.deepStrictEqual([disk(boot).comments[0].status, disk(boot).comments[0].applied], ['done', true]);
+    await page.keyboard.press('Control+z');
+    await until(() => head(page), (v) => v === '待處理 2 則');
+    assert.strictEqual(await head(page), '待處理 2 則');
+    await save(page);
+    assert.strictEqual(disk(boot).comments[0].status, 'open', 'taken back and saved');
+    assert.strictEqual(md(boot), DOC);
+  }, { md: DOC, before: beside(DOC, [on(DOC, '第二段文字', { c: { suggest: '第二段說明' } }), on(DOC, '系統時脈')]) });
+
+  check('review: a reply by keyboard; its keys are its own, Ctrl+S still saves, and words in it are not lost', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await page.locator('.rv-card').first().focus();
+    await page.keyboard.press('Enter');
+    assert.strictEqual(await page.locator('.rv-card.rv-sel').count(), 1);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('- /好的 <b>**粗**</b>');
+    await page.keyboard.press('Control+z');
+    assert.strictEqual(md(boot), DOC);
+    await page.locator('.rv-panel textarea').fill('兩行\n<img src=x onerror=alert(1)>');
+    await save(page);
+    assert.strictEqual(await page.locator('.rv-panel textarea').inputValue(), '兩行\n<img src=x onerror=alert(1)>');
+    await page.locator('.rv-card', { hasText: '系統時脈' }).locator('[data-act=reply]').click();
+    assert.strictEqual(await page.locator('.rv-panel textarea').count(), 1);
+    assert.ok(/請先送出或取消/.test((await said(page))[1]));
+    await page.keyboard.press('Control+Enter');
+    await until(() => page.locator('.rv-reply').count(), (v) => v === 1);
+    assert.strictEqual(await page.locator('.rv-reply').innerText(), '您：兩行\n<img src=x onerror=alert(1)>');
+    assert.strictEqual(disk(boot).comments[0].replies[0].text, '兩行\n<img src=x onerror=alert(1)>');
+    assert.strictEqual(md(boot), DOC);
+  }, { md: DOC, before: beside(DOC, [on(DOC, '第二段文字'), on(DOC, '系統時脈')]) });
+
+  check('review: what comes back is data: names and words with markup, 100,000 characters, files that are something else', DESKTOP, async (page, boot) => {
+    const bad = '</script><script>window.hit = 1</script>"\'<img src=x onerror="window.hit=1">';
+    const list = [on(DOC, '第二段文字', { c: { author: bad, text: bad, suggest: bad } }), on(DOC, '系統時脈', { c: { id: 'c-long', text: '長'.repeat(100000), author: '名'.repeat(100000) } })];
+    await take(page, ['a.html', copyOf(list)]);
+    await opened(page);
+    assert.strictEqual(await page.locator('.rv-card b').first().innerText(), bad.slice(0, 100));
+    assert.ok((await page.locator('.rv-card').first().innerText()).includes('建議改成：' + bad));
+    const size = await page.locator('.rv-panel').evaluate((e) => [e.scrollWidth <= e.clientWidth, e.scrollHeight < 2500]);
+    assert.deepStrictEqual(size, [true, true]);
+    await press(page, '第二段文字', 'apply');
+    await save(page);
+    assert.deepStrictEqual(await page.evaluate(() => [window.hit, window.ran]), [undefined, undefined], 'nothing of it ran');
+    assert.ok(readDocument(md(boot)).text.includes(bad.replace(/\s/g, '')), 'in the document it is the words, not markup');
+    const kept = fs.readFileSync(jsonOf(boot), 'utf8');
+    await take(page, ['a.html', copyOf(list)]);
+    assert.deepStrictEqual(await said(page), ['notice', '沒有新的意見，這份之前已經匯入過了。']);
+    await take(page, ['x.html', '<html></html>'], ['y.html', copyOf([], { name: 'other', review: { id: 'r-9', label: '' } })], ['z.html', copyOf([on(DOC, '最後一段')])]);
+    assert.deepStrictEqual(await said(page), ['error', '已匯入 1 則意見。「x.html」不是 md2doc 的審閱版。「y.html」是另一份文件的審閱版，沒有匯入。']);
+    assert.strictEqual(disk(boot).comments.length, 3);
+    assert.notStrictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), kept);
+  }, { md: DOC });
+
+  check('review: a damaged file of comments is told of and kept as it is', DESKTOP, async (page, boot) => {
+    await until(() => said(page), (v) => v);
+    assert.deepStrictEqual(await said(page), ['error', '意見檔「doc.comments.json」的內容損壞，無法讀取。檔案保持原樣，請修復或移走後再試一次。']);
+    await take(page, ['a.html', copyOf([on(DOC, '系統時脈')])]);
+    assert.strictEqual((await said(page))[0], 'error');
+    await page.evaluate(() => window.__md2docReview.send());
+    assert.deepStrictEqual(await said(page), ['error', '意見檔「doc.comments.json」的內容損壞，無法匯出審閱版。檔案保持原樣，請修復或移走後再試一次。']);
+    assert.strictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), '{"version":1,');
+  }, { md: DOC, before: async (page, boot) => fs.writeFileSync(jsonOf(boot), '{"version":1,') });
+
+  check('review: a document without comments asks for nothing and looks as before; ✕ closes, 處理意見 opens', DESKTOP, async (page) => {
+    assert.strictEqual(await page.locator('.rv-panel').isVisible(), false);
+    const left = () => page.evaluate(() => document.querySelector('.content').getBoundingClientRect().width);
+    const was = await left();
+    await page.evaluate(() => window.__md2docReview.open());
+    await page.waitForSelector('.rv-panel');
+    assert.deepStrictEqual([await head(page), await page.locator('.rv-list').innerText()], ['待處理 0 則', '還沒有意見。']);
+    await page.locator('.rv-head [data-act=close]').click();
+    assert.strictEqual(await page.locator('.rv-panel').isVisible(), false);
+    assert.strictEqual(await left(), was);
+  }, { md: DOC });
+
+  check('review: nothing of it is printed, in a screenshot or beside the Markdown', DESKTOP, async (page) => {
+    await opened(page);
+    const seen = () => page.evaluate(() => [getComputedStyle(document.querySelector('.rv-panel')).display, getComputedStyle(document.querySelector('.rv-layer')).display, (CSS.highlights.get('rv-mark') || { size: 0 }).size,
+      getComputedStyle(document.querySelector('.page-layout')).paddingRight]);
+    assert.deepStrictEqual(await seen(), ['block', 'block', 1, '320px']);
+    await page.emulateMedia({ media: 'print' });
+    assert.deepStrictEqual((await until(seen, (v) => v[2] === 0)).slice(0, 3), ['none', 'none', 0]);
+    assert.notStrictEqual((await seen())[3], '320px');
+    await page.emulateMedia({ media: 'screen' });
+    assert.deepStrictEqual(await until(seen, (v) => v[2] === 1), ['block', 'block', 1, '320px']);
+    await page.evaluate(() => document.body.setAttribute('data-capture-mode', ''));
+    assert.deepStrictEqual((await seen()).slice(0, 2), ['none', 'none']);
+    await page.evaluate(() => document.body.removeAttribute('data-capture-mode'));
+    await page.locator('[data-ed-tb="view-split"], [data-ed-tb="view-mode"]').first().click();
+    await quiet(page);
+    if (await page.evaluate(() => document.documentElement.hasAttribute('data-ed-view'))) assert.deepStrictEqual((await seen()).slice(0, 2), ['none', 'none']);
+  }, { md: DOC, before: beside(DOC, [on(DOC, '系統時脈'), on(DOC, places.OBJ)]) });
+
+  check('review: on a phone the cards are at the foot, each button can be pressed and nothing runs over', PHONE, async (page) => {
+    await opened(page);
+    const box = await page.evaluate(() => { const r = document.querySelector('.rv-panel').getBoundingClientRect(); return [r.left, r.width, innerHeight - r.top, document.documentElement.scrollWidth]; });
+    assert.deepStrictEqual(box, [0, 390, 250, 390]);
+    for (const b of await page.locator('.rv-panel button').all()) assert.ok((await b.boundingBox()).height >= 36);
+    await page.locator('.rv-card', { hasText: '最後一段' }).click({ position: { x: 20, y: 12 } });
+    await until(() => page.evaluate(() => { const r = [...CSS.highlights.get('rv-on')][0].getBoundingClientRect(); return r.top > 44 && r.bottom < innerHeight - 250; }), (v) => v);
+    await press(page, '最後一段', 'apply');
+    const note = await page.evaluate(() => { const r = document.querySelector('.ed-conflict').getBoundingClientRect(); return r.bottom <= innerHeight - 250; });
+    assert.ok(note, 'the notice stands above the cards');
+  }, { md: DOC, before: beside(DOC, [on(DOC, '第二段文字'), on(DOC, '最後一段', { c: { suggest: '最後一行' } })]) });
+
+  const LONG = Array.from({ length: 200 }, (_, i) => '## 第 ' + (i + 1) + ' 節\n\n這是第 ' + (i + 1) + ' 節的內文，**重點**在這裡。\n').join('\n');
+  check('review: 200 comments', DESKTOP, async (page) => {
+    await page.waitForFunction(() => document.querySelectorAll('.rv-panel .rv-card').length === 200);
+    await until(() => page.evaluate(() => CSS.highlights.get('rv-mark').size), (v) => v === 200);
+    const ms = async (run) => { const t = Date.now(); await run(); return Date.now() - t; };
+    const choose = await page.evaluate(() => { const t = performance.now(); document.querySelectorAll('.rv-card')[150].click(); return Math.round(performance.now() - t); });
+    const apply = await ms(async () => { await page.locator('.rv-card [data-act=apply]').nth(150).click(); await until(() => head(page), (v) => v === '待處理 199 則', 20000); });
+    console.log('     200 comments on the edit page: a card chosen in ' + choose + ' ms, one applied in ' + apply + ' ms');
+    assert.ok(choose < 1000 && apply < 10000);
+  }, { md: LONG, before: beside(LONG, Array.from({ length: 200 }, (_, i) => on(LONG, '第' + (i + 1) + '節的內文', { c: { id: 'c-' + i, suggest: '第 ' + (i + 1) + ' 節的說明' } }))) });
+};
