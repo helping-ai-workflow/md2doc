@@ -18226,10 +18226,13 @@ check('v324 file name: the status slot shows the file name, the whole path in it
 for (const w of [1080, 1280]) {
   check('v324 file name: at ' + w + 'px the name sits clear of every toolbar button and every button still takes its press', { width: w, height: 900 }, async (page) => {
     const b = await v24Bar(page);
-    assert.strictEqual(b.more, null, 'the whole row fits at ' + w + 'px: no ⋯');
-    if (b.fname) assert.ok(b.fname.l >= b.lastRight + 8, 'the name starts right of the last button: ' + JSON.stringify({ name: b.fname, last: b.lastRight }));
+    // v3.53.0: with 版本與審閱 the row is a button wider; beside the name at 1080px its tail goes under ⋯.
+    const end = (x) => Math.max(x.lastRight, x.more ? x.more.r : 0);
+    if (w === 1280) assert.strictEqual(b.more, null, 'the whole row fits at ' + w + 'px: no ⋯');
+    else assert.ok(b.fname && b.more && b.overflowed.length <= 2, 'at most the last two under ⋯: ' + b.overflowed);
+    if (b.fname) assert.ok(b.fname.l >= end(b) + 8, 'the name starts right of the last button: ' + JSON.stringify({ name: b.fname, last: b.lastRight }));
     const missed = await page.evaluate(() => [...document.querySelectorAll('.ed-toolbar-btn')].filter((x) => {
-      const r = x.getBoundingClientRect(); if (r.right > innerWidth) return false;
+      const r = x.getBoundingClientRect(); if (!r.width || r.right > innerWidth) return false; // under ⋯, or off the screen
       return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== x && !x.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
     }).map((x) => x.getAttribute('data-ed-tb')));
     assert.deepStrictEqual(missed, [], 'every on-screen button is what its centre hits');
@@ -18238,7 +18241,7 @@ for (const w of [1080, 1280]) {
     await page.locator('.ed-block', { hasText: 'Omega.' }).click(); await renderIdle(page); await quiet(page);
     const d = await v24Bar(page);
     assert.ok(/有未儲存的變更/.test(d.stateText || ''), 'dirty: ' + d.stateText);
-    if (d.fname) assert.ok(d.fname.l >= d.lastRight + 8, 'dirty: the name starts right of the last button: ' + JSON.stringify({ name: d.fname, last: d.lastRight }));
+    if (d.fname) assert.ok(d.fname.l >= end(d) + 8, 'dirty: the name starts right of the last button: ' + JSON.stringify({ name: d.fname, last: d.lastRight }));
   }, { md: V24_MD });
 }
 check('v324 file name: hidden below 1080px', { width: 1079, height: 900 }, async (page) => {
@@ -18270,7 +18273,7 @@ for (const vp of [{ width: 600, height: 900 }, PHONE]) {
     });
     assert.strictEqual(m.w, 200);
     assert.ok(Math.abs(m.right - m.btnRight) <= 1 || m.right <= vp.width - 4, 'right-aligned to ⋯ (or held inside the viewport): ' + JSON.stringify(m));
-    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['304px', 'auto', 'true']);
+    assert.deepStrictEqual([m.maxH, m.overflowY, m.pressed], ['340px', 'auto', 'true']);
     const titles = Object.fromEntries(require('../lib/editor/toolbar-model.js').BUTTONS.map((x) => [x.id, x.title]));
     assert.deepStrictEqual(m.rows, b.overflowed.map((id) => ({ id, label: titles[id], icon: true })), 'one row per moved button: its icon and title');
     // A row runs its button: the last moved one is 鍵盤快捷鍵 (the row's end).

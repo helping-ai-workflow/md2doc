@@ -27,7 +27,9 @@ old text whose own numbers were inconsistent flipped for ever (15 of 900 random 
 by every second one at once (`MANY_READS`), not one by one: 69 KB with 302 changes about 0.5 s alone (16 s before).
 
 **Things whose words do not tell.** `[x]: address` lines are one change each (`definition()`), shown at every picture that uses them: a picture by reference is never
-「圖檔內容有更新」 for it. The number a list starts with is a change of its own; those after it only follow. A line of code goes back in the indent of the fence as it stands.
+「圖檔內容有更新」 for it. Also one written in a quote or an item; gone or new with its
+quote it is no line of its own. The number a list starts with is a change of its own; those after it only follow. Whatever gives an item another number goes through `numberedAs()`, which moves the lines under it
+when the number is wider or narrower. A line of code goes back in the indent of the fence as it stands.
 
 **The view is a page of its own** in an `<iframe>` of the same origin: nothing of it can touch the edit page's DOM, blocks or drafts, and leaving it gives
 the caret and the scroll place back. They talk by `postMessage({ md2docCompare, value })`, checked for origin and source; `ready` is the page's
