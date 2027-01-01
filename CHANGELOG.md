@@ -3,7 +3,7 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.51.0 — 2027-01-02
+## v3.51.0 — 2027-01-01
 
 ### Added
 
@@ -19,6 +19,7 @@ All notable changes to this project will be documented here. This project adhere
 ### Changed
 
 - 在編輯頁點文件內的連結會直接跳到目標（圖、表、章節），閱讀頁與 PDF 點「圖 2」會跳到圖本身。改連結時，把游標移進連結，小卡上照樣有「開啟」「編輯」「移除」。
+- 文件內的連結（圖、表、章節的引用）改成 md2doc 的藍色、不加底線，滑鼠移上去才出現底線。網址連結不變。
 
 ## v3.50.1 — 2027-01-01
 

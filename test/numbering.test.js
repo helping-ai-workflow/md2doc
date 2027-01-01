@@ -813,6 +813,22 @@ check('a figure left in front of the first chapter belongs to none', () => {
   assert.deepStrictEqual([r.lines.filter((l) => /圖 |##/.test(l)), r.stale], [['圖 1-1：甲圖', '## 1. 乙', '圖 1-1：乙圖'], 0]);
 });
 
+check('a row that begins with 0 stays so when 更新編號 puts other numbers right', () => {
+  const a = J('## 1. a', '### 1.1 x', '## 2. 決策', '### 2.0 總表', '### 2.1 甲', '見 [第 2.1 節](#2-1-甲)', '## 3. c', '### 3.1 y', '### 3.1.1 深');
+  const s = sitting(a);
+  s.to(a.replace('## 2.', '## 新\n\n## 2.'));
+  const now = J('## 1. a', '### 1.1 x', '## 2. 新', '## 3. 決策', '### 3.0 總表', '### 3.1 甲', '見 [第 3.1 節](#3-1-甲)', '## 4. c', '### 4.1 y', '### 3.1.1 深');
+  assert.deepStrictEqual([s.doc, s.stale], [now, 1]);
+  assert.strictEqual(N.applyEdits(L(s.doc), N.updateAll(L(s.doc), s.left).edits).join('\n'), now.replace('### 3.1.1', '### 4.1.1'));
+});
+check('a size under a chapter that moves is not its section', () => {
+  for (const kid of ['### 2.5-inch drive', '### 2.5/5G 模式']) {
+    const s = sitting(J('## 1. a', '## 2. b', kid, '## 3. c'));
+    s.to(s.doc.replace('## 2.', '## 新\n\n## 2.'));
+    assert.deepStrictEqual([s.doc, s.stale], [J('## 1. a', '## 2. 新', '## 3. b', kid, '## 4. c'), 0], kid);
+  }
+});
+
 check('what an id leads to', () => {
   const l = '## <a id="s"></a>1. 控制\n\n![](a.png)\n\n<a id="f"></a>圖 1：甲'.split('\n');
   const t = (id) => { const x = N.targetOf(l, id); return x && [x.kind, x.label, x.title, x.line, x.capLine]; };
