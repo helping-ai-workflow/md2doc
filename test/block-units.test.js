@@ -151,6 +151,7 @@ const UNITS = [{ at: 1, lo: 1, hi: 2 }, { at: 5, lo: 4, hi: 5 }];
   ['and one over both', 1, 5, [1, 5]],
 ].forEach(([what, i, j, want]) => assert.deepStrictEqual(U.withCaptions(UNITS, i, j), want, what));
 assert.deepStrictEqual([0, 1, 2, 3, 4, 5, 6].map((at) => U.besideCaption(UNITS, at)), [0, 1, 3, 3, 4, 4, 6], 'nothing is dropped between the two');
+assert.deepStrictEqual([1, 2, 3, 4].map((at) => U.besideCaption([{ at: 2, lo: 1, hi: 3 }], at)), [1, 1, 4, 4], 'anchor, figure, caption: below the figure is below all');
 const SEVEN = [p(), p(), p(), p(), p(), p(), p()];
 const PAIRS = UNITS.map((u) => [u.lo, u.hi]);
 [

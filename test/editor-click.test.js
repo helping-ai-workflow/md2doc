@@ -24422,6 +24422,44 @@ for (const [what, act, want] of [
     assert.strictEqual(await saveAndRead(page, boot), NUM_MD);
   }, { md: NUM_MD });
 }
+const FIG_PIC = '![甲](pic.png)\n\n';
+const FIG_CAP = '圖 1：甲\n\n';
+for (const [what, act, md, want] of [
+  ['Delete on a figure first in a <div>: the figure alone', async (page) => { // its ⠿ stands under the <div>'s
+    const r = await page.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return { x: b.left + 30, y: b.top + b.height / 2 }; }, await diagramSel(page, 0));
+    await page.keyboard.down('Shift'); await page.mouse.click(r.x, r.y); await page.keyboard.up('Shift'); await quiet(page);
+    assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length), 1, 'guard: the figure alone');
+    await page.keyboard.press('Delete');
+  },
+    '# D\n\n<div align="center">\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nA paragraph.\n\n</div>\n\nOmega.\n', (md) => md.replace(/```mermaid[\s\S]*?```\n\n/, '')],
+  ['⠿ 刪除 on a figure whose caption is past the </div>', async (page) => gutterMenu(page, await diagramSel(page, 0), '刪除'),
+    '# D\n\n<div align="center">\n\nA paragraph.\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n</div>\n\n圖 1：甲\n\nOmega.\n', (md) => md.replace(/```mermaid[\s\S]*?```\n\n/, '')],
+  ['⠿ 上移 on a list item below a figure: past both', async (page) => gutterMenu(page, await blockByText(page, 'aaa'), '上移'),
+    '# D\n\n' + FIG1 + '- aaa\n- bbb\n', () => '# D\n\n- aaa\n\n' + FIG1 + '- bbb\n'],
+  ['⠿ 下移 on a list item above a table: past its name too', async (page) => gutterMenu(page, await blockByText(page, 'bbb'), '下移'),
+    '# D\n\n- aaa\n- bbb\n\n' + TAB1 + 'Omega.\n', () => '# D\n\n- aaa\n\n' + TAB1 + '- bbb\n\nOmega.\n'],
+  ['a paragraph dropped below a figure with an anchor line in front', async (page) => {
+    const at = await page.evaluate(() => { const c = [...document.querySelectorAll('.content .ed-block')].find((b) => b.textContent.includes('圖 1：甲')); return c.getBoundingClientRect().top + 2; });
+    await page.hover(await blockByText(page, 'Para X')); await settle(page);
+    const h = await page.evaluate((q) => { const b = document.querySelector(q + ' > .ed-handle').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, await blockByText(page, 'Para X'));
+    await page.mouse.move(h.x, h.y); await page.mouse.down(); await page.mouse.move(h.x, (h.y + at) / 2, { steps: 4 }); await page.mouse.move(h.x, at, { steps: 4 }); await settle(page); await page.mouse.up();
+  }, '# D\n\nPara X\n\n<a id="fig-x"></a>\n\n' + FIG_PIC + FIG_CAP + 'Omega.\n', () => '# D\n\n<a id="fig-x"></a>\n\n' + FIG_PIC + FIG_CAP + 'Para X\n\nOmega.\n'],
+  ['建立副本 on a named table twice by Ctrl+D', async (page) => {
+    for (let i = 0; i < 2; i++) {
+      if (!i) { await page.click('.content td'); await quiet(page); }
+      assert.ok(await page.evaluate(() => !!document.activeElement.closest('td, th')), 'the caret is in the table, press ' + (i + 1));
+      await page.keyboard.press('Control+d'); await renderIdle(page); await quiet(page);
+    }
+    await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+  }, '# D\n\n表 1：訊號\n\n| a |\n|---|\n| 1 |\n\nOmega.\n', () => '# D\n\n表 1：訊號\n\n| a |\n|---|\n| 1 |\n\n表 2：訊號\n\n| a |\n|---|\n| 1 |\n\nOmega.\n'],
+]) {
+  check('caption together: ' + what + ', and one Ctrl+Z', { width: 1280, height: 1500 }, async (page, boot) => {
+    await act(page); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), want(md));
+    await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), md);
+  }, { md });
+}
 check('caption together: MD 原始碼 of a figure is the figure\'s own source', DESKTOP, async (page) => {
   await gutterMenu(page, await diagramSel(page, 0), 'MD 原始碼');
   assert.strictEqual(await page.$eval('.ed-raw textarea, textarea.ed-raw', (t) => t.value.trim()), FIG1.split('\n\n')[0]);
