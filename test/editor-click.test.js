@@ -24382,6 +24382,50 @@ for (const [what, act, seen, notice, flash, dead] of [
     if (what !== 'a figure moved by keys') assert.strictEqual((await numbersOn(page)).text, seen, 'and Ctrl+Y brings all of it');
   }, { md: NUM_MD });
 }
+// v3.52.0 (owner choice 1A): a figure's ⠿ takes its caption along, a table's its name; the caption's own ⠿ the caption alone.
+const FIG1 = '```mermaid\ngraph LR\n  A --> B\n```\n\n<a id="fig-sys"></a>圖 1：系統方塊\n\n';
+const FIG2 = '```mermaid\ngraph LR\n  C --> D\n```\n\n<a id="fig-fsm"></a>**圖 2：** 狀態圖\n\n';
+const TAB1 = '<a id="tbl-sig"></a>表 1：訊號\n\n| 名稱 | 寬度 |\n|---|---|\n| clk | 1 |\n\n';
+const MID = '中間一段。\n\n';
+const CAP1 = '<a id="fig-sys"></a>圖 1：系統方塊\n\n';
+const swap = (a, b) => NUM_MD.replace(a + b, b + a);
+const onTable = (page) => page.evaluate(() => '.ed-block[data-block-id="' + document.querySelector('.content table').closest('.ed-block').getAttribute('data-block-id') + '"]');
+for (const [what, act, want] of [
+  ['⠿ 刪除 on a figure', async (page) => gutterMenu(page, await diagramSel(page, 1), '刪除'), NUM_MD.replace(FIG2, '')],
+  ['⠿ 下移 on a figure', async (page) => gutterMenu(page, await diagramSel(page, 0), '下移'), swap(FIG1, MID)],
+  ['⠿ 下移 on a figure above a table: past the table and its name', async (page) => gutterMenu(page, await diagramSel(page, 1), '下移'), swap(FIG2, TAB1)],
+  ['⠿ 上移 on a table: past the figure and its caption', async (page) => gutterMenu(page, await onTable(page), '上移'), swap(FIG2, TAB1)],
+  ['⠿ 刪除 on a table', async (page) => gutterMenu(page, await onTable(page), '刪除'), NUM_MD.replace(TAB1, '')],
+  ['⠿ 上移 on the paragraph below a figure: past both', async (page) => gutterMenu(page, await blockByText(page, '中間一段'), '上移'), swap(FIG1, MID)],
+  ['⠿ 下移 on the caption: it alone', async (page) => gutterMenu(page, await blockByText(page, '系統方塊'), '下移'), swap(CAP1, MID)],
+  ['⠿ 刪除 on the caption: it alone', async (page) => gutterMenu(page, await blockByText(page, '系統方塊'), '刪除'), NUM_MD.replace(CAP1, '')],
+  ['⠿ 建立副本 on a figure', async (page) => gutterMenu(page, await diagramSel(page, 1), '建立副本'), NUM_MD.replace(FIG2, FIG2 + FIG2.replace('<a id="fig-fsm"></a>', '').replace('圖 2', '圖 3'))],
+  ['a figure dragged to the end', async (page) => {
+    await page.hover(await diagramSel(page, 1)); await settle(page);
+    const h = await page.evaluate((q) => { const b = document.querySelector(q + ' > .ed-handle').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, await diagramSel(page, 1));
+    await page.mouse.move(h.x, h.y); await page.mouse.down();
+    const y = await page.evaluate(() => { const all = document.querySelectorAll('.content .ed-block'); return all[all.length - 1].getBoundingClientRect().bottom - 2; });
+    await page.mouse.move(h.x, (h.y + y) / 2, { steps: 4 }); await page.mouse.move(h.x, y, { steps: 4 }); await settle(page); await page.mouse.up();
+  }, NUM_MD.replace(FIG2, '') + '\n' + FIG2.replace(/\n$/, '')],
+  ['a paragraph dropped between a figure and its caption: below both', async (page) => dragBlock(page, '中間一段', '狀態圖'), NUM_MD.replace(MID, '').replace(FIG2, FIG2 + MID)],
+  ['Ctrl+X on a figure alone', async (page) => {
+    const r = await page.evaluate((q) => { const e = document.querySelector(q); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + 30, y: b.top + b.height / 2 }; }, await diagramSel(page, 1));
+    await page.keyboard.down('Shift'); await page.mouse.click(r.x, r.y); await page.keyboard.up('Shift'); await quiet(page);
+    assert.strictEqual(await page.evaluate(() => document.querySelectorAll('.ed-block.ed-selected').length), 1, 'guard: the figure alone');
+    assert.strictEqual((await clipboardEvent(page, 'cut')).plain, FIG2.trim());
+  }, NUM_MD.replace(FIG2, '')],
+]) {
+  check('caption together: ' + what + ', one Ctrl+Z', { width: 1280, height: 1500 }, async (page, boot) => {
+    await act(page); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), want);
+    await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
+    assert.strictEqual(await saveAndRead(page, boot), NUM_MD);
+  }, { md: NUM_MD });
+}
+check('caption together: MD 原始碼 of a figure is the figure\'s own source', DESKTOP, async (page) => {
+  await gutterMenu(page, await diagramSel(page, 0), 'MD 原始碼');
+  assert.strictEqual(await page.$eval('.ed-raw textarea, textarea.ed-raw', (t) => t.value.trim()), FIG1.split('\n\n')[0]);
+}, { md: NUM_MD });
 check('numbers: 復原 on the notice takes the whole step back, also with the new diagram open', DESKTOP, async (page, boot) => {
   await focusSurfaceStarting(page, '系統如', 0); await page.keyboard.press('Home');
   await page.keyboard.press('Enter'); await quiet(page); await page.keyboard.press('ArrowUp');

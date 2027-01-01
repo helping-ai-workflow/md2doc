@@ -2696,6 +2696,17 @@ check('desktop: heading anchors keep their own muted colour in dark, links keep 
   }));
   assert.deepStrictEqual(r, { anchor: 'rgb(163, 166, 171)', link: 'rgb(121, 176, 246)' });
 });
+const LINKS_URL = fixtureUrl('links', ['# Links', '', '## 1. A', '',
+  'See [spec](https://example.com/spec), <https://example.com>, [mail](mailto:a@example.com), [section 1](#1-a) and [`reg_map.h`](https://example.com/reg).', '', filler(1, 3), '']);
+check('desktop: a link to a page and one in the document look the same, underlined only under the mouse', DESKTOP, async (page) => {
+  await page.goto(LINKS_URL, { waitUntil: 'load' }); await loaded(page);
+  const look = () => page.evaluate(() => [...document.querySelectorAll('.content p a')].map((a) => { const s = getComputedStyle(a); return [s.color, s.textDecorationLine].join(' '); }));
+  const rest = 'rgb(9, 105, 218) none';
+  assert.deepStrictEqual(await look(), [rest, rest, rest, rest, rest]);
+  await page.hover('.content p a');
+  assert.deepStrictEqual(await look(), ['rgb(9, 105, 218) underline', rest, rest, rest, rest]);
+  assert.strictEqual(await page.$eval('.content p a code', (c) => getComputedStyle(c).color), 'rgb(9, 105, 218)', 'code in a link has its colour too');
+});
 // Images: the dark white plate must not change layout (a ring painted outside the box).
 fs.writeFileSync(path.join(tmpDir, 'wide.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="60"><rect width="3000" height="60" fill="#09f"/></svg>');
 const IMAGES_URL = fixtureUrl('images', ['# Images', '', '## 1. Pictures', '',

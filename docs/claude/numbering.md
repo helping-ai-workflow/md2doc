@@ -52,6 +52,11 @@ Tests: `test/numbering.test.js`, `also` rows in `lineops` / `doc-state` / `patch
     other numbers in the text (「圖 1 的 AXI4 時序」) do not matter then. Not `圖 1a`, a range or list, another work's (`RFC 793 Section 2`). A number
     alone only when it is the target's. HTML links (`<a href="#fig-x">圖 2</a>`) are not followed. `[text][name]` is followed; `[text][]` and `[text]` are not, since the text is the name.
 - **An anchor names** what it stands in front of, or what comes below when it has a line of its own; `name=` counts as `id=`.
+- **A figure takes its caption along, a table its name** (v3.52.0, owner choice 1A): move, delete, duplicate, copy and cut by the
+  figure's ⠿ or as a selected block. `units(` says which lines belong together (this file's own pairing, so a document with its
+  captions on the other side works too; an anchor on a line of its own in front goes along), `wholeSpanOf(recs, true)` in
+  `page/block-move.js` makes it the span, and `block-units.js` passes the pair whole and drops nothing between the two. The caption's
+  own ⠿ acts on the caption alone; MD 原始碼 opens one of them. Tests: `caption together:` in `test/editor-click.test.js`.
 - **Which ids exist** is `deadRefs(`'s to say, for the page, a conversion and `--check` alike: headings in quotes and lists, footnotes too.
 - **Never touched**: plain 「見圖 2」, code, formulas, html blocks, `*Figure 3-2 …*`, `§3.5 Figure 3-2`,
   and in a quote or a callout its captions and headings. A link to a place in the file is followed there too, and `@` opens there.
