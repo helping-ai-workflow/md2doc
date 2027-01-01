@@ -559,6 +559,27 @@ module.exports = function (check, h) {
     assert.strictEqual(disk(boot).comments[1].replies[0].text, '寫到一半');
   }, { md: DOC, before: beside(DOC, THREE) });
 
+  for (const reload of [false, true]) {
+    check('review again: a reply given up to a comment that is gone meanwhile: the card goes too' + (reload ? ', after a reload' : ''), DESKTOP, async (page, boot) => {
+      await opened(page);
+      await page.locator('.rv-card', { hasText: '系統時脈' }).locator('[data-act=reply]').click();
+      await page.keyboard.type('寫到一半');
+      const store = disk(boot);
+      store.comments.splice(1, 1);
+      fs.writeFileSync(jsonOf(boot), review.stringify(store));
+      if (reload) {
+        page.on('dialog', (d) => d.accept().catch(() => {}));
+        await page.reload();
+      } else await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await page.waitForSelector('.rv-card textarea');
+      await wait(400);
+      assert.deepStrictEqual([await page.locator('.rv-card textarea').inputValue(), await head(page)], ['寫到一半', '待處理 3 則']);
+      await page.locator('.rv-card [data-act=cancel]').click();
+      assert.strictEqual(await until(() => head(page), (v) => v === '待處理 2 則', 3000), '待處理 2 則');
+      assert.strictEqual(await page.locator('.rv-card').count(), 2);
+    }, { md: DOC, before: beside(DOC, THREE) });
+  }
+
   check('review again: a review copy made before the save says what is applied in it; the file waits', DESKTOP, async (page, boot) => {
     await opened(page);
     await press(page, '第二段文字', 'apply');
