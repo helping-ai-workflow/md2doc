@@ -1919,9 +1919,9 @@ function assertNoAutoCloseFor(server, ms) {
       fs.rmSync(cdir, { recursive: true, force: true });
     }
     // Fails closed: without the anchors nothing is nonced.
-    assert.strictEqual(nonceOwnScripts('<script>a</script>', 'N'), '<script>a</script>');
+    assert.strictEqual(nonceOwnScripts('<script>a</script>', 'N', 'edit'), '<script>a</script>');
     const own = nonceOwnScripts('<head><script>var s = "<script>";</script><style>/* <script> */</style><!-- <script> --></head>' +
-      '\n<main class="content">\n<script>doc</script></main>\n</div>\n\n<!-- WaveDrom -->\n<script type="x">y</script>', 'N');
+      '\n<main class="content">\n<script>doc</script></main>\n</div>\n\n<!-- WaveDrom -->\n<script type="x">y</script>', 'N', 'edit');
     assert.strictEqual(own, '<head><script nonce="N">var s = "<script>";</script><style>/* <script> */</style><!-- <script> --></head>' +
       '\n<main class="content">\n<script>doc</script></main>\n</div>\n\n<!-- WaveDrom -->\n<script nonce="N" type="x">y</script>');
     console.log("server: the edit page's CSP nonces md2doc's scripts only, never the document's — OK");

@@ -132,13 +132,13 @@ async function setDark(page) {
   for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft');
   await page.keyboard.up('Shift');
   await wait(500);
-  await shot(page, 'editor.jpg', undefined, 74);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨; v3.40.0: the caption placeholders and 「N 項圖表未附說明」 v3.42.0: the view button (74 keeps it under the file it replaced)
+  await shot(page, 'editor.jpg', undefined, 72);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨; v3.40.0: the caption placeholders and 「N 項圖表未附說明」 v3.42.0: the view button (74 kept it under the file it replaced); v3.53.0: 版本與審閱, 72
 
   // v3.42.0: the source beside its preview, then back to the page.
   await page.keyboard.press('Escape');
   for (let i = 0; i < 3; i++) {
     await page.locator('[data-ed-tb="view-mode"]').click(); await wait(700);
-    if (i === 0) await shot(page, 'md-source.jpg', { x: 0, y: 0, width: 1280, height: 400 }, 62);
+    if (i === 0) await shot(page, 'md-source.jpg', { x: 0, y: 0, width: 1280, height: 400 }, 60);
   }
 
   // v3.51.0: the list of "@", on a document of its own (the demo has no numbered figures).
@@ -157,6 +157,24 @@ async function setDark(page) {
   await refPage.context().close();
   await refSrv.close();
 
+  // v3.53.0: 比較版本, the demo against an older one sent for review.
+  const cmpMd = path.join(tmp, 'spec.md');
+  const was = md.replace('同時為 1 時完成交握', '都為 1 時開始傳送').replace('| `tx_data` | in | 8 |', '| `tx_data` | in | 7 |')
+    .replace(/\| `txd` .*\n/, '| `busy` | out | 1 | 傳送中為 1 |\n').replace('  baud -> shift [label="tick"];\n', '').replace('非同步重置', '同步重置');
+  fs.writeFileSync(cmpMd, md);
+  fs.writeFileSync(path.join(tmp, 'spec.comments.json'), JSON.stringify({ version: 1, comments: [], reviews: [{ id: '1', label: '第一次送審', date: '2026-12-20', source: was }] }));
+  const cmpSrv = await createEditorServer({ files: [cmpMd], clientJs });
+  const cmpPage = await open({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 }, cmpSrv.urlFor(cmpMd));
+  await cmpPage.click('[data-ed-tb="review"]');
+  await cmpPage.click('[data-review="compare"]');
+  await wait(2500);
+  const view = await (await cmpPage.$('.ed-compare-frame')).contentFrame();
+  await view.click('.cmp-list button:nth-of-type(2)');
+  await wait(400);
+  await shot(cmpPage, 'compare.jpg', { x: 0, y: 0, width: 1280, height: 620 }, 70);
+  await cmpPage.context().close();
+  await cmpSrv.close();
+
   // Waveform editor.
   await page.keyboard.press('Escape');
   const d = page.locator('.wavedrom-diagram').first();
@@ -167,7 +185,7 @@ async function setDark(page) {
   await wait(300);
   await page.locator('.ed-wave-edit-btn').click();
   await wait(1200);
-  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 }, 73);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨; v3.40.0: 73 keeps it under the file it replaced
+  await shot(page, 'wave-editor.jpg', { x: 0, y: 0, width: 1280, height: 440 }, 71);   // v3.26.0: 匯出 in the toolbar; v3.27.0: the file name, 🔍 and ⌨; v3.40.0: 73 keeps it under the file it replaced
   await page.context().close();
 
   await browser.close();

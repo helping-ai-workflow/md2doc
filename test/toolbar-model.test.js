@@ -16,7 +16,7 @@ function ok(cond, msg) {
 // --- BUTTONS roster ----------------------------------------------------------
 
 ok(Array.isArray(tm.BUTTONS), 'BUTTONS is an array');
-eq(tm.BUTTONS.length, 26, '26 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出；v3.27.0 加尋找與取代、鍵盤快捷鍵；v3.42.0 加頁面／並排／原始碼）');
+eq(tm.BUTTONS.length, 27, '27 顆（v3.10.0 移除原始碼模式；v3.21.1 加的拍照模式 v3.21.3 搬到大綱標頭；v3.26.0 加了匯出；v3.27.0 加尋找與取代、鍵盤快捷鍵；v3.42.0 加頁面／並排／原始碼；v3.53.0 加版本與審閱）');
 ok(!tm.BUTTONS.some((b) => b.id === 'capture'), 'v3.21.3: the camera lives in the outline header, not the toolbar');
 ok(!tm.BUTTONS.some((b) => b.id === 'preview'), 'the source-mode button is gone');
 
@@ -57,7 +57,7 @@ for (const b of tm.BUTTONS) {
 
 // exact roster from spec §4 table, per-group in render order
 const expectedByGroup = {
-  file: ['save', 'export'],
+  file: ['save', 'export', 'review'],
   history: ['undo', 'redo'],
   block: ['headings', 'quote', 'code', 'list', 'ordered-list', 'check'],
   inline: ['bold', 'italic', 'strike', 'inline-code', 'link'],
@@ -71,7 +71,7 @@ for (const g of tm.GROUPS) {
 }
 
 // v3.26.0: 匯出 sits directly after 存檔, before the first separator.
-eq(ids.slice(0, 2), ['save', 'export'], 'export is the second button, right after save');
+eq(ids.slice(0, 3), ['save', 'export', 'review'], 'export right after save, 版本與審閱 right after export');
 eq(tm.BUTTONS[1].icon, 'download', 'export draws the Lucide download icon');
 eq(tm.BUTTONS[1].title, '匯出', 'export title / aria-label is 匯出');
 
@@ -213,7 +213,7 @@ function baseCtx(overrides) {
 {
   const state = tm.deriveState(baseCtx({ blockType: null }));
   // v3.26.0: + export; v3.27.0: + the two panels (find, shortcuts), which touch no block.
-  const allowed = new Set(['undo', 'redo', 'outline', 'export', 'find', 'view-mode', 'shortcuts']);
+  const allowed = new Set(['undo', 'redo', 'outline', 'export', 'review', 'find', 'view-mode', 'shortcuts']);
   for (const id of ids) {
     if (allowed.has(id)) {
       eq(state[id].disabled, false, id + ' stays enabled with no block');
@@ -242,9 +242,9 @@ function baseCtx(overrides) {
   const viewButton = { icon: 'code', title: 'T' };
   eq(tm.deriveState(baseCtx({ viewButton }))['view-mode'].icon, 'code', 'the icon follows the view');
   const st = tm.deriveState(baseCtx({ blockType: null, dirty: true, mdPane: true, viewButton }));
-  eq(ids.filter((id) => !st[id].disabled), ['save', 'export', 'undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts'], 'what stays on over the pane');
+  eq(ids.filter((id) => !st[id].disabled), ['save', 'export', 'review', 'undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts'], 'what stays on over the pane');
   const inBlock = tm.deriveState(baseCtx({ hasSelection: true, dirty: false, exporting: true, mdPane: true, viewButton }));
-  eq(ids.filter((id) => !inBlock[id].disabled), ['undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts'], 'a clean document has nothing to save; an export is running');
+  eq(ids.filter((id) => !inBlock[id].disabled), ['review', 'undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts'], 'a clean document has nothing to save; an export is running');
 }
 
 {

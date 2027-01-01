@@ -1128,7 +1128,7 @@ async function main() {
       // ("did the toolbar collapse to its structural no-block floor")
       // this count has always pinned.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+        .filter((x) => !x.disabled && ['save', 'export', 'review', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(b.active, 'BODY', 'B 態轉換後焦點不得掉到 BODY');
     assert.ok(b.enabled > 4, 'B 態轉換後工具列不得塌成沒有區塊時的 3 顆，got ' + b.enabled);
@@ -1181,7 +1181,7 @@ async function main() {
       // Review I2: `save` excluded — see the identical comment on the
       // conversion scenario above for why.
       enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-        .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+        .filter((x) => !x.disabled && ['save', 'export', 'review', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
     }));
     assert.notStrictEqual(h.active, 'BODY', 'H▾ 改既有標題層級後焦點不得掉到 BODY');
     assert.ok(h.enabled > 4, 'H▾ 改既有標題層級後工具列不得塌成沒有區塊時的 3 顆，got ' + h.enabled);
@@ -2000,7 +2000,7 @@ async function main() {
 
   // ══ V2: 工具列 + ⠿ 選單全矩陣 ═════════════════════════════════════════
   // 族群級的網：Task 3 只修了 convertBlockViaMenu() 一條路徑，這一段逐一
-  // 真實點擊 26 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
+  // 真實點擊 27 顆工具列按鈕與 ⠿ 選單的 15 個葉節點，對每一項斷言「使用者
   // 按完之後還有著力點」。
   //
   // 每一列的「必需答案」是量測出來的，不是猜的（量測腳本見 task-11 報告）：
@@ -2100,7 +2100,7 @@ async function main() {
     // while an export runs), so it adds a constant 1 that would move the
     // no-block floor from 3 to 4 and every sentinel built on it.
     enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-      .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+      .filter((x) => !x.disabled && ['save', 'export', 'review', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
   }));
 
   // v3.3.0 Task 19（Ruling T19-4）：這張表原本的 oracle 只讀「游標在哪／工具列
@@ -2238,7 +2238,7 @@ async function main() {
     // v3.21.1 加了 capture（23 顆），v3.21.3 把它搬到大綱標頭（閱讀頁的位置），回到 22 顆；
     // 拍照模式的點擊檢查在 test/editor-click.test.js（sidebar 📷）。
     // v3.26.0 加了匯出；v3.27.0 加了尋找與取代、鍵盤快捷鍵；v3.42.0 加了顯示方式：26 顆。
-    assert.strictEqual(ids.length, 26, '工具列應為 26 顆，got ' + ids.length);
+    assert.strictEqual(ids.length, 27, '工具列應為 27 顆，got ' + ids.length);
 
     const TB_ROWS = [
       // v3.4.0 §3: `ctx.dirty` is wired now (lib/editor/client.js's
@@ -2310,6 +2310,10 @@ async function main() {
       // test/editor-click.test.js's and test/editor-server.test.js's rows.
       { id: 'export',       state: 'sel',  answer: 'caret',
         effect: (b, a) => !a.toolbarMenu ? '匯出必須開出 .ed-toolbar-menu'
+          : (same(b, a) ? null : '只開選單不得動到文件，got ' + a.types + ' / ' + a.text) },
+      // v3.53.0: 版本與審閱 is a menu too (its rows are test/editor-click.test.js's).
+      { id: 'review',       state: 'sel',  answer: 'caret',
+        effect: (b, a) => !a.toolbarMenu ? '版本與審閱必須開出 .ed-toolbar-menu'
           : (same(b, a) ? null : '只開選單不得動到文件，got ' + a.types + ' / ' + a.text) },
       // Task 9 review M4: bar-only → caret. backlog #6's fix
       // (restoreAfterStructuralOp()'s `allowRawEditRescue`) now opens the
@@ -3115,7 +3119,7 @@ async function main() {
         // what the C1 primed variant needs), which would otherwise light
         // `save` and hide a real collapse-to-no-block behind a count of 5.
         enabled: Array.from(document.querySelectorAll('.ed-toolbar-btn'))
-          .filter((x) => !x.disabled && ['save', 'export', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
+          .filter((x) => !x.disabled && ['save', 'export', 'review', 'find', 'view-mode', 'shortcuts'].indexOf(x.getAttribute('data-ed-tb')) === -1).length,
         banner: (document.querySelector('.ed-conflict') || {}).textContent || '',
       }));
       assertRoute(await patchRoutes(ctx), primed, 'V2h(' + name + ')');
@@ -3464,6 +3468,9 @@ async function main() {
     // v3.42.0：整頁的 Markdown 編輯區，釘在工具列下面，視窗座標與捲動無關；
     // 並排時預覽捲動，它跟著捲自己的內容。由 editor-click 的 mdpane 檢查斷言。
     { sel: '.ed-md-pane',              after: 'live' },
+    // v3.53.0：比較版本蓋住整頁（inset: 0），底下的頁面在它開著時不能捲動；
+    // 捲的是它自己那一頁。由 editor-click 的 compare: 檢查斷言。
+    { sel: '.ed-compare',              after: 'live' },
   ];
   if (seg.scenario('(unnamed at 3225)')) {
     // 宣告 vs 散文：先把註解整個抹掉，再找 `position: fixed`。
@@ -7242,6 +7249,16 @@ async function main() {
     await page.keyboard.up('Alt');
     await new Promise((r) => setTimeout(r, 150));
   };
+  // → until the cursor stands on `id`. By name, never by a count of hops: each
+  // button added to the front of the row broke every count after it.
+  const f12To = async (page, id) => {
+    const at = () => page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav'));
+    const cap = await page.evaluate(() => document.querySelectorAll('.ed-toolbar .ed-toolbar-btn').length);
+    for (let i = 0; i < cap && await at() !== id; i++) {
+      await page.keyboard.press('ArrowRight');
+      await new Promise((r) => setTimeout(r, 90));
+    }
+  };
   const f12Snap = (page) => page.evaluate(() => {
     const bar = document.querySelector('.ed-toolbar');
     const cur = bar.querySelector('.ed-toolbar-btn[data-ed-tb-cursor], .ed-toolbar-more[data-ed-tb-cursor]');
@@ -7280,15 +7297,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 150));
     const altOther = await f12Snap(ctx.page);
     await f12Enter(ctx.page);
-    // v3.4.0 §3: 4 hops, not 3 — the document is dirty here (' typed' is
-    // still an uncommitted burst edit), so `save` (BUTTON_DEFS' new first
-    // button) is enabled and is where entry now lands; undo/redo/headings/
-    // quote follow it in that order, one hop each. v3.26.0: 5 — `export`
-    // sits between save and undo.
-    for (let i = 0; i < 5; i++) {
-      await ctx.page.keyboard.press('ArrowRight');
-      await new Promise((r) => setTimeout(r, 90));
-    }
+    await f12To(ctx.page, 'quote');
     const atQuote = await f12Snap(ctx.page);
     // 游標必須真的畫得出來。斷 computed outline，而不是斷屬性 —— 只斷屬性的話
     // 把樣式整條刪掉也還是綠。
@@ -7319,7 +7328,7 @@ async function main() {
         onScreen: atQuote.onScreen, clearOfSlot: atQuote.clearOfSlot },
       { at: 'quote', cursors: ['quote'], who: 'P.ed-wys-armed',
         onScreen: true, clearOfSlot: true },
-      'Alt+F10 之後四下 ArrowRight 必須停在 ❝ 上、那顆必須真的看得到、而且插入點' +
+      'Alt+F10 之後按 ArrowRight 必須走得到 ❝、停在上面、那顆必須真的看得到、而且插入點' +
       '不得離開編輯面，got ' + JSON.stringify(atQuote));
     assert.strictEqual(paint.on, 'solid 2px',
       '游標所在的按鈕必須畫出外框，got ' + JSON.stringify(paint));
@@ -7394,12 +7403,7 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // Clean document: entry lands on `export` (v3.26.0; `undo` before it),
-    // then undo / redo / headings / quote.
-    for (let i = 0; i < 4; i++) {
-      await ctx.page.keyboard.press('ArrowRight');
-      await new Promise((r) => setTimeout(r, 90));
-    }
+    await f12To(ctx.page, 'quote');
     const at = await f12Snap(ctx.page);
     await ctx.page.keyboard.press('Enter');
     await new Promise((r) => setTimeout(r, 900));
@@ -7472,18 +7476,7 @@ async function main() {
     await ctx.page.keyboard.type('A');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // v3.4.0 §3: 2 hops, not 1 — the document is dirty here ('A' is still an
-    // uncommitted burst edit), so entry now lands on `save` (BUTTON_DEFS'
-    // new first button) instead of `undo`; one more hop reaches `redo`,
-    // which is what this scenario actually needs to be "somewhere on the
-    // bar" for its own assertion below. v3.26.0: 3 hops — `export` sits
-    // between save and undo.
-    await ctx.page.keyboard.press('ArrowRight');
-    await new Promise((r) => setTimeout(r, 90));
-    await ctx.page.keyboard.press('ArrowRight');
-    await new Promise((r) => setTimeout(r, 90));
-    await ctx.page.keyboard.press('ArrowRight');
-    await new Promise((r) => setTimeout(r, 120));
+    await f12To(ctx.page, 'redo'); // somewhere on the bar
     const inBar = await f12Snap(ctx.page);
     await ctx.page.click('.ed-block[data-block-id="2"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 400));
@@ -7522,15 +7515,7 @@ async function main() {
     await ctx.page.keyboard.type(' kept');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // v3.4.0 §3: 3 hops, not 2 — the document is dirty here (' kept' is
-    // still an uncommitted burst edit), so entry now lands on `save`
-    // (BUTTON_DEFS' new first button); undo then redo then headings follow
-    // it one hop each, so one more ArrowRight than before reaches `headings`.
-    // v3.26.0: one more again — `export` sits between save and undo.
-    await ctx.page.keyboard.press('ArrowRight');
-    await ctx.page.keyboard.press('ArrowRight');
-    await ctx.page.keyboard.press('ArrowRight');
-    await ctx.page.keyboard.press('ArrowRight');
+    await f12To(ctx.page, 'headings');
     await new Promise((r) => setTimeout(r, 150));
     const atH = await f12Snap(ctx.page);
     await ctx.page.keyboard.press('Enter');
@@ -7676,12 +7661,7 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // Clean document: entry lands on `export` (v3.26.0; `undo` before it),
-    // then undo / redo / headings / quote.
-    for (let i = 0; i < 4; i++) {
-      await ctx.page.keyboard.press('ArrowRight');
-      await new Promise((r) => setTimeout(r, 90));
-    }
+    await f12To(ctx.page, 'quote');
     const at = await f12Snap(ctx.page);
     await ctx.page.evaluate(() => {
       document.querySelector('.ed-toolbar-btn[data-ed-tb-cursor]').disabled = true;
@@ -7707,10 +7687,7 @@ async function main() {
     await ctx.page.click('.ed-block[data-block-id="1"] .ed-wys-armed');
     await new Promise((r) => setTimeout(r, 200));
     await f12Enter(ctx.page);
-    // v3.26.0: 3 hops from `export` (export, undo, redo, headings).
-    await ctx.page.keyboard.press('ArrowRight');
-    await ctx.page.keyboard.press('ArrowRight');
-    await ctx.page.keyboard.press('ArrowRight');
+    await f12To(ctx.page, 'headings');
     await new Promise((r) => setTimeout(r, 150));
     await ctx.page.keyboard.press('Enter');
     await new Promise((r) => setTimeout(r, 400));
@@ -7763,7 +7740,7 @@ async function main() {
       at: document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav'),
       sel: window.__edTestGetSelection(),
     }));
-    assert.deepStrictEqual(after, { at: 'undo', sel: null },   // v3.26.0: one step from `export`
+    assert.deepStrictEqual(after, { at: 'review', sel: null },   // one step from `export`
       'Shift+方向鍵在模式裡走的是工具列游標，而且不得生出區塊選取，got ' +
       JSON.stringify(after));
     assert.strictEqual(ctx.errs.length, 0,
@@ -7814,7 +7791,7 @@ async function main() {
       { mod: 'Shift', held: 'export', released: 'export' },
       { mod: 'Alt', held: 'export', released: 'export' },
     ], '單獨按一顆修飾鍵不得把工具列的鍵盤游標收掉，got ' + JSON.stringify(record));
-    assert.strictEqual(steered, 'undo',
+    assert.strictEqual(steered, 'review',
       '四發裸按之後模式必須還開著、還走得動，got ' + JSON.stringify(steered));
     assert.strictEqual(ctx.errs.length, 0,
       'F12 K11：不得有 pageerror: ' + ctx.errs.join(' | '));
@@ -9661,7 +9638,7 @@ async function main() {
     const ctx = await newPage('# H\n\nAlpha paragraph.\n\nBravo paragraph.\n');
     await setViewportSettled(ctx.page, { width: 1400, height: 900 });
     const BUTTON_IDS = [
-      'save', 'export', 'undo', 'redo', 'headings', 'quote', 'code', 'list', 'ordered-list',
+      'save', 'export', 'review', 'undo', 'redo', 'headings', 'quote', 'code', 'list', 'ordered-list',
       'check', 'bold', 'italic', 'strike', 'inline-code', 'link', 'outdent',
       'indent', 'table', 'insert-before', 'insert-after', 'line', 'image',
       'outline',

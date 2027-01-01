@@ -132,6 +132,12 @@ jobs:
         shell: bash
         run: node windows/smoke.js "$RUNNER_TEMP/pkg/md2doc"
 
+      # v3.53.0: 比較版本 finds and reads Git for Windows (git.exe, Chinese file
+      # names, a rename, settings of the repository); seconds.
+      - name: Old versions from Git for Windows
+        shell: bash
+        run: node test/old-versions.test.js
+
       # v3.36.0: 「更新到 X.Y.Z」 end to end against a fake GitHub on 127.0.0.1:
       # download (redirect, resume), checks (signature, digest), the swap and
       # its rollback (busy, killed mid-swap, a new version that does not

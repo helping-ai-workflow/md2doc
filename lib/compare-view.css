@@ -1,0 +1,127 @@
+  /* 比較版本 (lib/compare-page.js): the marks, the list of changes and the bar. */
+  :root { --cmp-add: #dafbe1; --cmp-add-line: #1a7f37; --cmp-del: #ffebe9; --cmp-del-line: #cf222e;
+    --cmp-surface: #ffffff; --cmp-hover: #f3f5f7; --cmp-sel: #dbe6f3; --cmp-shadow: rgba(0, 0, 0, .2); }
+  @media screen { :root[data-md2doc-theme="dark"] { --cmp-add: #18391f; --cmp-add-line: #6fdd8b; --cmp-del: #472426; --cmp-del-line: #ff8a8a;
+    --cmp-surface: #2a2a2d; --cmp-hover: #303134; --cmp-sel: #24364f; --cmp-shadow: rgba(0, 0, 0, .5); } }
+  body[data-cmp] .code-copy, body[data-cmp] .sec-copy, body[data-cmp] .heading-anchor, body[data-cmp] .skip-link, body[data-cmp-live] .md2doc-theme-toggle { display: none; }
+  body[data-cmp] .page-layout { padding-top: 16px; }
+  html:has(> body[data-cmp-live]) { overscroll-behavior: contain; }
+
+  .cmp-bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 3px 14px; box-sizing: border-box; background: var(--md-bg); border-bottom: 1px solid var(--md-border); font-size: 14px; }
+  .cmp-bar > * { flex: none; }
+  .cmp-bar .cmp-sp { flex: 1 1 0; }
+  .cmp-mut { color: var(--md-muted); }
+  .cmp-bar button, .cmp-pick button, .cmp-pop button, .cmp-list button, .cmp-sw button { font: inherit; color: inherit; cursor: pointer; }
+  .cmp-bar button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 40px; padding: 0 10px; border: 0; border-radius: 6px; background: none; }
+  .cmp-bar button:hover:not(:disabled), .cmp-pick button:hover, .cmp-list button:hover { background: var(--cmp-hover); }
+  .cmp-bar button:disabled { opacity: .4; cursor: default; }
+  .cmp-bar [hidden], .cmp-pick[hidden], .cmp-pop[hidden], .cmp-note[hidden] { display: none; }
+  .cmp-bar .cmp-old { flex: 0 1 auto; min-width: 0; max-width: 420px; font-weight: 400; }
+  .cmp-bar .cmp-old span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmp-bar button.cmp-old { min-height: 36px; border: 1px solid var(--md-border); white-space: nowrap; gap: 4px; }
+  .cmp-bar b.cmp-old { display: inline-flex; font-weight: 600; }
+  .cmp-count { white-space: nowrap; }
+  .cmp-steps { display: inline-flex; align-items: center; gap: inherit; }
+
+  .cmp-list { position: sticky; top: 66px; flex: 0 0 auto; width: clamp(212px, 20vw, 264px); max-height: calc(100vh - 82px); overflow: auto; box-sizing: border-box; margin: 0 28px 0 -10px; padding: 0 10px 14px; border-right: 1px solid var(--md-border); font-size: 14px; }
+  .cmp-list b { display: block; padding: 0 8px 6px; }
+  .cmp-list button { display: block; width: 100%; min-height: 44px; padding: 7px 8px; border: 0; border-radius: 6px; background: none; text-align: left; line-height: 1.4; overflow-wrap: anywhere; }
+  .cmp-list button[data-on] { background: var(--cmp-sel); }
+  .cmp-list i { display: block; font-style: normal; font-size: 13px; color: var(--md-muted); }
+  .cmp-list i::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; background: var(--md-accent); }
+  .cmp-list .add i::before { background: var(--cmp-add-line); }
+  .cmp-list .del i::before { background: var(--cmp-del-line); }
+  body[data-cmp-same] .cmp-list { display: none; }
+  @media (max-width: 820px) { .cmp-list { display: none; } }
+  @media (max-width: 600px) { .cmp-bar { gap: 0; padding: 3px 8px; } .cmp-bar > .cmp-mut, .cmp-bar .cmp-w { display: none; } .cmp-bar button { min-width: 36px; padding: 0 8px; } }
+
+  .cmp-pick, .cmp-pop, .cmp-note { background: var(--cmp-surface); box-shadow: 0 0 0 1px var(--md-border), 0 8px 24px var(--cmp-shadow); border-radius: 8px; font-size: 14px; color: var(--md-fg); box-sizing: border-box; }
+  .cmp-pick { position: fixed; z-index: 60; top: 50px; left: 10px; width: min(370px, calc(100vw - 20px)); max-height: min(560px, calc(100vh - 66px)); overflow: auto; padding: 6px; }
+  .cmp-pick.cmp-menu { left: auto; right: 10px; width: auto; }
+  .cmp-pick > div { padding: 8px 10px 2px; font-size: 13px; color: var(--md-muted); }
+  .cmp-pick button { display: block; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 6px; background: none; text-align: left; line-height: 1.35; overflow-wrap: anywhere; }
+  .cmp-pick button span { display: block; font-size: 13px; color: var(--md-muted); }
+  .cmp-pick button[data-on] { background: var(--cmp-sel); }
+  .cmp-pop { position: absolute; z-index: 45; display: flex; gap: 4px; align-items: center; max-width: calc(100vw - 16px); padding: 2px 4px 2px 12px; }
+  .cmp-pop span { padding: 8px 8px 8px 0; overflow-wrap: anywhere; }
+  .cmp-pop button { flex: none; min-height: 40px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--md-accent); }
+  .cmp-pop button[aria-disabled] { opacity: .4; cursor: default; }
+  .cmp-pop button:hover:not([aria-disabled]) { background: var(--cmp-hover); }
+  .cmp-note { position: fixed; z-index: 60; left: 12px; right: 12px; bottom: 14px; margin: auto; width: fit-content; max-width: calc(100vw - 24px); padding: 10px 14px; }
+  body[data-cmp] :is(.cmp-bar, .cmp-list, .cmp-pick, .cmp-pop, .cmp-sw) button:focus-visible { outline: 2px solid var(--md-accent); outline-offset: -2px; }
+
+  .content :is(ins, del)[data-c], .cmp-code ins, .cmp-code del, .cmp-lang :is(ins, del) { border-radius: 2px; padding: 1px 0; color: inherit; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .content ins[data-c], .cmp-code ins, .cmp-lang ins { background: var(--cmp-add); text-decoration: underline; text-decoration-color: var(--cmp-add-line); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  .content del[data-c], .cmp-code del, .cmp-lang del { background: var(--cmp-del); text-decoration: line-through; text-decoration-color: var(--cmp-del-line); }
+  .content ins[data-c] :is(code, a), .content del[data-c] :is(code, a) { text-decoration: inherit; }
+  .content :is(ins, del)[data-c] code { background: transparent; }
+  .content :is(ins, del)[data-c] :is(img, .katex) { vertical-align: middle; }
+  .content ins[data-c]:has(> img), .content ins[data-c]:has(> .katex) { box-shadow: 0 0 0 2px var(--cmp-add-line); }
+  .content del[data-c]:has(> img), .content del[data-c]:has(> .katex) { box-shadow: 0 0 0 2px var(--cmp-del-line); opacity: .8; }
+  body[data-cmp] .content [data-c] { cursor: pointer; }
+  .content [data-c].cmp-on { outline: 2px solid var(--md-accent); outline-offset: 1px; }
+  .cmp-num { text-decoration: underline dotted var(--md-muted); text-underline-offset: 3px; cursor: pointer; }
+  .cmp-num.cmp-on { border-radius: 2px; }
+  /* Words in a line: a frame outside the letters, open where the next word of the same change begins. */
+  .content .cmp-on.cmp-on-word { --l: 0 0; --r: 0 0; outline: 0; box-shadow: 0 -2px var(--md-accent), 0 2px var(--md-accent), var(--l) var(--md-accent), var(--r) var(--md-accent); }
+  .content .cmp-on.cmp-on-word.cmp-on-first { --l: -2px 0; }
+  .content .cmp-on.cmp-on-word.cmp-on-last { --r: 2px 0; }
+  .content .cmp-on-word:not(.cmp-on-first) { border-start-start-radius: 0; border-end-start-radius: 0; }
+  .content .cmp-on-word:not(.cmp-on-last) { border-start-end-radius: 0; border-end-end-radius: 0; }
+  .cmp-gone { display: inline-block; padding: 10px 16px; border: 1px dashed var(--md-border); border-radius: 6px; color: var(--md-muted); font-size: 13px; }
+
+  /* The bar in the margin. */
+  .content :is(p, h1, h2, h3, h4, h5, h6, li, blockquote, .cmp-block, .cmp-code):is(.cmp-mod, .cmp-ins, .cmp-del, .cmp-block), .content .cmp-code { position: relative; }
+  .content :is(p, h1, h2, h3, h4, h5, h6, li, blockquote):is(.cmp-mod, .cmp-ins, .cmp-del)::before, .content .cmp-block::before, .content .cmp-code::before { content: ""; position: absolute; left: -14px; top: 0; bottom: 0; width: 3px; background: var(--md-accent); }
+  .content li:is(.cmp-mod, .cmp-ins, .cmp-del)::before { left: -30px; }
+  .content blockquote:is(.cmp-ins, .cmp-del)::before { left: -17px; }
+  .content .callout > :is(p, h1, h2, h3, h4, h5, h6, .cmp-block, .cmp-code)::before { left: -28px; }
+  /* A ticked task is struck through by the reader: here that would read as deleted. */
+  .content li.task-item:is(.cmp-ins, .cmp-del, .cmp-mod) .task-text { text-decoration: none; }
+  .content :is(li, blockquote):is(.cmp-ins, .cmp-del) :is(p, li)::before { content: none; }
+
+  .content table tr.cmp-ins > :is(td, th):is(td, th), .content td.cmp-ins, .content th.cmp-ins { background: var(--cmp-add); }
+  .content table tr.cmp-del > :is(td, th):is(td, th), .content td.cmp-del, .content th.cmp-del { background: var(--cmp-del); }
+  .content :is(tr, td, th):is(.cmp-ins, .cmp-del) :is(ins, del)[data-c] { background: none; }
+  .content :is(td, th).cmp-mod { box-shadow: inset 0 0 0 1px var(--md-accent); }
+  .content tr:is(.cmp-mod, .cmp-ins, .cmp-del) > :first-child { box-shadow: inset 3px 0 var(--md-accent); }
+  .content tr:is(.cmp-mod, .cmp-ins, .cmp-del) > .cmp-mod:first-child { box-shadow: inset 3px 0 var(--md-accent), inset 0 0 0 1px var(--md-accent); }
+  .content tr[data-c].cmp-on { outline: 0; }
+  .content tr[data-c].cmp-on > :is(td, th) { border-block: 2px solid var(--md-accent); }
+
+  .content .cmp-block { padding: 2px 0; border-radius: 4px; }
+  .content .cmp-block.cmp-ins { box-shadow: inset 0 0 0 2px var(--cmp-add-line); }
+  .content .cmp-block.cmp-del { box-shadow: inset 0 0 0 2px var(--cmp-del-line); }
+  .content .cmp-block.cmp-del > :not(.cmp-source) { opacity: .6; }
+  .cmp-source { margin: 0; padding: 8px 12px; white-space: pre-wrap; font-size: 13px; }
+  .cmp-del > .cmp-source { text-decoration: line-through; text-decoration-color: var(--cmp-del-line); background: var(--cmp-del); }
+  .cmp-ins > .cmp-source { background: var(--cmp-add); }
+
+  .content .cmp-fig { margin: 16px 0; padding: 6px; border-radius: 4px; box-shadow: inset 0 0 0 2px var(--md-accent); }
+  .cmp-sw { display: flex; gap: 4px; justify-content: center; margin: 0 0 4px; }
+  .cmp-sw button { min-height: 36px; padding: 0 14px; border: 1px solid var(--md-border); border-radius: 6px; background: var(--cmp-surface); font-size: 14px; }
+  .cmp-sw button[aria-pressed="true"] { background: var(--cmp-sel); border-color: var(--md-accent); }
+  @media screen { .cmp-fig[data-show="new"] > [data-side="old"], .cmp-fig[data-show="old"] > [data-side="new"] { display: none; } }
+  .cmp-side { text-align: center; overflow-x: clip; } /* the white plate of a picture in the dark stays inside the frame */
+
+  .cmp-code .cmp-line { display: block; min-height: 1.45em; }
+  .cmp-code .cmp-ins { background: var(--cmp-add); }
+  .cmp-code .cmp-del { background: var(--cmp-del); text-decoration: line-through; text-decoration-color: var(--cmp-del-line); }
+  .cmp-code .cmp-line:has(> del) { text-decoration: none; }
+  .cmp-code .cmp-line > ins { background: color-mix(in srgb, var(--cmp-add-line) 30%, transparent); }
+  .cmp-code .cmp-line > del { background: color-mix(in srgb, var(--cmp-del-line) 30%, transparent); }
+  .cmp-lang { padding: 6px 12px 0; font-size: 13px; }
+
+  .cmp-print { display: none; }
+  @media print {
+    .cmp-bar, .cmp-list, .cmp-pick, .cmp-pop, .cmp-note, .cmp-sw { display: none !important; }
+    .cmp-print { display: block; margin: 0 0 12px; font-size: 13px; color: var(--md-muted); }
+    .content .cmp-on { outline: 0 !important; }
+    .content .cmp-on.cmp-on-word { box-shadow: none; }
+    .cmp-side::before { content: attr(data-name); display: block; margin: 4px 0; font-size: 13px; font-weight: 600; color: var(--md-muted); }
+    .content .cmp-fig { padding: 0; box-shadow: none; }
+    .cmp-side { break-inside: avoid; padding: 6px; border-radius: 4px; box-shadow: inset 0 0 0 2px var(--md-accent); }
+    .cmp-side + .cmp-side { margin-top: 8px; }
+    body[data-cmp] .page-layout { padding: 0 0 0 16px; }
+    body[data-cmp] { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
