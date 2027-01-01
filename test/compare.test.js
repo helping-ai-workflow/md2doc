@@ -55,7 +55,7 @@ only('a wrapped line in a quote', '> one two three\n> four five six\n', '> one t
 only('a heading', '# A\n\n## 時脈\n\nx\n', '# A\n\n## 時脈與重置\n\nx\n', ['時脈與重置｜新增「與重置」']);
 
 // ── blocks ──
-only('a paragraph', '# A\n\na b c\n\nd e f\n', '# A\n\na b c\n\nnew text\n\nd e f\n', ['A｜新增一段']);
+only('a paragraph', '# A\n\na b c\n\nd e f\n', '# A\n\na b c\n\nnew text\n\nd e f\n', ['A｜新增一段「new text」']);
 only('a section is one change', '# A\n\n## B\n\nx\n', '# A\n\n## N\n\np\n\n- i\n\n### N2\n\nq\n\n## B\n\nx\n', ['N｜新增一節「N」']);
 only('a row', '| n | d |\n|---|---|\n| clk | 時脈 |\n| busy | 忙 |\n', '| n | d |\n|---|---|\n| clk | 時脈 |\n| en | 開 |\n| busy | 忙 |\n', ['文件開頭，表格｜新增一列 en']);
 only('two rows gone', '表 1：x\n\n| n | d |\n|---|---|\n| a | 1 |\n| b | 2 |\n| c | 3 |\n', '表 1：x\n\n| n | d |\n|---|---|\n| c | 3 |\n', ['表 1｜刪除 2 列：a、b']);
@@ -95,6 +95,54 @@ only('a footnote', 'x[^1]\n\n[^1]: old note\n', 'x[^1]\n\n[^1]: new note\n', ['�
   assert.strictEqual(changes[1].edit, null, 'the numbers are right while the section is there');
   assert.strictEqual(undoAll(a, b), a, 'numbers and the id of the link go back together');
   console.log('  numbers that follow are one line OK');
+}
+
+// The number of a caption stands behind its 「圖」, or in the title of the picture: each is marked where it stands.
+{
+  const wave = (w) => '```wavedrom\n{signal:[{name:"a",wave:"' + w + '"}]}\n```\n\n';
+  for (const cap of ['圖 N：時序', '**圖 N：** 時序', '<a id="f"></a>圖 N：時序', '圖 3-N：時序']) {
+    const k = (n) => cap.replace('N', n);
+    const ref = (n) => '見' + (cap.includes('3-') ? '圖 3-' : '圖 ') + n + '。\n\n';
+    const r = compare('# T\n\n' + ref(1) + wave('p.') + k(1) + '\n', '# T\n\n' + ref(2) + wave('n') + k(1).replace('時序', '新') + '\n\n' + wave('p.') + k(2) + '\n');
+    assert.deepStrictEqual(r.changes.map((c) => c.text), ['新增圖', '編號跟著調整 2 處'], cap);
+    assert.strictEqual((JSON.stringify(r.tokens).match(/cmp-num/g) || []).length, 2, cap + ': as many marks as the list says');
+  }
+  const r = compare('# T\n\n見圖 1。\n\n![x](a.png "圖 1：甲")\n', '# T\n\n見圖 2。\n\n![y](b.png "圖 1：乙")\n\n![x](a.png "圖 2：甲")\n');
+  assert.deepStrictEqual(r.changes.map((c) => c.text), ['新增圖片', '編號跟著調整 2 處'], 'a caption in a title');
+  console.log('  the number of a caption OK');
+}
+
+// ── what one press takes back ──
+// The list loses the one line that was pressed, whichever it was.
+{
+  const base = '# 規格\n\n第一段 one two three four。\n\n> 引言 a b c d\n>\n> 第二句 e f g h\n\n> [!NOTE]\n> 提示 i j k l\n\n| 名 | 值 |\n|---|---|\n| a | 1 |\n| b | 2 |\n\n- 甲 one two\n\n  續 three four\n- 乙\n  - 丙\n\n```js\na();\nb();\nlong line one;\nq\n```\n\n最後一段話。\n';
+  const steps = [['one two three', 'one 2 three'], ['> 引言', '> 新的開頭一句\n>\n> 引言'], ['e f g h', 'e f G h'], ['i j k', 'i J k'], ['> [!NOTE]\n', '> [!NOTE]\n> 加在前面的話。\n>\n'], ['| a | 1 |', '| a | 7 |\n| z | 9 |'], ['- 甲 one', '- 全新\n\n  甲 one'],
+    ['續 three', '續 THREE'], ['  - 丙', '  - 丙\n  - 丁'], ['b();\n', 'c();\n'], ['one;\nq\n', 'one;\nq\nr\n'], ['- 乙\n', '- 乙改\n'], ['最後一段話。', '插入一段。\n\n最後一段話。'], ['> 引言 a b c d\n>\n', '']];
+  const key = (c) => c.place + '｜' + c.text;
+  let tried = 0;
+  for (let n = 1; n < 1 << steps.length; n += 37) {
+    for (const turn of [0, 1]) {
+      const other = steps.reduce((t, [x, y], i) => (n >> i & 1 ? t.replace(x, () => y) : t), base);
+      const [a, b] = turn ? [other, base] : [base, other];
+      const { changes } = compare(a, b);
+      for (const c of changes) {
+        const left = compare(a, undo(b, c)).changes;
+        assert.deepStrictEqual(left.map(key), changes.filter((x) => x !== c).map(key), 'after ' + key(c) + ' in\n' + b);
+        tried++;
+      }
+    }
+  }
+  console.log('  one press takes back one line of the list, ' + tried + ' times OK');
+}
+// What can only go back together is one line, which names all of it: here the fence of the new block is too short for the old line.
+{
+  const a = '````\none\n```\ntwo three\nfour\nfive\n````\n';
+  const b = '```\none\ntwo 3\nfour\nfive\nsix\n```\n';
+  const { changes, alias } = compare(a, b);
+  assert.deepStrictEqual(changes.map((c) => c.text), ['修改 2 行程式碼（連同：新增 1 行程式碼）']);
+  assert.deepStrictEqual([...alias.values()], [changes[0].id], 'the marks of the other lead to it');
+  assert.strictEqual(undo(b, changes[0]), a);
+  console.log('  what goes back together is one line OK');
 }
 
 // ── nothing in common ──
