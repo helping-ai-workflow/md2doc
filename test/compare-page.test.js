@@ -11,6 +11,7 @@ const { execFileSync } = require('child_process');
 const { comparePage } = require('../lib/compare-page.js');
 const { renderMarkdown } = require('../lib/md2doc.js');
 const { createEditorServer } = require('../lib/editor/server.js');
+const { nonceOwnScripts } = require('../lib/page-nonce.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-cmp-page-'));
 const svg = (color) => '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="' + color + '"/></svg>';
@@ -68,6 +69,44 @@ const page = (old, now, o) => comparePage(Object.assign({ old: Object.assign({ n
     console.log('  old pictures OK');
   }
 
+  {
+    // The words this page, or the edit page, opens its column with, written in a document: its
+    // scripts stay its own. Both spellings, in the old text and in the new one, here and in the file.
+    for (const open of ['<main class="content">', '<main class="content" id="md2doc-content">']) {
+      const bad = '# T\n\nhi there <script src="//evil/x.js">x</script> friend\n\n<div>\n' + open + '\n</main></div>\n\nend\n';
+      for (const [a, b] of [[bad, '# T\n\nend\n'], ['# T\n\nend\n', bad], [bad, bad + '\nmore\n']]) {
+        for (const live of [true, false]) {
+          const made = await page(a, b, { opts: { live } });
+          const html = live ? nonceOwnScripts(made.html, 'N', 'reader') : made.html;
+          const tags = [...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
+          const evil = tags.filter((t) => t.includes('evil'));
+          assert.ok(evil.length && evil.every((t) => !t.includes('nonce')), open + (live ? ' live: ' : ' file: ') + evil);
+          assert.ok(tags.filter((t) => t.includes('nonce=')).length >= 2, 'the page\'s own still run');
+        }
+      }
+      for (const [kind, o] of [['edit', { editMode: true }], ['reader', {}]]) {
+        const html = nonceOwnScripts((await renderMarkdown(bad, path.join(root, 'x.md'), o)).html, 'N', kind);
+        const evil = [...html.matchAll(/<script\b[^>]*evil[^>]*>/g)].map((m) => m[0]);
+        assert.ok(evil.length && evil.every((t) => !t.includes('nonce')), open + ' ' + kind + ': ' + evil);
+        assert.ok(html.includes('<script nonce="N"'), kind);
+      }
+    }
+    console.log('  the words of a page\'s column in the document OK');
+  }
+  {
+    // A link's definition names a file that is no picture: it is not read.
+    const read = [];
+    const was = fs.readFileSync;
+    fs.writeFileSync(path.join(root, 'dump.vcd'), 'x');
+    fs.writeFileSync(path.join(root, 'by.SVG'), svg('green'));
+    const asked = [];
+    fs.readFileSync = function (f) { if (String(f).startsWith(root)) read.push(path.basename(String(f))); return was.apply(fs, arguments); };
+    try { await page('see [dump] ![p][s]\n\n[dump]: dump.vcd\n[s]: by.SVG\n', 'see [dump] now ![p][s]\n\n[dump]: dump.vcd\n[s]: by.SVG\n', { old: { picture: async (h) => { asked.push(h); return null; } } }); } finally { fs.readFileSync = was; }
+    assert.ok(read.includes('by.SVG') && !read.includes('dump.vcd'), String(read));
+    assert.deepStrictEqual(asked, ['by.SVG']);
+    console.log('  only pictures are read OK');
+  }
+
   // ── the server ──
   const dir = path.join(root, 'repo');
   fs.mkdirSync(dir);
@@ -114,6 +153,21 @@ const page = (old, now, o) => comparePage(Object.assign({ old: Object.assign({ n
     const b = await call('POST', '/api/compare', { fileId: 0, text: V2, version: f.json.id });
     assert.deepStrictEqual([b.json.changes, b.json.version, b.json.versions[2].name], [[], f.json.id, '別的.md']);
     console.log('  another .md OK');
+
+    // A version in another encoding is passed over, and refused in words when asked for.
+    {
+      const two = path.join(dir, 'big5.md');
+      for (const [t, m] of [['# 中文\n\n最早。\n', '最早'], [Buffer.from([0x23, 0x20, 0xa4, 0xa4, 0xa4, 0xe5, 0x0a]), '轉存過'], ['# 中文\n\n現在。\n', '現在']]) { fs.writeFileSync(two, t); git('add', '-A'); git('commit', '-q', '-m', m); }
+      const s2 = await createEditorServer({ files: [two], clientJs: '' });
+      const ask = (body) => fetch('http://127.0.0.1:' + s2.port + '/api/compare', { method: 'POST', headers: { cookie: s2.cookie, 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ fileId: 0, text: '# 中文\n\n現在。\n' }, body)) }).then(async (r) => [r.status, await r.json()]);
+      try {
+        const [, first] = await ask({});
+        assert.deepStrictEqual([first.versions.map((v) => v.name), first.version], [['現在', '轉存過', '最早'], first.versions[2].id]);
+        const [status, said] = await ask({ version: first.versions[1].id });
+        assert.deepStrictEqual([status, said.message], [415, '「轉存過」不是 UTF-8 文字檔，無法比較。']);
+      } finally { await s2.close(); }
+      console.log('  a version that is not UTF-8 OK');
+    }
 
     const x = await call('POST', '/api/compare/export', { fileId: 0, n: a.json.n, format: 'html' });
     assert.strictEqual(x.status, 200, x.text);

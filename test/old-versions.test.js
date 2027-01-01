@@ -66,6 +66,49 @@ function repo(name) {
     assert.strictEqual(await v.picture('https://example.com/a.png'), null);
     console.log('  a renamed file and its pictures OK');
   }
+  {
+    // Settings of the repository that change what Git lists, and a subject with the separators in it.
+    const r = repo('settings');
+    r.write('docs/a.md', 'one\n');
+    r.commit('first');
+    r.write('docs/a.md', 'two\n');
+    r.commit('odd \u001e sub\u001fject \u001e');
+    r.write('docs/a.md', 'three\n');
+    r.commit('third');
+    for (const [k, v] of [['diff.relative', 'true'], ['log.showRoot', 'false']]) r.git('config', k, v);
+    const doc = r.at('docs/a.md');
+    const list = await V.listVersions(doc);
+    assert.deepStrictEqual(list.map((x) => [x.name, x.author]), [['third', '審閱者甲'], ['odd \u001e sub\u001fject \u001e', '審閱者甲'], ['first', '審閱者甲']]);
+    for (const [i, text] of ['three\n', 'two\n', 'one\n'].entries()) assert.strictEqual(((await V.readVersion(doc, list[i].id)) || {}).text, text, list[i].name);
+    console.log('  diff.relative, log.showRoot and a subject with separators OK');
+  }
+  {
+    const r = repo('big5');
+    r.write('a.md', Buffer.from([0x23, 0x20, 0xa4, 0xa4, 0xa4, 0xe5, 0x0a]));
+    r.commit('Big5');
+    r.write('a.md', '# 中文\n');
+    r.commit('UTF-8');
+    const list = await V.listVersions(r.at('a.md'));
+    const old = await V.readVersion(r.at('a.md'), list[1].id);
+    assert.deepStrictEqual([old.unreadable, old.text, old.name], [true, undefined, 'Big5'], 'no text with other characters in it');
+    assert.strictEqual((await V.readVersion(r.at('a.md'), list[0].id)).text, '# 中文\n');
+    console.log('  a version that is not UTF-8 OK');
+  }
+  {
+    // Only an ordinary file of a sensible size is read as a picture.
+    const dir = path.join(root, 'pictures');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'p.png'), 'P');
+    fs.closeSync(fs.openSync(path.join(dir, 'huge.png'), 'w'));
+    fs.truncateSync(path.join(dir, 'huge.png'), 3e9);
+    const names = ['huge.png', 'none.png', '.'];
+    if (process.platform !== 'win32') { execFileSync('mkfifo', [path.join(dir, 'pipe.png')]); names.push('pipe.png'); }
+    // In a process of its own: waiting for a pipe never ends.
+    const out = execFileSync(process.execPath, ['-e', 'const V=require(process.argv[1]);console.log(JSON.stringify(process.argv.slice(2).map((f)=>{const b=V.readPicture(f);return b&&String(b)})))',
+      require.resolve('../lib/editor/old-versions.js'), path.join(dir, 'p.png'), ...names.map((n) => path.join(dir, n))], { timeout: 20000, encoding: 'utf8' });
+    assert.deepStrictEqual(JSON.parse(out), ['P', ...names.map(() => null)]);
+    console.log('  what is read as a picture OK');
+  }
   if (process.platform !== 'win32') {
     // Everything a repository can name as a command writes a file when it runs.
     const r = repo('hostile');

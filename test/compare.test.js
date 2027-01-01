@@ -84,6 +84,62 @@ only('a footnote', 'x[^1]\n\n[^1]: old note\n', 'x[^1]\n\n[^1]: new note\n', ['�
   console.log('  a picture of the same name OK');
 }
 
+// A picture named by reference: its address stands in a definition elsewhere.
+only('the address of a picture by reference', '# T\n\n![p][i]\n\nx ![q][i] y\n\n[i]: a.png\n', '# T\n\n![p][i]\n\nx ![q][i] y\n\n[i]: b.png\n', ['圖片 [i]｜a.png → b.png']);
+only('a picture by its name alone', '# T\n\n![i]\n\n[i]: a.png\n', '# T\n\n![i]\n\n[i]: b.png\n', ['圖片 [i]｜a.png → b.png']);
+only('the definition of a picture gone', '# T\n\n![p][i]\n\n[i]: a.png\n', '# T\n\n![p][i]\n', ['圖片 [i]｜刪除圖片位址 a.png']);
+only('the definition of a picture in a line gone', '# T\n\nx ![p][i] y\n\n[i]: a.png\n', '# T\n\nx ![p][i] y\n', ['圖片 [i]｜刪除圖片位址 a.png']);
+only('two pictures in a line, the address of the second gone', '![q][i] 1 ![p][j] 2\n\n[i]: a.png\n[j]: b.png\n', '![q][i] 1 ![p][j] 2\n\n[i]: a.png\n', ['圖片 [j]｜刪除圖片位址 b.png']);
+only('a paragraph gone whose picture has another address since', '# T\n\nsee ![p][i] here\n\n[i]: a.png\n', '# T\n\n[i]: b.png\n', ['T｜刪除一段「see p here」', '圖片 [i]｜a.png → b.png']);
+{
+  const a = '# T\n\n![p][i]\n';
+  const b = a + '\n[i]: a.png\n';
+  assert.deepStrictEqual(texts(a, b), ['圖片 [i]｜新增圖片位址 a.png']);
+  assert.deepStrictEqual(compare(a, undo(b, compare(a, b).changes[0])).changes, []);
+  // Another file with the same picture in it looks the same.
+  const assets = { keyOf: (side, href) => (/^[xy]\.png$/.test(href) ? 'same' : href) };
+  for (const [x, y] of [['![p](x.png)\n', '![p](y.png)\n'], ['![p][i]\n\n[i]: x.png\n', '![p][i]\n\n[i]: y.png\n']]) assert.deepStrictEqual(compare(x, y, { assets }).changes, []);
+  console.log('  a definition that came, and the same picture under another name OK');
+}
+
+// A fence further in, or further out: a line goes back in the indent of the fence as it stands.
+{
+  const sole = (name, a, b, left, want) => {
+    const { changes } = compare(a, b);
+    assert.deepStrictEqual(changes.map((c) => c.text), want, name);
+    let cur = b;
+    for (let k = changes.length; k > 0; k--) { const list = compare(a, cur).changes; assert.strictEqual(list.length, k, name + ': one press, one line'); cur = undo(cur, list[k - 1]); }
+    assert.strictEqual(cur, left, name);
+    assert.deepStrictEqual(compare(a, cur).changes, [], name);
+    console.log('  ' + name + ' OK');
+  };
+  sole('a fence no longer indented', '  ```python\n  def f():\n      return 1\n  ```\n', '```python\ndef f():\n    return 2\n```\n', '```python\ndef f():\n    return 1\n```\n', ['1 → 2']);
+  sole('a fence indented now', '```python\ndef f():\n\n    return 1\n```\n', '   ```py\n   def f():\n       return 2\n   ```\n', '   ```python\n   def f():\n\n       return 1\n   ```\n', ['語言 python → py', '修改 2 行程式碼']);
+  // The number a list starts with; those after it only follow.
+  sole('a list that starts elsewhere', '1. a\n2. b\n', '5. a\n6. b\n', '1. a\n6. b\n', ['編號從 1 開始 → 從 5 開始']);
+  sole('a list in an item that starts elsewhere', '- x\n\n  1. a\n  2. b\n', '- x\n\n  4. a\n  5. b\n', '- x\n\n  1. a\n  5. b\n', ['編號從 1 開始 → 從 4 開始']);
+  sole('another start and a new first item', '3. aa bb\n', '1. zz yy\n2. aa bb\n', '3. aa bb\n', ['編號從 3 開始 → 從 1 開始', '新增一項「zz yy」']);
+  none('the numbers after the first', '1. a\n1. b\n1. c\n', '1. a\n2. b\n9. c\n');
+}
+
+// One very long paragraph with hundreds of small changes: each is its own, and it does not take the server with it.
+{
+  const words = ['clock', '**data**', 'reset', '`tx`', '時脈', '資料', 'valid', '[ready](a.html)'];
+  let s = 7;
+  const next = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s; };
+  let old = '';
+  while (Buffer.byteLength(old) < 69000) old += words[(next() >> 8) % 8] + ' ' + ((next() >> 8) % 977) + ' ';
+  let n = 0;
+  const now = old.split(' ').map((w, i) => (i % 40 === 7 ? (n++, w + 'x') : w)).join(' ');
+  const t = process.hrtime.bigint();
+  const { changes } = compare(old + '\n', now + '\n');
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(n > 200 && changes.length > 200 && changes.length <= n, n + ' → ' + changes.length);
+  assert.ok(ms < 4000, 'compared in ' + Math.round(ms) + ' ms');
+  for (const k of [0, changes.length >> 1, changes.length - 1]) assert.strictEqual(compare(old + '\n', undo(now + '\n', changes[k])).changes.length, changes.length - 1);
+  console.log('  a paragraph of 69 KB with ' + changes.length + ' changes OK (' + Math.round(ms) + ' ms)');
+}
+
 // ── numbers that only follow ──
 {
   const fig = (n, t) => '圖 ' + n + '：' + t + '\n';

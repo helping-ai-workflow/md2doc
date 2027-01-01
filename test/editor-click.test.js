@@ -24889,6 +24889,32 @@ check('compare: a script in the old version does not run, and its name is text',
   await v.evaluate(() => new Promise((r) => setTimeout(r, 300))); // time itself: an onerror that would have come
   assert.strictEqual(await page.evaluate(() => window.__bad), undefined);
 }, { md: '# T\n\n新。\n', assets: cmpSent('# T\n\n舊。\n\n<script>window.top.__bad = 1</script>\n\n<img src="nope:x" onerror="window.top.__bad = 1">\n', '<img src=x onerror=alert(1)>') });
+check('compare: a version that is not UTF-8 is refused in words, and the one shown stays', DESKTOP, async (page, boot) => {
+  const dir = path.dirname(boot.mdPath);
+  const git = (...a) => require('child_process').execFileSync('git', ['-c', 'user.name=審閱者甲', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, stdio: 'pipe' });
+  const now = fs.readFileSync(boot.mdPath);
+  git('init', '-q');
+  for (const [text, name] of [['# 標題\n\n最早的一段。\n', '最早'], [Buffer.from([0x23, 0x20, 0xa4, 0xa4, 0x0a]), '轉存過'], [now, '現在']]) { fs.writeFileSync(boot.mdPath, text); git('add', 'doc.md'); git('commit', '-q', '-m', name); }
+  const v = await openCompare(page);
+  assert.ok((await v.textContent('.cmp-old')).includes('最早'), 'passed over');
+  await v.click('.cmp-old'); await v.locator('.cmp-pick button', { hasText: '轉存過' }).click();
+  assert.strictEqual(await until(() => v.evaluate(() => (document.querySelector('.cmp-note') || {}).textContent), (x) => !!x), '「轉存過」不是 UTF-8 文字檔，無法比較。');
+  assert.deepStrictEqual(await cmpList(v), ['標題｜最早 → 現在']);
+  assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+}, { md: '# 標題\n\n現在的一段。\n' });
+check('compare: the first number of a list and the address of a picture are marked and go back', DESKTOP, async (page, boot) => {
+  let v = await openCompare(page);
+  assert.deepStrictEqual(await cmpList(v), ['T｜編號從 1 開始 → 從 5 開始', '圖片 [i]｜a.png → b.png']);
+  await v.click('.cmp-next');
+  assert.strictEqual(await v.evaluate(() => { const e = document.querySelector('.content .cmp-on'); return e && [e.tagName, e.value, getComputedStyle(e, '::before').width].join(' '); }), 'LI 5 3px', 'the item with its bar');
+  await v.click('.cmp-next');
+  assert.ok(await v.evaluate(() => !!document.querySelector('.content .cmp-on')), 'the picture is framed');
+  v = await cmpNext(page, () => v.click('.cmp-pop .cmp-undo, .cmp-pop button'));
+  v = await cmpNext(page, async () => { await v.click('.cmp-list button'); await v.click('.cmp-pop .cmp-undo, .cmp-pop button'); });
+  assert.strictEqual(await cmpCount(v), '沒有差異');
+  await cmpClose(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# T\n\n1. 甲\n6. 乙\n\n![圖][i]\n\n[i]: a.png\n');
+}, { md: '# T\n\n5. 甲\n6. 乙\n\n![圖][i]\n\n[i]: b.png\n', assets: cmpSent('# T\n\n1. 甲\n2. 乙\n\n![圖][i]\n\n[i]: a.png\n') });
 check('compare: the file changed on disk: compared anew when clean, the conflict card on top when not', DESKTOP, async (page, boot) => {
   let v = await openCompare(page);
   await v.click('.cmp-prev');
@@ -24964,7 +24990,191 @@ check('compare: on a phone the list makes way and nothing is wider than the scre
   const m = await v.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, bar: [...document.querySelectorAll('.cmp-bar button')].filter((b) => b.offsetWidth).every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }), pop: (() => { const r = document.querySelector('.cmp-pop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })() }));
   assert.deepStrictEqual(m, { wide: 0, bar: true, pop: true });
 }, CMP);
+check('compare: 還原 pressed twice takes one change back', DESKTOP, async (page) => {
+  let v = await openCompare(page);
+  await v.click('.cmp-list button:nth-of-type(3)');
+  // Both presses reach the view before its answer does: twice in one task, and Enter held down.
+  v = await cmpNext(page, () => v.evaluate(() => { const b = document.querySelector('.cmp-pop button'); b.click(); b.click(); }));
+  await until(() => v.evaluate(() => (document.querySelector('.cmp-note') || {}).textContent), (x) => !!x);
+  await settle(page); v = await cmpView(page);
+  assert.deepStrictEqual((await cmpList(v)).map((r) => r.split('｜').pop()), ['50 → 100', '刪除一段「刪掉的一段。」', '刪除一列 old', '新增 2 列：new、irq', '圖有修改', '新增一項「丙」', '舊 → 新']);
+  // The same asked by two messages, as a press that came before the button was off.
+  v = await cmpNext(page, () => v.evaluate(() => { for (let i = 0; i < 2; i++) parent.postMessage({ md2docCompare: 'restore', value: 1 }, location.origin); }));
+  await until(() => v.evaluate(() => (document.querySelector('.cmp-note') || {}).textContent), (x) => !!x);
+  await settle(page); v = await cmpView(page);
+  assert.strictEqual(await cmpCount(v), '共 6 處');
+}, CMP);
+for (const mode of ['split', 'src']) {
+  check('compare: from the Markdown source (' + mode + ') and back, the caret, the scroll and the keys are where they were', DESKTOP, async (page) => {
+    await mdpGo(page, mode === 'split' ? 1 : 2);
+    const at = await page.evaluate(() => { const t = document.querySelector('.ed-md-ta'); const i = t.value.indexOf('不變的第 20 段'); t.setSelectionRange(i, i + 3); document.querySelector('.ed-md-pane').scrollTop = 300; return i; });
+    await quiet(page);
+    const now = () => page.evaluate(() => { const t = document.querySelector('.ed-md-ta'); return [document.activeElement === t, t.selectionStart, t.selectionEnd, document.querySelector('.ed-md-pane').scrollTop]; });
+    const was = await now();
+    assert.deepStrictEqual(was.slice(0, 3), [true, at, at + 3]);
+    let v = await openCompare(page);
+    await cmpClose(page);
+    assert.deepStrictEqual(await now(), was);
+    v = await openCompare(page);
+    await v.click('.cmp-list button:nth-of-type(2)');
+    await cmpNext(page, () => v.click('.cmp-pop button'));
+    await cmpClose(page);
+    await page.keyboard.type('新字');
+    await until(() => page.evaluate(() => document.querySelector('.ed-md-ta').value), (t) => t.includes('新字'));
+    assert.ok((await page.evaluate(() => document.querySelector('.ed-md-ta').value)).includes('\n新字第 20 段。\n'), 'typed over what was picked, after the paragraph 還原 put back above it');
+  }, CMP);
+}
+check('compare: a comparison that fails is said once; 重試 compares and takes the card away', DESKTOP, async (page) => {
+  let v = await openCompare(page);
+  await v.click('.cmp-list button');
+  let asked = 0; let down = true;
+  await page.route('**/api/compare', (route) => { asked++; return down ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"壞了"}' }) : route.continue(); });
+  await routeLive(page, 'compare down');
+  await v.click('.cmp-pop button');
+  await page.waitForSelector('.ed-conflict');
+  await page.evaluate(() => { document.querySelector('.ed-conflict').__mine = 1; });
+  await wait(1500); // time itself: the looks every 400 ms that used to ask again
+  assert.strictEqual(asked, 1);
+  const card = await page.evaluate(() => { const c = document.querySelector('.ed-conflict'); return [c.__mine === 1, c.innerText]; });
+  assert.ok(card[0] && card[1].includes('已還原成舊版，但無法重新比較：壞了'), JSON.stringify(card));
+  down = false;
+  v = await cmpNext(page, () => page.click('.ed-conflict >> text=重試'));
+  assert.deepStrictEqual([await cmpCount(v), await page.locator('.ed-conflict').count()], ['共 7 處', 0]);
+  // And one that succeeds by itself, after the text moved on, takes it away too.
+  await v.click('.cmp-list button'); down = true; await v.click('.cmp-pop button'); await page.waitForSelector('.ed-conflict');
+  down = false;
+  v = await cmpNext(page, () => v.click('.cmp-undo'));
+  assert.deepStrictEqual([await cmpCount(v), await page.locator('.ed-conflict').count()], ['共 7 處', 0]);
+}, CMP);
+for (const how of ['404', 'cut off']) {
+  check('compare: a page of the comparison that does not load (' + how + ') never covers the document', DESKTOP, async (page, boot) => {
+    let down = true;
+    await page.route('**/compare/*', (route) => (!down ? route.continue() : how === '404' ? route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"unknown comparison"}' }) : route.abort()));
+    await routeLive(page, 'compare page down');
+    await focusSurface(page, '不變的第 2 段。', 3);
+    await page.click('[data-ed-tb="review"]'); await page.click('[data-review="compare"]');
+    await page.waitForSelector('.ed-conflict');
+    assert.ok((await page.innerText('.ed-conflict')).includes('無法比較'));
+    assert.ok(await until(() => page.locator('.ed-compare').count(), (n) => n === 0) === 0, 'the first time: closed');
+    await page.keyboard.type('Q');
+    assert.ok((await page.innerText('main.content')).includes('不變的Q第 2 段。'), 'the page can be written in');
+    await page.keyboard.press('Backspace'); await quiet(page);
+    down = false;
+    await page.click('.ed-conflict >> text=重試');
+    let v = await cmpView(page);
+    await v.click('.cmp-list button:nth-of-type(2)');
+    down = true;
+    await v.click('.cmp-pop button');
+    await page.waitForSelector('.ed-conflict');
+    const said = await page.innerText('.ed-conflict');
+    assert.ok(said.includes('已還原成舊版，但無法重新比較') && !said.includes('沒有套用'), said);
+    assert.deepStrictEqual(await page.$$eval('.ed-compare-frame', (f) => f.map((x) => getComputedStyle(x).visibility)), ['visible'], 'what was shown stays, alone');
+    await v.click('.cmp-close'); await until(() => page.locator('.ed-compare').count(), (n) => n === 0); await quiet(page);
+    assert.ok((await page.innerText('main.content')).includes('刪掉的一段。'), 'it was taken back');
+  }, CMP);
+}
+check('compare: 正在比較… can be left, by × and by Esc, while the server is still at it', DESKTOP, async (page) => {
+  await page.route('**/api/compare', () => {}); // never answered
+  await routeLive(page, 'compare held');
+  await focusSurface(page, '不變的第 2 段。', 3);
+  for (const leave of ['x', 'esc']) {
+    await page.click('[data-ed-tb="review"]'); await page.click('[data-review="compare"]');
+    await page.waitForSelector('html[data-ed-compare] .ed-compare-wait');
+    if (leave === 'x') {
+      const r = await page.evaluate(() => { const b = document.querySelector('.ed-compare-close').getBoundingClientRect(); return [innerWidth - b.right, b.top, b.height >= 40]; });
+      assert.ok(r[0] >= 0 && r[0] < 20 && r[1] < 10 && r[2], 'where the × of the view is: ' + r);
+      await page.click('.ed-compare-close');
+    } else await page.keyboard.press('Escape');
+    assert.strictEqual(await until(() => page.locator('.ed-compare').count(), (n) => n === 0), 0, leave);
+    await quiet(page);
+    assert.strictEqual(await page.locator('.ed-conflict').count(), 0, 'left, not failed');
+    await page.keyboard.type(leave === 'x' ? 'A' : 'B');
+  }
+  assert.ok((await page.innerText('main.content')).includes('不變的AB第 2 段。'), 'the caret was kept');
+}, CMP);
+check('compare: printing prints the comparison by Ctrl+P, the document by the browser\'s menu', DESKTOP, async (page) => {
+  const pages = async () => (await page.pdf()).toString('latin1').split(/\/Type\s*\/Page\b/).length - 1;
+  const alone = await pages();
+  const v = await openCompare(page);
+  await page.evaluate(() => { window.__printed = []; window.print = () => window.__printed.push('page'); });
+  await v.evaluate(() => { window.print = () => window.top.__printed.push('view'); });
+  await page.keyboard.press('Control+p');
+  await page.evaluate(() => { document.activeElement.blur(); window.focus(); document.querySelector('.ed-compare').focus(); });
+  await page.keyboard.press('Control+p');
+  assert.deepStrictEqual(await page.evaluate(() => window.__printed), ['view', 'view']);
+  assert.strictEqual(await pages(), alone, 'as many pages as the document has');
+  await page.emulateMedia({ media: 'print' });
+  assert.strictEqual(await page.isVisible('.ed-compare'), false);
+  await page.emulateMedia({ media: null });
+}, Object.assign({ engines: ['chromium'] }, CMP));
+check('compare: what is typed right after the menu goes nowhere, and the caret is where it was', DESKTOP, async (page) => {
+  await delayRender(page, 800);
+  await focusSurface(page, '不變的第 2 段。', 3);
+  await page.keyboard.type('Q');
+  await page.click('[data-ed-tb="review"]'); await page.click('[data-review="compare"]');
+  await page.keyboard.type('abcd'); await page.keyboard.press('Enter');
+  const v = await cmpView(page);
+  assert.ok((await v.innerText('main.content')).includes('不變的Q第 2 段。'), 'what was typed before is compared');
+  await cmpClose(page);
+  await page.keyboard.type('W'); await quiet(page);
+  assert.ok((await page.innerText('main.content')).includes('不變的QW第 2 段。'), await page.innerText('main.content').then((t) => t.slice(0, 300)));
+}, CMP);
+check('compare: an edit that cannot be written keeps the page, its text and its caret', DESKTOP, async (page) => {
+  const r = await holdRenders(page, true);
+  await focusSurface(page, '不變的第 2 段。', 3);
+  await page.keyboard.type('Q');
+  await page.click('[data-ed-tb="review"]'); await page.click('[data-review="compare"]');
+  await until(() => r.held(), (n) => n > 0);
+  await page.keyboard.type('zz');
+  r.release();
+  await failureShown(page);
+  assert.strictEqual(await page.locator('.ed-compare').count(), 0);
+  await page.keyboard.type('W');
+  assert.ok((await page.innerText('main.content')).includes('不變的QW第 2 段。'));
+}, CMP);
+check('compare: 更新前儲存 over the view has its own keys, and the view stays', DESKTOP, async (page, boot) => {
+  await v3360Shown(page);
+  await focusSurface(page, 'Alpha.', 6);
+  await page.keyboard.type('Q');
+  const v = await openCompare(page);
+  await v3360Post(boot.srv, 'prepare', { id: 'r1', version: '3.32.0' });
+  await page.waitForSelector('.ed-update-ask'); await quiet(page);
+  await page.keyboard.press('Escape');
+  assert.strictEqual(await page.locator('.ed-compare').count(), 1, 'Esc is not the view\'s');
+  await page.keyboard.press('Shift+Tab');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), '先不要更新');
+  await page.keyboard.press('Space');
+  await until(() => page.locator('.ed-update-leave').count(), (n) => n === 0);
+  await until(() => v.evaluate(() => document.hasFocus()), Boolean);
+  await v3360Post(boot.srv, 'abort', { id: 'r1' });
+  await page.keyboard.press('Escape'); // in the view again
+  assert.strictEqual(await until(() => page.locator('.ed-compare').count(), (n) => n === 0), 0);
+  await openCompare(page);
+  await v3360Post(boot.srv, 'prepare', { id: 'r2', version: '3.32.0' });
+  await page.waitForSelector('.ed-update-ask'); await quiet(page);
+  await page.keyboard.press('Enter');
+  assert.strictEqual(await until(() => fs.readFileSync(boot.mdPath, 'utf8'), (s) => s.includes('Alpha.Q')), V3330_MD.replace('Alpha.', 'Alpha.Q'));
+  await v3360Post(boot.srv, 'abort', { id: 'r2' });
+}, Object.assign({}, V3360_ASK, { assets: cmpSent(V3330_MD.replace('Alpha.', 'Beta.')) }));
 const CMP_EXPORT_HOOKS = exportHooks();
+// The words one of the two pages opens its column with, written in the document before its own script.
+for (const open of ['<main class="content">', '<main class="content" id="md2doc-content">']) for (const side of ['old', 'new']) {
+  const bad = '# T\n\nhi there <script>window.top.__bad = (window.top.__bad || 0) + 1</script> friend\n\n<div>\n' + open + '\n</main></div>\n\n尾。\n';
+  const plain = '# T\n\n另一段。\n\n尾。\n';
+  check('compare: a script before ' + open + ' in the ' + side + ' version runs on no page', DESKTOP, async (page, boot) => {
+    const quietly = async (f, what) => { await f.evaluate(() => new Promise((r) => setTimeout(r, 300))); assert.strictEqual(await f.evaluate(() => window.top.__bad), undefined, what); };
+    await quietly(page, 'the edit page');
+    const v = await openCompare(page);
+    assert.ok(await v.evaluate(() => [...document.querySelectorAll('.content script')].some((s) => s.textContent.includes('__bad'))), 'it is there');
+    await quietly(v, 'the comparison');
+    await v.click('.cmp-export'); await v.click('.cmp-pick button:last-child'); await exportBanner(page);
+    const p = await page.context().newPage();
+    await p.goto(require('url').pathToFileURL(path.join(path.dirname(boot.mdPath), 'doc（版本比較）.html')).href);
+    assert.ok(/處/.test(await p.textContent('.cmp-count')), 'the page\'s own script ran');
+    await quietly(p, 'the exported file');
+    await p.close();
+  }, { md: side === 'new' ? bad : plain, assets: cmpSent(side === 'new' ? plain : bad), srv: { exportHooks: CMP_EXPORT_HOOKS } });
+}
 check('compare: 匯出 HTML is one file that opens without md2doc, marks, list and stepping in it', DESKTOP, async (page, boot) => {
   const v = await openCompare(page);
   await v.click('.cmp-export');
