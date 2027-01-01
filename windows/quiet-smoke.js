@@ -7,7 +7,8 @@
 //   node windows/quiet-smoke.js <md2doc folder> [-- <command> <args>...]
 //
 // Opens a document with a draw.io picture through md2doc.exe in the real
-// browser, closes the browser, twice; then writes a PDF. The command after
+// browser, closes the browser, twice; then writes a PDF and reads an old version
+// from Git. The command after
 // `--` (update-smoke.js: the update and the documents it opens again) runs
 // under the same watch. window-watch.ps1 lists every window that appears
 // meanwhile; one of a console's classes fails the run, with its step.
@@ -91,6 +92,20 @@ async function main(argv) {
         const pdf = path.join(docs, 'smoke.pdf');
         spawnSync(exe, ['--pdf', doc], { env, stdio: 'ignore', timeout: 90000 });
         await until('the PDF', () => fs.existsSync(pdf), 30000);
+        await wait(2000);
+        // 比較版本 reads the file's history: Git for Windows, run from a server that
+        // has no console (`detached`), so that one of Git's own would show.
+        step('git');
+        const git = (...args) => { const r = spawnSync('git', ['-c', 'user.name=ci', '-c', 'user.email=ci@example.invalid', ...args], { cwd: docs, encoding: 'utf8' }); if (r.status !== 0) throw new Error('git ' + args[0] + ': ' + r.stderr); };
+        git('init', '-q'); git('add', 'smoke.md'); git('commit', '-q', '-m', 'first');
+        const said = path.join(work, 'git.json');
+        const reader = spawn(process.execPath, ['-e', `const V = require(process.argv[1]); const fs = require('fs');
+            V.listVersions(process.argv[2]).then(async (l) => { const v = await V.readVersion(process.argv[2], l[0].id); return { names: l.map((x) => x.name), same: v.text.replace(/\\r/g, '') === fs.readFileSync(process.argv[2], 'utf8').replace(/\\r/g, '') }; })
+                .catch((e) => ({ error: e.message })).then((r) => fs.writeFileSync(process.argv[3], JSON.stringify(r)));`,
+        path.join(__dirname, '..', 'lib', 'editor', 'old-versions.js'), doc, said], { detached: true, stdio: 'ignore' });
+        await new Promise((r) => reader.on('exit', r));
+        const answer = fs.existsSync(said) ? fs.readFileSync(said, 'utf8') : 'nothing';
+        if (answer !== '{"names":["first"],"same":true}') problems.push('the old version in Git was not read: ' + answer);
         await wait(2000);
         if (extra.length) {
             step(path.basename(extra[1] || extra[0]));
