@@ -10,7 +10,10 @@ const { execFileSync } = require('child_process');
 const V = require('../lib/editor/old-versions.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'md2doc-old-'));
-const env = Object.assign({}, process.env, { GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' });
+// An empty file: Git for Windows does not open the null device by its Node name.
+const noConfig = path.join(root, 'no-config');
+fs.writeFileSync(noConfig, '');
+const env = Object.assign({}, process.env, { GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_NOSYSTEM: '1' });
 let clock = Date.parse('2026-12-01T00:00:00Z');
 function repo(name) {
   const dir = path.join(root, name);
