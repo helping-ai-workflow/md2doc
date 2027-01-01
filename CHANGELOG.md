@@ -3,7 +3,7 @@
 All notable changes to this project will be documented here. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v3.54.0 — 2027-01-03
+## v3.54.0 — 2027-01-02
 
 ### Added
 
