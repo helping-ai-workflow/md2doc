@@ -53,6 +53,8 @@ module.exports = function (check, h) {
   const save = async (page) => { await page.keyboard.press('Control+s'); await quiet(page); await wait(100); await quiet(page); };
   const menu = async (page, row) => { await page.locator('[data-ed-tb="review"]').click(); await page.locator('.ed-toolbar-menu [data-review="' + row + '"]').click(); };
   const exportCopy = async (page) => { await menu(page, 'export'); await until(() => said(page), (v) => v && /匯出/.test(v[1]), 30000); };
+  // ✕ waits for what leaving the text has to draw; no hand is faster, a test is
+  const inText = (page) => until(() => page.evaluate(() => document.activeElement.isContentEditable), (v) => v, 2000);
   const opened = (page) => page.waitForSelector('.rv-panel .rv-card');
 
   check('review: the whole way, two colleagues, one edited document, and a second round', DESKTOP, async (page, boot) => {
@@ -469,6 +471,7 @@ module.exports = function (check, h) {
       await until(() => page.locator('.rv-panel').isVisible(), (v) => v);
       await page.locator('.rv-head [data-act=close]').focus();
       await page.keyboard.press('Enter');
+      await inText(page);
       await page.keyboard.press('End');
       await page.keyboard.type('。');
       await save(page);
@@ -612,7 +615,7 @@ module.exports = function (check, h) {
       await wait(200);
       await page.locator('.rv-head [data-act=close]').focus();
       await page.keyboard.press('Enter');
-      await until(() => page.evaluate(() => document.activeElement.isContentEditable), (v) => v, 2000);
+      await inText(page);
       await page.keyboard.type('好');
       await save(page);
       assert.strictEqual(md(boot), DOC.replace(text, text.slice(0, n) + '改字好' + text.slice(n)));

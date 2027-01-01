@@ -23,12 +23,16 @@ source (`review-text.js`), the reader page and the edit page (`readPage` in `rev
 a picture, diagram or formula is one character (`OBJ`). **New syntax or new chrome inside the content** has to be read the
 same by all three: leave chrome out in `CHROME`, and run `the edit page reads the same text as the source`. An edit-page box
 that holds the document's words goes into the `:not(…)` of `CHROME` (an allow-list: what is not named there is chrome).
+A line that is a whole block and was moved as it is is followed when there is only one of it, before and after.
 A diagram whose source changed is 「原文已修改」; a picture is known by its own source, so a change beside it does not matter.
 
 **套用** replaces only the words that differ, so the formatting around them stays. What it would write is read again first, and
 offered only when the text then says exactly what was asked and everything else what it said. Otherwise the card offers 複製.
 The edit is one `commitRangeEdit`, so one undo step; the panel remembers that step, and the comment is done while
 `docState.stack` holds it. The file is told when the document is saved (`reviewSaved()`), so an undo and a save open it again.
+What the page remembers of it gives way as soon as somebody else has spoken: 標示完成 / 重新開啟, another window, a colleague's
+newer words (`forget()`). Several presses are done one after the other (`apply()` queues). A review copy made before the
+save is told what is applied (`untold()`); only that copy, not the file.
 Known limit: one applied, not saved, and brought back from a crash draft reads 「原文已修改」.
 
 **The file.** `{ version, reviews: [{ id, label, date, source }], comments }`. `source` is the whole Markdown that was sent
@@ -51,6 +55,10 @@ a second data block), so the column begins at the first and ends at the last, an
 
 **One press acts once**: `onePress()` in `review-ui.js` swallows a second press at the same spot within half a second and a
 held Enter, because the cards move after the first. A new button that acts belongs in the selector its caller passes.
+
+**The cards may be drawn anew at any time**, so: an answer that says the same draws nothing; a draw waits while a press or an
+input method is under way (`held`, `composing`); a reply half written keeps its box whatever the file says, goes along when
+the page reloads itself (`keepReply()`), and warns on leaving (`unsent()`). ✕ puts the caret back through `caret-keep.js`.
 
 **Marks** are CSS highlights, so nothing is put into the document (on the edit page a node there would be written to the
 `.md`). Pictures get a box laid over them. Nothing of it is printed, or in a screenshot, in either page.
