@@ -24744,3 +24744,195 @@ check('references: at 390 the list stays on the screen and a tap picks', PHONE, 
   await page.locator('.ed-ref-item', { hasText: '訊號' }).click();
   assert.match(await saveAndRead(page, boot), /見\[表 1\]\(#tbl-sig\)\n$/);
 }, { md: REF_MD });
+
+// ── v3.53.0 比較版本 (docs/claude/compare.md) ──
+// The marked document is a page of its own in a frame over the edit page.
+const CMP_OLD = '# 規格\n\n時脈為 50 MHz，重置為低態。\n\n刪掉的一段。\n\n| 訊號 | 寬度 |\n|---|---|\n| clk | 1 |\n| data | 8 |\n| old | 2 |\n\n```dot\ndigraph { a -> b }\n```\n\n- 甲\n- 乙\n\n'
+  + Array.from({ length: 40 }, (_, i) => '不變的第 ' + (i + 1) + ' 段。\n').join('\n') + '\n最後一段舊文字。\n';
+const CMP_NEW = CMP_OLD.replace('50 MHz', '100 MHz').replace('刪掉的一段。\n\n', '').replace('| data | 8 |', '| data | 16 |').replace('| old | 2 |', '| new | 4 |\n| irq | 1 |')
+  .replace('a -> b', 'a -> b -> c').replace('- 乙\n', '- 乙\n- 丙\n').replace('一段舊文字', '一段新文字');
+const cmpSent = (source, label) => ({ 'doc.comments.json': Buffer.from(JSON.stringify({ version: 1, comments: [], reviews: [{ id: 'r1', label: label || '第一次送審', date: '2026-12-20T00:00:00Z', source }] })).toString('base64') });
+const cmpView = async (page) => {
+  let frame = null;
+  const ok = await until(async () => {
+    const n = await page.locator('.ed-compare-frame').count();
+    if (n !== 1 || await page.locator('.ed-compare-wait').count()) return false;
+    const el = await page.$('.ed-compare-frame');
+    frame = el && await el.contentFrame();
+    return !!(frame && await frame.$('.cmp-bar').catch(() => null) && await el.isVisible());
+  }, (x) => x, 15000);
+  assert.ok(ok, 'the comparison is shown');
+  return frame;
+};
+const openCompare = async (page) => { await page.click('[data-ed-tb="review"]'); await page.click('[data-review="compare"]'); return cmpView(page); };
+// What one press in the view leads to: another page put in its place.
+const cmpNext = async (page, act) => {
+  const old = await page.$('.ed-compare-frame');
+  await act();
+  assert.ok(await until(() => old.evaluate((e) => !e.isConnected), (x) => x, 15000), 'compared again');
+  return cmpView(page);
+};
+// Esc is pressed in the frame and told to the page: wait for it to be gone.
+const cmpClose = async (page) => { await page.keyboard.press('Escape'); assert.ok(await until(() => page.locator('.ed-compare').count(), (n) => n === 0) === 0, 'closed'); await quiet(page); };
+const cmpList = (v) => v.$$eval('.cmp-list button', (b) => b.map((x) => x.innerText.replace(/\n/g, '｜')));
+const cmpCount = (v) => v.textContent('.cmp-count');
+const CMP = { md: CMP_NEW, assets: cmpSent(CMP_OLD) };
+
+check('compare: the menu opens it, every change is marked and listed, and nothing of the document moves', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '不變的第 20 段。', 3); await quiet(page);
+  const was = await page.evaluate(() => ({ y: scrollY, at: getSelection().focusOffset, text: getSelection().focusNode.data }));
+  await page.click('[data-ed-tb="review"]');
+  assert.deepStrictEqual(await page.$$eval('.ed-toolbar-menu [data-review]', (b) => b.map((x) => x.innerText.trim())).then((r) => r[0]), '比較版本');
+  await page.click('[data-review="compare"]');
+  const v = await cmpView(page);
+  assert.ok((await v.textContent('.cmp-old')).includes('第一次送審'));
+  const rows = await cmpList(v);
+  assert.deepStrictEqual(rows.map((r) => r.split('｜').pop()), ['50 → 100', '刪除一段', '8 → 16', '刪除一列 old', '新增 2 列：new、irq', '圖有修改', '新增一項「丙」', '舊 → 新']);
+  assert.strictEqual(await cmpCount(v), '共 8 處');
+  const look = await v.evaluate(() => {
+    const at = (s) => { const e = [...document.querySelectorAll('.content ' + s)][0]; const c = getComputedStyle(e); return { t: e.textContent, line: c.textDecorationLine, ground: c.backgroundColor }; };
+    return { ins: at('ins'), del: at('del'), cell: [...document.querySelectorAll('.content td')].filter((d) => d.querySelector('ins')).map((d) => d.textContent), rows: [...document.querySelectorAll('.content tr')].map((r) => (r.className.match(/cmp-(ins|del)/) || [])[1] || '') };
+  });
+  assert.deepStrictEqual([look.ins.t, look.del.t], ['100', '50']);
+  assert.ok(look.ins.line.includes('underline') && look.del.line.includes('line-through') && look.ins.ground !== look.del.ground, JSON.stringify(look));
+  assert.ok(look.cell.includes('816'), 'the words in the cell: ' + look.cell);
+  assert.deepStrictEqual(look.rows.filter(Boolean).sort(), ['del', 'ins', 'ins']);
+  await cmpClose(page);
+  assert.deepStrictEqual(await page.evaluate(() => ({ y: scrollY, at: getSelection().focusOffset, text: getSelection().focusNode.data })), was);
+  await page.keyboard.type('字');
+  assert.strictEqual(await saveAndRead(page, boot), CMP_NEW.replace('不變的第 20 段', '不變的字第 20 段'), 'typed where the caret was');
+}, CMP);
+check('compare: the list and the arrows go to each change, and round', DESKTOP, async (page) => {
+  const v = await openCompare(page);
+  const where = () => v.evaluate(() => { const r = document.querySelector('.content .cmp-on').getBoundingClientRect(); return r.top > document.querySelector('.cmp-bar').offsetHeight && r.bottom < innerHeight; });
+  for (let i = 1; i <= 8; i++) { await v.click('.cmp-next'); assert.strictEqual(await cmpCount(v), '第 ' + i + ' / 8 處'); assert.ok(await where(), 'change ' + i + ' in view'); }
+  await v.click('.cmp-next'); assert.strictEqual(await cmpCount(v), '第 1 / 8 處');
+  await v.click('.cmp-prev'); assert.strictEqual(await cmpCount(v), '第 8 / 8 處');
+  await v.click('.cmp-list button:nth-of-type(3)'); assert.strictEqual(await cmpCount(v), '第 3 / 8 處'); assert.ok(await where());
+  assert.ok((await v.textContent('.cmp-pop')).includes('8 → 16'));
+}, CMP);
+check('compare: 舊圖 and 新圖 switch a changed diagram', DESKTOP, async (page) => {
+  const v = await openCompare(page);
+  const nodes = () => v.evaluate(() => [...document.querySelectorAll('.cmp-fig .cmp-side')].filter((s) => s.offsetHeight > 0).map((s) => s.querySelectorAll('svg .node').length));
+  assert.deepStrictEqual(await nodes(), [3]);
+  await v.click('.cmp-sw [data-f="old"]'); assert.deepStrictEqual(await nodes(), [2]);
+  await v.click('.cmp-sw [data-f="new"]'); assert.deepStrictEqual(await nodes(), [3]);
+}, CMP);
+check('compare: 還原 writes one change back as one undo step, and all of them give the old file', DESKTOP, async (page, boot) => {
+  let v = await openCompare(page);
+  await v.click('.cmp-list button:nth-of-type(3)');
+  v = await cmpNext(page, () => v.click('.cmp-pop button'));
+  assert.strictEqual(await cmpCount(v), '共 7 處');
+  assert.strictEqual(await v.textContent('.cmp-note'), '已還原成舊版，按「復原」可以取消。');
+  v = await cmpNext(page, () => page.keyboard.press('Control+z')); assert.strictEqual(await cmpCount(v), '共 8 處');
+  v = await cmpNext(page, () => page.keyboard.press('Control+y')); assert.strictEqual(await cmpCount(v), '共 7 處');
+  v = await cmpNext(page, () => v.click('.cmp-undo')); assert.strictEqual(await cmpCount(v), '共 8 處');
+  assert.strictEqual(fs.readFileSync(boot.mdPath, 'utf8'), CMP_NEW, 'nothing saved by itself');
+  for (let n = 7; n >= 0; n--) {
+    await v.click('.cmp-list button');
+    v = await cmpNext(page, () => v.click('.cmp-pop button'));
+    assert.strictEqual(await cmpCount(v), n ? '共 ' + n + ' 處' : '沒有差異');
+  }
+  await cmpClose(page);
+  assert.strictEqual(await saveAndRead(page, boot), CMP_OLD, 'the old version byte for byte');
+}, CMP);
+check('compare: undo in the view stops where the view was opened', DESKTOP, async (page, boot) => {
+  await focusSurface(page, '不變的第 2 段。', 9); await page.keyboard.type('加上'); await quiet(page);
+  const v = await openCompare(page);
+  assert.strictEqual((await cmpList(v)).filter((r) => r.includes('加上')).length, 1, 'what is not saved yet is compared: ' + await cmpList(v));
+  assert.strictEqual(await v.isVisible('.cmp-undo'), false);
+  await page.keyboard.press('Control+z'); await quiet(page);
+  assert.strictEqual(await cmpCount(v), '共 9 處', 'the typing from before is not taken back from in here');
+  await cmpClose(page);
+  assert.ok((await saveAndRead(page, boot)).includes('不變的第 2 段。加上'));
+}, CMP);
+check('compare: by the keyboard alone', DESKTOP, async (page) => {
+  await page.locator('main.content p').first().click(); await quiet(page);
+  await page.keyboard.press('Alt+F10');
+  for (let i = 0; i < 40 && await page.evaluate(() => document.querySelector('.ed-toolbar').getAttribute('data-ed-tb-keynav')) !== 'review'; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  let v = await cmpView(page);
+  const on = () => v.evaluate(() => (document.activeElement.tagName === 'BUTTON' ? document.activeElement.textContent : ''));
+  for (let i = 0; i < 20 && !(await on()).includes('50 → 100'); i++) await page.keyboard.press('Tab');
+  assert.ok((await on()).includes('50 → 100'), await on());
+  await page.keyboard.press('ArrowDown'); assert.strictEqual(await cmpCount(v), '第 2 / 8 處');
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
+  assert.ok((await on()).endsWith('還原成舊版'), await on());
+  await page.keyboard.press('Escape'); assert.ok((await on()).includes('50 → 100'), 'Esc comes back to the list');
+  await page.keyboard.press('Enter');
+  v = await cmpNext(page, () => page.keyboard.press('Enter'));
+  assert.strictEqual(await cmpCount(v), '共 7 處');
+  await cmpClose(page);
+}, Object.assign({ engines: ['chromium'] }, CMP));
+check('compare: without Git or a sent version the picker asks for a file, and every file is answered', DESKTOP, async (page, boot) => {
+  const dir = path.dirname(boot.mdPath);
+  let v = await openCompare(page);
+  assert.ok((await v.textContent('.cmp-old')).includes('請選擇'));
+  assert.deepStrictEqual(await v.$$eval('.cmp-pick button', (b) => b.map((x) => x.textContent)), ['選擇另一個 .md 檔…']);
+  assert.strictEqual(await page.locator('.ed-conflict').count(), 0, 'nothing looks broken');
+  const choose = async (name) => { const [fc] = await Promise.all([page.waitForEvent('filechooser'), v.click('.cmp-pick button:last-child')]); await fc.setFiles(path.join(dir, name)); };
+  fs.writeFileSync(path.join(dir, 'b.md'), '# 標題\n\n這一段寫的是第二個版本。\n');
+  v = await cmpNext(page, () => choose('b.md'));
+  assert.deepStrictEqual([await cmpCount(v), await cmpList(v)], ['共 1 處', ['標題｜二 → 三']]);
+  fs.writeFileSync(path.join(dir, 'big5.md'), Buffer.from([0xa4, 0xa4, 0xa4, 0xe5]));
+  await v.click('.cmp-old'); await choose('big5.md');
+  assert.strictEqual(await until(() => v.evaluate(() => (document.querySelector('.cmp-note') || {}).textContent), (x) => !!x), '「big5.md」不是 UTF-8 文字檔，無法比較。');
+  await v.click('.cmp-old'); v = await cmpNext(page, () => choose('doc.md'));
+  assert.strictEqual(await cmpCount(v), '沒有差異');
+  assert.strictEqual(await v.isVisible('.cmp-list'), false);
+}, { md: '# 標題\n\n這一段寫的是第三個版本。\n' });
+check('compare: a script in the old version does not run, and its name is text', DESKTOP, async (page) => {
+  const v = await openCompare(page);
+  assert.ok((await v.textContent('.cmp-old')).includes('<img src=x onerror=alert(1)>'));
+  await v.evaluate(() => new Promise((r) => setTimeout(r, 300))); // time itself: an onerror that would have come
+  assert.strictEqual(await page.evaluate(() => window.__bad), undefined);
+}, { md: '# T\n\n新。\n', assets: cmpSent('# T\n\n舊。\n\n<script>window.top.__bad = 1</script>\n\n<img src="nope:x" onerror="window.top.__bad = 1">\n', '<img src=x onerror=alert(1)>') });
+check('compare: the file changed on disk: compared anew when clean, the conflict card on top when not', DESKTOP, async (page, boot) => {
+  let v = await openCompare(page);
+  await v.click('.cmp-prev');
+  const y = await v.evaluate(() => scrollY);
+  await page.evaluate(() => { window.__same = true; });
+  fs.writeFileSync(boot.mdPath, CMP_NEW.replace('不變的第 9 段', '別處改的第 9 段'));
+  assert.ok(await until(() => page.evaluate(() => !window.__same).catch(() => false), (x) => x, 25000), 'loaded anew');
+  v = await cmpView(page);
+  assert.strictEqual(await cmpCount(v), '共 9 處');
+  assert.ok(Math.abs(await v.evaluate(() => scrollY) - y) < 3, 'at the same place');
+  await v.click('.cmp-list button');
+  v = await cmpNext(page, () => v.click('.cmp-pop button'));
+  fs.writeFileSync(boot.mdPath, CMP_NEW + '\n又被改。\n');
+  await page.waitForSelector('.ed-conflict', { timeout: 25000 }); await settle(page);
+  const top = await page.evaluate(() => { const b = document.querySelector('.ed-conflict button').getBoundingClientRect(); return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2).closest('.ed-conflict'); });
+  assert.ok(top, 'its buttons can be pressed over the view');
+  assert.strictEqual(await cmpCount(v), '共 8 處');
+}, Object.assign({ limit: 90000 }, CMP));
+check('compare: on a phone the list makes way and nothing is wider than the screen', PHONE, async (page) => {
+  const v = await openCompare(page);
+  assert.strictEqual(await v.isVisible('.cmp-list'), false);
+  await v.click('.cmp-next');
+  const m = await v.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, bar: [...document.querySelectorAll('.cmp-bar button')].filter((b) => b.offsetWidth).every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }), pop: (() => { const r = document.querySelector('.cmp-pop').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })() }));
+  assert.deepStrictEqual(m, { wide: 0, bar: true, pop: true });
+}, CMP);
+const CMP_EXPORT_HOOKS = exportHooks();
+check('compare: 匯出 HTML is one file that opens without md2doc, marks, list and stepping in it', DESKTOP, async (page, boot) => {
+  const v = await openCompare(page);
+  await v.click('.cmp-export');
+  assert.deepStrictEqual(await v.$$eval('.cmp-pick button', (b) => b.map((x) => x.textContent)), ['匯出 PDF', '匯出 HTML（單一檔案）']);
+  await v.click('.cmp-pick button:last-child');
+  const said = await exportBanner(page);
+  assert.ok(said.text.includes('doc（版本比較）.html'), said.text);
+  const file = path.join(path.dirname(boot.mdPath), 'doc（版本比較）.html');
+  const p = await page.context().newPage();
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await p.goto(require('url').pathToFileURL(file).href);
+  assert.strictEqual(await p.textContent('.cmp-count'), '共 8 處');
+  await p.click('.cmp-next'); assert.strictEqual(await p.textContent('.cmp-count'), '第 1 / 8 處');
+  await p.click('.cmp-sw [data-f="old"]');
+  assert.strictEqual(await p.locator('.cmp-side[data-side="old"]').isVisible(), true);
+  assert.strictEqual(await p.locator('.cmp-pop, .cmp-undo, .cmp-close').count(), 0, 'nothing that needs the edit page');
+  await p.emulateMedia({ media: 'print' });
+  const print = await p.evaluate(() => ({ bar: document.querySelector('.cmp-bar').offsetHeight, both: [...document.querySelectorAll('.cmp-side')].map((s) => s.offsetHeight > 0), said: document.querySelector('.cmp-print').textContent, ins: getComputedStyle(document.querySelector('.content ins')).textDecorationLine }));
+  assert.deepStrictEqual(print, { bar: 0, both: [true, true], said: '和舊版「第一次送審」比較，共 8 處修改', ins: 'underline' });
+  assert.deepStrictEqual(errors, []);
+  await p.close();
+}, Object.assign({ srv: { exportHooks: CMP_EXPORT_HOOKS } }, CMP));
