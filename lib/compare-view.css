@@ -45,7 +45,8 @@
   .cmp-pop { position: absolute; z-index: 45; display: flex; gap: 4px; align-items: center; max-width: calc(100vw - 16px); padding: 2px 4px 2px 12px; }
   .cmp-pop span { padding: 8px 8px 8px 0; overflow-wrap: anywhere; }
   .cmp-pop button { flex: none; min-height: 40px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--md-accent); }
-  .cmp-pop button:hover { background: var(--cmp-hover); }
+  .cmp-pop button[aria-disabled] { opacity: .4; cursor: default; }
+  .cmp-pop button:hover:not([aria-disabled]) { background: var(--cmp-hover); }
   .cmp-note { position: fixed; z-index: 60; left: 12px; right: 12px; bottom: 14px; margin: auto; width: fit-content; max-width: calc(100vw - 24px); padding: 10px 14px; }
   body[data-cmp] :is(.cmp-bar, .cmp-list, .cmp-pick, .cmp-pop, .cmp-sw) button:focus-visible { outline: 2px solid var(--md-accent); outline-offset: -2px; }
 
@@ -101,7 +102,7 @@
   .cmp-sw button { min-height: 36px; padding: 0 14px; border: 1px solid var(--md-border); border-radius: 6px; background: var(--cmp-surface); font-size: 14px; }
   .cmp-sw button[aria-pressed="true"] { background: var(--cmp-sel); border-color: var(--md-accent); }
   @media screen { .cmp-fig[data-show="new"] > [data-side="old"], .cmp-fig[data-show="old"] > [data-side="new"] { display: none; } }
-  .cmp-side { text-align: center; }
+  .cmp-side { text-align: center; overflow-x: clip; } /* the white plate of a picture in the dark stays inside the frame */
 
   .cmp-code .cmp-line { display: block; min-height: 1.45em; }
   .cmp-code .cmp-ins { background: var(--cmp-add); }

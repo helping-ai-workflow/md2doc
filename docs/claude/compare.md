@@ -27,7 +27,10 @@ old text whose own numbers were inconsistent flipped for ever (15 of 900 random 
 
 **The view is a page of its own** in an `<iframe>` of the same origin: nothing of it can touch the edit page's DOM, blocks or drafts, and leaving it gives
 the caret and the scroll place back. They talk by `postMessage({ md2docCompare, value })`, checked for origin and source; `ready` is the page's
-last statement. Undo in the view stops at the stack depth it was opened at. Under it the page is `inert`; banners stay above and can be pressed. A clean document changed on
+last statement. Undo in the view stops at the stack depth it was opened at. The view has the keyboard from the press on, before the open edit is written
+(`settled`): what is typed meanwhile goes nowhere, and the caret is noted before it. A request from the page belongs to the comparison it was pressed in (`n`): ids are
+numbered anew by the next one. A comparison that fails (server, or a page that loads without `window.md2docCompare`) is said once and waits for 重試; the first time the view closes, later
+what was shown stays. 更新前儲存 (`.ed-update-leave`) lies over the view and has its own keys. Ctrl+P prints the view; the browser's menu prints the document (`@media print`). Under it the page is `inert`; banners stay above and can be pressed. A clean document changed on
 disk reloads the page and the view opens again (`rememberForReload`); with unsaved changes the conflict card shows over it (the poll takes up to about 10 s).
 
 **Everything old is data.** Git's text, the picked file and the JSON go through the renderer like the document: scripts in them get no nonce, and both the
