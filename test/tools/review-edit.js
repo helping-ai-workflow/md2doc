@@ -293,6 +293,37 @@ module.exports = function (check, h) {
     assert.notStrictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), kept);
   }, { md: DOC });
 
+  const repo = path.join(__dirname, '..', '..');
+  for (const [name, text] of [['every kind', DOC], ...['docs/readme/demo.md', 'test/fixtures/roundtrip-lists.md'].map((f) => [f, fs.readFileSync(path.join(repo, f), 'utf8')])]) {
+    check('review: the edit page reads the same text as the source: ' + name, DESKTOP, async (page) => {
+      const want = readDocument(text).text;
+      const shown = () => page.evaluate(() => window.md2docReviewUi.readPage(document.querySelector('.content')).text);
+      assert.strictEqual(await until(shown, (v) => v === want), want);
+    }, { md: text, assets: ASSETS });
+  }
+
+  const TITLED = DOC.replace('version: v1.3', 'title: 傳送器規格\nversion: v1.3');
+  check('review: a comment on 文件資訊 is marked, with a title shown there that the reader page has only once', DESKTOP, async (page) => {
+    await opened(page);
+    await until(() => marked(page), (v) => v[0].length === 1);
+    assert.deepStrictEqual(await marked(page), [['v1.3'], []]);
+  }, { md: TITLED, before: beside(TITLED, [on(TITLED, 'v1.3')]) });
+
+  check('review: what was sent is offered by 比較版本, and the comparison covers the cards', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await exportCopy(page);
+    assert.strictEqual(disk(boot).reviews.length, 1);
+    await menu(page, 'compare');
+    await page.waitForSelector('.ed-compare iframe');
+    const frame = page.frameLocator('.ed-compare iframe');
+    await until(() => frame.locator('body').innerText(), (v) => /v1\.3/.test(v));
+    assert.match(await frame.locator('body').innerText(), /v1\.3/);
+    const top = await page.evaluate(() => { const r = document.querySelector('.rv-panel').getBoundingClientRect(); return !!document.elementFromPoint(r.left + 40, r.top + 60).closest('.ed-compare'); });
+    assert.strictEqual(top, true);
+    await page.screenshot({ path: path.join(path.dirname(boot.mdPath), 'compare.png') });
+    if (process.env.MD2DOC_SHOT) fs.copyFileSync(path.join(path.dirname(boot.mdPath), 'compare.png'), process.env.MD2DOC_SHOT);
+  }, { md: DOC, before: beside(DOC, [on(DOC, '系統時脈')]) });
+
   check('review: the four rows of 版本與審閱, by mouse and by keyboard', DESKTOP, async (page) => {
     await page.locator('[data-ed-tb="review"]').click();
     assert.deepStrictEqual(await page.locator('.ed-toolbar-menu [data-review]').evaluateAll((l) => l.map((b) => [b.innerText.trim(), !!b.querySelector('svg')])),
