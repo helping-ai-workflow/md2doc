@@ -25093,6 +25093,71 @@ check('compare: 正在比較… can be left, by × and by Esc, while the server 
   }
   assert.ok((await page.innerText('main.content')).includes('不變的AB第 2 段。'), 'the caret was kept');
 }, CMP);
+for (const leave of ['Escape', '×']) {
+  const press = (page, v) => (leave === '×' ? v.click('.cmp-close') : page.keyboard.press('Escape'));
+  const gone = async (page) => assert.strictEqual(await until(() => page.locator('.ed-compare').count(), (n) => n === 0), 0, 'closed');
+  check('compare: 還原, Ctrl+Z and ' + leave + ' at once: taken back, and nothing is said to have failed', DESKTOP, async (page, boot) => {
+    await page.route('**/api/render', async (route) => { await wait(400); await route.continue(); });
+    await routeLive(page, 'render late');
+    let v = await openCompare(page);
+    await v.click('.cmp-list button');
+    v = await cmpNext(page, () => v.click('.cmp-pop button'));
+    const sent = page.waitForRequest((r) => r.url().includes('/api/render'));
+    await page.keyboard.press('Control+z'); await sent;
+    await press(page, v); await gone(page);
+    await wait(700); await quiet(page);
+    assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+    await page.click('main.content h1'); await page.keyboard.press('End'); await page.keyboard.type('X');
+    assert.strictEqual(await saveAndRead(page, boot), CMP_NEW.replace('# 規格', '# 規格X'), 'the 還原 was taken back');
+  }, CMP);
+  check('compare: closed by ' + leave + ' while the picked file is sent: nothing is said to have failed', DESKTOP, async (page, boot) => {
+    let asked = 0;
+    await page.route('**/api/compare/file', () => { asked++; }); // never answered
+    await routeLive(page, 'file held');
+    const v = await openCompare(page);
+    fs.writeFileSync(path.join(path.dirname(boot.mdPath), 'b.md'), '# b\n');
+    await v.click('.cmp-old');
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), v.click('.cmp-pick button:last-child')]);
+    await fc.setFiles(path.join(path.dirname(boot.mdPath), 'b.md'));
+    await until(() => asked, (n) => n > 0);
+    await press(page, v); await gone(page); await quiet(page);
+    assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+    await openCompare(page);
+  }, CMP);
+}
+check('compare: a picked file that cannot be sent is said once, and 重試 sends it', DESKTOP, async (page, boot) => {
+  let fail = true;
+  await page.route('**/api/compare/file', (route) => (fail ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no room"}' }) : route.continue()));
+  await routeLive(page, 'file refused');
+  const v = await openCompare(page);
+  fs.writeFileSync(path.join(path.dirname(boot.mdPath), 'b.md'), CMP_NEW);
+  await v.click('.cmp-old');
+  const [fc] = await Promise.all([page.waitForEvent('filechooser'), v.click('.cmp-pick button:last-child')]);
+  await fc.setFiles(path.join(path.dirname(boot.mdPath), 'b.md'));
+  await page.waitForSelector('.ed-conflict');
+  assert.ok((await page.innerText('.ed-conflict')).includes('無法比較：no room'), await page.innerText('.ed-conflict'));
+  assert.strictEqual(await cmpCount(v), '共 8 處', 'what was shown stays');
+  fail = false;
+  const next = await cmpNext(page, () => page.click('.ed-conflict button:has-text("重試")'));
+  assert.strictEqual(await cmpCount(next), '沒有差異');
+  assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+}, CMP);
+for (const leave of ['x', 'esc']) check('compare: left by ' + leave + ' while the open edit is still being written: gone at once, and the page takes the keys', DESKTOP, async (page, boot) => {
+  const r = await holdRenders(page);
+  await focusSurface(page, '不變的第 2 段。', 3);
+  await page.keyboard.type('Q');
+  await page.click('[data-ed-tb="review"]'); await page.click('[data-review="compare"]');
+  await until(() => r.held(), (n) => n > 0);
+  if (leave === 'x') await page.click('.ed-compare-close'); else await page.keyboard.press('Escape');
+  assert.strictEqual(await page.locator('.ed-compare').count(), 0, 'at once');
+  if (leave === 'esc') await page.keyboard.type('W'); // the page's own again, written or not
+  r.release(); await renderIdle(page); await quiet(page);
+  if (leave === 'x') await page.keyboard.type('W');
+  assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+  assert.strictEqual(await saveAndRead(page, boot), CMP_NEW.replace('不變的第 2 段', '不變的QW第 2 段'), 'the caret was kept');
+  const v = await openCompare(page);
+  assert.strictEqual(await cmpCount(v), '共 9 處', 'and it opens again');
+}, CMP);
 check('compare: printing prints the comparison by Ctrl+P, the document by the browser\'s menu', DESKTOP, async (page) => {
   const pages = async () => (await page.pdf()).toString('latin1').split(/\/Type\s*\/Page\b/).length - 1;
   const alone = await pages();
