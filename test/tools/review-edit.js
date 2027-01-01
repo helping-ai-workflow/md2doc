@@ -476,6 +476,159 @@ module.exports = function (check, h) {
     }, { md: DOC });
   }
 
+  const undo = async (page, to) => { await page.keyboard.press('Control+z'); assert.strictEqual(await until(() => head(page), (v) => v === to), to); await quiet(page); await wait(400); };
+  const states = (boot) => disk(boot).comments.map((c) => c.status);
+  const buttons = (page, quote) => page.locator('.rv-panel .rv-card', { hasText: quote }).locator('button').allInnerTexts();
+
+  check('review again: applied, taken back, then 標示完成: done, and it stays so in the file', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await press(page, '第二段文字', 'apply');
+    await undo(page, '待處理 3 則');
+    await press(page, '第二段文字', 'done');
+    assert.strictEqual(await head(page), '待處理 2 則');
+    await save(page);
+    await press(page, '系統時脈', 'apply');
+    await save(page);
+    assert.deepStrictEqual(states(boot), ['done', 'done', 'open']);
+    await press(page, '第二段文字', 'open');
+    assert.deepStrictEqual([states(boot)[0], await head(page)], ['open', '待處理 2 則']);
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  check('review again: a colleague changes an applied comment: it is open again, and no save closes it', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await press(page, '第二段文字', 'apply');
+    await save(page);
+    assert.deepStrictEqual(states(boot), ['done', 'open', 'open']);
+    // the page's own undo and redo go on working after a save
+    await undo(page, '待處理 3 則');
+    await page.keyboard.press('Control+y');
+    await until(() => head(page), (v) => v === '待處理 2 則');
+    await save(page);
+    assert.deepStrictEqual(states(boot), ['done', 'open', 'open']);
+    await take(page, ['a.html', copyOf([on(DOC, '第二段文字', { c: { suggest: '第二段說明', text: '還是不夠清楚', edited: '2027-01-05T00:00:00.000Z' } })])]);
+    assert.deepStrictEqual(await said(page), ['notice', '已匯入 0 則意見，更新 1 則。']);
+    assert.strictEqual(await head(page), '待處理 3 則');
+    await page.locator('.content p', { hasText: '最後一段' }).click();
+    await page.keyboard.type('x');
+    await save(page);
+    await wait(300);
+    assert.deepStrictEqual(states(boot), ['open', 'open', 'open']);
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  check('review again: back from another window, the first press on a button counts', DESKTOP, async (page, boot) => {
+    await opened(page);
+    const at = async (act) => { const r = await page.locator('.rv-card', { hasText: '系統時脈' }).locator('[data-act=' + act + ']').boundingBox(); await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); };
+    // the same answer draws nothing anew
+    await page.evaluate(() => { window.was = document.querySelector('.rv-card'); window.dispatchEvent(new Event('focus')); });
+    await wait(400);
+    assert.strictEqual(await page.evaluate(() => window.was.isConnected), true);
+    // another one waits for the press that is under way
+    await at('done');
+    const store = disk(boot);
+    store.comments[0].text = '別的視窗改了';
+    fs.writeFileSync(jsonOf(boot), review.stringify(store));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.mouse.down();
+    await wait(500);
+    await page.mouse.up();
+    await until(() => head(page), (v) => v === '待處理 2 則');
+    assert.deepStrictEqual([await head(page), states(boot)[1]], ['待處理 2 則', 'done']);
+    assert.ok((await cards(page))[0].includes('別的視窗改了'));
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  check('review again: a reply half written outlives the page loading itself anew, and leaving warns', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await page.locator('.rv-card', { hasText: '系統時脈' }).locator('[data-act=reply]').click();
+    await page.keyboard.type('寫到一半');
+    const asks = [];
+    page.on('dialog', (d) => { asks.push(d.type()); d.dismiss().catch(() => {}); });
+    await page.evaluate(() => { window.first = true; setTimeout(() => location.reload(), 0); });
+    await until(() => asks, (v) => v.length > 0);
+    assert.deepStrictEqual([asks, await page.evaluate(() => window.first)], [['beforeunload'], true]);
+    fs.writeFileSync(boot.mdPath, DOC + '\n別處加的一段。\n');
+    const box = page.locator('.rv-card textarea');
+    await until(() => page.evaluate(() => !window.first && !!document.querySelector('.rv-card textarea')).catch(() => false), (v) => v, 15000);
+    assert.strictEqual(await box.inputValue(), '寫到一半');
+    assert.ok((await page.locator('.content').innerText()).includes('別處加的一段'));
+    assert.strictEqual(asks.length, 1, 'the page asks nobody when it does it itself');
+    await page.locator('.rv-card [data-act=send]').click();
+    await until(() => disk(boot).comments[1].replies, (v) => !!v);
+    assert.strictEqual(disk(boot).comments[1].replies[0].text, '寫到一半');
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  check('review again: a review copy made before the save says what is applied in it; the file waits', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await press(page, '第二段文字', 'apply');
+    await exportCopy(page);
+    const sent = review.readCopy(fs.readFileSync(path.join(path.dirname(boot.mdPath), 'doc（審閱版）.html'), 'utf8')).data.comments;
+    assert.deepStrictEqual(sent.map((c) => c.status), ['done', 'open', 'open']);
+    assert.deepStrictEqual(states(boot), ['open', 'open', 'open']);
+    await save(page);
+    assert.deepStrictEqual(states(boot), ['done', 'open', 'open']);
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  check('review again: applied, saved and taken back, it can be applied once more', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await press(page, '第二段文字', 'apply');
+    await save(page);
+    await undo(page, '待處理 3 則');
+    assert.deepStrictEqual(await until(() => buttons(page, '第二段文字'), (v) => v[0] === '套用'), ['套用', '標示完成', '回覆']);
+    await press(page, '第二段文字', 'apply');
+    await save(page);
+    assert.deepStrictEqual([states(boot)[0], md(boot)], ['done', DOC.replace('第二段文字', '第二段說明')]);
+  }, { md: DOC, before: beside(DOC, THREE) });
+
+  const WIDE = '前言\n\n| 欄 | ' + 'abcdefghijklmnopq'.split('').map((c) => c.repeat(18)).join(' | ') + ' |\n|' + '---|'.repeat(18) + '\n| 列 | ' + 'abcdefghijklmnopq'.split('').map((c) => c + '_' + 'v'.repeat(18)).join(' | ') + ' |\n';
+  check('review again: a press on a card brings a cell far to the right into sight', DESKTOP, async (page) => {
+    await opened(page);
+    const seen = () => page.evaluate(() => {
+      const r = [...(CSS.highlights.get('rv-on') || [])][0];
+      if (!r) return null;
+      const b = r.getBoundingClientRect();
+      const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      return !!e && r.startContainer.parentElement.contains(e);
+    });
+    for (const q of ['q_vvvvvvvvvvvvvvvvvv', 'a_vvvvvvvvvvvvvvvvvv']) {
+      await page.locator('.rv-card', { hasText: q }).click({ position: { x: 20, y: 12 } });
+      assert.strictEqual(await until(seen, (v) => v === true), true, q);
+    }
+  }, { md: WIDE, before: beside(WIDE, [on(WIDE, 'a_vvvvvvvvvvvvvvvvvv'), on(WIDE, 'q_vvvvvvvvvvvvvvvvvv')]) });
+
+  for (const [what, text, n] of [['a paragraph', '第二段文字', 3], ['a cell', '同步重置', 2], ['an item', '裡面一項', 2], ['a list in a quote', '引言裡的項目', 3], ['a bold word', '平行資料', 2]]) {
+    check('review again: ✕ puts the caret back where it was in ' + what, DESKTOP, async (page, boot) => {
+      await opened(page);
+      const line = page.locator('.content').getByText(text).last();
+      await line.click();
+      await page.keyboard.press('Home');
+      const at = () => page.evaluate((t) => { const s = getSelection(); return s.focusNode.nodeType === 3 && s.focusNode.data.slice(0, s.focusOffset).endsWith(t); }, text.slice(0, n));
+      for (let i = 0; i < 12 && !(await at()); i++) await page.keyboard.press('ArrowRight');
+      await page.keyboard.type('改');
+      await page.locator('.rv-card', { hasText: '系統時脈' }).click({ position: { x: 20, y: 12 } });
+      await wait(300);
+      await page.locator('.rv-head [data-act=close]').click();
+      await page.keyboard.type('字');
+      await menu(page, 'open');
+      await until(() => page.locator('.rv-panel').isVisible(), (v) => v);
+      await wait(200);
+      await page.locator('.rv-head [data-act=close]').focus();
+      await page.keyboard.press('Enter');
+      await until(() => page.evaluate(() => document.activeElement.isContentEditable), (v) => v, 2000);
+      await page.keyboard.type('好');
+      await save(page);
+      assert.strictEqual(md(boot), DOC.replace(text, text.slice(0, n) + '改字好' + text.slice(n)));
+    }, { md: DOC, before: beside(DOC, [on(DOC, '系統時脈')]) });
+  }
+
+  check('review again: 套用 pressed on one comment after another: each is put in, in turn', DESKTOP, async (page, boot) => {
+    await opened(page);
+    await page.evaluate(() => { for (const b of [...document.querySelectorAll('.rv-card [data-act=apply]')]) { b.click(); b.click(); } });
+    assert.strictEqual(await until(() => head(page), (v) => v === '待處理 0 則', 10000), '待處理 0 則');
+    await save(page);
+    assert.strictEqual(md(boot), DOC.replace('第二段文字', '第二段說明').replace('系統時脈', '主時脈').replace('最後一段', '末段'));
+    await page.keyboard.press('Control+z');
+    assert.strictEqual(await until(() => head(page), (v) => v === '待處理 1 則'), '待處理 1 則', 'one step each');
+  }, { md: DOC, before: beside(DOC, THREE) });
+
   check('review: the four rows of 版本與審閱, by mouse and by keyboard', DESKTOP, async (page) => {
     let asked = null; // listened for from the start: the browser is told to hand it over a moment later
     page.on('filechooser', (c) => { asked = c; });

@@ -97,6 +97,17 @@ test('carry: a moved paragraph is followed, a short word that turns up elsewhere
   assert.strictEqual(carried(long + '\n\n甲段\n\n乙段\n', '甲段\n\n乙段\n\n' + long + '\n', '足夠的長度可以確定'), 5);
   assert.strictEqual(carried('時脈\n\n甲段落\n\n乙段落\n', '甲段落\n\n乙段落\n\n丙的時脈\n', '時脈'), null);
 });
+test('carry: a short line moved as it was is followed, when there is only one of it', () => {
+  const list = '- 項目一\n- 項目二\n- 項目三\n\n後面\n';
+  assert.strictEqual(carried(list, '- 項目二\n- 項目一\n- 項目三\n\n後面\n', '項目二'), 1);
+  assert.strictEqual(carried(list, '- 項目一\n- 項目三\n- 項目二\n\n後面\n', '項目'.concat('二')), 3);
+  assert.strictEqual(carried(list, '- 項目一\n- 項目三\n\n後面\n\n> - 項目二\n', '項目二'), null); // not the same kind of block
+  assert.strictEqual(carried(list, '- 項目一\n- 項目三\n\n項目二\n\n後面\n', '項目二'), null);
+  assert.strictEqual(carried(list, '- 項目一\n- 項目三\n- 項目二\n- 項目二\n\n後面\n', '項目二'), null); // which of them?
+  assert.strictEqual(carried('甲\n\n乙\n\n丙\n', '乙\n\n丙\n\n甲\n', '甲'), 5);
+  assert.strictEqual(carried('時脈\n\n甲段落\n\n乙段落\n', '甲段落\n\n乙段落\n時脈\n', '時脈'), null); // a line of a paragraph
+  assert.strictEqual(carried('| a | b |\n|---|---|\n| 1 | 一 |\n| 2 | 二 |\n', '| a | b |\n|---|---|\n| 2 | 二 |\n| 1 | 一 |\n', '一'), 4);
+});
 test('carry: a diagram is its source: changed is changed, moved is followed', () => {
   const wave = '```wavedrom\n{ signal: [{ name: "clk", wave: "p..." }] }\n```\n';
   const was = '甲\n\n' + wave + '\n乙\n\n' + wave.replace('clk', 'rst') + '\n丙\n';
