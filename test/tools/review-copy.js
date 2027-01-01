@@ -355,13 +355,15 @@ module.exports = function (check, h) {
     assert.deepStrictEqual(r.data.comments.map((x) => x.text), ['一', '圖', '二']);
   });
 
+  // Without the footnote: its link, coming after, would close an open <a>.
+  const LAST = DOC.replace('[^1]。', '。').replace('\n[^1]: 註腳內容\n', '');
   // What the document leaves open would go on over the tools behind it.
   const OPEN = { 'a name': '<a name="top">', 'a id in a line': '文字 <a id="x">錨點', b: '<b>粗', font: '<font color="red">紅', table: '<table><tr><td>格', select: '<select><option>選',
     comment: '<!-- 沒關', textarea: '<textarea>框', 'open quote': '<div title="沒關>字', svg: '<svg width="9" height="9"><g>', script: '<script>window.hurt = 1', template: '<template><p>樣板',
     plaintext: '<plaintext>純文字', noscript: '<noscript><p>請開啟 &amp; <b>腳本</b></p></noscript>', 'noscript open': '<noscript><p>請開啟 <!-- x', several: '<i><table><tr><td><b><a href="#x">' };
   for (const [what, tag] of Object.entries(OPEN)) {
     check('review copy: a document with an end tag missing is commented on and saved: ' + what, DESKTOP, async (page) => {
-      const c = copyOf('open-' + what.replace(/ /g, '-'), DOC + '\n' + tag + '\n');
+      const c = copyOf('open-' + what.replace(/ /g, '-'), LAST + '\n' + tag + '\n');
       await open(page, c.url);
       assert.strictEqual(await page.locator('.rv-bar').isVisible(), true);
       assert.strictEqual(await page.locator('.rv-failed').count(), 0);
