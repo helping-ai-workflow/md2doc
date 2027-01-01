@@ -37,7 +37,8 @@ save is told what is applied (`untold()`); only that copy, not the file.
 Known limit: one applied, not saved, and brought back from a crash draft reads 「原文已修改」.
 
 **The file.** `{ version, reviews: [{ id, label, date, source }], comments, removed }`. `removed` is
-optional: `[{ id, by, date }]`, the comments their own writers took back (below). `source` is the whole Markdown that was sent
+optional: `[{ id, by, date }]`, the comments their own writers took back (below). An entry is kept
+also when its comment never came in: a later file may still hold it, and the order of import changes nothing. `source` is the whole Markdown that was sent
 (the last 10 kept); 比較版本 reads it. Made by the first export or import, never by opening. Written whole through
 `writeDocument()`, keys in a fixed order, unknown keys kept. One that cannot be read is told of and never written over. The
 same text exported again uses the last entry.

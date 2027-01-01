@@ -38,6 +38,9 @@ async function sizes() {
   const was = fs.readFileSync(file, 'utf8');
   assert.strictEqual(await code(ask({ do: 'export', text: '長'.repeat(20000) }, 20000)), 'full');
   assert.strictEqual(fs.readFileSync(file, 'utf8'), was);
+  const gone = [{ id: 'c-9', by: 'p-1', date: '2027-01-05T00:00:00.000Z' }];
+  const back = await ask({ do: 'import', text: '', copy: block({ version: 1, name: 'big', review: { id: 'r-z' }, comments: [], removed: gone }) }, 20000);
+  assert.deepStrictEqual([back.noted, JSON.parse(fs.readFileSync(file, 'utf8')).removed], [1, gone], 'a deletion is kept though the comment never came');
   assert.strictEqual(await code(ask({ do: 'view', text: '' }, 5000)), 'too large', 'not damaged');
   assert.strictEqual(await code(ask({ do: 'act', text: '', acts: [] }, 5000)), 'too large');
   fs.unlinkSync(file);

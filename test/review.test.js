@@ -399,4 +399,42 @@ test('closersFor: what a document leaves open, and nothing for what it closes', 
     ['<div title="x>y', '">'], ['<select', '></select>'], ['<?php', '>'], ['</b><b>', '</b>']]) assert.strictEqual(closersFor(html), want, html);
 });
 
+test('a very long source, 2000 paragraphs beside a picture of 4 MB: one comment is placed in a moment', () => {
+  const text = Array.from({ length: 2000 }, (_, i) => '第' + i + '段說明文字。').join('\n\n') + '\n\n![圖](data:image/png;base64,' + 'A'.repeat(4e6) + ')\n';
+  const a = readDocument(text);
+  const b = readDocument('前言\n\n' + text);
+  const t0 = process.hrtime.bigint();
+  const at = carrier(a, b)(a.text.indexOf('第999段'), 5);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.strictEqual(b.text.substr(at, 5), '第999段');
+  console.log('  4 MB, 2000 paragraphs: ' + Math.round(ms) + ' ms');
+  assert(ms < 1000, ms + ' ms');
+});
+test('closersFor, nonceScriptTags: a letter that grows when it is made small moves nothing', () => {
+  const { closersFor } = require('../lib/review-balance.js');
+  const { nonceScriptTags } = require('../lib/page-nonce.js');
+  const far = 'İ'.repeat(40);
+  assert.strictEqual(closersFor('<p>' + far + '</p>\n<p class="x">b</p>'), '');
+  assert.strictEqual(closersFor('<p>' + far + '</p><B>x'), '</b>');
+  assert.strictEqual(nonceScriptTags('<p>' + far + '</p><script>a<b</script><p>c</p>', 'N'), '<p>' + far + '</p><script nonce="N">a<b</script><p>c</p>');
+});
+test('import: taken back first, the comment itself later: the same in either order', () => {
+  const at = '2027-01-05T00:00:00.000Z';
+  const fromA = dataWith([comment('c3')], { removed: [{ id: 'c1', by: 'w1', date: at }] });
+  const fromB = dataWith([comment('c1'), comment('c2', { by: 'w2' })]);
+  const run = (...list) => list.reduce((s, d) => review.importData(s, d, 'spec').store, storeWith(P, []));
+  const seen = (s) => [s.comments.map((c) => c.id).sort(), s.removed];
+  assert.deepStrictEqual(seen(run(fromA, fromB)), [['c2', 'c3'], [{ id: 'c1', by: 'w1', date: at }]]);
+  assert.deepStrictEqual(seen(run(fromB, fromA)), seen(run(fromA, fromB)));
+  const only = dataWith([], { removed: [{ id: 'c1', by: 'w1', date: at }] });
+  assert.deepStrictEqual([review.importData(storeWith(P, []), only, 'spec').noted, review.importData(run(only), only, 'spec').noted], [1, 0]);
+  // somebody else's word for it is none, and does not stand in the way of the writer's
+  const other = dataWith([], { removed: [{ id: 'c1', by: 'w9', date: at }] });
+  assert.deepStrictEqual(seen(run(other, fromB))[0], ['c1', 'c2']);
+  assert.deepStrictEqual(seen(run(fromA, other, fromB))[0], ['c2', 'c3']);
+  // written anew after that
+  const anew = dataWith([comment('c1', { edited: '2027-01-07T00:00:00.000Z' })]);
+  assert.deepStrictEqual([seen(run(only, anew)), seen(run(anew, only))], [[['c1'], undefined], [['c1'], undefined]]);
+});
+
 console.log('review: ' + n + ' tests passed');
