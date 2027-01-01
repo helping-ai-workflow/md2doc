@@ -7,15 +7,16 @@
   body[data-cmp] .page-layout { padding-top: 16px; }
   html:has(> body[data-cmp-live]) { overscroll-behavior: contain; }
 
-  .cmp-bar { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 50px; padding: 3px 14px; box-sizing: border-box; background: var(--md-bg); border-bottom: 1px solid var(--md-border); font-size: 14px; }
-  .cmp-bar .cmp-sp { flex: 1; }
+  .cmp-bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 3px 14px; box-sizing: border-box; background: var(--md-bg); border-bottom: 1px solid var(--md-border); font-size: 14px; }
+  .cmp-bar > * { flex: none; }
+  .cmp-bar .cmp-sp { flex: 1 1 0; }
   .cmp-mut { color: var(--md-muted); }
   .cmp-bar button, .cmp-pick button, .cmp-pop button, .cmp-list button, .cmp-sw button { font: inherit; color: inherit; cursor: pointer; }
   .cmp-bar button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 40px; padding: 0 10px; border: 0; border-radius: 6px; background: none; }
   .cmp-bar button:hover:not(:disabled), .cmp-pick button:hover, .cmp-list button:hover { background: var(--cmp-hover); }
   .cmp-bar button:disabled { opacity: .4; cursor: default; }
   .cmp-bar [hidden], .cmp-pick[hidden], .cmp-pop[hidden], .cmp-note[hidden] { display: none; }
-  .cmp-bar .cmp-old { max-width: min(420px, 60vw); font-weight: 400; }
+  .cmp-bar .cmp-old { flex: 0 1 auto; min-width: 0; max-width: 420px; font-weight: 400; }
   .cmp-bar .cmp-old span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cmp-bar button.cmp-old { min-height: 36px; border: 1px solid var(--md-border); white-space: nowrap; gap: 4px; }
   .cmp-bar b.cmp-old { display: inline-flex; font-weight: 600; }
@@ -32,7 +33,7 @@
   .cmp-list .del i::before { background: var(--cmp-del-line); }
   body[data-cmp-same] .cmp-list { display: none; }
   @media (max-width: 820px) { .cmp-list { display: none; } }
-  @media (max-width: 600px) { .cmp-bar { padding: 3px 8px; } .cmp-bar > .cmp-mut { display: none; } .cmp-bar .cmp-old { max-width: calc(100vw - 190px); } .cmp-steps { order: 1; flex: 0 0 100%; justify-content: center; } }
+  @media (max-width: 600px) { .cmp-bar { gap: 0; padding: 3px 8px; } .cmp-bar > .cmp-mut, .cmp-bar .cmp-w { display: none; } .cmp-bar button { min-width: 36px; padding: 0 8px; } }
 
   .cmp-pick, .cmp-pop, .cmp-note { background: var(--cmp-surface); box-shadow: 0 0 0 1px var(--md-border), 0 8px 24px var(--cmp-shadow); border-radius: 8px; font-size: 14px; color: var(--md-fg); box-sizing: border-box; }
   .cmp-pick { position: fixed; z-index: 60; top: 50px; left: 10px; width: min(370px, calc(100vw - 20px)); max-height: min(560px, calc(100vh - 66px)); overflow: auto; padding: 6px; }
@@ -59,7 +60,13 @@
   body[data-cmp] .content [data-c] { cursor: pointer; }
   .content [data-c].cmp-on { outline: 2px solid var(--md-accent); outline-offset: 1px; }
   .cmp-num { text-decoration: underline dotted var(--md-muted); text-underline-offset: 3px; cursor: pointer; }
-  .cmp-num.cmp-on { outline: 2px solid var(--md-accent); outline-offset: 1px; border-radius: 2px; }
+  .cmp-num.cmp-on { border-radius: 2px; }
+  /* Words in a line: a frame outside the letters, open where the next word of the same change begins. */
+  .content .cmp-on.cmp-on-word { --l: 0 0; --r: 0 0; outline: 0; box-shadow: 0 -2px var(--md-accent), 0 2px var(--md-accent), var(--l) var(--md-accent), var(--r) var(--md-accent); }
+  .content .cmp-on.cmp-on-word.cmp-on-first { --l: -2px 0; }
+  .content .cmp-on.cmp-on-word.cmp-on-last { --r: 2px 0; }
+  .content .cmp-on-word:not(.cmp-on-first) { border-start-start-radius: 0; border-end-start-radius: 0; }
+  .content .cmp-on-word:not(.cmp-on-last) { border-start-end-radius: 0; border-end-end-radius: 0; }
   .cmp-gone { display: inline-block; padding: 10px 16px; border: 1px dashed var(--md-border); border-radius: 6px; color: var(--md-muted); font-size: 13px; }
 
   /* The bar in the margin. */
@@ -109,6 +116,7 @@
     .cmp-bar, .cmp-list, .cmp-pick, .cmp-pop, .cmp-note, .cmp-sw { display: none !important; }
     .cmp-print { display: block; margin: 0 0 12px; font-size: 13px; color: var(--md-muted); }
     .content .cmp-on { outline: 0 !important; }
+    .content .cmp-on.cmp-on-word { box-shadow: none; }
     .cmp-side::before { content: attr(data-name); display: block; margin: 4px 0; font-size: 13px; font-weight: 600; color: var(--md-muted); }
     .content .cmp-fig { padding: 0; box-shadow: none; }
     .cmp-side { break-inside: avoid; padding: 6px; border-radius: 4px; box-shadow: inset 0 0 0 2px var(--md-accent); }

@@ -21,7 +21,7 @@ of characters; blocks with too little in common show as deleted plus inserted, a
 
 **Taking changes back.** `edit` is `{ start, end, lines }` on the new text. Rule, held by random edits over the repo's documents
 (`MD2DOC_COMPARE_SEED`, `MD2DOC_COMPARE_RUNS`): taking every change back, in any order, always ends, at the old text apart from what does not
-count. A change whose text is the same (an image file with new bytes) has `edit: null` and no button. 還原 is one `docState.commit`. Words and numbers are written `asIs`
+count. Taking one back takes exactly that line off the list; what can only go back together (`edit.wide`) is one line naming all of it (`absorb()`, `alias`: the ids of the marks that lead to it). A change whose text is the same (an image file with new bytes) has `edit: null` and no button. 還原 is one `docState.commit`. Words and numbers are written `asIs`
 (the old version's numbers stand); a block or section that comes or goes lets the numbers after it follow, as in any edit. With numbers following everywhere, an
 old text whose own numbers were inconsistent flipped for ever (15 of 900 random runs).
 

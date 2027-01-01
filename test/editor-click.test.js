@@ -24787,7 +24787,7 @@ check('compare: the menu opens it, every change is marked and listed, and nothin
   const v = await cmpView(page);
   assert.ok((await v.textContent('.cmp-old')).includes('第一次送審'));
   const rows = await cmpList(v);
-  assert.deepStrictEqual(rows.map((r) => r.split('｜').pop()), ['50 → 100', '刪除一段', '8 → 16', '刪除一列 old', '新增 2 列：new、irq', '圖有修改', '新增一項「丙」', '舊 → 新']);
+  assert.deepStrictEqual(rows.map((r) => r.split('｜').pop()), ['50 → 100', '刪除一段「刪掉的一段。」', '8 → 16', '刪除一列 old', '新增 2 列：new、irq', '圖有修改', '新增一項「丙」', '舊 → 新']);
   assert.strictEqual(await cmpCount(v), '共 8 處');
   const look = await v.evaluate(() => {
     const at = (s) => { const e = [...document.querySelectorAll('.content ' + s)][0]; const c = getComputedStyle(e); return { t: e.textContent, line: c.textDecorationLine, ground: c.backgroundColor }; };
@@ -24905,6 +24905,56 @@ check('compare: the file changed on disk: compared anew when clean, the conflict
   assert.ok(top, 'its buttons can be pressed over the view');
   assert.strictEqual(await cmpCount(v), '共 8 處');
 }, Object.assign({ limit: 90000 }, CMP));
+// The frames of the change picked, as painted: each mark's box with what its shadow adds on each side.
+const cmpFrames = (v) => v.evaluate(() => [...document.querySelectorAll('.content .cmp-on')].map((el) => {
+  const c = getComputedStyle(el);
+  const r = el.getBoundingClientRect();
+  const o = c.outlineStyle === 'none' ? 0 : parseFloat(c.outlineWidth) + parseFloat(c.outlineOffset);
+  const x = c.boxShadow === 'none' ? [0] : [...c.boxShadow.matchAll(/(-?[\d.]+)px (-?[\d.]+)px/g)].map((m) => Number(m[1]));
+  return { t: el.textContent, left: r.left, right: r.right, outL: Math.max(o, -Math.min(...x)), outR: Math.max(o, ...x) };
+}));
+check('compare: the words gone and come side by side have one frame, with no line over the letters', DESKTOP, async (page) => {
+  const v = await openCompare(page);
+  for (const [n, del, ins] of [[3, '8', '16'], [1, '50', '100']]) {
+    await v.click('.cmp-list button:nth-of-type(' + n + ')');
+    const f = await cmpFrames(v);
+    assert.deepStrictEqual(f.map((x) => x.t), [del, ins]);
+    assert.ok(f[0].right + f[0].outR <= f[1].left + 0.5 && f[1].left - f[1].outL >= f[0].right - 0.5, 'no frame over the other word: ' + JSON.stringify(f));
+    assert.ok(f[0].outL >= 2 && f[1].outR >= 2, 'closed at both ends: ' + JSON.stringify(f));
+  }
+}, CMP);
+check('compare: every number the list counts is marked where it stands, the caption\'s too', DESKTOP, async (page) => {
+  const v = await openCompare(page);
+  assert.deepStrictEqual((await cmpList(v)).pop(), '編號｜編號跟著調整 2 處');
+  const at = await v.evaluate(() => [...document.querySelectorAll('.content .cmp-num')].map((e) => { const r = e.getBoundingClientRect(); return [e.closest('p').textContent, e.textContent, r.width > 3 && r.height > 8, getComputedStyle(e).textDecorationLine]; }));
+  assert.deepStrictEqual(at, [['見圖 2。', '2', true, 'underline'], ['圖 2：交握時序', '2', true, 'underline']]);
+}, { md: '# T\n\n見圖 2。\n\n```dot\ndigraph { x }\n```\n\n圖 1：新\n\n```dot\ndigraph { a -> b }\n```\n\n圖 2：交握時序\n', assets: cmpSent('# T\n\n見圖 1。\n\n```dot\ndigraph { a -> b }\n```\n\n圖 1：交握時序\n') });
+// A bar of one line: × at the right end, whatever the version is called and however many changes there are.
+check('compare: the bar of a phone is one line with × at its end', PHONE, async (page) => {
+  let v = await openCompare(page);
+  const bar = () => v.evaluate(() => {
+    const b = document.querySelector('.cmp-bar');
+    const parts = [...b.querySelectorAll('button, .cmp-count')].filter((e) => e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return { c: e.className, l: r.left, r: r.right, m: (r.top + r.bottom) / 2, w: e.scrollWidth - e.clientWidth }; });
+    return { h: b.offsetHeight, parts, wide: document.documentElement.scrollWidth - innerWidth, old: document.querySelector('.cmp-old > span').getBoundingClientRect().width };
+  });
+  const good = async (why) => {
+    const m = await bar();
+    assert.ok(m.h <= 52, why + ': one line, ' + m.h);
+    assert.ok(m.parts.every((p) => Math.abs(p.m - m.parts[0].m) < 2), why + ': on one line ' + JSON.stringify(m.parts));
+    m.parts.slice(1).forEach((p, i) => assert.ok(p.l >= m.parts[i].r - 0.5, why + ': ' + p.c + ' beside ' + m.parts[i].c));
+    const last = m.parts[m.parts.length - 1];
+    assert.ok(last.c === 'cmp-close' && last.r <= 390 && last.r >= 376, why + ': × at the right end ' + JSON.stringify(last));
+    assert.ok(m.wide === 0 && m.old > 40, why + ': ' + JSON.stringify(m));
+  };
+  await good('opened');
+  await v.click('.cmp-prev');
+  assert.strictEqual(await v.evaluate(() => document.querySelector('.cmp-count').innerText.trim()), '120 / 120');
+  await good('at the last of 120');
+  v = await cmpNext(page, () => v.click('.cmp-pop button'));
+  await v.click('.cmp-prev');
+  await good('with 復原');
+}, { md: Array.from({ length: 120 }, (_, i) => '第 ' + (i + 1) + ' 個段落現在是新的寫法。\n').join('\n'),
+  assets: cmpSent(Array.from({ length: 120 }, (_, i) => '第 ' + (i + 1) + ' 個段落現在是舊的寫法。\n').join('\n'), '第三次送審（給設計組與驗證組的完整版本，含時序與狀態機）') });
 check('compare: on a phone the list makes way and nothing is wider than the screen', PHONE, async (page) => {
   const v = await openCompare(page);
   assert.strictEqual(await v.isVisible('.cmp-list'), false);
