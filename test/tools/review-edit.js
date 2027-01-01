@@ -51,12 +51,14 @@ module.exports = function (check, h) {
   const marked = (page) => page.evaluate(() => ['rv-mark', 'rv-on'].map((n) => [...(CSS.highlights.get(n) || [])].map((r) => r.toString().replace(/\s+/g, ' ')).sort()));
   const press = async (page, quote, act) => { await page.locator('.rv-panel .rv-card', { hasText: quote }).locator('[data-act=' + act + ']').click(); await quiet(page); await wait(400); };
   const save = async (page) => { await page.keyboard.press('Control+s'); await quiet(page); await wait(100); await quiet(page); };
+  const menu = async (page, row) => { await page.locator('[data-ed-tb="review"]').click(); await page.locator('.ed-toolbar-menu [data-review="' + row + '"]').click(); };
+  const exportCopy = async (page) => { await menu(page, 'export'); await until(() => said(page), (v) => v && /匯出/.test(v[1]), 30000); };
   const opened = (page) => page.waitForSelector('.rv-panel .rv-card');
 
   check('review: the whole way, two colleagues, one edited document, and a second round', DESKTOP, async (page, boot) => {
     const dir = path.dirname(boot.mdPath);
     const was = md(boot);
-    await page.evaluate(() => window.__md2docReview.send());
+    await exportCopy(page);
     assert.deepStrictEqual(await said(page), ['notice', '已匯出 doc（審閱版）.html']);
     assert.strictEqual(md(boot), was);
     const url = (f) => 'file://' + encodeURI(path.join(dir, f));
@@ -129,7 +131,7 @@ module.exports = function (check, h) {
     await page.reload();
     await opened(page);
     assert.strictEqual(await head(page), '待處理 2 則');
-    await page.evaluate(() => window.__md2docReview.send());
+    await exportCopy(page);
     const p = await page.context().newPage();
     await p.goto(url('doc（審閱版）.html'));
     await p.waitForSelector('.rv-card');
@@ -291,12 +293,25 @@ module.exports = function (check, h) {
     assert.notStrictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), kept);
   }, { md: DOC });
 
+  check('review: the four rows of 版本與審閱, by mouse and by keyboard', DESKTOP, async (page) => {
+    await page.locator('[data-ed-tb="review"]').click();
+    assert.deepStrictEqual(await page.locator('.ed-toolbar-menu [data-review]').evaluateAll((l) => l.map((b) => [b.innerText.trim(), !!b.querySelector('svg')])),
+      [['比較版本', true], ['匯出審閱版', true], ['匯入意見', true], ['處理意見', true]]);
+    await page.keyboard.press('Escape');
+    for (const key of ['Alt+F10', 'ArrowRight', 'Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown']) { await page.keyboard.press(key); await quiet(page); }
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+    assert.strictEqual(chooser.isMultiple(), true);
+    await chooser.setFiles(files(['a.html', copyOf([on(DOC, '系統時脈')])]));
+    await opened(page);
+    assert.strictEqual(await head(page), '待處理 1 則');
+  }, { md: DOC });
+
   check('review: a damaged file of comments is told of and kept as it is', DESKTOP, async (page, boot) => {
     await until(() => said(page), (v) => v);
     assert.deepStrictEqual(await said(page), ['error', '意見檔「doc.comments.json」的內容損壞，無法讀取。檔案保持原樣，請修復或移走後再試一次。']);
     await take(page, ['a.html', copyOf([on(DOC, '系統時脈')])]);
     assert.strictEqual((await said(page))[0], 'error');
-    await page.evaluate(() => window.__md2docReview.send());
+    await exportCopy(page);
     assert.deepStrictEqual(await said(page), ['error', '意見檔「doc.comments.json」的內容損壞，無法匯出審閱版。檔案保持原樣，請修復或移走後再試一次。']);
     assert.strictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), '{"version":1,');
   }, { md: DOC, before: async (page, boot) => fs.writeFileSync(jsonOf(boot), '{"version":1,') });
@@ -305,7 +320,7 @@ module.exports = function (check, h) {
     assert.strictEqual(await page.locator('.rv-panel').isVisible(), false);
     const left = () => page.evaluate(() => document.querySelector('.content').getBoundingClientRect().width);
     const was = await left();
-    await page.evaluate(() => window.__md2docReview.open());
+    await menu(page, 'open');
     await page.waitForSelector('.rv-panel');
     assert.deepStrictEqual([await head(page), await page.locator('.rv-list').innerText()], ['待處理 0 則', '還沒有意見。']);
     await page.locator('.rv-head [data-act=close]').click();

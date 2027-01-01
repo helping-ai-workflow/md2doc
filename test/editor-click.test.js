@@ -14079,7 +14079,7 @@ check('export: the button sits after save and opens the 264px menu under it', DE
     return { kids: kids.map((k) => k.getAttribute('data-ed-tb') || k.className), title: b.title, aria: b.getAttribute('aria-label'),
       disabled: b.disabled, icon: b.innerHTML.includes('M21 15v4a2 2 0 0 1-2 2H5') };
   });
-  assert.deepStrictEqual(bar, { kids: ['save', 'export', 'ed-toolbar-sep', 'undo'], title: '匯出', aria: '匯出', disabled: false, icon: true },
+  assert.deepStrictEqual(bar, { kids: ['save', 'export', 'review', 'ed-toolbar-sep'], title: '匯出', aria: '匯出', disabled: false, icon: true },
     'save, export, then the first separator');
   await page.locator('[data-ed-tb="export"]').click(); await quiet(page);
   const m = await page.evaluate(() => {
@@ -19675,7 +19675,7 @@ check('mdpane: the toolbar keeps only what works on the source', DESKTOP, async 
   await page.locator('.ed-block', { hasText: '第一段' }).first().click();
   await mdpGo(page, 1);
   assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('.ed-toolbar-btn')].filter((b) => !b.disabled).map((b) => b.getAttribute('data-ed-tb'))),
-    ['export', 'undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts']);
+    ['export', 'review', 'undo', 'redo', 'image', 'find', 'view-mode', 'shortcuts']);
   await page.keyboard.type('x'); await quiet(page);
   assert.strictEqual(await page.evaluate(() => document.querySelector('[data-ed-tb="save"]').disabled), false);
 }, { md: MDP_MD });
