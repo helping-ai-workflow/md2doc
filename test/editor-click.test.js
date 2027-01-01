@@ -24887,6 +24887,32 @@ check('compare: a script in the old version does not run, and its name is text',
   await v.evaluate(() => new Promise((r) => setTimeout(r, 300))); // time itself: an onerror that would have come
   assert.strictEqual(await page.evaluate(() => window.__bad), undefined);
 }, { md: '# T\n\n新。\n', assets: cmpSent('# T\n\n舊。\n\n<script>window.top.__bad = 1</script>\n\n<img src="nope:x" onerror="window.top.__bad = 1">\n', '<img src=x onerror=alert(1)>') });
+check('compare: a version that is not UTF-8 is refused in words, and the one shown stays', DESKTOP, async (page, boot) => {
+  const dir = path.dirname(boot.mdPath);
+  const git = (...a) => require('child_process').execFileSync('git', ['-c', 'user.name=審閱者甲', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, stdio: 'pipe' });
+  const now = fs.readFileSync(boot.mdPath);
+  git('init', '-q');
+  for (const [text, name] of [['# 標題\n\n最早的一段。\n', '最早'], [Buffer.from([0x23, 0x20, 0xa4, 0xa4, 0x0a]), '轉存過'], [now, '現在']]) { fs.writeFileSync(boot.mdPath, text); git('add', 'doc.md'); git('commit', '-q', '-m', name); }
+  const v = await openCompare(page);
+  assert.ok((await v.textContent('.cmp-old')).includes('最早'), 'passed over');
+  await v.click('.cmp-old'); await v.locator('.cmp-pick button', { hasText: '轉存過' }).click();
+  assert.strictEqual(await until(() => v.evaluate(() => (document.querySelector('.cmp-note') || {}).textContent), (x) => !!x), '「轉存過」不是 UTF-8 文字檔，無法比較。');
+  assert.deepStrictEqual(await cmpList(v), ['標題｜最早 → 現在']);
+  assert.strictEqual(await page.locator('.ed-conflict').count(), 0);
+}, { md: '# 標題\n\n現在的一段。\n' });
+check('compare: the first number of a list and the address of a picture are marked and go back', DESKTOP, async (page, boot) => {
+  let v = await openCompare(page);
+  assert.deepStrictEqual(await cmpList(v), ['T｜編號從 1 開始 → 從 5 開始', '圖片 [i]｜a.png → b.png']);
+  await v.click('.cmp-next');
+  assert.strictEqual(await v.evaluate(() => { const e = document.querySelector('.content .cmp-on'); return e && [e.tagName, e.value, getComputedStyle(e, '::before').width].join(' '); }), 'LI 5 3px', 'the item with its bar');
+  await v.click('.cmp-next');
+  assert.ok(await v.evaluate(() => !!document.querySelector('.content .cmp-on')), 'the picture is framed');
+  v = await cmpNext(page, () => v.click('.cmp-pop .cmp-undo, .cmp-pop button'));
+  v = await cmpNext(page, async () => { await v.click('.cmp-list button'); await v.click('.cmp-pop .cmp-undo, .cmp-pop button'); });
+  assert.strictEqual(await cmpCount(v), '沒有差異');
+  await cmpClose(page);
+  assert.strictEqual(await saveAndRead(page, boot), '# T\n\n1. 甲\n6. 乙\n\n![圖][i]\n\n[i]: a.png\n');
+}, { md: '# T\n\n5. 甲\n6. 乙\n\n![圖][i]\n\n[i]: b.png\n', assets: cmpSent('# T\n\n1. 甲\n2. 乙\n\n![圖][i]\n\n[i]: a.png\n') });
 check('compare: the file changed on disk: compared anew when clean, the conflict card on top when not', DESKTOP, async (page, boot) => {
   let v = await openCompare(page);
   await v.click('.cmp-prev');
@@ -25129,6 +25155,24 @@ check('compare: 更新前儲存 over the view has its own keys, and the view sta
   await v3360Post(boot.srv, 'abort', { id: 'r2' });
 }, Object.assign({}, V3360_ASK, { assets: cmpSent(V3330_MD.replace('Alpha.', 'Beta.')) }));
 const CMP_EXPORT_HOOKS = exportHooks();
+// The words one of the two pages opens its column with, written in the document before its own script.
+for (const open of ['<main class="content">', '<main class="content" id="md2doc-content">']) for (const side of ['old', 'new']) {
+  const bad = '# T\n\nhi there <script>window.top.__bad = (window.top.__bad || 0) + 1</script> friend\n\n<div>\n' + open + '\n</main></div>\n\n尾。\n';
+  const plain = '# T\n\n另一段。\n\n尾。\n';
+  check('compare: a script before ' + open + ' in the ' + side + ' version runs on no page', DESKTOP, async (page, boot) => {
+    const quietly = async (f, what) => { await f.evaluate(() => new Promise((r) => setTimeout(r, 300))); assert.strictEqual(await f.evaluate(() => window.top.__bad), undefined, what); };
+    await quietly(page, 'the edit page');
+    const v = await openCompare(page);
+    assert.ok(await v.evaluate(() => [...document.querySelectorAll('.content script')].some((s) => s.textContent.includes('__bad'))), 'it is there');
+    await quietly(v, 'the comparison');
+    await v.click('.cmp-export'); await v.click('.cmp-pick button:last-child'); await exportBanner(page);
+    const p = await page.context().newPage();
+    await p.goto(require('url').pathToFileURL(path.join(path.dirname(boot.mdPath), 'doc（版本比較）.html')).href);
+    assert.ok(/處/.test(await p.textContent('.cmp-count')), 'the page\'s own script ran');
+    await quietly(p, 'the exported file');
+    await p.close();
+  }, { md: side === 'new' ? bad : plain, assets: cmpSent(side === 'new' ? plain : bad), srv: { exportHooks: CMP_EXPORT_HOOKS } });
+}
 check('compare: 匯出 HTML is one file that opens without md2doc, marks, list and stepping in it', DESKTOP, async (page, boot) => {
   const v = await openCompare(page);
   await v.click('.cmp-export');
