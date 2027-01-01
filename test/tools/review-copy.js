@@ -278,12 +278,14 @@ module.exports = function (check, h) {
       return { cards: r('.rv-cards'), save: r('.rv-bar button'), wide: document.documentElement.scrollWidth };
     });
     const s = await shape();
-    assert.deepStrictEqual([s.cards, s.wide], [[0, 594, 390, 844], 390]);
+    assert.deepStrictEqual([s.cards, s.wide], [[0, 726, 390, 844], 390]); // only the words that say how to begin
+    assert.deepStrictEqual(await page.evaluate(() => { const c = document.querySelector('.rv-cards'); return c.scrollHeight <= c.clientHeight; }), true);
     assert.ok(s.save[0] > 52 && s.save[2] <= 334 && s.save[3] <= 44, 'between ☰ and the theme button: ' + s.save);
     await select(page, '系統時脈');
     await page.locator('.rv-float').tap();
     await write(page, { name: '審閱者甲', text: '手機上寫的' });
     assert.ok(/手機上寫的/.test((await cards(page))[0]));
+    assert.deepStrictEqual((await shape()).cards, [0, 594, 390, 844]);
     await page.locator('[id^="WaveDrom_Display_"]').tap();
     assert.strictEqual(await page.locator('.rv-form').count(), 1);
     await page.click('.rv-form [data-act=cancel]');
@@ -293,6 +295,34 @@ module.exports = function (check, h) {
     await settle(page);
     const top = await page.evaluate(() => [...document.querySelectorAll('h2')].find((e) => /其他/.test(e.textContent)).getBoundingClientRect().top);
     assert.ok(top > 44 && top < 560, 'the heading is between the bar and the panel: ' + top);
+  }, { hasTouch: true });
+
+  check('review copy: phone: what is commented on is in sight above the form; 留意見 never stands over the panel', PHONE, async (page) => {
+    await open(page, spec().url);
+    const at = (s) => page.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return [b.top, b.bottom]; }, s);
+    const words = () => page.evaluate(() => { const r = [...CSS.highlights.get('rv-on')][0].getBoundingClientRect(); return [r.top, r.bottom]; });
+    for (const quote of ['系統時脈', '其他']) { // a cell, and a heading at the end of the document
+      await select(page, quote);
+      // where the panel will rise over it
+      await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); scrollBy(0, r.bottom - (document.querySelector('.rv-cards').getBoundingClientRect().top - 20)); });
+      await until(() => page.locator('.rv-float').isVisible(), (v) => v);
+      await page.locator('.rv-float').tap();
+      const form = await until(() => at('.rv-cards'), (v) => v[0] < 500);
+      const w = await until(words, (v) => v[0] >= 44 && v[1] <= form[0]);
+      assert.ok(w[0] >= 44 && w[1] <= form[0], quote + ' is between the bar and the form: ' + w + ' / ' + form);
+      await write(page, { name: '審閱者甲', text: '看得到' });
+    }
+    // selected, then under the panel, then back
+    await select(page, '系統時脈');
+    await until(() => page.locator('.rv-float').isVisible(), (v) => v);
+    const to = (y) => page.evaluate((want) => scrollBy(0, getSelection().getRangeAt(0).getBoundingClientRect().top - want), y);
+    await to(700);
+    await until(() => page.locator('.rv-float').isVisible(), (v) => !v);
+    assert.strictEqual(await page.locator('.rv-float').isVisible(), false);
+    await to(300);
+    await until(() => page.locator('.rv-float').isVisible(), (v) => v);
+    const b = await at('.rv-float');
+    assert.ok(b[0] > 44 && b[1] <= (await at('.rv-cards'))[0], 'it stands above the panel: ' + b);
   }, { hasTouch: true });
 
   check('review copy: dark, paper, screenshot mode, the outline', DESKTOP, async (page) => {

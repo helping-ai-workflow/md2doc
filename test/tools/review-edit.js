@@ -324,13 +324,72 @@ module.exports = function (check, h) {
     if (process.env.MD2DOC_SHOT) fs.copyFileSync(path.join(path.dirname(boot.mdPath), 'compare.png'), process.env.MD2DOC_SHOT);
   }, { md: DOC, before: beside(DOC, [on(DOC, '系統時脈')]) });
 
+  check('review: 匯出審閱版 with unsaved changes sends what is on the screen, and says so', DESKTOP, async (page, boot) => {
+    const dir = path.dirname(boot.mdPath);
+    await page.locator('.content p', { hasText: '最後一段' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('還沒存檔的字'); // still being typed when it is sent
+    await exportCopy(page);
+    assert.deepStrictEqual(await said(page), ['notice', '已匯出 doc（審閱版）.html（含尚未儲存的修改）']);
+    const now = DOC.replace('最後一段。', '最後一段。還沒存檔的字');
+    assert.strictEqual(disk(boot).reviews[0].source, now);
+    assert.strictEqual(md(boot), DOC, 'the .md waits for a save');
+    const p = await page.context().newPage();
+    await p.goto('file://' + encodeURI(path.join(dir, 'doc（審閱版）.html')));
+    await p.waitForSelector('.rv-bar');
+    const body = (t) => t.slice(t.indexOf('把平行')); // the reader page puts 文件資訊 under the title
+    assert.strictEqual(body(await p.evaluate(() => window.md2docReviewUi.readPage(document.getElementById('md2doc-content')).text)), body(readDocument(now).text));
+    await p.close();
+    await save(page);
+    await until(() => md(boot), (v) => v === now);
+    assert.strictEqual(md(boot), disk(boot).reviews[0].source, 'saved, the three are the same');
+  }, { md: DOC });
+
+  check('review: a file of comments changed from elsewhere is added to, never written over', DESKTOP, async (page, boot) => {
+    await opened(page);
+    const put = (f) => { const s = disk(boot); f(s); fs.writeFileSync(jsonOf(boot), JSON.stringify(s)); };
+    const statuses = () => disk(boot).comments.map((c) => c.author + ' ' + c.status + ' ' + (c.replies || []).map((r) => r.text).join());
+    // a colleague's file: one more comment, one more review, a reply
+    put((s) => { s.comments.push(on(DOC, '裡面一項', { c: { id: 'c-pulled', author: '審閱者乙' } })); s.reviews.push({ id: 'r-2', label: 'v1.4', source: 'x' }); s.comments[0].replies = [{ id: 'a-1', from: 'author', text: '別處寫的' }]; });
+    await press(page, '系統時脈', 'done');
+    await until(statuses, (v) => / done /.test(v[0]));
+    assert.deepStrictEqual(statuses(), ['審閱者甲 done 別處寫的', '審閱者甲 open ', '審閱者乙 open ']);
+    assert.strictEqual(disk(boot).reviews.length, 2);
+    assert.ok((await cards(page)).some((c) => /審閱者乙/.test(c)), 'and it is shown');
+    // applied here, and changed elsewhere before the save
+    await press(page, '第二段文字', 'apply');
+    put((s) => { s.comments.push(on(DOC, '引言裡的項目', { c: { id: 'c-pulled-2', author: '審閱者丙' } })); });
+    await save(page);
+    await until(statuses, (v) => / done /.test(v[1]));
+    assert.deepStrictEqual(statuses().map((v) => v.split(' ').slice(0, 2).join(' ')), ['審閱者甲 done', '審閱者甲 done', '審閱者乙 open', '審閱者丙 open']);
+    // one that is no longer there, with a reply half written: told, and the words stay
+    await page.locator('.rv-card', { hasText: '裡面一項' }).locator('[data-act=reply]').click();
+    await page.keyboard.type('寫到一半');
+    put((s) => { s.comments = s.comments.filter((c) => c.id !== 'c-pulled'); });
+    const before = fs.readFileSync(jsonOf(boot), 'utf8');
+    await page.locator('.rv-card [data-act=send]').click();
+    await until(() => said(page), (v) => v && v[0] === 'error');
+    assert.deepStrictEqual(await said(page), ['error', '這則意見已經不在意見檔「doc.comments.json」裡，沒有更新。']);
+    await wait(200);
+    assert.strictEqual(await page.locator('.rv-card textarea').inputValue(), '寫到一半');
+    assert.strictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), before);
+    // and one a merge left broken is not touched
+    fs.writeFileSync(jsonOf(boot), '<<<<<<< HEAD\n' + before);
+    await press(page, '引言裡的項目', 'done');
+    assert.match((await said(page))[1], /內容損壞/);
+    assert.strictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), '<<<<<<< HEAD\n' + before);
+  }, { md: DOC, before: beside(DOC, [on(DOC, '系統時脈'), on(DOC, '第二段文字', { c: { suggest: '第二段的文字' } })]) });
+
   check('review: the four rows of 版本與審閱, by mouse and by keyboard', DESKTOP, async (page) => {
+    let asked = null; // listened for from the start: the browser is told to hand it over a moment later
+    page.on('filechooser', (c) => { asked = c; });
     await page.locator('[data-ed-tb="review"]').click();
     assert.deepStrictEqual(await page.locator('.ed-toolbar-menu [data-review]').evaluateAll((l) => l.map((b) => [b.innerText.trim(), !!b.querySelector('svg')])),
       [['比較版本', true], ['匯出審閱版', true], ['匯入意見', true], ['處理意見', true]]);
     await page.keyboard.press('Escape');
     for (const key of ['Alt+F10', 'ArrowRight', 'Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown']) { await page.keyboard.press(key); await quiet(page); }
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+    await page.keyboard.press('Enter');
+    const chooser = await until(async () => asked, (v) => v);
     assert.strictEqual(chooser.isMultiple(), true);
     await chooser.setFiles(files(['a.html', copyOf([on(DOC, '系統時脈')])]));
     await opened(page);
@@ -347,13 +406,22 @@ module.exports = function (check, h) {
     assert.strictEqual(fs.readFileSync(jsonOf(boot), 'utf8'), '{"version":1,');
   }, { md: DOC, before: async (page, boot) => fs.writeFileSync(jsonOf(boot), '{"version":1,') });
 
-  check('review: a document without comments asks for nothing and looks as before; ✕ closes, 處理意見 opens', DESKTOP, async (page) => {
+  check('review: a document without comments asks for nothing and looks as before; ✕ closes, 處理意見 opens once there is one', DESKTOP, async (page, boot) => {
     assert.strictEqual(await page.locator('.rv-panel').isVisible(), false);
     const left = () => page.evaluate(() => document.querySelector('.content').getBoundingClientRect().width);
     const was = await left();
-    await menu(page, 'open');
-    await page.waitForSelector('.rv-panel');
-    assert.deepStrictEqual([await head(page), await page.locator('.rv-list').innerText()], ['待處理 0 則', '還沒有意見。']);
+    const row = page.locator('.ed-toolbar-menu [data-review="open"]');
+    await page.locator('[data-ed-tb="review"]').click();
+    await wait(300);
+    assert.deepStrictEqual([await row.isDisabled(), fs.existsSync(jsonOf(boot))], [true, false]);
+    await page.keyboard.press('Escape');
+    // a file that came from elsewhere (git pull) while the page was open
+    fs.writeFileSync(jsonOf(boot), storeOf(DOC, [on(DOC, '系統時脈')]));
+    await page.locator('[data-ed-tb="review"]').click();
+    await until(() => row.isEnabled(), (v) => v);
+    await row.click();
+    await opened(page);
+    assert.strictEqual(await head(page), '待處理 1 則');
     await page.locator('.rv-head [data-act=close]').click();
     assert.strictEqual(await page.locator('.rv-panel').isVisible(), false);
     assert.strictEqual(await left(), was);

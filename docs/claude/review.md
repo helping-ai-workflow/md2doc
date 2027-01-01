@@ -41,6 +41,10 @@ inserts the page; `review.js` checks its shape and `LIMITS`; all of it is shown 
 through `scriptJson()`. A copy of another document (a review this file does not know, and
 another name) is refused.
 
+**The file may change under an open page** (a `git pull`, another window). Every request reads it again and changes only the
+comment it names, so nothing is written over; one that is gone is told of. 處理意見 in the menu asks as the menu opens.
+匯出審閱版 sends what is on the screen, saved or not: the HTML and `source` are made from that one text, and the notice says so.
+
 **Marks** are CSS highlights, so nothing is put into the document (on the edit page a node there would be written to the
 `.md`). Pictures get a box laid over them. Nothing of it is printed, or in a screenshot, in either page.
 
