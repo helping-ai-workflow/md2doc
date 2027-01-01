@@ -24351,7 +24351,7 @@ const pickFigure = async (page, k) => { // a diagram with its caption
 for (const [what, act, seen, notice, flash, dead] of [
   ['a figure deleted', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Delete'); },
     '1 圖 1 如圖 1 所示 表 1 第 2 節 2 ▣ 圖 1 表 1 3 圖 1 圖 1', '已更新 3 處編號，有 2 處引用找不到目標', '1 1 1', '圖 1 圖 1'],
-  ['a figure moved by keys', async (page) => { await pickFigure(page, 1); for (let i = 0; i < 4; i++) { await page.keyboard.press('Control+Shift+ArrowUp'); await renderIdle(page); await quiet(page); } },
+  ['a figure moved by keys', async (page) => { await pickFigure(page, 1); for (let i = 0; i < 3; i++) { await page.keyboard.press('Control+Shift+ArrowUp'); await renderIdle(page); await quiet(page); } },
     '1 圖 2 如圖 1 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 表 1 3 圖 1 圖 2', '已更新 5 處編號', '2 1 1 2 1 2', '', 1],
   ['a figure duplicated', async (page) => { await pickFigure(page, 0); await page.keyboard.press('Control+d'); },
     '1 圖 1 如圖 3 所示 表 1 第 2 節 ▣ 圖 1 ▣ 圖 2 2 ▣ 圖 3 表 1 3 圖 3 圖 1', '已更新 3 處編號', '3 2 3 3', ''],
@@ -24374,7 +24374,7 @@ for (const [what, act, seen, notice, flash, dead] of [
     const md = await saveAndRead(page, boot);
     for (const id of ['fig-sys', 'fig-fsm', 'sec-ctl', 'tbl-sig']) assert.ok(md.split('id="' + id + '"').length <= 2, 'an id stands once: ' + md);
     assert.ok(!/圖 \d：\*\*狀/.test(md) && md.includes('：** 狀態圖'), 'the bold stays where it was');
-    for (let i = 0; i < (what === 'a figure moved by keys' ? 4 : 1); i++) { await page.keyboard.press('Control+z'); await renderIdle(page); }
+    for (let i = 0; i < (what === 'a figure moved by keys' ? 3 : 1); i++) { await page.keyboard.press('Control+z'); await renderIdle(page); }
     await quiet(page);
     assert.strictEqual((await numbersOn(page)).text, NUM_SEEN);
     assert.strictEqual(await saveAndRead(page, boot), NUM_MD);
@@ -24457,10 +24457,10 @@ check('numbers: a file that was wrong is only reminded of, until 更新編號', 
   assert.strictEqual(await noticeText(page), '1 處編號需要更新', 'it stays');
   await gutterMenu(page, await diagramSel(page, 0), '刪除');
   const gone = await saveAndRead(page, boot);
-  assert.strictEqual(gone, md.replace('```mermaid\ngraph LR\n  A --> B\n```\n\n', ''), 'only what was deleted is gone');
-  assert.strictEqual(await noticeText(page), '2 處編號需要更新', 'the only figure left may be the fifth of a longer text');
+  assert.strictEqual(gone, md.replace(FIG1, ''), 'only the figure and its caption are gone');
+  assert.strictEqual(await noticeText(page), '有 2 處引用找不到目標，2 處編號需要更新', 'the only figure left may be the fifth of a longer text');
   await pressBanner(page, '更新編號');
-  assert.strictEqual(await noticeText(page), '已更新 2 處編號');
+  assert.strictEqual(await noticeText(page), '已更新 2 處編號，有 2 處引用找不到目標');
   assert.strictEqual(await saveAndRead(page, boot), gone.replace('如圖 2 所', '如圖 5 所').replace('看[圖 2]', '看[圖 5]'));
   await page.keyboard.press('Control+z'); await renderIdle(page); await quiet(page);
   assert.strictEqual(await saveAndRead(page, boot), gone);
